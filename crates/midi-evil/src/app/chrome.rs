@@ -156,9 +156,14 @@ impl StudioApp {
                             .on_hover_text("Repeat stops at the beginning of this bar")
                             .named("Loop end bar")
                             .changed();
-                        let repeat_changed = ui
-                            .checkbox(&mut self.transport.repeat, "Repeat section")
-                            .changed();
+                        let repeat_changed = crate::controls::switch(
+                            ui,
+                            "transport-repeat",
+                            &mut self.transport.repeat,
+                            "LOOP",
+                            "Repeat section",
+                        )
+                        .changed();
                         if start_changed || end_changed || repeat_changed {
                             self.transport.set_bars(start, end, bar_ticks);
                             self.stop_preview();
@@ -176,7 +181,13 @@ impl StudioApp {
                             theme::label(ui, "PLAY THROUGH TAIL");
                         }
                         ui.separator();
-                        ui.checkbox(&mut self.record_quantize, "Quantize recording to 1/16");
+                        crate::controls::switch(
+                            ui,
+                            "record-quantize",
+                            &mut self.record_quantize,
+                            "SNAP 1/16",
+                            "Quantize recording to 1/16",
+                        );
                         if let Some(recorder) = &self.recorder {
                             theme::label(
                                 ui,

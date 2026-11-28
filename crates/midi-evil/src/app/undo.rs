@@ -89,6 +89,10 @@ impl StudioApp {
         repeat: bool,
         roll_repeating_chord: bool,
     ) {
+        // Modifier presses change pointer sensitivity without ending its history gesture.
+        if self.parameter_gesture.is_some() && crate::controls::is_modifier_key(key) {
+            return;
+        }
         let same_chord = self
             .held_gesture
             .as_ref()
@@ -115,6 +119,7 @@ impl StudioApp {
 
     pub(super) fn end_gesture(&mut self) {
         self.held_gesture = None;
+        self.parameter_gesture = None;
         self.history.end_gesture();
     }
 
@@ -165,6 +170,7 @@ impl StudioApp {
         // A rename in progress belonged to the document being replaced.
         self.track_name_before_edit = None;
         self.beats.discard_draft();
+        self.parameter_gesture = None;
         self.history.clear();
         self.mixer.last_analysis = None;
         self.mixer.last_channel_meters.clear();
@@ -286,7 +292,8 @@ impl StudioApp {
             let selection = previous
                 .selection
                 .unwrap_or_else(|| self.editor_selection());
-            self.history.record(previous_project, selection, None);
+            self.history
+                .record(previous_project, selection, self.parameter_gesture);
             self.dirty = true;
         }
         if let Some(saved) = saved {

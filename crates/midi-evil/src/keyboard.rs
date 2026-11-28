@@ -149,8 +149,16 @@ pub fn show(
 
 /// The same performance input as the full keyboard page, without its XY deck.
 pub fn show_compact(ui: &mut egui::Ui, state: &mut KeyboardState) -> Vec<NoteEvent> {
-    let panic = performance_controls(ui, state);
     let narrow = ui.available_width() < 700.0;
+    let panic = ui
+        .scope(|ui| {
+            if narrow {
+                ui.spacing_mut().slider_width = 80.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
+            }
+            performance_controls(ui, state)
+        })
+        .inner;
     if !narrow {
         key_hint(ui);
     }
@@ -187,8 +195,14 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState) -> bool {
         }
         ui.separator();
         ui.add(egui::Slider::new(&mut state.velocity, 1..=127).text("Velocity"));
-        ui.toggle_value(&mut state.sustain, "Sustain")
-            .on_hover_text("Hold released notes until sustain is turned off");
+        crate::controls::switch(
+            ui,
+            "keyboard-sustain",
+            &mut state.sustain,
+            "SUSTAIN",
+            "Sustain",
+        )
+        .on_hover_text("Hold released notes until sustain is turned off");
         panic |= ui
             .button("All notes off")
             .on_hover_text("Escape · clear held notes and delay tails")

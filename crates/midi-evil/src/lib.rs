@@ -11,6 +11,7 @@ mod art;
 mod automation;
 mod beats;
 mod beats_player;
+mod controls;
 mod custom_editors;
 mod dialogs;
 mod effect_ui;

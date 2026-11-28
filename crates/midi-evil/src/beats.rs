@@ -312,7 +312,7 @@ impl BeatsPage {
                         });
                         ui.add_space(8.0);
                         theme::section(ui, "AUTO BEAT", theme::RED, |ui| {
-                            ui.toggle_value(&mut self.repeat, "Repeat held pads");
+                            crate::controls::switch(ui, "pad-repeat", &mut self.repeat, "REPEAT", "Repeat held pads");
                             ui.label(RichText::new(format!("{tempo:.1} BPM / song tempo")).small().color(theme::MUTED));
                             for row in [[1,2], [4,8], [16,32]] {
                                 ui.horizontal(|ui| {
@@ -360,7 +360,7 @@ impl BeatsPage {
                                             pad_changed |= ui.selectable_value(&mut pad.voice.direction, SampleDirection::Reverse, "Reverse").changed();
                                         });
                                 });
-                                if ui.checkbox(&mut pad.voice.loop_enabled, "Loop trimmed range").changed() {
+                                if crate::controls::switch(ui, ("pad-loop", self.track_index, self.selected), &mut pad.voice.loop_enabled, "LOOP", "Loop trimmed range").changed() {
                                     if pad.voice.loop_enabled && pad.gate_seconds.is_none() {
                                         pad.gate_seconds = Some(1.0);
                                     }
@@ -393,7 +393,7 @@ impl BeatsPage {
                             if self.page == Page::Mix {
                                 ui.label(&pad.voice.name);
                                 pad_changed |= ui.add(egui::Slider::new(&mut pad.pan,-1.0..=1.0).text("Pan")).changed();
-                                pad_changed |= ui.checkbox(&mut pad.muted,"Mute pad").changed();
+                                pad_changed |= crate::controls::switch(ui, ("pad-mute", self.track_index, self.selected), &mut pad.muted, "MUTE", "Mute pad").changed();
                                 for (index, send) in pad.bus_sends.iter_mut().enumerate() {
                                     pad_changed |= ui.add(egui::Slider::new(send,0.0..=1.0).text(format!("Bus {} send", index + 1))).changed();
                                 }
@@ -407,7 +407,7 @@ impl BeatsPage {
                                     theme::label(ui,format!("BUS {}",index + 1));
                                     bus_changed |= ui.add(egui::Slider::new(&mut bus.gain,0.0..=1.0).text("Gain")).changed();
                                     bus_changed |= ui.add(egui::Slider::new(&mut bus.pan,-1.0..=1.0).text("Pan")).changed();
-                                    bus_changed |= ui.checkbox(&mut bus.muted,"Mute bus").changed();
+                                    bus_changed |= crate::controls::switch(ui, ("bus-mute", self.track_index, index), &mut bus.muted, "MUTE", &format!("Bus {} mute", index + 1)).changed();
                                     bus_changed |= filter_controls(ui,&mut bus.filter,&format!("bus-filter-{index}"));
                                 }
                             }
@@ -440,7 +440,7 @@ impl BeatsPage {
                                         }
                                     }
                                 });
-                            effect_ui::effect_controls(ui, &mut self.sample_effect);
+                            crate::controls::owner(ui, ("pad-effect", self.track_index, self.selected), |ui| effect_ui::effect_controls(ui, &mut self.sample_effect));
                             if ui.add_enabled(self.kit.pads[self.selected].is_some(), egui::Button::new("Apply effect to sample")).clicked() {
                                 action = Some(Action::ApplyEffect);
                             }
@@ -562,7 +562,9 @@ fn filter_controls(ui: &mut egui::Ui, filter: &mut Option<DrumFilter>, id: &str)
     ui.push_id(id, |ui| {
         let mut changed = false;
         let mut enabled = filter.is_some();
-        if ui.checkbox(&mut enabled, "Filter").changed() {
+        if crate::controls::switch(ui, ("drum-filter", id), &mut enabled, "FILTER", "Filter")
+            .changed()
+        {
             *filter = enabled.then(DrumFilter::default);
             changed = true;
         }
@@ -717,3 +719,7 @@ mod tests {
         assert_eq!(peaks[0], vec![0.0, 0.9]);
     }
 }
+
+#[cfg(test)]
+#[path = "controls/pad_tests.rs"]
+mod hardware_tests;

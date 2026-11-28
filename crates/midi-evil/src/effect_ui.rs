@@ -1,4 +1,5 @@
-use eframe::egui::{ComboBox, DragValue, Slider, Ui};
+use crate::controls::{self, Knob};
+use eframe::egui::{ComboBox, Ui};
 use evil_synth::{
     Bitcrush, Chorus, Compressor, Delay, DelayMode, Equalizer, Flanger, InsertEffect, Reverb,
     Waveshaper,
@@ -85,43 +86,131 @@ pub fn optional_effect_selector(ui: &mut Ui, id: &'static str, effect: &mut Opti
 }
 
 pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
-    match effect {
+    controls::owner(ui, EffectType::of(effect).label(), |ui| match effect {
         InsertEffect::Waveshaper(effect) => waveshaper_controls(ui, effect),
         InsertEffect::Delay(effect) => delay_controls(ui, effect),
         InsertEffect::Bitcrush(effect) => {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut effect.bits, 1..=16).text("Bits"));
-                ui.add(Slider::new(&mut effect.downsample, 1..=64).text("Downsample"));
-                ui.add(Slider::new(&mut effect.mix, 0.0..=1.0).text("Wet mix"));
+                ui.add(Knob::new(&mut effect.bits, 1..=16, "bits", "BITS", "Bits"));
+                ui.add(Knob::new(
+                    &mut effect.downsample,
+                    1..=64,
+                    "downsample",
+                    "DOWNSAMPLE",
+                    "Downsample",
+                ));
+                ui.add(Knob::new(
+                    &mut effect.mix,
+                    0.0..=1.0,
+                    "mix",
+                    "MIX",
+                    "Wet mix",
+                ));
             });
         }
         InsertEffect::Equalizer(effect) => {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut effect.low_gain_db, -24.0..=24.0).text("Low dB"));
-                ui.add(Slider::new(&mut effect.mid_gain_db, -24.0..=24.0).text("Mid dB"));
-                ui.add(Slider::new(&mut effect.high_gain_db, -24.0..=24.0).text("High dB"));
-                ui.add(Slider::new(&mut effect.mix, 0.0..=1.0).text("Wet mix"));
+                ui.add(
+                    Knob::new(
+                        &mut effect.low_gain_db,
+                        -24.0..=24.0,
+                        "low_gain_db",
+                        "LOW",
+                        "Low gain",
+                    )
+                    .unit("dB")
+                    .step(0.1),
+                );
+                ui.add(
+                    Knob::new(
+                        &mut effect.mid_gain_db,
+                        -24.0..=24.0,
+                        "mid_gain_db",
+                        "MID",
+                        "Mid gain",
+                    )
+                    .unit("dB")
+                    .step(0.1),
+                );
+                ui.add(
+                    Knob::new(
+                        &mut effect.high_gain_db,
+                        -24.0..=24.0,
+                        "high_gain_db",
+                        "HIGH",
+                        "High gain",
+                    )
+                    .unit("dB")
+                    .step(0.1),
+                );
+                ui.add(Knob::new(
+                    &mut effect.mix,
+                    0.0..=1.0,
+                    "mix",
+                    "MIX",
+                    "Wet mix",
+                ));
             });
         }
         InsertEffect::Compressor(effect) => {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut effect.threshold_db, -60.0..=0.0).text("Threshold dB"));
-                ui.add(Slider::new(&mut effect.ratio, 1.0..=20.0).text("Ratio"));
-                ui.add(Slider::new(&mut effect.makeup_gain_db, -12.0..=24.0).text("Makeup dB"));
-                ui.add(Slider::new(&mut effect.mix, 0.0..=1.0).text("Wet mix"));
+                ui.add(
+                    Knob::new(
+                        &mut effect.threshold_db,
+                        -60.0..=0.0,
+                        "threshold_db",
+                        "THRESHOLD",
+                        "Threshold",
+                    )
+                    .unit("dB")
+                    .step(0.1),
+                );
+                ui.add(
+                    Knob::new(&mut effect.ratio, 1.0..=20.0, "ratio", "RATIO", "Ratio").step(0.1),
+                );
+                ui.add(
+                    Knob::new(
+                        &mut effect.makeup_gain_db,
+                        -12.0..=24.0,
+                        "makeup_gain_db",
+                        "MAKEUP",
+                        "Makeup gain",
+                    )
+                    .unit("dB")
+                    .step(0.1),
+                );
+                ui.add(Knob::new(
+                    &mut effect.mix,
+                    0.0..=1.0,
+                    "mix",
+                    "MIX",
+                    "Wet mix",
+                ));
             });
             ui.horizontal_wrapped(|ui| {
                 ui.add(
-                    DragValue::new(&mut effect.attack_seconds)
-                        .range(0.000_1..=1.0)
-                        .speed(0.001)
-                        .suffix(" s attack"),
+                    Knob::new(
+                        &mut effect.attack_seconds,
+                        0.000_1..=1.0,
+                        "attack",
+                        "ATTACK",
+                        "Compressor attack",
+                    )
+                    .unit("s")
+                    .step(0.0001)
+                    .logarithmic(),
                 );
                 ui.add(
-                    DragValue::new(&mut effect.release_seconds)
-                        .range(0.001..=2.0)
-                        .speed(0.005)
-                        .suffix(" s release"),
+                    Knob::new(
+                        &mut effect.release_seconds,
+                        0.001..=2.0,
+                        "release",
+                        "RELEASE",
+                        "Compressor release",
+                    )
+                    .unit("s")
+                    .step(0.001)
+                    .logarithmic(),
                 );
             });
         }
@@ -143,45 +232,92 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
         ),
         InsertEffect::Reverb(effect) => {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut effect.room_size, 0.0..=1.0).text("Room size"));
-                ui.add(Slider::new(&mut effect.damping, 0.0..=1.0).text("Damping"));
-                ui.add(Slider::new(&mut effect.mix, 0.0..=1.0).text("Wet mix"));
+                ui.add(Knob::new(
+                    &mut effect.room_size,
+                    0.0..=1.0,
+                    "room_size",
+                    "ROOM",
+                    "Room size",
+                ));
+                ui.add(Knob::new(
+                    &mut effect.damping,
+                    0.0..=1.0,
+                    "damping",
+                    "DAMPING",
+                    "Damping",
+                ));
+                ui.add(Knob::new(
+                    &mut effect.mix,
+                    0.0..=1.0,
+                    "mix",
+                    "MIX",
+                    "Wet mix",
+                ));
             });
         }
-    }
+    });
 }
 
 pub fn waveshaper_controls(ui: &mut Ui, effect: &mut Waveshaper) {
     ui.horizontal_wrapped(|ui| {
-        ui.add(Slider::new(&mut effect.drive, 1.0..=32.0).text("Drive"));
-        ui.add(Slider::new(&mut effect.contour, -1.0..=1.0).text("Contour"));
-        ui.add(Slider::new(&mut effect.level, 0.0..=1.0).text("Level"));
+        ui.add(Knob::new(&mut effect.drive, 1.0..=32.0, "drive", "DRIVE", "Drive").step(0.1));
+        ui.add(Knob::new(
+            &mut effect.contour,
+            -1.0..=1.0,
+            "contour",
+            "CONTOUR",
+            "Contour",
+        ));
+        ui.add(Knob::new(
+            &mut effect.level,
+            0.0..=1.0,
+            "level",
+            "LEVEL",
+            "Level",
+        ));
     });
 }
 
 pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
     let mut beat_sync = effect.beats_per_cycle.is_some();
-    if ui.checkbox(&mut beat_sync, "Beat sync").changed() {
+    if controls::switch(ui, "delay-beat-sync", &mut beat_sync, "SYNC", "Beat sync").changed() {
         effect.beats_per_cycle = beat_sync.then_some(1.0);
     }
     ui.horizontal_wrapped(|ui| {
         if let Some(beats) = &mut effect.beats_per_cycle {
             ui.add(
-                DragValue::new(beats)
-                    .range(0.001..=64.0)
-                    .speed(0.05)
-                    .suffix(" beats"),
+                Knob::new(beats, 0.001..=64.0, "delay-beats", "BEATS", "Delay cycle")
+                    .unit("beats")
+                    .step(0.125),
             );
         }
         ui.add_enabled(
             !beat_sync,
-            DragValue::new(&mut effect.time_seconds)
-                .range(0.001..=2.0)
-                .speed(0.005)
-                .suffix(" s"),
+            Knob::new(
+                &mut effect.time_seconds,
+                0.001..=2.0,
+                "delay-time",
+                "TIME",
+                "Delay time",
+            )
+            .unit("s")
+            .step(0.001)
+            .logarithmic(),
         );
-        ui.add(Slider::new(&mut effect.feedback, 0.0..=0.95).text("Feedback"));
-        ui.add(Slider::new(&mut effect.mix, 0.0..=1.0).text("Wet mix"));
+        ui.add(Knob::new(
+            &mut effect.feedback,
+            0.0..=0.95,
+            "feedback",
+            "FEEDBACK",
+            "Feedback",
+        ));
+        ui.add(Knob::new(
+            &mut effect.mix,
+            0.0..=1.0,
+            "mix",
+            "MIX",
+            "Wet mix",
+        ));
     });
     ComboBox::from_label("Delay mode")
         .selected_text(match effect.mode {
@@ -195,7 +331,13 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
             ui.selectable_value(&mut effect.mode, DelayMode::PingPong, "Ping-pong");
         });
     if effect.mode != DelayMode::Mono {
-        ui.add(Slider::new(&mut effect.right_time_ratio, 0.05..=1.0).text("Right time ratio"));
+        ui.add(Knob::new(
+            &mut effect.right_time_ratio,
+            0.05..=1.0,
+            "right_time_ratio",
+            "RATIO",
+            "Right time ratio",
+        ));
     }
 }
 
@@ -208,11 +350,42 @@ fn modulation_controls(
     mix: &mut f32,
 ) {
     ui.horizontal_wrapped(|ui| {
-        ui.add(Slider::new(rate_hz, 0.01..=20.0).text("Rate Hz"));
-        ui.add(Slider::new(depth_seconds, 0.0..=0.03).text("Depth s"));
-        ui.add(Slider::new(delay_seconds, 0.001..=0.1).text("Delay s"));
-        ui.add(Slider::new(feedback, 0.0..=0.95).text("Feedback"));
-        ui.add(Slider::new(mix, 0.0..=1.0).text("Wet mix"));
+        ui.add(
+            Knob::new(rate_hz, 0.01..=20.0, "rate_hz", "RATE", "Modulation rate")
+                .unit("Hz")
+                .step(0.01)
+                .logarithmic(),
+        );
+        ui.add(
+            Knob::new(
+                depth_seconds,
+                0.0..=0.03,
+                "depth_seconds",
+                "DEPTH",
+                "Modulation depth",
+            )
+            .unit("s")
+            .step(0.0001),
+        );
+        ui.add(
+            Knob::new(
+                delay_seconds,
+                0.001..=0.1,
+                "delay_seconds",
+                "DELAY",
+                "Modulation delay",
+            )
+            .unit("s")
+            .step(0.0001),
+        );
+        ui.add(Knob::new(
+            feedback,
+            0.0..=0.95,
+            "feedback",
+            "FEEDBACK",
+            "Feedback",
+        ));
+        ui.add(Knob::new(mix, 0.0..=1.0, "mix", "MIX", "Wet mix"));
     });
 }
 
@@ -229,3 +402,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "controls/effect_tests.rs"]
+mod hardware_tests;

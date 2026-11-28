@@ -1,3 +1,4 @@
+use crate::controls::{self, Knob};
 use std::path::Path;
 
 use crate::dialogs::{Dialogs, FileDialog};
@@ -232,7 +233,13 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.add(egui::Slider::new(&mut patch.gain, 0.0..=1.0).text("Gain"));
-        ui.checkbox(&mut patch.pitch_tracking, "Pitch tracking");
+        controls::switch(
+            ui,
+            "pitch-tracking",
+            &mut patch.pitch_tracking,
+            "KEY TRACK",
+            "Pitch tracking",
+        );
         ui.label("Duration");
         ui.add(DragValue::new(&mut patch.duration_seconds).range(0.001..=60.0));
     });
@@ -247,8 +254,7 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
     .on_hover_text("Saved with the patch and applied when it is assigned; later mixer edits stay with the project");
     ui.horizontal_wrapped(|ui| {
         let mut has_program = patch.midi_program.is_some();
-        if ui
-            .checkbox(&mut has_program, "General MIDI program")
+        if controls::switch(ui, "general-midi-program", &mut has_program, "GM", "General MIDI program")
             .changed()
         {
             patch.midi_program = has_program.then_some(80);
@@ -311,8 +317,11 @@ fn show_modal_partials(ui: &mut Ui, patch: &mut Patch) {
     egui::CollapsingHeader::new(format!("Modal partials ({})", patch.modal_partials.len()))
         .id_salt("modal-partials")
         .show(ui, |ui| {
-            ui.checkbox(
+            controls::switch(
+                ui,
+                "modal-one-shot",
                 &mut patch.modal_one_shot,
+                "RING OUT",
                 "Let partials ring after note release",
             );
             ui.label(
@@ -385,7 +394,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
             });
         if patch.voice_mode == VoiceMode::Poly {
             let mut limited = patch.polyphony.is_some();
-            if ui.checkbox(&mut limited, "Limit polyphony").changed() {
+            if controls::switch(ui, "limit-polyphony", &mut limited, "POLY LIMIT", "Limit polyphony").on_hover_text("When limited, repeated pitches replace earlier voices. Otherwise pitches render independently, with 32 live voices.").changed() {
                 patch.polyphony = limited.then_some(32);
             }
             if limited {
@@ -396,9 +405,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                 {
                     patch.polyphony = Some(voices);
                 }
-                ui.label("Repeated pitches replace earlier voices");
-            } else {
-                ui.label("Legacy: independent offline pitches / 32 live");
+                ui.label("voices").on_hover_text("Repeated pitches replace earlier voices");
             }
         }
         ui.label("Osc A/B mode");
@@ -467,31 +474,64 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                                 );
                             }
                         });
-                    ui.label("Amplitude");
-                    ui.add(egui::Slider::new(&mut oscillator.amplitude, 0.0..=1.0));
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Start Hz");
-                    ui.add(
-                        DragValue::new(&mut oscillator.start_frequency_hz)
-                            .range(0.01..=patch.sample_rate as f32 * 0.49),
-                    );
-                    ui.label("End Hz");
-                    ui.add(
-                        DragValue::new(&mut oscillator.end_frequency_hz)
-                            .range(0.01..=patch.sample_rate as f32 * 0.49),
-                    );
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Detune cents");
-                    ui.add(DragValue::new(&mut oscillator.detune_cents).range(-2_400..=2_400));
-                    if matches!(
-                        oscillator.waveform,
-                        Waveform::Square | Waveform::SquareNaive
-                    ) {
-                        ui.label("Pulse width");
-                        ui.add(egui::Slider::new(&mut oscillator.pulse_width, 0.01..=0.99));
-                    }
+                controls::owner(ui, ("oscillator", index), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(Knob::new(
+                            &mut oscillator.amplitude,
+                            0.0..=1.0,
+                            "amplitude",
+                            "LEVEL",
+                            &format!("Oscillator {} amplitude", index + 1),
+                        ));
+                        ui.add(
+                            Knob::new(
+                                &mut oscillator.start_frequency_hz,
+                                0.01..=patch.sample_rate as f32 * 0.49,
+                                "start-frequency",
+                                "START",
+                                &format!("Oscillator {} start frequency", index + 1),
+                            )
+                            .unit("Hz")
+                            .step(1.0)
+                            .logarithmic(),
+                        );
+                        ui.add(
+                            Knob::new(
+                                &mut oscillator.end_frequency_hz,
+                                0.01..=patch.sample_rate as f32 * 0.49,
+                                "end-frequency",
+                                "END",
+                                &format!("Oscillator {} end frequency", index + 1),
+                            )
+                            .unit("Hz")
+                            .step(1.0)
+                            .logarithmic(),
+                        );
+                        ui.add(
+                            Knob::new(
+                                &mut oscillator.detune_cents,
+                                -2_400.0..=2_400.0,
+                                "detune",
+                                "DETUNE",
+                                &format!("Oscillator {} detune", index + 1),
+                            )
+                            .unit("ct")
+                            .step(1.0),
+                        );
+                        if matches!(
+                            oscillator.waveform,
+                            Waveform::Square | Waveform::SquareNaive
+                        ) {
+                            ui.add(Knob::new(
+                                &mut oscillator.pulse_width,
+                                0.01..=0.99,
+                                "pulse-width",
+                                "WIDTH",
+                                &format!("Oscillator {} pulse width", index + 1),
+                            ));
+                        }
+                    });
                 });
                 if oscillator.waveform == Waveform::Sample {
                     ui.label("Edit audio, playback bounds and key zones in Samples.");
@@ -518,7 +558,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
         let sync = patch.sync.get_or_insert_with(Default::default);
         ui.add(egui::Slider::new(&mut sync.ratio, 0.01..=16.0).text("Base ratio"));
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut sync.modulation_octaves, "Octave sync modulation");
+            controls::switch(ui, "octave-sync-modulation", &mut sync.modulation_octaves, "OCT SYNC", "Octave sync modulation");
             ui.add(
                 DragValue::new(&mut sync.dc_block_hz)
                     .range(0.0..=200.0)
@@ -534,14 +574,32 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
 
     ui.heading("Unison");
     let mut unison_enabled = patch.unison.is_some();
-    if ui.checkbox(&mut unison_enabled, "Enable unison").changed() {
+    if controls::switch(
+        ui,
+        "enable-unison",
+        &mut unison_enabled,
+        "UNISON",
+        "Enable unison",
+    )
+    .changed()
+    {
         patch.unison = unison_enabled.then(Default::default);
     }
     if let Some(unison) = &mut patch.unison {
         ui.horizontal_wrapped(|ui| {
             ui.label("Voices");
             ui.add(DragValue::new(&mut unison.voices).range(1..=8));
-            ui.add(egui::Slider::new(&mut unison.detune_cents, 0.0..=100.0).text("Detune cents"));
+            ui.add(
+                Knob::new(
+                    &mut unison.detune_cents,
+                    0.0..=100.0,
+                    "unison-detune",
+                    "DETUNE",
+                    "Unison detune",
+                )
+                .unit("ct")
+                .step(1.0),
+            );
         });
     }
     show_performance(ui, patch);
@@ -625,7 +683,9 @@ fn show_sample_mapping(
     let mut message = None;
     if oscillator.sample_zones.is_empty() {
         if let Some(sample) = &mut oscillator.sample {
-            show_sample_controls(ui, sample);
+            controls::owner(ui, ("sample", oscillator_index), |ui| {
+                show_sample_controls(ui, sample)
+            });
         }
         if ui.button("Add key zone").clicked() && add_sample_zone(oscillator) {
             message = Some("Split the full keyboard into two identical sample zones".to_owned());
@@ -735,7 +795,9 @@ fn show_sample_mapping(
                         slice_zone = Some(zone_index);
                     }
                 });
-                show_sample_controls(ui, &mut zone.sample);
+                controls::owner(ui, ("sample-zone", oscillator_index, zone_index), |ui| {
+                    show_sample_controls(ui, &mut zone.sample)
+                });
             });
     }
     if let Some(index) = remove_zone {
@@ -859,7 +921,9 @@ fn show_sample_controls(ui: &mut Ui, sample: &mut SampleOscillator) {
             "{} · {} source frames · {} Hz · {} · playback {}..{}",
             sample.name, frame_count, sample.sample_rate, channels, playback.start, playback.end
         ));
-        if ui.checkbox(&mut sample.loop_enabled, "Loop").changed() && !sample.loop_enabled {
+        if controls::switch(ui, "loop", &mut sample.loop_enabled, "LOOP", "Loop").changed()
+            && !sample.loop_enabled
+        {
             sample.direction = SampleDirection::Forward;
         }
         ComboBox::from_id_salt("sample-direction")
@@ -1091,22 +1155,69 @@ fn show_shape(ui: &mut Ui, patch: &mut Patch) {
         patch.invert_amp_envelope,
     );
     theme::label(ui, "AMPLITUDE ENVELOPE");
-    show_envelope_controls(ui, &mut patch.envelope);
-    ui.checkbox(&mut patch.invert_amp_envelope, "Invert amplitude envelope");
+    show_envelope_controls(ui, &mut patch.envelope, "amplitude");
+    controls::switch(
+        ui,
+        "invert-amplitude-envelope",
+        &mut patch.invert_amp_envelope,
+        "INVERT",
+        "Invert amplitude envelope",
+    );
 
     ui.heading("Filter");
     let mut filter_enabled = patch.filter.is_some();
-    if ui.checkbox(&mut filter_enabled, "Enable filter").changed() {
+    if controls::switch(
+        ui,
+        "enable-filter",
+        &mut filter_enabled,
+        "FILTER",
+        "Enable filter",
+    )
+    .changed()
+    {
         patch.filter = filter_enabled.then(Default::default);
     }
     if let Some(filter) = &mut patch.filter {
         ui.horizontal_wrapped(|ui| {
-            ui.label("Cutoff Hz");
             ui.add(
-                DragValue::new(&mut filter.cutoff_hz).range(1.0..=patch.sample_rate as f32 * 0.49),
+                Knob::new(
+                    &mut filter.cutoff_hz,
+                    1.0..=patch.sample_rate as f32 * 0.49,
+                    "filter-cutoff",
+                    "CUTOFF",
+                    "Filter cutoff",
+                )
+                .unit("Hz")
+                .step(1.0)
+                .logarithmic(),
             );
-            ui.label("Envelope octaves");
-            ui.add(DragValue::new(&mut filter.envelope_amount).range(-12.0..=12.0));
+            ui.add(
+                Knob::new(
+                    &mut filter.envelope_amount,
+                    -12.0..=12.0,
+                    "filter-envelope",
+                    "ENV",
+                    "Filter envelope amount",
+                )
+                .unit("oct")
+                .step(1.0 / 12.0),
+            );
+            ui.add(Knob::new(
+                &mut filter.resonance,
+                0.0..=1.0,
+                "filter-resonance",
+                "RES",
+                "Filter resonance",
+            ));
+            if filter.key_tracking {
+                ui.add(Knob::new(
+                    &mut filter.key_tracking_ratio,
+                    0.0..=2.0,
+                    "filter-tracking",
+                    "TRACK",
+                    "Filter key tracking ratio",
+                ));
+            }
         });
         ComboBox::from_label("Mode")
             .selected_text(format!("{:?}", filter.mode))
@@ -1121,43 +1232,81 @@ fn show_shape(ui: &mut Ui, patch: &mut Patch) {
                 .on_hover_text(
                     "2 = 12 dB; 4 = 24 dB. Band-pass skirts are half the nominal slope.",
                 );
-            ui.add(egui::Slider::new(&mut filter.resonance, 0.0..=1.0).text("Resonance"));
-            ui.checkbox(&mut filter.key_tracking, "Track keys");
-            if filter.key_tracking {
-                ui.add(
-                    egui::Slider::new(&mut filter.key_tracking_ratio, 0.0..=2.0)
-                        .text("Key tracking ratio"),
-                );
-            }
+            controls::switch(
+                ui,
+                "track-keys",
+                &mut filter.key_tracking,
+                "KEY TRACK",
+                "Track keys",
+            );
         });
     }
 
     ui.heading("Filter envelope");
     let mut independent = patch.filter_envelope.is_some();
-    if ui
-        .checkbox(&mut independent, "Independent filter ADSR")
-        .changed()
+    if controls::switch(
+        ui,
+        "independent-filter-adsr",
+        &mut independent,
+        "OWN ADSR",
+        "Independent filter ADSR",
+    )
+    .changed()
     {
         patch.filter_envelope = independent.then(|| patch.envelope.clone());
     }
     if let Some(envelope) = &mut patch.filter_envelope {
         envelope_plot(ui, envelope, "Filter envelope", false);
-        show_envelope_controls(ui, envelope);
+        show_envelope_controls(ui, envelope, "filter");
     } else {
         ui.label("Routed from the amplitude envelope");
     }
 }
 
-fn show_envelope_controls(ui: &mut Ui, envelope: &mut Envelope) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Attack");
-        ui.add(DragValue::new(&mut envelope.attack_seconds).range(0.0..=60.0));
-        ui.label("Decay");
-        ui.add(DragValue::new(&mut envelope.decay_seconds).range(0.0..=60.0));
-        ui.label("Sustain");
-        ui.add(egui::Slider::new(&mut envelope.sustain_level, 0.0..=1.0));
-        ui.label("Release");
-        ui.add(DragValue::new(&mut envelope.release_seconds).range(0.0..=60.0));
+fn show_envelope_controls(ui: &mut Ui, envelope: &mut Envelope, owner: &str) {
+    controls::owner(ui, ("envelope", owner), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                Knob::new(
+                    &mut envelope.attack_seconds,
+                    0.0..=60.0,
+                    "attack",
+                    "ATTACK",
+                    &format!("{owner} envelope attack"),
+                )
+                .unit("s")
+                .step(0.001),
+            );
+            ui.add(
+                Knob::new(
+                    &mut envelope.decay_seconds,
+                    0.0..=60.0,
+                    "decay",
+                    "DECAY",
+                    &format!("{owner} envelope decay"),
+                )
+                .unit("s")
+                .step(0.001),
+            );
+            ui.add(Knob::new(
+                &mut envelope.sustain_level,
+                0.0..=1.0,
+                "sustain",
+                "SUSTAIN",
+                &format!("{owner} envelope sustain"),
+            ));
+            ui.add(
+                Knob::new(
+                    &mut envelope.release_seconds,
+                    0.0..=60.0,
+                    "release",
+                    "RELEASE",
+                    &format!("{owner} envelope release"),
+                )
+                .unit("s")
+                .step(0.001),
+            );
+        });
     });
 }
 
@@ -1196,9 +1345,14 @@ fn show_auxiliary_envelope(
 ) {
     ui.heading(format!("Auxiliary envelope {index}"));
     let mut enabled = slot.is_some();
-    if ui
-        .checkbox(&mut enabled, format!("Enable auxiliary ADSR {index}"))
-        .changed()
+    if controls::switch(
+        ui,
+        ("aux-envelope-enable", index),
+        &mut enabled,
+        "AUX ADSR",
+        &format!("Enable auxiliary ADSR {index}"),
+    )
+    .changed()
     {
         *slot = enabled.then_some(AuxEnvelope::default());
     }
@@ -1209,7 +1363,7 @@ fn show_auxiliary_envelope(
             &format!("Auxiliary envelope {index}"),
             false,
         );
-        show_envelope_controls(ui, &mut aux.envelope);
+        show_envelope_controls(ui, &mut aux.envelope, &format!("auxiliary {index}"));
         ui.label("Signed depths add to existing envelopes and LFO modulation");
         ui.add(egui::Slider::new(&mut aux.amplitude_depth, -1.0..=1.0).text("Amplitude depth"));
         ui.add(
@@ -1257,14 +1411,21 @@ fn show_auxiliary_envelope(
 fn show_effects(ui: &mut Ui, patch: &mut Patch) {
     ui.heading("Insert 1 · Waveshaper");
     let mut waveshaper_enabled = patch.waveshaper.is_some();
-    if ui
-        .checkbox(&mut waveshaper_enabled, "Enable waveshaper")
-        .changed()
+    if controls::switch(
+        ui,
+        "enable-waveshaper",
+        &mut waveshaper_enabled,
+        "DRIVE",
+        "Enable waveshaper",
+    )
+    .changed()
     {
         patch.waveshaper = waveshaper_enabled.then_some(Waveshaper::default());
     }
     if let Some(waveshaper) = &mut patch.waveshaper {
-        effect_ui::waveshaper_controls(ui, waveshaper);
+        controls::owner(ui, "waveshaper", |ui| {
+            effect_ui::waveshaper_controls(ui, waveshaper)
+        });
     }
 
     ui.label(
@@ -1274,11 +1435,19 @@ fn show_effects(ui: &mut Ui, patch: &mut Patch) {
     );
     ui.heading("Insert 2 · Delay");
     let mut delay_enabled = patch.delay.is_some();
-    if ui.checkbox(&mut delay_enabled, "Enable delay").changed() {
+    if controls::switch(
+        ui,
+        "enable-delay",
+        &mut delay_enabled,
+        "DELAY",
+        "Enable delay",
+    )
+    .changed()
+    {
         patch.delay = delay_enabled.then_some(Delay::default());
     }
     if let Some(delay) = &mut patch.delay {
-        effect_ui::delay_controls(ui, delay);
+        controls::owner(ui, "delay", |ui| effect_ui::delay_controls(ui, delay));
         ui.label(
             egui::RichText::new(
                 "Timeline CC: 23 time (overrides beat sync) · 24 feedback · 25 wet mix",
@@ -1400,7 +1569,15 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize) {
             });
         if lfo.phase_sync != LfoPhaseSync::Beat {
             let mut synced = lfo.beats_per_cycle.is_some();
-            if ui.checkbox(&mut synced, "Tempo-sync rate").changed() {
+            if controls::switch(
+                ui,
+                ("tempo-sync-rate", index),
+                &mut synced,
+                "SYNC",
+                "Tempo-sync rate",
+            )
+            .changed()
+            {
                 lfo.beats_per_cycle = synced.then_some(1.0);
             }
         }
@@ -1782,3 +1959,7 @@ mod tests {
         assert_eq!(lab.track_index, 1);
     }
 }
+
+#[cfg(test)]
+#[path = "controls/patch_tests.rs"]
+mod hardware_tests;

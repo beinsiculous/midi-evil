@@ -19,6 +19,8 @@ mod front_end_tests;
 #[cfg(feature = "gate")]
 mod gate;
 #[cfg(test)]
+mod hardware_tests;
+#[cfg(test)]
 mod key_dispatch_tests;
 #[cfg(test)]
 mod keyboard_model_tests;
@@ -27,6 +29,7 @@ mod keys;
 mod notes_view;
 #[cfg(test)]
 mod one_action_tests;
+mod patch_toolbar;
 mod recording;
 #[cfg(test)]
 mod shown_tests;
@@ -127,6 +130,7 @@ pub struct StudioApp {
     document: u64,
     frame_start: Option<undo::FrameStart>,
     held_gesture: Option<undo::HeldGesture>,
+    parameter_gesture: Option<crate::history::Gesture>,
     gestures_started: u64,
     song: crate::arranger::SongState,
     track_name_before_edit: Option<(usize, String)>,
@@ -245,6 +249,7 @@ impl StudioApp {
             document: 0,
             frame_start: None,
             held_gesture: None,
+            parameter_gesture: None,
             gestures_started: 0,
             song: crate::arranger::SongState::default(),
             track_name_before_edit: None,
@@ -424,104 +429,47 @@ impl StudioApp {
                 crate::keyboard::show_compact(ui, &mut self.keyboard)
             })
             .inner;
-        let mut action = None;
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Evil Synth");
-                ui.label(RichText::new(&lab.patch.name).color(theme::PURPLE));
-                theme::label(
-                    ui,
-                    format!(
-                        "PATCH LAB  /  {}",
-                        self.project
-                            .tracks
-                            .get(lab.track_index)
-                            .map_or("Unassigned", |track| track.name.as_str())
-                    ),
-                );
-            });
-            let comparing = lab.is_comparing();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(!comparing, egui::Button::new("New"))
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::New);
-                }
-                if ui
-                    .add_enabled(!comparing, egui::Button::new("Load patch…"))
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::Open);
-                }
-                if ui
-                    .add_enabled(!comparing, egui::Button::new("Duplicate"))
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::Duplicate);
-                }
-                if ui
-                    .add_enabled(!comparing, egui::Button::new("Reset"))
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::Reset);
-                }
-                if ui
-                    .add_enabled(
-                        !lab.recording_active(),
-                        egui::Button::new("Compare").selected(comparing),
-                    )
-                    .on_hover_text(
-                        "Audition the original preset; activate again to restore the parked edits",
-                    )
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::Compare);
-                }
-                if ui
-                    .add_enabled(
-                        !comparing && !self.instrument_resolution_in_progress(),
-                        egui::Button::new("Save & assign…"),
-                    )
-                    .clicked()
-                {
-                    action = Some(PatchLabAction::SaveAs);
-                }
-            });
-            if comparing {
-                ui.label(
-                    RichText::new("Comparing original preset · edited version is parked")
-                        .color(theme::IVORY),
-                );
-            }
-            if lab.has_unsaved_changes() {
-                ui.label(
-                    RichText::new(
-                        "Unsaved sound draft · Play it below; Save & assign updates song playback.",
-                    )
-                    .color(theme::IVORY),
-                );
-            }
-            ui.separator();
-            patch_lab::tabs(ui, &mut lab);
-            let message = egui::ScrollArea::vertical()
-                .id_salt(("patch-controls", lab.page))
-                .min_scrolled_height(0.0)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_enabled_ui(!comparing, |ui| {
+        let track_name = self
+            .project
+            .tracks
+            .get(lab.track_index)
+            .map_or("Unassigned", |track| track.name.as_str());
+        let action = patch_toolbar::show(
+            ui,
+            &mut lab,
+            track_name,
+            !self.instrument_resolution_in_progress(),
+        );
+        let comparing = lab.is_comparing();
+        let editor = egui::ScrollArea::vertical()
+            .id_salt(("patch-controls", lab.page))
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let message = ui
+                    .add_enabled_ui(!comparing, |ui| {
                         if lab.page == patch_lab::PatchPage::Samples || lab.recording_active() {
                             self.sample_capture_controls(ui, &mut lab);
                         }
-                        patch_lab::show(ui, &mut lab, self.dialogs.as_mut())
+                        crate::controls::owner(
+                            ui,
+                            (
+                                "patch",
+                                self.project
+                                    .tracks
+                                    .get(lab.track_index)
+                                    .map(|track| track.instrument),
+                                lab.file_name.clone(),
+                            ),
+                            |ui| patch_lab::show(ui, &mut lab, self.dialogs.as_mut()),
+                        )
                     })
-                    .inner
-                })
-                .inner;
-            if let Some(message) = message {
-                self.status = message;
-            }
-        });
+                    .inner;
+                if let Some(message) = message {
+                    self.status = message;
+                }
+            });
+        crate::accessibility::name_scroll_bars(ui.ctx(), editor.id, "Synth editor");
         let load_patch = matches!(action, Some(PatchLabAction::Open));
         match action {
             Some(PatchLabAction::New) if self.confirm_sound_discard(lab.has_unsaved_changes()) => {
@@ -1287,6 +1235,7 @@ impl eframe::App for StudioApp {
         self.poll_midi_input();
         self.sync_sound_drafts();
         self.dispatch_keys(root.ctx());
+        crate::controls::begin_frame(root.ctx(), self.document);
         if self
             .preview
             .as_ref()
@@ -1296,6 +1245,8 @@ impl eframe::App for StudioApp {
         }
         self.toolbar(root);
         self.sound_bar(root);
+        // A menu command can replace the document before its parameter fields are drawn.
+        crate::controls::begin_frame(root.ctx(), self.document);
         self.status_bar(root);
         if self.view() != View::Pads {
             self.track_panel(root);
@@ -1340,6 +1291,11 @@ impl eframe::App for StudioApp {
         };
         self.roll.had_focus = has_focus(self.roll.widget_id);
         self.song.had_focus = has_focus(self.song.widget_id);
+        let parameter_was_held = self.parameter_gesture.is_some();
+        self.parameter_gesture = crate::controls::project_gesture(root.ctx());
+        if parameter_was_held && self.parameter_gesture.is_none() {
+            self.history.end_gesture();
+        }
         if let Some(start) = self.frame_start.take() {
             self.finish_project_frame(start, &previous_base);
         }

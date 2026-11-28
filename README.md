@@ -282,6 +282,20 @@ The open JSON mix format has a shared `sample_rate`, `master_gain`, and a `track
 
 Patch names can be built-in presets or `.json` paths relative to the mix file. Gain ranges from 0 to 1; pan ranges from -1 (left) to 1 (right), using equal-power panning. The final stereo mix is soft-limited and written as PCM16 WAV.
 
+## Arcade controls
+
+LOOP, SNAP, MUTE and SUSTAIN use rockers: click, or Tab to one and press Space or Enter.
+The ON/OFF marking and handle position show its state. Turn a dial by dragging up or right
+to increase, down or left to decrease; hold Shift for fine adjustment. Arrow keys change
+one parameter step, and Home/End reach the endpoints. Scrolling a panel leaves dials alone.
+
+Click a dial's numeric readout to type an exact value in the displayed units (gain is the
+raw 0–1 value, times are seconds). Enter or leaving the field commits; Escape cancels.
+Invalid or empty entries leave the parameter unchanged. Project dial and numeric-readout
+drags form one Undo step; synth drafts continue to audition live and retain their
+Save & assign / Reset workflow. Short windows put New, Load, Duplicate and Reset in the
+Synth's Patch menu, keeping Compare, Save & assign and page tabs visible while scrolling.
+
 ## Design
 
 - Keep code DRY, simple, and organized around focused responsibilities.

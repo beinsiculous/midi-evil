@@ -169,6 +169,35 @@ impl StudioApp {
                         .named("Track name"),
                     );
                     ui.add_space(4.0);
+                    ui.add_space(8.0);
+                    theme::label(ui, "CHANNEL");
+                    crate::controls::owner(ui, ("rack-instrument", track.instrument), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(crate::controls::Knob::new(
+                                &mut instrument.gain,
+                                0.0..=1.0,
+                                "gain",
+                                "GAIN",
+                                "Gain",
+                            ));
+                            ui.add(crate::controls::Knob::new(
+                                &mut instrument.pan,
+                                -1.0..=1.0,
+                                "pan",
+                                "PAN",
+                                "Pan",
+                            ));
+                        });
+                    });
+                    mute_toggled = crate::controls::switch(
+                        ui,
+                        ("rack-mute", self.roll.selected_track),
+                        &mut track.muted,
+                        "MUTE",
+                        "Mute track",
+                    )
+                    .changed();
+                    ui.add_space(8.0);
                     theme::label(ui, "INSTRUMENT");
                     if ui
                         .add_sized(
@@ -211,11 +240,6 @@ impl StudioApp {
                         to_mixer = shows_mixer && ui.button("Mixer & FX").clicked();
                         to_lanes = shows_lanes && ui.button("Automation").clicked();
                     });
-                    ui.add_space(8.0);
-                    theme::label(ui, "CHANNEL");
-                    ui.add(egui::Slider::new(&mut instrument.gain, 0.0..=1.0).text("Gain"));
-                    ui.add(egui::Slider::new(&mut instrument.pan, -1.0..=1.0).text("Pan"));
-                    mute_toggled = ui.checkbox(&mut track.muted, "Mute track").changed();
                     ui.add_space(6.0);
                     ui.collapsing("Performance", |ui| {
                         ui.horizontal(|ui| {

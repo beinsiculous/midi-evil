@@ -1,3 +1,7 @@
+use crate::{
+    accessibility::Accessible,
+    controls::{self, Knob},
+};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
 use evil_project::{InstrumentSource, Project};
 use evil_synth::{ChannelMeter, INSERT_LIMIT, MixAnalysis, SEND_COUNT};
@@ -46,7 +50,6 @@ fn mixer_content(
     ui.add_space(12.0);
     egui::ScrollArea::horizontal()
         .id_salt("mixer-channels")
-        .max_height(560.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
@@ -75,27 +78,45 @@ fn mixer_content(
                                 .truncate(),
                             );
                             ui.separator();
-                            theme::label(ui, "PAN");
-                            ui.add(
-                                egui::Slider::new(&mut instrument.pan, -1.0..=1.0)
-                                    .show_value(false),
-                            )
-                            .on_hover_text("Stereo position: left −1 / center 0 / right +1");
-                            ui.monospace(format!("{:+.2}", instrument.pan));
-                            for (bus, send_gain) in instrument
-                                .send_gains
-                                .iter_mut()
-                                .enumerate()
-                                .take(SEND_COUNT)
-                            {
-                                ui.add(egui::Slider::new(send_gain, 0.0..=1.0).text(if bus == 0 {
-                                    "Send A"
-                                } else {
-                                    "Send B"
-                                }));
-                            }
+                            controls::owner(
+                                ui,
+                                ("mixer-instrument", index, instrument_index),
+                                |ui| {
+                                    ui.add(Knob::new(
+                                        &mut instrument.pan,
+                                        -1.0..=1.0,
+                                        "pan",
+                                        "PAN",
+                                        &format!("{} pan", track.name),
+                                    ));
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        for (bus, send_gain) in instrument
+                                            .send_gains
+                                            .iter_mut()
+                                            .enumerate()
+                                            .take(SEND_COUNT)
+                                        {
+                                            let caption =
+                                                if bus == 0 { "SEND A" } else { "SEND B" };
+                                            ui.add(
+                                                Knob::new(
+                                                    send_gain,
+                                                    0.0..=1.0,
+                                                    ("send", bus),
+                                                    caption,
+                                                    &format!("{} {caption}", track.name),
+                                                )
+                                                .compact(),
+                                            );
+                                        }
+                                    });
+                                },
+                            );
                             ui.separator();
-                            fader(ui, &mut instrument.gain);
+                            controls::owner(ui, ("mixer-fader", index, instrument_index), |ui| {
+                                fader(ui, &mut instrument.gain, &format!("{} gain", track.name));
+                            });
                             let live = channel_meters
                                 .iter()
                                 .find(|(track, _)| *track == index)
@@ -106,16 +127,13 @@ fn mixer_content(
                                 .find(|(track, _)| *track == index)
                                 .map(|(_, meter)| meter);
                             channel_level_meters(ui, live, last);
-                            let mute = if track.muted { "MUTED" } else { "MUTE" };
-                            if ui
-                                .add_sized(
-                                    [112.0, 30.0],
-                                    egui::Button::new(mute).selected(track.muted),
-                                )
-                                .clicked()
-                            {
-                                track.muted = !track.muted;
-                            }
+                            controls::switch(
+                                ui,
+                                ("mixer-mute", index),
+                                &mut track.muted,
+                                "MUTE",
+                                &format!("{} mute", track.name),
+                            );
                             if ui
                                 .add_sized([112.0, 28.0], egui::Button::new("EDIT INSERTS"))
                                 .clicked()
@@ -147,7 +165,9 @@ fn mixer_content(
                             }
                         });
                     ui.separator();
-                    fader(ui, &mut project.master_gain);
+                    controls::owner(ui, "master-fader", |ui| {
+                        fader(ui, &mut project.master_gain, "Master gain");
+                    });
                     theme::label(ui, "MASTER GAIN");
                     master_meters(ui, meter, state.last_analysis.as_ref());
                 });
@@ -211,33 +231,36 @@ fn insert_editor(
         let mut remove = None;
         let mut swap = None;
         for slot in 0..inserts.len() {
-            ui.push_id(("channel-insert", slot), |ui| {
-                let title = format!("{} · {}", slot + 1, EffectType::of(&inserts[slot]).label());
-                egui::CollapsingHeader::new(title)
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(slot > 0, egui::Button::new("↑ Move earlier"))
-                                .clicked()
-                            {
-                                swap = Some((slot, slot - 1));
-                            }
-                            if ui
-                                .add_enabled(
-                                    slot + 1 < inserts.len(),
-                                    egui::Button::new("↓ Move later"),
-                                )
-                                .clicked()
-                            {
-                                swap = Some((slot, slot + 1));
-                            }
-                            if ui.button("Remove").clicked() {
-                                remove = Some(slot);
-                            }
+            controls::owner(ui, ("channel-insert", instrument_index, slot), |ui| {
+                ui.push_id(("channel-insert", instrument_index, slot), |ui| {
+                    let title =
+                        format!("{} · {}", slot + 1, EffectType::of(&inserts[slot]).label());
+                    egui::CollapsingHeader::new(title)
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(slot > 0, egui::Button::new("↑ Move earlier"))
+                                    .clicked()
+                                {
+                                    swap = Some((slot, slot - 1));
+                                }
+                                if ui
+                                    .add_enabled(
+                                        slot + 1 < inserts.len(),
+                                        egui::Button::new("↓ Move later"),
+                                    )
+                                    .clicked()
+                                {
+                                    swap = Some((slot, slot + 1));
+                                }
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(slot);
+                                }
+                            });
+                            effect_ui::effect_controls(ui, &mut inserts[slot]);
                         });
-                        effect_ui::effect_controls(ui, &mut inserts[slot]);
-                    });
+                });
             });
         }
         if let Some(slot) = remove {
@@ -270,14 +293,22 @@ fn send_editor(ui: &mut egui::Ui, project: &mut Project) {
                 .color(theme::MUTED),
         );
         for (index, bus) in project.send_buses.iter_mut().enumerate() {
-            ui.push_id(("project-send", index), |ui| {
-                ui.separator();
-                theme::label(ui, if index == 0 { "SEND A" } else { "SEND B" });
-                effect_ui::optional_effect_selector(ui, "send-effect", &mut bus.effect);
-                ui.add(egui::Slider::new(&mut bus.gain, 0.0..=1.0).text("Return gain"));
-                if let Some(effect) = &mut bus.effect {
-                    effect_ui::effect_controls(ui, effect);
-                }
+            controls::owner(ui, ("project-send", index), |ui| {
+                ui.push_id(("project-send", index), |ui| {
+                    ui.separator();
+                    theme::label(ui, if index == 0 { "SEND A" } else { "SEND B" });
+                    effect_ui::optional_effect_selector(ui, "send-effect", &mut bus.effect);
+                    ui.add(Knob::new(
+                        &mut bus.gain,
+                        0.0..=1.0,
+                        "return",
+                        "RETURN",
+                        &format!("Send {} return gain", index + 1),
+                    ));
+                    if let Some(effect) = &mut bus.effect {
+                        effect_ui::effect_controls(ui, effect);
+                    }
+                });
             });
         }
     });
@@ -396,7 +427,7 @@ fn channel(ui: &mut egui::Ui, accent: Color32, body: impl FnOnce(&mut egui::Ui))
         });
 }
 
-fn fader(ui: &mut egui::Ui, gain: &mut f32) {
+fn fader(ui: &mut egui::Ui, gain: &mut f32, name: &str) {
     theme::label(ui, "LEVEL");
     let (area, _) = ui.allocate_exact_size(vec2(112.0, 160.0), egui::Sense::hover());
     let slider_rect = Rect::from_min_size(
@@ -424,13 +455,31 @@ fn fader(ui: &mut egui::Ui, gain: &mut f32) {
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
         ui.spacing_mut().slider_width = 160.0;
+        ui.spacing_mut().slider_rail_height = 3.0;
+        ui.visuals_mut().slider_trailing_fill = false;
+        let widgets = &mut ui.visuals_mut().widgets;
+        for visual in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            visual.bg_fill = theme::IVORY;
+            visual.fg_stroke = Stroke::new(1.0, theme::IVORY);
+            visual.corner_radius = 0.into();
+        }
+        widgets.inactive.bg_fill = theme::RAISED;
+        widgets.inactive.fg_stroke = Stroke::new(2.0, theme::IVORY);
         ui.add(
             egui::Slider::new(gain, 0.0..=1.0)
                 .vertical()
+                .clamping(egui::SliderClamping::Edits)
+                .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.4 })
                 .show_value(false),
         )
-        .on_hover_text("Output gain");
+        .named(name)
+        .on_hover_text(name);
     });
+    controls::gain_value(ui, gain, name);
     ui.label(
         RichText::new(format!("{:03.0}%", *gain * 100.0))
             .monospace()
