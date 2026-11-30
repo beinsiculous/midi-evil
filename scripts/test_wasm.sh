@@ -127,7 +127,8 @@ echo "every listed form exists on the desktop"
 
 probe_output=$(mktemp)
 trap 'rm -f -- "$test_output" "$probe_output"' EXIT
-if cargo build --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" \
+# Read below line by line, so without the colour a workflow may ask cargo for.
+if cargo build --color never --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" \
     --bin native-only-probe > "$probe_output" 2>&1; then
     echo "FAIL: the probe compiled for wasm32; every form it names is still there." >&2
     exit 1
