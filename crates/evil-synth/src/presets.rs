@@ -48,7 +48,7 @@ pub const PRESET_NAMES: &[&str] = &[
     "prism-pluck",
     "warehouse-stab",
     "foundry-chimes",
-    "stepped-oracle",
+    "stepped-seer",
     "belfry-pipes",
     "parlor-drawbars",
     "clockwork-celesta",
@@ -1114,7 +1114,7 @@ mod tests {
         "prism-pluck",
         "warehouse-stab",
         "foundry-chimes",
-        "stepped-oracle",
+        "stepped-seer",
         "grime-ring",
         "ricochet-arp",
         "saucer-beam",
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(scifi.oscillator_mode, OscillatorMode::Ring2);
         assert!(scifi.aux_envelope.as_ref().unwrap().pitch_depth_cents != 0.0);
 
-        let sh = preset("stepped-oracle").unwrap();
+        let sh = preset("stepped-seer").unwrap();
         let sh_lfo = sh.lfo.as_ref().unwrap();
         assert_eq!(sh_lfo.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(sh_lfo.waveform, LfoWaveform::RandomStep);

@@ -202,8 +202,8 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
-        "stepped-oracle" => Patch {
-            name: "Stepped Oracle".to_owned(),
+        "stepped-seer" => Patch {
+            name: "Stepped Seer".to_owned(),
             duration_seconds: 0.6,
             gain: 0.60,
             send_gains: [0.45, 0.30],
