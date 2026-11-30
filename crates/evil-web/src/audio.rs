@@ -7,7 +7,9 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use wasm_bindgen::{JsCast, prelude::*};
+use wasm_bindgen::prelude::*;
+
+use crate::describe;
 use web_sys::{AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode};
 
 thread_local! {
@@ -44,14 +46,6 @@ pub fn wake() {
             });
         }
     });
-}
-
-fn describe(error: &JsValue) -> String {
-    error
-        .dyn_ref::<web_sys::js_sys::Error>()
-        .map(|error| String::from(error.message()))
-        .or_else(|| error.as_string())
-        .unwrap_or_else(|| format!("{error:?}"))
 }
 
 /// Plays previews on the page's context.

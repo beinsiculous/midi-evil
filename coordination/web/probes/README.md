@@ -382,8 +382,9 @@ visitor's, the gate's and the tree's are one, so neither bundle can be left from
 
 `web-app-gate.sh` serves copies of both on `127.0.0.1` and runs every row through
 `web-app-probe.mjs` in headless Chromium and then headless Firefox — each row in a fresh page — in
-six groups, each under a deadline of its own (`WEB_APP_GROUP_TIMEOUT_SECONDS`, default 300, in
-each browser, and `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 600, for the playing group; the
+seven groups, each under a deadline of its own (`WEB_APP_GROUP_TIMEOUT_SECONDS`, default 300, in
+each browser, `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 600, for the playing group, and
+`WEB_APP_MIDI_TIMEOUT_SECONDS`, default 900, for the midi group; the
 probe refuses to start a row whose own deadline is more than half the deadline it runs under): **keys-and-bridge**
 (`web-app-rows.mjs`, and the owed click row in `web-app-page-rows.mjs`: the keys, the bridge, the
 focus boundary and the text entry, from the default project, on the visitor's bundle), **matrix**
@@ -391,16 +392,19 @@ focus boundary and the text entry, from the default project, on the visitor's bu
 opens and first asserting it by name and track count, on the gate's bundle), **surfaces** (the
 same file's sequences for the instrument list, the Song view, the roll's toolbar, the track panel
 and the windows, the same way), **absence** and **page**
-(`web-app-page-rows.mjs`, on the visitor's bundle), and **playing** (`web-app-playing-rows.mjs`,
-Play heard, on the gate's bundle; below). Then five negative controls in each browser,
+(`web-app-page-rows.mjs`, on the visitor's bundle), **playing** (`web-app-playing-rows.mjs`,
+Play heard, on the gate's bundle; below) and **midi** (`web-app-midi-rows.mjs`, the MIDI input
+and a take, on the gate's bundle; below). Then six negative controls in each browser,
 each run on the row that shows it and each of which must fail for its own reason:
 `live-never-written` (the live region ignores every write), `current-stale` (the current element
 keeps its first text), `binds-not-bound` (the page turns Control+O into the application's Save) —
 each a copy of the visitor's bundle with one line put into its page — and `shows-desktop` (the
 gate's bundle drawing what the desktop draws, on which the absence walk must reach the Mixer's
 tab), and `play-never-pressed` (a copy of the gate's bundle whose page keeps Space from the
-application, on which `play-by-space` must hear nothing). It exits 0 only if every row held in
-both browsers and all ten controls failed as they must; it stops the server however it ends.
+application, on which `play-by-space` must hear nothing), and `midi-sends-nothing` (the gate's
+bundle with the MIDI stand-in's inputs sending nothing, on which `a-take` must find its take
+empty). It exits 0 only if every row held in both browsers and all twelve controls failed as they
+must; it stops the server however it ends.
 
 ```sh
 coordination/web/probes/web-app-gate.sh > web-app-gate-transcript.txt
@@ -474,3 +478,51 @@ at the gate's 1440 by 900 window and pressed; the row passes on what the tap the
 that misses fails. `frame-that-handles-play` prints `MEASURED:` lines — the longest the page
 answered nothing after Play, for `bach`, `bach-at-the-limit` and `chords-at-the-limit` — and fails
 when any is over five seconds, the bound the browser's render limit is set by.
+
+## `web-app-midi-stand-in.mjs` and `web-app-midi-rows.mjs` — the MIDI input and a take
+
+`installMidiStandIn` is installed before the page's own scripts in every row of the **midi**
+group but one. It replaces `navigator.requestMIDIAccess` with one that counts every request and
+the options it was asked with, and answers it as the row says — granted, refused, or left
+unanswered until the probe answers — with an access object whose inputs the probe adds (first in
+the list or last), removes (out of the list, or kept in it reading disconnected, as a browser may
+keep an unplugged port), opens, leaves pending (the opening resolves with the device gone and the
+port reading disconnected, or with the port still reading connected; the probe later brings it
+back), refuses to open, or holds the opening of until it answers; and
+it records every listener set on an input and taken off. Every change a browser would announce is
+announced a task later, as a browser's is. So every state of access, of the list and of an opening
+has a row in both browsers, whatever either offers of its own. The probe steers it through
+`window.midiEvilMidi`; `--midi-sends-nothing` makes its inputs send nothing, which is the take
+row's negative control. A row about a page nobody asked from reads the stand-in's count, which is
+no request: `page.evaluate` is a gesture to the audio, not to MIDI, and the application never asks
+on a gesture.
+
+The rows: nothing asked before Refresh on a page that has been played and edited, and the control
+described by the not-asked sentence until then; unsupported, refused, and asking; two inputs
+granted and one chosen by keys — the list opened with Enter, the input reached by Tab and chosen
+with Enter, focus back on the list; a port that will not open, one whose opening resolves still
+pending (reading disconnected, and reading connected), and one answered after Off; Off, then a message; the same port again while it opens, its
+two answers in both orders; Refresh during a take; a take, unquantized, whose first note is sent as
+the transport crosses into a beat — a position known to within one read of the transport, which
+the probe makes as fast as the page answers I — and is found in the roll within a tenth of a second
+of it, with the second a second later and the whole take one undo entry; Record over the browser's
+limit — the transport button then reading STOP and Space ending the take — with a context that
+never starts and with a constructor that throws, each going on by the independent clock and saying
+why; R-20; the list changing around the chosen port; and the chosen port removed with a note held,
+taken out of the list and kept in it reading disconnected.
+
+**A real port.** One row, `through-the-machines-midi-through-port`, installs no stand-in: the
+page asks the browser's own MIDI and is answered — Chromium with the `midi` and `midi-sysex`
+permissions granted to the page's origin, since it answers a request without system-exclusive only
+when both are; Firefox with `midi.prompt.testing` and `media.navigator.permission.disabled`, which
+have it answer as if the person allowed it, with no prompt and no add-on (without them its request
+waits on a prompt Playwright cannot see or answer). The page chooses the kernel's MIDI Through
+port; the probe opens the same port's output with an access of its own and sends one note, which
+the kernel loops back to the input and to nothing else, and the take must hold it. Before the
+group, and again inside the row seconds before the page asks for access, the probe reads
+`/proc/asound/seq/clients`. On a machine with no MIDI Through port (`snd-seq-dummy`) the row is
+**not run**, and the transcript says so in a `NOT RUN` line of its own; with anything of the
+machine's subscribed to it — so a note sent into it could reach a synthesizer — it is **refused**,
+the tooling's failure, exit status 2, and nothing is sent. The midi group listens through the tap
+(Record plays), so the tap's own check runs before it as before the playing group, and a browser
+with nowhere to play to refuses the group.

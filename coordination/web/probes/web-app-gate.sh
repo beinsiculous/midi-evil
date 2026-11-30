@@ -2,10 +2,11 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in six groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in seven groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the playing group, which
-# listens to whole songs, WEB_APP_PLAYING_TIMEOUT_SECONDS, default 600), and a group that runs
-# out says its name:
+# listens to whole songs, WEB_APP_PLAYING_TIMEOUT_SECONDS, default 600; the midi group, which
+# records takes, WEB_APP_MIDI_TIMEOUT_SECONDS, default 900), and a group that runs out says its
+# name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -17,8 +18,16 @@
 #                    query and lacking its marker;
 #   playing          Play heard: what the audio tap hears and what the transport says, from the
 #                    gate's fixtures, on the gate's bundle. The tap passes everything on at no
-#                    volume, since headless Firefox plays through the machine's audio server.
-# Then five negative controls, in both browsers, each run on the row that shows it and each of
+#                    volume, since headless Firefox plays through the machine's audio server;
+#   midi             the MIDI input and a take: every state of access, of the list and of an
+#                    opening, through a stand-in for the browser's MIDI that the probe installs
+#                    before the page's scripts, and one take through the machine's own MIDI
+#                    Through port, which loops back to the browser alone — not run, in a
+#                    "NOT RUN" line of its own, on a machine with no such port, and refused,
+#                    not failed, if anything of the machine's is subscribed to it. Like the
+#                    playing group it listens through the tap, so a browser with no audio
+#                    server refuses it.
+# Then six negative controls, in both browsers, each run on the row that shows it and each of
 # which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -28,16 +37,19 @@
 #   shows-desktop       the gate's bundle drawing what the desktop draws, on which the absence
 #                       walk must find the Mixer's tab;
 #   play-never-pressed  the page keeps Space from the application, so Play is never pressed and
-#                       the row that expects sound hears nothing.
-# The first three are copies of the visitor's bundle with one line put into the page, the last a
-# copy of the gate's bundle with one line put into its page. The gate
+#                       the row that expects sound hears nothing;
+#   midi-sends-nothing  the MIDI stand-in's inputs send nothing, so the take row's take is
+#                       empty.
+# The first three are copies of the visitor's bundle with one line put into the page,
+# play-never-pressed a copy of the gate's bundle with one line put into its page, and the last the
+# gate's bundle with the stand-in told to send nothing. The gate
 # refuses to start, as a tooling failure, without a gate bundle whose wasm carries the marker
 # only the gate's build compiles in, carries the digest of the fixture set it was built from and
 # that digest is the tracked files' own, and whose page is the page in the source tree; and
 # unless both bundles carry the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all ten controls failed as they must.
+# and all twelve controls failed as they must.
 #
 #   coordination/web/probes/web-app-gate.sh > web-app-gate-transcript.txt
 #
@@ -45,7 +57,8 @@
 # a port the server binds itself, with .wasm served as application/wasm, and the server is
 # stopped however the script ends. Each group, in each browser, runs under its own watchdog of
 # WEB_APP_GROUP_TIMEOUT_SECONDS (default 300) or, for the playing group,
-# WEB_APP_PLAYING_TIMEOUT_SECONDS (default 600); no row's own deadline may be more than half of
+# WEB_APP_PLAYING_TIMEOUT_SECONDS (default 600) or, for the midi group,
+# WEB_APP_MIDI_TIMEOUT_SECONDS (default 900); no row's own deadline may be more than half of
 # the deadline it runs under, which the probe checks before it starts. A browser with no audio server to play
 # to refuses the playing group, which is the tooling's failure, not the application's. Playwright comes from the working set's
 # insiculous_web/node_modules beside the repository's main checkout (PLAYWRIGHT_FROM names
@@ -212,9 +225,14 @@ fi
 base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-600}
+midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-900}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
-    if [ "$1" = playing ]; then echo "$playing_timeout"; else echo "$group_timeout"; fi
+    case $1 in
+        playing) echo "$playing_timeout" ;;
+        midi) echo "$midi_timeout" ;;
+        *) echo "$group_timeout" ;;
+    esac
 }
 
 # The probe holds each row it runs to the deadline it runs under.
@@ -236,7 +254,7 @@ stop_for_tooling() {
 
 failed=0
 for browser in chromium firefox; do
-    for group in keys-and-bridge matrix surfaces absence page playing; do
+    for group in keys-and-bridge matrix surfaces absence page playing midi; do
         started=$SECONDS
         echo
         echo "################ $browser: the $group group"
@@ -256,7 +274,8 @@ done
 # printed every reason the control exists to show.
 # A control named shows-desktop runs on the gate's bundle with ?shows=desktop rather than on a
 # copy of the page; play-never-pressed is a copy of the gate's page, and its row runs in the
-# playing group's time.
+# playing group's time; midi-sends-nothing is the gate's bundle with the stand-in told to send
+# nothing, and its row runs in the midi group's time.
 must_fail() {
     local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds=$group_timeout
     shift 3
@@ -267,6 +286,10 @@ must_fail() {
         page=bundle
         flags=(--gate-url "$base/$control/index.html")
         seconds=$playing_timeout
+    elif [ "$control" = midi-sends-nothing ]; then
+        page=bundle
+        flags=(--midi-sends-nothing)
+        seconds=$midi_timeout
     fi
     echo
     echo "################ $browser: negative control: $control, on $rows"
@@ -302,6 +325,8 @@ for browser in chromium firefox; do
         "FAILED: the walk reached MIXER, which the browser leaves out"
     must_fail "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
+    must_fail "$browser" midi-sends-nothing a-take \
+        "not that the take is two notes and two controller events"
 done
 
 echo
@@ -310,4 +335,4 @@ if [ "$failed" -ne 0 ]; then
     echo "web-app gate: FAILED"
     exit 1
 fi
-echo "web-app gate: passed in Chromium and Firefox; all ten negative controls failed as they must"
+echo "web-app gate: passed in Chromium and Firefox; all twelve negative controls failed as they must"

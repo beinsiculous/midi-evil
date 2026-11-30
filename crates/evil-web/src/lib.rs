@@ -9,6 +9,7 @@ mod bridge;
 #[cfg(feature = "gate")]
 mod gate;
 mod keyboard;
+mod midi;
 mod shell;
 
 use std::rc::Rc;
@@ -52,6 +53,15 @@ impl log::Log for ConsoleLogger {
 
 static CONSOLE_LOGGER: ConsoleLogger = ConsoleLogger;
 
+/// What a browser's error says, in words: its message, or the value itself.
+pub(crate) fn describe(error: &JsValue) -> String {
+    error
+        .dyn_ref::<web_sys::js_sys::Error>()
+        .map(|error| String::from(error.message()))
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| format!("{error:?}"))
+}
+
 /// Without the panic hook and the console logger, a panic or a failure inside eframe in a
 /// browser leaves no trace at all; both write to the console as errors.
 #[wasm_bindgen(start)]
@@ -73,8 +83,8 @@ fn start() {
 }
 
 /// Starts the workstation with the launch a desktop gets with no arguments: no file, no single
-/// instance to answer to, dialogs that choose nothing, and previews played on the page's own
-/// audio.
+/// instance to answer to, dialogs that choose nothing, previews played on the page's own audio,
+/// and the page's own MIDI inputs.
 async fn start_on_canvas() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("the page has no window")?;
     let document = window.document().ok_or("the page has no document")?;
@@ -112,6 +122,7 @@ async fn start_on_canvas() -> Result<(), JsValue> {
                     None,
                     Box::new(()),
                     Box::new(audio::PageOutput),
+                    Box::new(midi::PageMidi::new()),
                 );
                 #[cfg(feature = "gate")]
                 let app = gate::application(creation, &gate_canvas)

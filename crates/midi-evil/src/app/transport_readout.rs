@@ -13,7 +13,8 @@ impl StudioApp {
     pub(super) fn transport_block(&mut self, ui: &mut egui::Ui) {
         let cancelling = self.render_is_cancelling();
         let queued = self.queued_render.is_some();
-        let active = self.render_job.is_some() || self.preview.is_some();
+        // A take runs the transport whether or not it has a preview to play.
+        let active = self.render_job.is_some() || self.preview.is_some() || self.recorder.is_some();
         let label = if queued {
             "CANCEL"
         } else if cancelling {
@@ -54,22 +55,20 @@ impl StudioApp {
             }
         }
         self.report_refusal(&play);
-        let record = Refusable::add_sized(
-            ui,
-            [88.0, 40.0],
-            platform.recording_refused(),
-            egui::Button::new(if self.recorder.is_some() {
-                "Stop take"
-            } else {
-                "Record"
-            })
-            .selected(self.recorder.is_some()),
-        )
-        .on_hover_text("Record keyboard, pads or MIDI into the selected track/part");
+        let record = ui
+            .add_sized(
+                [88.0, 40.0],
+                egui::Button::new(if self.recorder.is_some() {
+                    "Stop take"
+                } else {
+                    "Record"
+                })
+                .selected(self.recorder.is_some()),
+            )
+            .on_hover_text("Record keyboard, pads or MIDI into the selected track/part");
         if record.clicked() {
-            self.toggle_recording();
+            self.toggle_recording(platform);
         }
-        self.report_refusal(&record);
         egui::Frame::new()
             .fill(theme::BACKGROUND)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))

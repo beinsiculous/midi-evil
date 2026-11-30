@@ -1704,7 +1704,35 @@ the sound hold; Stop; play to the end.
 **Leaves out:** Record and the MIDI input (W3b); a played key and a pad; any render off the
 page's thread (W4); a sound from a file (W5a, W5b).
 
-### W3b — the MIDI input, and a take
+### W3b — the MIDI input, and a take — BUILT 2026-11-28
+
+*As built, where it differs from what follows.* **What the first run found:** headless Chromium
+and headless Firefox both list this machine's MIDI Through port and loop a note back through
+it, so the row through it is in the group, in both browsers; it is not run on a machine with no
+such port, and says so, and it refuses to run while anything is subscribed to the port.
+Playwright cannot answer Firefox's prompt, which is a site-permission add-on's in the browser's
+own chrome: the gate grants or refuses through preferences, and the real prompt is the
+sitting's. Chromium under Playwright needs the `midi-sysex` permission granted beside `midi`
+even for a request without system-exclusive, which the page still never asks for.
+
+**A port that reads disconnected is not listed** (item 4's pending port, changed in review): a
+browser may keep an unplugged port in its map, and the chosen port would then never be said to
+be gone. So an opening that resolves with its device gone is said as the port going, once, and
+nothing stays chosen; it is chosen again when it is back. A port that stays listed as connected
+with its connection pending is still waited for, as item 4 says.
+
+**A take with no preview is a running transport**: Space and the transport's button stop it.
+Record over the limit stops a preview already playing. A device that stops running during a
+take gives up only the sound, and its reason is "the browser is not playing the sound." —
+without "press Play again", which would end the take. The port going is said alone and stays
+the control's description: the count is not said after it. Refresh reads the ports again after
+a reading that failed. Off is not reported: the list reads "MIDI input: off" where focus
+returns. **On the desktop**, Refresh now says the count aloud, and a port chosen by the keys
+brings focus back to the list.
+
+The take row's "within a tenth of a second" is measured against the beat the note was sent on,
+since the transport reads whole beats: 21–29 ms in both browsers. The application's bundle is
+6.04 MiB.
 
 **Builds:**
 

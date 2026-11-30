@@ -1,38 +1,75 @@
-//! The desktop's MIDI input ports, through `midir`: the names of the ports there are, and a
-//! connection to one that hands every message it receives to a callback on midir's thread.
+//! The MIDI input ports. The application is handed them where it is made, as it is handed its
+//! dialogs and what plays a preview: the desktop's are the system's, through midir; a browser's
+//! are the page's, through its own MIDI access; and the library names neither.
+//!
+//! Three acts and a standing. Asking is the only act that may put a prompt in front of a person,
+//! so nothing but a person's own Refresh asks. Reading the ports reads whatever access there
+//! already is. Connecting opens one port, by its identity, for a callback.
 
-use midir::{Ignore, MidiInput as OsMidiInput, MidiInputConnection};
-
-/// An open input port; dropping it closes the port.
-pub type Connection = MidiInputConnection<()>;
-
-pub fn port_names() -> Result<Vec<String>, String> {
-    let input = OsMidiInput::new("MIDI Evil input discovery").map_err(|error| error.to_string())?;
-    input
-        .ports()
-        .iter()
-        .map(|port| input.port_name(port).map_err(|error| error.to_string()))
-        .collect()
+/// Where access to MIDI stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MidiStanding {
+    /// There is no MIDI here to ask for.
+    Unsupported,
+    /// Nobody has asked yet.
+    NotAsked,
+    /// Asked, and not yet answered.
+    Asking,
+    /// Asked, and refused.
+    Refused,
+    /// The ports can be read.
+    Granted,
+    /// The ports could not be read, for this reason.
+    Failed(String),
 }
 
-pub fn connect(
-    index: usize,
-    mut on_message: impl FnMut(&[u8]) + Send + 'static,
-) -> Result<(Connection, String), String> {
-    let mut input = OsMidiInput::new("MIDI Evil recording").map_err(|error| error.to_string())?;
-    input.ignore(Ignore::None);
-    let ports = input.ports();
-    let port = ports
-        .get(index)
-        .ok_or_else(|| "The selected MIDI input is no longer available".to_owned())?;
-    let name = input.port_name(port).map_err(|error| error.to_string())?;
-    let connection = input
-        .connect(
-            port,
-            "midi-evil-input",
-            move |_timestamp, bytes, _| on_message(bytes),
-            (),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok((connection, name))
+/// One input port: what it is called, and what tells it from every other port, a port of the
+/// same name among them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MidiPort {
+    pub id: String,
+    pub name: String,
+}
+
+/// Where one connection stands. A browser opens a port later than it is asked to, and a port
+/// whose device has gone stays opening until it comes back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MidiConnectionState {
+    Opening,
+    /// The port's messages reach the callback.
+    Open,
+    Failed(String),
+}
+
+/// What is handed each message an open port receives, as the bytes of one MIDI message.
+pub type MidiMessageHandler = Box<dyn FnMut(&[u8]) + Send>;
+
+pub trait MidiPorts {
+    /// Asks for access to MIDI. A browser may ask the person; where access is already had, or
+    /// is being asked for, or cannot be had, nothing is asked.
+    fn ask(&mut self);
+
+    /// Where access stands now.
+    fn standing(&self) -> MidiStanding;
+
+    /// The input ports there are, read from the access there already is; never asks. Where
+    /// they cannot be read, the standing says why.
+    fn ports(&mut self) -> Vec<MidiPort>;
+
+    /// Whether the ports may have changed since this was last asked, by what the system said;
+    /// a side that is never told says no, and its ports are read when Refresh is pressed.
+    fn list_changed(&mut self) -> bool;
+
+    /// Opens `port` for `on_message`. Dropping the connection ends it: nothing it was handed is
+    /// called after.
+    fn connect(
+        &mut self,
+        port: &MidiPort,
+        on_message: MidiMessageHandler,
+    ) -> Box<dyn MidiConnection>;
+}
+
+pub trait MidiConnection {
+    /// Where the connection stands, read again on every wake.
+    fn state(&mut self) -> MidiConnectionState;
 }

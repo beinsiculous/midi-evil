@@ -24,6 +24,8 @@ mod key_dispatch_tests;
 mod keyboard_model_tests;
 mod keyboard_page;
 mod keys;
+#[cfg(test)]
+mod midi_input_tests;
 mod notes_view;
 #[cfg(test)]
 mod one_action_tests;
@@ -60,6 +62,7 @@ use crate::history::{EditorHistory, Snapshot};
 use crate::instance::SingleInstance;
 use crate::instruments::{portable_file_reference, rebase_project_sources};
 use crate::launch::LaunchOptions;
+use crate::midi_ports::MidiPorts;
 use crate::patch_lab::{self, PatchLab};
 use crate::piano_roll::{self, RollState};
 use crate::preview_output::{PlayingPreview, PreviewOutput};
@@ -186,6 +189,7 @@ impl StudioApp {
         instance: Option<SingleInstance>,
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
+        midi_ports: Box<dyn MidiPorts>,
     ) -> Self {
         let egui_context = &context.egui_ctx;
         Self::with_dialogs(
@@ -195,6 +199,7 @@ impl StudioApp {
             instance,
             dialogs,
             preview_output,
+            midi_ports,
         )
     }
 
@@ -205,6 +210,7 @@ impl StudioApp {
         instance: Option<SingleInstance>,
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
+        midi_ports: Box<dyn MidiPorts>,
     ) -> Self {
         theme::install(context);
         crate::platform::install(context, crate::platform::Platform::of_this_build());
@@ -255,7 +261,7 @@ impl StudioApp {
             recording_started_at: None,
             recording_snapshot: None,
             record_quantize: true,
-            midi_input: crate::midi_input::MidiInput::default(),
+            midi_input: crate::midi_input::MidiInput::new(midi_ports),
             pending_midi_notes: Vec::new(),
             sounds: crate::instruments::SoundBrowser::restore(storage),
             recovery: crate::recovery::RecoveryWindow::default(),
@@ -616,12 +622,17 @@ impl StudioApp {
     /// Play, as a person asks for it: refused aloud, and nothing rendered, when it is more than
     /// this platform renders.
     fn play(&mut self, platform: crate::platform::Platform) {
-        let (_, end_tick) = self.transport.range();
-        if platform.renders_too_much(&self.project, end_tick) {
+        if self.preview_is_too_much(platform) {
             self.report(crate::speech::TOO_MUCH_TO_PLAY);
             return;
         }
         self.preview_project();
+    }
+
+    /// Whether the transport's range is more than `platform` renders before it plays.
+    fn preview_is_too_much(&self, platform: crate::platform::Platform) -> bool {
+        let (_, end_tick) = self.transport.range();
+        platform.renders_too_much(&self.project, end_tick)
     }
 
     fn preview_project(&mut self) {
@@ -947,13 +958,10 @@ impl StudioApp {
                 }
             }
             (_, Err(error)) => {
-                self.report(if self.recorder.is_some() {
-                    format!(
-                        "Recording with the independent clock; audio preview unavailable: {error}"
-                    )
-                } else {
-                    format!("Could not render audio: {error}")
-                });
+                self.report_no_preview(
+                    &error.to_string(),
+                    format!("Could not render audio: {error}"),
+                );
             }
         }
         if let Some(accepted) = self.queued_render.take() {
@@ -1075,7 +1083,20 @@ impl StudioApp {
                 self.preview_device_stopped_at = None;
                 self.status = status;
             }
-            Err(error) => self.report(format!("Could not start audio preview: {error}")),
+            Err(error) => {
+                self.report_no_preview(&error, format!("Could not start audio preview: {error}"));
+            }
+        }
+    }
+
+    /// Says that a preview could not be had: alone, `without_a_take`; while a take runs, which
+    /// goes on by its own clock whatever happens to the sound, that the take goes on and why
+    /// there is no sound — one sentence for every way a preview is lost.
+    fn report_no_preview(&mut self, reason: &str, without_a_take: String) {
+        if self.recorder.is_some() {
+            self.report(crate::speech::recording_without_preview(reason));
+        } else {
+            self.report(without_a_take);
         }
     }
 
@@ -1092,10 +1113,22 @@ impl StudioApp {
             return;
         }
         let stopped_at = *self.preview_device_stopped_at.get_or_insert(now);
-        if now - stopped_at >= PREVIEW_DEVICE_PATIENCE_SECONDS {
-            self.stop_preview();
-            self.report(crate::speech::PREVIEW_NOT_HEARD);
+        if now - stopped_at < PREVIEW_DEVICE_PATIENCE_SECONDS {
+            return;
         }
+        if self.recorder.is_some() {
+            // Only the sound is given up: the take goes on by its own clock.
+            if let Some(preview) = self.preview.take() {
+                preview.stop();
+            }
+            self.preview_device_stopped_at = None;
+        } else {
+            self.stop_preview();
+        }
+        self.report_no_preview(
+            crate::speech::PREVIEW_DEVICE_NOT_RUNNING,
+            crate::speech::PREVIEW_NOT_HEARD.to_owned(),
+        );
     }
 
     fn withdraw_queued_render(&mut self) {
@@ -1949,7 +1982,9 @@ mod tests {
         for track in &mut harness.app.project.tracks {
             track.notes[0].duration_ticks = 480;
         }
-        harness.app.toggle_recording();
+        harness
+            .app
+            .toggle_recording(crate::platform::Platform::Desktop);
         assert!(harness.app.recorder.is_some());
         assert!(harness.app.queued_render.is_some());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -2109,7 +2144,7 @@ mod tests {
         assert!(app.queued_render.is_some());
         assert!(app.status.contains("WAV export in progress"));
 
-        app.toggle_recording();
+        app.toggle_recording(crate::platform::Platform::Desktop);
         assert!(app.queued_render.is_some());
         assert!(app.recorder.is_some());
         assert!(app.status.contains("independent recording clock"));

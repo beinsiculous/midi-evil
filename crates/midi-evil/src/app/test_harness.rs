@@ -249,7 +249,7 @@ impl PlayingPreview for ScriptedPlaying {
 
 impl StudioApp {
     /// An application whose dialogs fail the test if one is asked; `Harness` answers them. It
-    /// plays on the desktop's device, as the desktop does.
+    /// plays on the desktop's device and reads the desktop's MIDI ports, as the desktop does.
     pub(super) fn create(
         context: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
@@ -258,7 +258,16 @@ impl StudioApp {
     ) -> Self {
         let dialogs = Box::new(ScriptedDialogs::default());
         let preview_output = Box::new(crate::preview::DesktopPreviewOutput);
-        Self::with_dialogs(context, storage, options, instance, dialogs, preview_output)
+        let midi_ports = Box::new(crate::desktop_midi::DesktopMidiPorts::default());
+        Self::with_dialogs(
+            context,
+            storage,
+            options,
+            instance,
+            dialogs,
+            preview_output,
+            midi_ports,
+        )
     }
 }
 
@@ -609,6 +618,11 @@ impl Harness {
         let output = ScriptedOutput::default();
         self.app.preview_output = Box::new(output.clone());
         output
+    }
+
+    /// The MIDI input from now on reads its ports from `midi`, which the test holds.
+    pub(super) fn read_midi_from(&mut self, midi: &crate::midi_input::scripted::ScriptedMidi) {
+        self.app.midi_input = crate::midi_input::MidiInput::new(Box::new(midi.clone()));
     }
 
     /// Whether the transport started; stopped again at once, so a test never reaches audio.
