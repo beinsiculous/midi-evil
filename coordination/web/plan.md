@@ -1495,7 +1495,7 @@ panel, hearing nothing that leads somewhere that is not there. This sitting clos
 it is `#25`, not a batch; everything a row above gives to W3, W4 or W5b; a
 probe of Firefox's own accessibility tree, which stays the sitting's.
 
-## W3 — audio and MIDI in the browser (`#5`) — settled 2026-11-27
+## W3 — audio and MIDI in the browser (`#5`) — DONE 2026-11-30
 
 W-A2 left the browser build silent: Play, B and Record keep their stops and say "not in the
 browser build yet". W3 makes Play heard and a take recordable from a MIDI input. Two batches, one
@@ -1738,6 +1738,16 @@ brings focus back to the list.
 The take row's "within a tenth of a second" is measured against the beat the note was sent on,
 since the transport reads whole beats: 21–29 ms in both browsers. The application's bundle is
 6.04 MiB.
+
+**Landed 2026-11-30** as `b6395b1`, merged into `jesse` as `266b6ac` over the arcade hardware
+controls; every gate, the native one included (its 455 expectations unchanged), ran on the
+merged tree first, where the bundle is 6.10 MiB.
+
+**Sitting, 2026-11-30:** Jesse, on the visitor's bundle built from `266b6ac`: "the W3b sitting
+went well". Unitemised: recorded as the batch passing as a whole. Which of the sheet's steps
+were run — the browsers' own permission prompts, and a real device unplugged, which the gate
+could not do — was not said. The same day: "compat passed", on Iroh, against `jesse` with this
+batch in it.
 
 **Builds:**
 
