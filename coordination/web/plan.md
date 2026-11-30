@@ -1889,7 +1889,7 @@ prompt and a real device are judged here.
 messages, which this build never asks the right to read; an event's own timestamp, which
 neither build uses — an issue for both, filed when this section settles.
 
-## W5a — the shared crates read and write bytes (`#7`, first half) — settled 2026-11-30
+## W5a — the shared crates read and write bytes (`#7`, first half) — DONE 2026-11-30
 
 The batch after W3. The Decisions hold (D10 is the one this batch answers: W5a is the byte
 interfaces, W4 the worker that stands on them, W5b the browser's dialogs, saves and
@@ -2207,6 +2207,46 @@ The worker and anything off the page's thread (W4). Pickers, saves, downloads, t
 prompt, the linked-MIDI bundle, the zip of stems, D13's revisions (W5b). What the browser's
 sound library remembers between visits (`instruments.rs`'s `eframe::Storage`; W5b decides).
 Showing any command the browser refuses today. `compat/` itself. Event timestamps (`#26`).
+
+### Landed
+
+W5a landed on `jesse` at `f8c8aab` on 2026-11-30 (the batch is `5c238f6`; `5f8e7f4` before it
+brings both gates' probes up to the sound library's sixty synth sounds and gives the web-app
+gate's matrix group a deadline of its own, 420 s, since Firefox takes 301 s over it). Every gate
+ran on that tree, the native gate's 455 expectations included, and `compat/`'s tests and clippy
+passed on Iroh against the branch before the merge. The code review is
+`review/web-w5a/rebuttal-2.md`. There was no sitting: nothing a person can be shown changed.
+
+What the first run found, which later batches stand on:
+
+- **`hound` through a cursor: yes**, for every format the path forms accept, both ways. A
+  cancelled `to_wav_bytes` returns the cancellation and no bytes.
+- **The render is not equal on the two targets; the draft and the MIDI export are.** The
+  fixture's render differs between `wasm32` and x86-64 by one `f32` unit in the last place (peak
+  difference 5.96e-8, about half the samples), which reaches the 16-bit WAV as eight samples
+  that differ by one least significant bit. **W4's gate therefore compares a render within one
+  least significant bit per 16-bit sample, never by hash**; the rule is
+  `wasm-tests/src/recorded_render.rs`, which both targets already run against the committed
+  `wasm-tests/fixtures/expected/song-render.wav`. Every analysis value of the recovery draft,
+  its JSON and the MIDI export are equal byte for byte.
+- **The test runner runs under Node 24 with no flags and no browser.** The release of
+  `wasm-bindgen-test` that goes with `wasm-bindgen` 0.2.129 is `0.3.79`; this section's
+  `=0.2.129` for it was wrong.
+
+Where the built batch differs from this section's words: a read gives its bytes and, from a
+directory, the path it joined (`SourceBytes`), since a patch that is not text is reported by
+that path on the desktop; and item 5's "three kinds" of application site are two.
+
+Carried to W5b's section, which must answer them:
+
+- **When the application's set in memory is cleared.** Nothing fills it yet. Whether adopting a
+  document empties it, or the picker replaces the set and the document together, depends on
+  whether the files are given before or after the document is adopted.
+- **Open and Save are shown in the browser and do nothing but say so** ("Nothing opened.",
+  "Not saved."): the dialogs there choose nothing. That is the tree as W-A2 left it; W5b's
+  pickers are what they become.
+- A file sound's reference in the browser's sound library is the project's own string
+  (`patches/x.json`), no longer `./patches/x.json`.
 
 ## The later batches — constraints, not yet sections
 
