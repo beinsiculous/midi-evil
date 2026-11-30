@@ -3,10 +3,11 @@
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
 # headless Chromium, then headless Firefox. The rows run in seven groups, each with a deadline of
-# its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the playing group, which
-# listens to whole songs, WEB_APP_PLAYING_TIMEOUT_SECONDS, default 600; the midi group, which
-# records takes, WEB_APP_MIDI_TIMEOUT_SECONDS, default 900), and a group that runs out says its
-# name:
+# its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
+# R-12 walks every stop of the sound library's sixty synth sounds there and back,
+# WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
+# WEB_APP_PLAYING_TIMEOUT_SECONDS, default 600; the midi group, which records takes,
+# WEB_APP_MIDI_TIMEOUT_SECONDS, default 900), and a group that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -56,7 +57,8 @@
 # It builds nothing. The bundle is served from a copy, on 127.0.0.1 with python3's http.server, on
 # a port the server binds itself, with .wasm served as application/wasm, and the server is
 # stopped however the script ends. Each group, in each browser, runs under its own watchdog of
-# WEB_APP_GROUP_TIMEOUT_SECONDS (default 300) or, for the playing group,
+# WEB_APP_GROUP_TIMEOUT_SECONDS (default 300) or, for the matrix group,
+# WEB_APP_MATRIX_TIMEOUT_SECONDS (default 420) or, for the playing group,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS (default 600) or, for the midi group,
 # WEB_APP_MIDI_TIMEOUT_SECONDS (default 900); no row's own deadline may be more than half of
 # the deadline it runs under, which the probe checks before it starts. A browser with no audio server to play
@@ -224,11 +226,13 @@ if [ -z "$ready" ]; then
 fi
 base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
+matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-600}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-900}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
+        matrix) echo "$matrix_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
         *) echo "$group_timeout" ;;

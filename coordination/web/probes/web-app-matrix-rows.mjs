@@ -311,7 +311,9 @@ export const MATRIX_ROWS = {
       await probe.press("Enter");
       await probe.pressUntil("Tab", "Sound: ");
       await probe.press("Enter");
-      await probe.pressUntil("Tab", "About MIDI Evil, button");
+      // From the library's button, Tab passes the editor and then every one of the library's
+      // sixty synth sounds before the Keyboard notes window and About.
+      await probe.pressUntil("Tab", "About MIDI Evil, button", 150);
       await probe.press("Enter");
       await walkEveryStop(probe, "the About, Keyboard notes and Sound library windows", named("the windows"));
     },
@@ -505,10 +507,10 @@ export const MATRIX_ROWS = {
     fixture: "bach",
     async run(probe) {
       await expectFixture(probe, "bach-invention-02", 2);
-      await probe.pressUntil("Shift+Tab", "Sound: Lead, 7 of 12 synth sounds");
-      await pressByTab(probe, "Next sound", [" 8 of 12 synth sounds"]);
+      await probe.pressUntil("Shift+Tab", "Sound: Lead, 7 of 60 synth sounds");
+      await pressByTab(probe, "Next sound", [" 8 of 60 synth sounds"]);
       await probe.pressUntil("Shift+Tab", "Previous sound");
-      await step(probe, "Enter", null, ["Lead, 7 of 12 synth sounds"]);
+      await step(probe, "Enter", null, ["Lead, 7 of 60 synth sounds"]);
     },
   },
 
@@ -603,10 +605,10 @@ export const MATRIX_ROWS = {
       await step(probe, "Enter", null, ["Track name, Cleanx"]);
       await pressByTab(probe, "Mute track", ["muted."]);
       await step(probe, "Space", null, ["unmuted."]);
-      await probe.pressUntil("Shift+Tab", "Sound: Lead, 7 of 12 synth sounds");
+      await probe.pressUntil("Shift+Tab", "Sound: Lead, 7 of 60 synth sounds");
       await step(probe, "Enter", null, ["The Sound library window is open"]);
       // The sound's button is pressed once it has assigned the sound: one write says both.
-      await pressByTab(probe, "Bass   ·   FACTORY", [" assigned to Cleanx; Bass, 11 of 12 synth sounds. pressed"]);
+      await pressByTab(probe, "Bass   ·   FACTORY", [" assigned to Cleanx; Bass, 11 of 60 synth sounds. pressed"]);
     },
   },
 
