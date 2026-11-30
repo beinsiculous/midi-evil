@@ -6,9 +6,10 @@ use crate::{effect_ui, sample_recorder::SampleRecorder, theme};
 use eframe::egui::{self, ComboBox, DragValue, Ui};
 
 use evil_synth::{
-    AuxEnvelope, Delay, Envelope, FilterMode, Lfo, LfoDestination, LfoPhaseSync, LfoWaveform,
-    Oscillator, OscillatorMode, Patch, SampleDirection, SampleOscillator, SampleZone, VoiceMode,
-    Waveform, Waveshaper,
+    AuxEnvelope, CENTERED_PERFORMANCE_VALUES, Delay, Envelope, FilterMode, Lfo, LfoDestination,
+    LfoPhaseSync, LfoWaveform, Oscillator, OscillatorMode, PERFORMANCE_ROUTE_LIMIT, Patch,
+    PerformanceDestination, PerformanceRoute, PerformanceSource, SampleDirection, SampleOscillator,
+    SampleZone, VoiceMode, Waveform, Waveshaper,
 };
 
 pub struct PatchLab {
@@ -29,6 +30,7 @@ pub enum PatchPage {
     Samples,
     Modulation,
     Effects,
+    Performance,
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +172,7 @@ pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) {
             (PatchPage::Samples, "SAMPLES"),
             (PatchPage::Modulation, "MODULATION"),
             (PatchPage::Effects, "INSERT FX"),
+            (PatchPage::Performance, "PERFORMANCE"),
         ] {
             ui.selectable_value(&mut lab.page, page, title);
         }
@@ -219,6 +222,9 @@ pub fn show(ui: &mut Ui, lab: &mut PatchLab, dialogs: &mut dyn Dialogs) -> Optio
         }
         PatchPage::Effects => theme::section(ui, "INSTRUMENT INSERTS", theme::GREEN, |ui| {
             show_effects(ui, patch)
+        }),
+        PatchPage::Performance => theme::section(ui, "PERFORMANCE PATCHBAY", theme::PURPLE, |ui| {
+            show_performance_patchbay(ui, patch)
         }),
     }
     message
@@ -1458,6 +1464,187 @@ fn show_effects(ui: &mut Ui, patch: &mut Patch) {
     }
 }
 
+enum PerformanceRouteEdit {
+    Add,
+    Remove(usize),
+    SetSource(usize, PerformanceSource),
+    SetDestination(usize, PerformanceDestination),
+    SetDepth(usize, f32),
+}
+
+fn show_performance_patchbay(ui: &mut Ui, patch: &mut Patch) {
+    ui.heading("Controller positions (0.5 = neutral center)");
+    ui.label(
+        egui::RichText::new(
+            "Controller offsets apply non-destructively at runtime without overwriting base parameters.",
+        )
+        .small()
+        .color(theme::MUTED),
+    );
+    let base_values = patch.effective_performance_values();
+    let mut edited_values = base_values;
+    let mut center_requested = false;
+    ui.horizontal_wrapped(|ui| {
+        for source in PerformanceSource::ALL {
+            let slot = source.index();
+            ui.add(
+                Knob::new(
+                    &mut edited_values[slot],
+                    0.0..=1.0,
+                    ("perf-axis", slot),
+                    source.label(),
+                    source.label(),
+                )
+                .step(0.02),
+            );
+        }
+        if ui.button("Center all").clicked() {
+            center_requested = true;
+        }
+    });
+    if center_requested {
+        patch.performance_mut_or_insert_legacy().values = CENTERED_PERFORMANCE_VALUES;
+    } else if edited_values != base_values {
+        patch.performance_mut_or_insert_legacy().values = edited_values;
+    }
+
+    ui.separator();
+    let routes_snapshot = patch.effective_performance_routes().into_owned();
+    let available_destinations = PerformanceDestination::all_for_patch(patch);
+    let active_values = patch.effective_performance_values();
+    let mut pending_edit = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.heading(format!(
+            "Routes ({} / {})",
+            routes_snapshot.len(),
+            PERFORMANCE_ROUTE_LIMIT
+        ));
+        if ui
+            .add_enabled(
+                routes_snapshot.len() < PERFORMANCE_ROUTE_LIMIT,
+                egui::Button::new("Add route"),
+            )
+            .clicked()
+        {
+            pending_edit = Some(PerformanceRouteEdit::Add);
+        }
+    });
+    ui.label(
+        egui::RichText::new("Topology edits affect subsequent notes.")
+            .small()
+            .color(theme::MUTED),
+    );
+
+    for (index, route) in routes_snapshot.iter().enumerate() {
+        let mut next_source = route.source;
+        let mut next_destination = route.destination;
+        let mut next_depth = route.depth;
+        let (min_depth, max_depth) = route.destination.depth_bounds();
+        let current_offset = (active_values[route.source.index()] * 2.0 - 1.0) * route.depth;
+        let inactive_reason = route.destination.inactive_reason(patch);
+
+        ui.horizontal_wrapped(|ui| {
+            ComboBox::from_id_salt(("performance-source", index))
+                .selected_text(route.source.label())
+                .show_ui(ui, |ui| {
+                    for source in PerformanceSource::ALL {
+                        ui.selectable_value(&mut next_source, source, source.label());
+                    }
+                });
+            ComboBox::from_id_salt(("performance-destination", index))
+                .selected_text(route.destination.label())
+                .show_ui(ui, |ui| {
+                    for &destination in &available_destinations {
+                        let label = match destination.inactive_reason(patch) {
+                            Some(reason) => format!("{} ({reason})", destination.label()),
+                            None => destination.label(),
+                        };
+                        ui.selectable_value(&mut next_destination, destination, label);
+                    }
+                });
+            let unit = route.destination.unit();
+            let suffix = if unit.is_empty() {
+                String::new()
+            } else {
+                format!(" {unit}")
+            };
+            ui.add(
+                DragValue::new(&mut next_depth)
+                    .range(min_depth..=max_depth)
+                    .speed(((max_depth - min_depth) * 0.005).max(0.01))
+                    .prefix("Depth ")
+                    .suffix(suffix),
+            );
+            if let Some(reason) = inactive_reason {
+                ui.label(
+                    egui::RichText::new(format!("Inactive: {reason}"))
+                        .small()
+                        .color(theme::MUTED),
+                );
+            } else {
+                ui.monospace(route.destination.format_offset(current_offset));
+            }
+            if ui.button("Remove").clicked() {
+                pending_edit = Some(PerformanceRouteEdit::Remove(index));
+            }
+        });
+
+        if pending_edit.is_none() {
+            if next_source != route.source {
+                pending_edit = Some(PerformanceRouteEdit::SetSource(index, next_source));
+            } else if next_destination != route.destination {
+                pending_edit = Some(PerformanceRouteEdit::SetDestination(
+                    index,
+                    next_destination,
+                ));
+            } else if (next_depth - route.depth).abs() > 1e-6 {
+                pending_edit = Some(PerformanceRouteEdit::SetDepth(index, next_depth));
+            }
+        }
+    }
+
+    if let Some(edit) = pending_edit {
+        let patchbay = patch.performance_mut_or_insert_legacy();
+        match edit {
+            PerformanceRouteEdit::Add => {
+                if patchbay.routes.len() < PERFORMANCE_ROUTE_LIMIT {
+                    let destination = PerformanceDestination::FilterCutoff;
+                    patchbay.routes.push(PerformanceRoute {
+                        source: PerformanceSource::Knob,
+                        destination,
+                        depth: destination.default_depth(),
+                    });
+                }
+            }
+            PerformanceRouteEdit::Remove(index) => {
+                if index < patchbay.routes.len() {
+                    patchbay.routes.remove(index);
+                }
+            }
+            PerformanceRouteEdit::SetSource(index, source) => {
+                if let Some(route) = patchbay.routes.get_mut(index) {
+                    route.source = source;
+                }
+            }
+            PerformanceRouteEdit::SetDestination(index, destination) => {
+                if let Some(route) = patchbay.routes.get_mut(index) {
+                    route.destination = destination;
+                    let (min_depth, max_depth) = destination.depth_bounds();
+                    if !(min_depth..=max_depth).contains(&route.depth) {
+                        route.depth = destination.default_depth();
+                    }
+                }
+            }
+            PerformanceRouteEdit::SetDepth(index, depth) => {
+                if let Some(route) = patchbay.routes.get_mut(index) {
+                    let (min_depth, max_depth) = route.destination.depth_bounds();
+                    route.depth = depth.clamp(min_depth, max_depth);
+                }
+            }
+        }
+    }
+}
+
 fn envelope_plot(ui: &mut Ui, envelope: &Envelope, label: &str, inverted: bool) {
     let (response, painter) =
         ui.allocate_painter(egui::vec2(ui.available_width(), 88.0), egui::Sense::hover());
@@ -1957,6 +2144,139 @@ mod tests {
         assert_eq!(lab.patch.name, "Saved patch");
         assert_eq!(lab.file_name, "patches/saved.json");
         assert_eq!(lab.track_index, 1);
+    }
+
+    #[test]
+    fn performance_tab_manages_twelve_routes_and_compare_reset_save() {
+        struct NoDialogs;
+        impl Dialogs for NoDialogs {
+            fn pick_file(
+                &mut self,
+                _: Option<&str>,
+                _: &[(String, Vec<String>)],
+                _: Option<&Path>,
+                _: Option<&str>,
+            ) -> Option<std::path::PathBuf> {
+                None
+            }
+            fn pick_files(
+                &mut self,
+                _: Option<&str>,
+                _: &[(String, Vec<String>)],
+                _: Option<&Path>,
+                _: Option<&str>,
+            ) -> Option<Vec<std::path::PathBuf>> {
+                None
+            }
+            fn pick_folder(
+                &mut self,
+                _: Option<&str>,
+                _: &[(String, Vec<String>)],
+                _: Option<&Path>,
+                _: Option<&str>,
+            ) -> Option<std::path::PathBuf> {
+                None
+            }
+            fn save_file(
+                &mut self,
+                _: Option<&str>,
+                _: &[(String, Vec<String>)],
+                _: Option<&Path>,
+                _: Option<&str>,
+            ) -> Option<std::path::PathBuf> {
+                None
+            }
+            fn confirm(&mut self, _: &str, _: &str) -> bool {
+                false
+            }
+        }
+
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        theme::install(&context);
+        let mut dialogs = NoDialogs;
+        let mut lab = PatchLab::new(
+            evil_synth::preset("lead").unwrap(),
+            "lead.json".to_owned(),
+            0,
+        );
+        lab.page = PatchPage::Performance;
+
+        let click_button =
+            |ui_events: &mut Vec<egui::Event>, output: &egui::FullOutput, label: &str| {
+                let update = output.platform_output.accesskit_update.as_ref().unwrap();
+                let node_id = update
+                    .nodes
+                    .iter()
+                    .find_map(|(id, node)| (node.label() == Some(label)).then_some(*id))
+                    .unwrap_or_else(|| panic!("missing button {label}"));
+                ui_events.push(egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Click,
+                        target_tree: egui::accesskit::TreeId::ROOT,
+                        target_node: node_id,
+                        data: None,
+                    },
+                ));
+            };
+
+        // Opening the Performance tab keeps legacy `performance: None`.
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1_000.0, 700.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                show(ui, &mut lab, &mut dialogs);
+            },
+        );
+        assert!(lab.patch.performance.is_none());
+
+        // Add routes up to the 12-route limit via UI actions.
+        while lab.patch.effective_performance_routes().len() < PERFORMANCE_ROUTE_LIMIT {
+            let mut events = Vec::new();
+            click_button(&mut events, &output, "Add route");
+            output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1_000.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show(ui, &mut lab, &mut dialogs);
+                },
+            );
+        }
+        assert_eq!(
+            lab.patch.performance.as_ref().unwrap().routes.len(),
+            PERFORMANCE_ROUTE_LIMIT
+        );
+        lab.patch.performance_mut_or_insert_legacy().values[4] = 0.85;
+        let base_filter = lab.patch.filter.clone();
+
+        // Compare swaps back to original without losing edited performance routes, and Save keeps both.
+        lab.toggle_compare();
+        assert!(lab.patch.performance.is_none());
+        lab.toggle_compare();
+        assert_eq!(
+            lab.patch.performance.as_ref().unwrap().routes.len(),
+            PERFORMANCE_ROUTE_LIMIT
+        );
+        assert_eq!(lab.patch.filter, base_filter);
+
+        lab.mark_saved("saved.json".to_owned());
+        assert!(!lab.has_unsaved_changes());
+        lab.patch.performance_mut_or_insert_legacy().values[0] = 0.1;
+        assert!(lab.has_unsaved_changes());
+        lab.reset();
+        assert!(!lab.has_unsaved_changes());
+        assert!((lab.patch.effective_performance_values()[4] - 0.85).abs() < 1e-6);
     }
 }
 

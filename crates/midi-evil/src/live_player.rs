@@ -3,7 +3,7 @@ use std::num::NonZero;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
-use evil_synth::{LiveControls, LiveSynth, Patch};
+use evil_synth::{LiveControls, LiveSynth, PERFORMANCE_SOURCE_COUNT, Patch};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use crate::keyboard::NoteEvent;
@@ -11,6 +11,7 @@ use crate::keyboard::NoteEvent;
 enum Command {
     Note(NoteEvent),
     Sustain(bool),
+    PerformanceValues([f32; PERFORMANCE_SOURCE_COUNT]),
     Controls(LiveControls),
     Patch(Box<Patch>),
 }
@@ -19,6 +20,7 @@ pub struct LivePlayer {
     _stream: MixerDeviceSink,
     _player: Player,
     sender: Sender<Command>,
+    performance_values: [f32; PERFORMANCE_SOURCE_COUNT],
     controls: LiveControls,
     sustain: bool,
     patch: Patch,
@@ -26,6 +28,9 @@ pub struct LivePlayer {
 
 impl LivePlayer {
     pub fn new(patch: Patch, controls: LiveControls) -> Result<Self, String> {
+        let performance_values = controls
+            .performance_values
+            .unwrap_or_else(|| patch.effective_performance_values());
         let mut synth = LiveSynth::new(patch.clone()).map_err(|error| error.to_string())?;
         synth
             .set_controls(controls.clone())
@@ -45,6 +50,7 @@ impl LivePlayer {
             _stream: stream,
             _player: player,
             sender,
+            performance_values,
             controls,
             sustain: false,
             patch,
@@ -55,6 +61,38 @@ impl LivePlayer {
         self.patch.sample_rate
     }
 
+    pub fn update_performance_only(
+        &mut self,
+        values: [f32; PERFORMANCE_SOURCE_COUNT],
+        controls: LiveControls,
+        sustain: bool,
+        events: Vec<NoteEvent>,
+    ) -> Result<(), String> {
+        if values
+            .iter()
+            .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        {
+            return Err("performance controller values must be between 0 and 1".to_owned());
+        }
+        if values != self.performance_values {
+            let _ = self.sender.send(Command::PerformanceValues(values));
+            self.performance_values = values;
+            self.controls.performance_values = Some(values);
+        }
+        if controls != self.controls {
+            let _ = self.sender.send(Command::Controls(controls.clone()));
+            self.controls = controls;
+        }
+        if sustain != self.sustain {
+            let _ = self.sender.send(Command::Sustain(sustain));
+            self.sustain = sustain;
+        }
+        for event in events {
+            let _ = self.sender.send(Command::Note(event));
+        }
+        Ok(())
+    }
+
     pub fn update(
         &mut self,
         patch: &Patch,
@@ -62,10 +100,15 @@ impl LivePlayer {
         sustain: bool,
         events: Vec<NoteEvent>,
     ) -> Result<(), String> {
+        let values = patch.effective_performance_values();
         if patch != &self.patch {
             patch.validate().map_err(|error| error.to_string())?;
             let _ = self.sender.send(Command::Patch(Box::new(patch.clone())));
             self.patch.clone_from(patch);
+            self.performance_values = values;
+        } else if values != self.performance_values {
+            let _ = self.sender.send(Command::PerformanceValues(values));
+            self.performance_values = values;
         }
         if controls != self.controls {
             let _ = self.sender.send(Command::Controls(controls.clone()));
@@ -106,6 +149,9 @@ impl Iterator for LiveSource {
                     Ok(Command::Note(NoteEvent::Off(pitch))) => self.synth.note_off(pitch),
                     Ok(Command::Note(NoteEvent::Panic)) => self.synth.all_notes_off(),
                     Ok(Command::Sustain(sustain)) => self.synth.set_sustain(sustain),
+                    Ok(Command::PerformanceValues(values)) => {
+                        let _ = self.synth.set_performance_values(values);
+                    }
                     Ok(Command::Controls(controls)) => {
                         let _ = self.synth.set_controls(controls);
                     }
@@ -161,5 +207,43 @@ mod tests {
         assert!(source.by_ref().take(1000).all(|sample| sample == 0.0));
         drop(sender);
         assert!(source.take(130).count() < 130);
+    }
+
+    #[test]
+    fn performance_values_command_updates_active_source_without_patching() {
+        let patch = Patch {
+            sample_rate: 8_000,
+            filter: Some(evil_synth::Filter {
+                cutoff_hz: 400.0,
+                ..evil_synth::Filter::default()
+            }),
+            ..Patch::default()
+        };
+        let (sender, receiver) = mpsc::channel();
+        let mut source = LiveSource {
+            synth: LiveSynth::new(patch.clone()).unwrap(),
+            receiver,
+            right: None,
+            frame: 0,
+        };
+        let (_, ref_rx) = mpsc::channel();
+        let mut reference = LiveSource {
+            synth: LiveSynth::new(patch).unwrap(),
+            receiver: ref_rx,
+            right: None,
+            frame: 0,
+        };
+        sender.send(Command::Note(NoteEvent::On(60, 100))).unwrap();
+        reference.synth.note_on(60, 100).unwrap();
+        for _ in 0..256 {
+            source.next();
+            reference.next();
+        }
+        sender
+            .send(Command::PerformanceValues([0.95, 0.8, 0.5, 0.5, 0.5]))
+            .unwrap();
+        let active: Vec<f32> = source.by_ref().take(512).collect();
+        let baseline: Vec<f32> = reference.by_ref().take(512).collect();
+        assert_ne!(active, baseline);
     }
 }

@@ -60,10 +60,22 @@ pub enum Waveform {
     Parabola,
     SawTriangle,
     SquareTriangle,
+    ElectricPiano,
+    ElectricPianoBright,
+    FmBell,
+    FmCrystal,
+    OrganDrawbar,
+    OrganPipe,
+    BassWarm,
+    BassHollow,
+    Clavinet,
+    Reed,
+    Brass,
+    FormantVoice,
 }
 
 impl Waveform {
-    pub const BASIC: [Self; 36] = [
+    pub const BASIC: [Self; 48] = [
         Self::Sine,
         Self::Square,
         Self::Saw,
@@ -100,6 +112,18 @@ impl Waveform {
         Self::Parabola,
         Self::SawTriangle,
         Self::SquareTriangle,
+        Self::ElectricPiano,
+        Self::ElectricPianoBright,
+        Self::FmBell,
+        Self::FmCrystal,
+        Self::OrganDrawbar,
+        Self::OrganPipe,
+        Self::BassWarm,
+        Self::BassHollow,
+        Self::Clavinet,
+        Self::Reed,
+        Self::Brass,
+        Self::FormantVoice,
     ];
 
     pub fn label(self) -> &'static str {
@@ -142,13 +166,25 @@ impl Waveform {
             Self::Parabola => "Parabola",
             Self::SawTriangle => "Saw / triangle",
             Self::SquareTriangle => "Square / triangle",
+            Self::ElectricPiano => "Electric piano",
+            Self::ElectricPianoBright => "Electric piano bright",
+            Self::FmBell => "FM bell",
+            Self::FmCrystal => "FM crystal",
+            Self::OrganDrawbar => "Organ drawbar",
+            Self::OrganPipe => "Organ pipe",
+            Self::BassWarm => "Bass warm",
+            Self::BassHollow => "Bass hollow",
+            Self::Clavinet => "Clavinet",
+            Self::Reed => "Reed",
+            Self::Brass => "Brass",
+            Self::FormantVoice => "Formant voice",
         }
     }
 
     pub(crate) fn table_index(self) -> Option<usize> {
         (self as usize)
             .checked_sub(Self::Sine2 as usize)
-            .filter(|index| *index < 31)
+            .filter(|index| *index < 43)
     }
 }
 
@@ -464,13 +500,13 @@ mod tests {
     }
 
     #[test]
-    fn basic_waveform_inventory_has_36_unique_json_round_trips() {
-        assert_eq!(Waveform::BASIC.len(), 36);
+    fn basic_waveform_inventory_has_48_unique_json_round_trips() {
+        assert_eq!(Waveform::BASIC.len(), 48);
         let labels = Waveform::BASIC
             .into_iter()
             .map(Waveform::label)
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(labels.len(), 36);
+        assert_eq!(labels.len(), 48);
         for waveform in Waveform::BASIC {
             let json = serde_json::to_string(&waveform).unwrap();
             assert_eq!(serde_json::from_str::<Waveform>(&json).unwrap(), waveform);

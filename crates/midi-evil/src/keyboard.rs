@@ -2,12 +2,12 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Stroke, TextureHandle, Vec2, pos2,
-    vec2,
+    self, Align2, Color32, EventFilter, FontId, Key, Pos2, Rect, RichText, Stroke, TextureHandle,
+    Vec2, pos2, vec2,
 };
-use evil_synth::{Delay, Filter, Patch};
+use evil_synth::{Patch, PerformanceRoute, PerformanceSource};
 
-use crate::theme;
+use crate::{controls::Knob, theme};
 
 const KEY_MAP: [(Key, &str); 18] = [
     (Key::A, "A"),
@@ -116,11 +116,16 @@ pub fn show(
     ui.add_space(8.0);
     let deck_height = (ui.available_height() * 0.43).clamp(164.0, 310.0);
     let plate_width = if ui.available_width() < 800.0 {
-        112.0
+        104.0
     } else {
-        150.0
+        136.0
     };
-    let pad_width = ((ui.available_width() - plate_width - 20.0) / 2.0).max(140.0);
+    let knob_width = if ui.available_width() < 800.0 {
+        108.0
+    } else {
+        132.0
+    };
+    let pad_width = ((ui.available_width() - plate_width - knob_width - 28.0) / 2.0).max(120.0);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
             vec2(plate_width, deck_height),
@@ -138,8 +143,25 @@ pub fn show(
                 );
             },
         );
-        tone_pad(ui, patch, vec2(pad_width, deck_height));
-        space_pad(ui, patch, vec2(pad_width, deck_height));
+        performance_xy_pad(
+            ui,
+            patch,
+            "01 / XY 1",
+            PerformanceSource::Xy1X,
+            PerformanceSource::Xy1Y,
+            vec2(pad_width, deck_height),
+            theme::RED,
+        );
+        performance_xy_pad(
+            ui,
+            patch,
+            "02 / XY 2",
+            PerformanceSource::Xy2X,
+            PerformanceSource::Xy2Y,
+            vec2(pad_width, deck_height),
+            theme::PURPLE,
+        );
+        performance_knob_panel(ui, patch, vec2(knob_width, deck_height));
     });
     ui.add_space(10.0);
     key_hint(ui);
@@ -166,7 +188,7 @@ pub fn show_compact(ui: &mut egui::Ui, state: &mut KeyboardState) -> Vec<NoteEve
 }
 
 fn accepts_keys(ui: &egui::Ui) -> bool {
-    !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.focused && !i.modifiers.any())
+    !ui.ctx().text_edit_focused() && ui.input(|i| i.focused && !i.modifiers.any())
 }
 
 fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState) -> bool {
@@ -294,55 +316,179 @@ fn pitch_wheel(ui: &mut egui::Ui, bend: &mut f32, height: f32) {
     response.on_hover_text("Hold and drag to bend pitch · release to return to center");
 }
 
-fn tone_pad(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
-    let filter = patch.filter.clone().unwrap_or_default();
-    let mut point = vec2(
-        (filter.cutoff_hz / 20.0).ln() / 1000.0_f32.ln(),
-        filter.resonance,
-    );
-    let label = format!("{:.0} Hz   /   Q {:.2}", filter.cutoff_hz, filter.resonance);
-    if xy_pad(
-        ui,
-        "01 / TONE",
-        "X: CUTOFF   /   Y: RESONANCE",
-        &label,
-        patch.filter.is_some(),
-        &mut point,
-        size,
-        theme::RED,
-    ) {
-        let cutoff = (20.0 * 1000.0_f32.powf(point.x)).min(patch.sample_rate as f32 * 0.49);
-        patch.filter = Some(Filter {
-            cutoff_hz: cutoff,
-            resonance: point.y,
-            ..filter
-        });
+fn source_routes(routes: &[PerformanceRoute], source: PerformanceSource) -> Vec<&PerformanceRoute> {
+    routes
+        .iter()
+        .filter(|route| route.source == source)
+        .collect()
+}
+
+fn axis_destination_caption(
+    patch: &Patch,
+    routes: &[PerformanceRoute],
+    source: PerformanceSource,
+) -> String {
+    let assigned = source_routes(routes, source);
+    let Some(first) = assigned.first() else {
+        return format!("{}: Unassigned", source.short_label());
+    };
+    let status = if first.destination.is_active_for(patch) {
+        String::new()
+    } else {
+        " (off)".to_owned()
+    };
+    if assigned.len() == 1 {
+        format!(
+            "{}: {}{}",
+            source.short_label(),
+            first.destination.short_label(),
+            status
+        )
+    } else {
+        format!(
+            "{}: {}{} +{}",
+            source.short_label(),
+            first.destination.short_label(),
+            status,
+            assigned.len() - 1
+        )
     }
 }
 
-fn space_pad(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
-    let delay = patch.delay.clone().unwrap_or_default();
-    let mut point = vec2((delay.time_seconds - 0.02) / 0.98, delay.mix);
-    let label = format!(
-        "{:.0} ms   /   WET {:.0}%",
-        delay.time_seconds * 1000.0,
-        delay.mix * 100.0
+fn axis_offset_readout(
+    patch: &Patch,
+    routes: &[PerformanceRoute],
+    source: PerformanceSource,
+    value: f32,
+) -> (bool, String) {
+    let assigned = source_routes(routes, source);
+    if assigned.is_empty() {
+        return (false, "Unassigned".to_owned());
+    }
+    let active: Vec<_> = assigned
+        .iter()
+        .copied()
+        .filter(|route| route.destination.is_active_for(patch))
+        .collect();
+    let Some(first) = active.first() else {
+        let reason = assigned[0]
+            .destination
+            .inactive_reason(patch)
+            .unwrap_or("Inactive");
+        return (false, format!("Inactive: {reason}"));
+    };
+    let offset = (value * 2.0 - 1.0) * first.depth;
+    let suffix = if active.len() > 1 {
+        format!(" +{}", active.len() - 1)
+    } else {
+        String::new()
+    };
+    (
+        true,
+        format!("{}{suffix}", first.destination.format_offset(offset)),
+    )
+}
+
+fn performance_xy_pad(
+    ui: &mut egui::Ui,
+    patch: &mut Patch,
+    title: &str,
+    x_source: PerformanceSource,
+    y_source: PerformanceSource,
+    size: Vec2,
+    color: Color32,
+) {
+    let values = patch.effective_performance_values();
+    let mut point = vec2(values[x_source.index()], values[y_source.index()]);
+    let (axes, value, active) = {
+        let routes = patch.effective_performance_routes();
+        let axes = format!(
+            "{}   /   {}",
+            axis_destination_caption(patch, &routes, x_source),
+            axis_destination_caption(patch, &routes, y_source)
+        );
+        let (x_active, x_readout) = axis_offset_readout(patch, &routes, x_source, point.x);
+        let (y_active, y_readout) = axis_offset_readout(patch, &routes, y_source, point.y);
+        (
+            axes,
+            format!("{x_readout}   /   {y_readout}"),
+            x_active || y_active,
+        )
+    };
+    if xy_pad(ui, title, &axes, &value, active, &mut point, size, color) {
+        let patchbay = patch.performance_mut_or_insert_legacy();
+        patchbay.values[x_source.index()] = point.x;
+        patchbay.values[y_source.index()] = point.y;
+    }
+}
+
+fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
+    let values = patch.effective_performance_values();
+    let mut knob_value = values[PerformanceSource::Knob.index()];
+    let (destination, readout, active) = {
+        let routes = patch.effective_performance_routes();
+        let assigned = source_routes(&routes, PerformanceSource::Knob);
+        let destination = match assigned.as_slice() {
+            [] => "Unassigned".to_owned(),
+            [only] => only.destination.label(),
+            [first, rest @ ..] => format!("{} +{}", first.destination.label(), rest.len()),
+        };
+        let (active, readout) =
+            axis_offset_readout(patch, &routes, PerformanceSource::Knob, knob_value);
+        (destination, readout, active)
+    };
+    let mut center_clicked = false;
+    let outer = ui.allocate_rect(
+        Rect::from_min_size(ui.cursor().min, size),
+        egui::Sense::hover(),
     );
-    if xy_pad(
-        ui,
-        "02 / SPACE",
-        "X: DELAY TIME   /   Y: WET MIX",
-        &label,
-        patch.delay.is_some(),
-        &mut point,
-        size,
-        theme::PURPLE,
-    ) {
-        patch.delay = Some(Delay {
-            time_seconds: 0.02 + point.x * 0.98,
-            mix: point.y,
-            ..delay
+    ui.painter().rect_filled(outer.rect, 4.0, theme::PANEL);
+    ui.painter().rect_stroke(
+        outer.rect,
+        4.0,
+        Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let inner = outer.rect.shrink2(vec2(8.0, 10.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            ui.label(
+                RichText::new("03 / KNOB")
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::GREEN),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                Knob::new(
+                    &mut knob_value,
+                    0.0..=1.0,
+                    "performance-knob",
+                    "KNOB",
+                    "Performance knob",
+                )
+                .step(0.02),
+            );
+            ui.label(RichText::new(destination).size(10.0).color(theme::MUTED));
+            ui.label(
+                RichText::new(readout)
+                    .monospace()
+                    .size(10.5)
+                    .color(if active { theme::IVORY } else { theme::MUTED }),
+            );
+            if ui
+                .small_button("Center")
+                .on_hover_text("Return the performance knob to neutral center (0.5)")
+                .clicked()
+            {
+                knob_value = 0.5;
+                center_clicked = true;
+            }
         });
+    });
+    if center_clicked || (knob_value - values[PerformanceSource::Knob.index()]).abs() > 1e-6 {
+        patch.performance_mut_or_insert_legacy().values[PerformanceSource::Knob.index()] =
+            knob_value.clamp(0.0, 1.0);
     }
 }
 
@@ -357,8 +503,19 @@ fn xy_pad(
     size: Vec2,
     color: Color32,
 ) -> bool {
-    let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
-    let outer = response.rect;
+    let outer = ui
+        .allocate_rect(
+            Rect::from_min_size(ui.cursor().min, size),
+            egui::Sense::hover(),
+        )
+        .rect;
+    let pad = Rect::from_min_max(outer.min + vec2(12.0, 34.0), outer.max - vec2(12.0, 48.0));
+    let id = ui.make_persistent_id(("performance-xy-pad", title));
+    let response = ui.interact(pad, id, egui::Sense::click_and_drag());
+    if response.clicked() || response.drag_started() {
+        response.request_focus();
+    }
+    let painter = ui.painter();
     painter.rect_filled(outer, 4.0, theme::PANEL);
     painter.rect_stroke(
         outer,
@@ -373,7 +530,6 @@ fn xy_pad(
         FontId::monospace(12.0),
         color,
     );
-    let pad = Rect::from_min_max(outer.min + vec2(12.0, 34.0), outer.max - vec2(12.0, 48.0));
     painter.rect_filled(pad, 2.0, theme::BACKGROUND);
     for i in 1..8 {
         let fraction = i as f32 / 8.0;
@@ -389,9 +545,10 @@ fn xy_pad(
         );
     }
     let mut changed = false;
-    if response.is_pointer_button_down_on()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-        && pad.contains(origin)
+    if response.double_clicked() {
+        *point = vec2(0.5, 0.5);
+        changed = true;
+    } else if (response.is_pointer_button_down_on() || response.clicked())
         && let Some(position) = response.interact_pointer_pos()
     {
         *point = vec2(
@@ -400,6 +557,37 @@ fn xy_pad(
         );
         changed = true;
     }
+    if response.has_focus() {
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        ui.input(|input| {
+            let step = if input.modifiers.shift { 0.005 } else { 0.02 };
+            let dx = input.num_presses(Key::ArrowRight) as f32
+                - input.num_presses(Key::ArrowLeft) as f32;
+            let dy =
+                input.num_presses(Key::ArrowUp) as f32 - input.num_presses(Key::ArrowDown) as f32;
+            if dx != 0.0 || dy != 0.0 {
+                point.x = (point.x + dx * step).clamp(0.0, 1.0);
+                point.y = (point.y + dy * step).clamp(0.0, 1.0);
+                changed = true;
+            }
+            if input.key_pressed(Key::Home) {
+                *point = vec2(0.5, 0.5);
+                changed = true;
+            }
+        });
+        ui.painter()
+            .rect_stroke(pad, 2.0, Stroke::new(1.5, color), egui::StrokeKind::Outside);
+    }
+    let painter = ui.painter();
     let cursor = pos2(
         pad.left() + point.x.clamp(0.0, 1.0) * pad.width(),
         pad.bottom() - point.y.clamp(0.0, 1.0) * pad.height(),
@@ -431,15 +619,16 @@ fn xy_pad(
     painter.text(
         pos2(outer.left() + 12.0, outer.bottom() - 13.0),
         Align2::LEFT_CENTER,
-        if enabled || changed {
-            value
-        } else {
-            "Drag to enable"
-        },
+        value,
         FontId::monospace(11.0),
-        theme::IVORY,
+        if enabled { theme::IVORY } else { theme::MUTED },
     );
-    response.on_hover_cursor(egui::CursorIcon::Crosshair);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, format!("{title} ({axes})"))
+    });
+    response
+        .on_hover_cursor(egui::CursorIcon::Crosshair)
+        .on_hover_text("Drag or use arrow keys to modulate · Double-click or Home centers");
     changed
 }
 
@@ -569,6 +758,7 @@ mod tests {
     #[test]
     fn compact_keyboard_plays_chords_and_silences_on_focus_loss() {
         let context = egui::Context::default();
+        context.enable_accesskit();
         theme::install(&context);
         let mut state = KeyboardState::default();
         let mut frame = |events, focused| {
@@ -654,5 +844,189 @@ mod tests {
             state.reconcile(BTreeSet::from([60, 64])),
             vec![NoteEvent::On(60, 100)]
         );
+    }
+
+    #[test]
+    fn xy_pads_and_knob_materialize_lazily_preserve_base_patch_and_keep_held_chords() {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        theme::install(&context);
+        let badge = context.load_texture(
+            "badge",
+            egui::ColorImage::filled([4, 4], Color32::BLACK),
+            Default::default(),
+        );
+        let mut state = KeyboardState::default();
+        let mut patch = evil_synth::preset("lead").unwrap();
+        let original_filter = patch.filter.clone();
+        let original_delay = patch.delay.clone();
+        assert!(patch.performance.is_none());
+
+        let mut text = String::new();
+        let run = |context: &egui::Context,
+                   patch: &mut Patch,
+                   state: &mut KeyboardState,
+                   text: &mut String,
+                   events: Vec<egui::Event>,
+                   show_text_edit: bool,
+                   focus_text: bool| {
+            let mut note_events = Vec::new();
+            let output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1_000.0, 520.0))),
+                    events,
+                    focused: true,
+                    ..Default::default()
+                },
+                |ui| {
+                    if show_text_edit {
+                        let response = ui.text_edit_singleline(text);
+                        if focus_text {
+                            response.request_focus();
+                        }
+                    }
+                    note_events = show(ui, patch, state, &badge, 2.0);
+                },
+            );
+            (note_events, output)
+        };
+
+        // Merely opening Keyboard does not materialize `patch.performance`.
+        let (events, _) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![],
+            false,
+            false,
+        );
+        assert!(events.is_empty());
+        assert!(patch.performance.is_none());
+
+        // Hold a chord (A = C3 / 48, D = E3 / 52).
+        let key_event = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (chord_on, output) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![key_event(Key::A, true), key_event(Key::D, true)],
+            false,
+            false,
+        );
+        assert_eq!(
+            chord_on,
+            vec![NoteEvent::On(48, 100), NoteEvent::On(52, 100)]
+        );
+
+        // Locate XY1 pad via AccessKit label, focus/click near top-right, and nudge via arrow key
+        // while still holding the chord.
+        let xy1_id = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find_map(|(id, node)| {
+                node.label()
+                    .is_some_and(|label| label.starts_with("01 / XY 1"))
+                    .then_some(*id)
+            })
+            .expect("XY1 accesskit node");
+        let xy1_bounds = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == xy1_id)
+            .and_then(|(_, node)| node.bounds())
+            .expect("XY1 bounds");
+        let click_pos = pos2(
+            (xy1_bounds.x0 + (xy1_bounds.x1 - xy1_bounds.x0) * 0.8) as f32,
+            (xy1_bounds.y0 + (xy1_bounds.y1 - xy1_bounds.y0) * 0.2) as f32,
+        );
+        let (during_drag, _) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                key_event(Key::A, true),
+                key_event(Key::D, true),
+            ],
+            false,
+            false,
+        );
+        // Held chord stayed active with no spurious Off or Panic events!
+        assert!(during_drag.is_empty());
+        assert!(patch.performance.is_some());
+        let values = patch.effective_performance_values();
+        assert!(values[0] > 0.7 && values[1] > 0.7);
+        assert_eq!(patch.filter, original_filter);
+        assert_eq!(patch.delay, original_delay);
+
+        // Arrow key steps the focused XY pad without dropping the held chord.
+        let prev_x = values[0];
+        let (during_arrow, _) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![
+                key_event(Key::ArrowRight, true),
+                key_event(Key::ArrowRight, false),
+                key_event(Key::A, true),
+                key_event(Key::D, true),
+            ],
+            false,
+            false,
+        );
+        assert!(during_arrow.is_empty());
+        assert!(patch.effective_performance_values()[0] > prev_x);
+
+        // Real text entry DOES suppress the computer-keyboard piano.
+        let (first_text, _) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![],
+            true,
+            true,
+        );
+        let (second_text, _) = run(
+            &context,
+            &mut patch,
+            &mut state,
+            &mut text,
+            vec![],
+            true,
+            false,
+        );
+        let suppressed: Vec<_> = first_text.into_iter().chain(second_text).collect();
+        assert_eq!(suppressed, vec![NoteEvent::Off(48), NoteEvent::Off(52)]);
     }
 }

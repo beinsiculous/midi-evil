@@ -80,7 +80,7 @@ impl StudioApp {
                 self.select_view(View::Synth);
             }
             ui.label(
-                RichText::new("XY edits share this synth draft")
+                RichText::new("XY pads and knob modulate live without changing base defaults")
                     .small()
                     .color(theme::MUTED),
             );
@@ -97,23 +97,18 @@ impl StudioApp {
             &self.keyboard_badge,
             bend_range,
         );
-        self.play_keyboard_events(ui, &lab.patch, events);
+        self.play_keyboard_performance_events(ui, &lab.patch, events);
         self.patch_lab = Some(lab);
     }
 
-    pub(super) fn play_keyboard_events(
-        &mut self,
-        ui: &mut egui::Ui,
+    fn keyboard_live_controls(
+        &self,
         patch: &evil_synth::Patch,
-        mut events: Vec<NoteEvent>,
-    ) {
-        self.record_note_events(&events);
-        events.append(&mut self.pending_midi_notes);
+        performance_values: [f32; evil_synth::PERFORMANCE_SOURCE_COUNT],
+    ) -> Option<evil_synth::LiveControls> {
         let index = self.roll.selected_track;
-        let Ok(instrument) = self.project.instrument_for_track(index) else {
-            return;
-        };
-        let controls = evil_synth::LiveControls {
+        let instrument = self.project.instrument_for_track(index).ok()?;
+        Some(evil_synth::LiveControls {
             bend: self.keyboard.bend,
             bend_range_semitones: instrument.pitch_bend_range_semitones,
             gain: if self.project.tracks[index].muted {
@@ -128,7 +123,61 @@ impl StudioApp {
             waveshaper: patch.waveshaper.clone(),
             delay: patch.delay.clone(),
             inserts: instrument.inserts.clone(),
+            performance_values: Some(performance_values),
+        })
+    }
+
+    pub(super) fn play_keyboard_performance_events(
+        &mut self,
+        ui: &mut egui::Ui,
+        patch: &evil_synth::Patch,
+        mut events: Vec<NoteEvent>,
+    ) {
+        self.record_note_events(&events);
+        events.append(&mut self.pending_midi_notes);
+        let performance_values = patch.effective_performance_values();
+        let Some(controls) = self.keyboard_live_controls(patch, performance_values) else {
+            return;
         };
+        self.ensure_keyboard_player(patch, &controls, &events);
+        if let Some(player) = &mut self.keyboard_player
+            && let Err(error) = player.update_performance_only(
+                performance_values,
+                controls,
+                self.keyboard.sustain,
+                events,
+            )
+        {
+            self.fail_keyboard_player(ui, error);
+        }
+    }
+
+    pub(super) fn play_keyboard_events(
+        &mut self,
+        ui: &mut egui::Ui,
+        patch: &evil_synth::Patch,
+        mut events: Vec<NoteEvent>,
+    ) {
+        self.record_note_events(&events);
+        events.append(&mut self.pending_midi_notes);
+        let performance_values = patch.effective_performance_values();
+        let Some(controls) = self.keyboard_live_controls(patch, performance_values) else {
+            return;
+        };
+        self.ensure_keyboard_player(patch, &controls, &events);
+        if let Some(player) = &mut self.keyboard_player
+            && let Err(error) = player.update(patch, controls, self.keyboard.sustain, events)
+        {
+            self.fail_keyboard_player(ui, error);
+        }
+    }
+
+    fn ensure_keyboard_player(
+        &mut self,
+        patch: &evil_synth::Patch,
+        controls: &evil_synth::LiveControls,
+        events: &[NoteEvent],
+    ) {
         if self
             .keyboard_player
             .as_ref()
@@ -152,15 +201,14 @@ impl StudioApp {
                 }
             }
         }
-        if let Some(player) = &mut self.keyboard_player
-            && let Err(error) = player.update(patch, controls, self.keyboard.sustain, events)
-        {
-            self.status = format!("Could not update keyboard audio: {error}");
-            ui.colored_label(theme::RED, &self.status);
-            // Stop on invalid edits so releases cannot be lost behind a validation error.
-            self.record_note_events(&[NoteEvent::Panic]);
-            self.keyboard_player = None;
-            self.keyboard.reset();
-        }
+    }
+
+    fn fail_keyboard_player(&mut self, ui: &mut egui::Ui, error: String) {
+        self.status = format!("Could not update keyboard audio: {error}");
+        ui.colored_label(theme::RED, &self.status);
+        // Stop on invalid edits so releases cannot be lost behind a validation error.
+        self.record_note_events(&[NoteEvent::Panic]);
+        self.keyboard_player = None;
+        self.keyboard.reset();
     }
 }

@@ -1,6 +1,10 @@
 //! Bounded, sample-by-sample synthesis for the performance keyboard.
 use crate::delay::{stereo_delay_frame_counts, stereo_delay_input};
 use crate::effects::InsertProcessor;
+use crate::performance::{
+    PERFORMANCE_SOURCE_COUNT, PerformanceRoute, VoicePerformanceBase, apply_to_insert_effects,
+    validate_values,
+};
 use crate::polyphony::{oldest_voice_to_steal, release_frame_count};
 use crate::render::{DcBlocker, ModulationState};
 use crate::voice::{VoiceControls, VoiceState};
@@ -21,6 +25,7 @@ pub struct LiveControls {
     pub waveshaper: Option<Waveshaper>,
     pub delay: Option<Delay>,
     pub inserts: Vec<InsertEffect>,
+    pub performance_values: Option<[f32; PERFORMANCE_SOURCE_COUNT]>,
 }
 
 impl LiveControls {
@@ -36,6 +41,7 @@ impl LiveControls {
             waveshaper: patch.waveshaper.clone(),
             delay: patch.delay.clone(),
             inserts: Vec::new(),
+            performance_values: patch.performance.as_ref().map(|patchbay| patchbay.values),
         }
     }
 }
@@ -44,11 +50,14 @@ struct Voice {
     pitch: u8,
     glide_from_semitones: f32,
     held: bool,
+    base_scalars: VoicePerformanceBase,
+    routes: Vec<PerformanceRoute>,
     patch: Patch,
     state: VoiceState,
     modulation: ModulationState,
     frame: u64,
     gate: Option<f32>,
+    gate_frame: Option<u64>,
     release_end_frame: Option<u64>,
 }
 
@@ -59,6 +68,7 @@ impl Voice {
     fn release(&mut self) {
         if self.gate.is_none() {
             self.gate = Some(self.time());
+            self.gate_frame = Some(self.frame);
             self.release_end_frame = Some(
                 self.frame
                     + release_frame_count(
@@ -82,6 +92,9 @@ impl Voice {
 pub struct LiveSynth {
     patch: Patch,
     controls: LiveControls,
+    performance_values: [f32; PERFORMANCE_SOURCE_COUNT],
+    effective_waveshaper: Option<Waveshaper>,
+    effective_delay: Option<Delay>,
     voices: Vec<Voice>,
     sustain: bool,
     delay_line: Vec<[f32; 2]>,
@@ -97,8 +110,20 @@ impl LiveSynth {
     pub fn new(patch: Patch) -> Result<Self, Error> {
         patch.validate()?;
         let polyphony = usize::from(patch.polyphony.unwrap_or(32));
+        let controls = LiveControls::for_patch(&patch);
+        let performance_values = patch.effective_performance_values();
+        let routes = patch.effective_performance_routes();
+        let (effective_waveshaper, effective_delay) = apply_to_insert_effects(
+            controls.waveshaper.as_ref(),
+            controls.delay.as_ref(),
+            &routes,
+            performance_values,
+        );
         Ok(Self {
-            controls: LiveControls::for_patch(&patch),
+            controls,
+            performance_values,
+            effective_waveshaper,
+            effective_delay,
             delay_line: vec![[0.0; 2]; patch.sample_rate as usize * 2 + 1],
             patch,
             voices: Vec::with_capacity(polyphony),
@@ -126,6 +151,42 @@ impl LiveSynth {
                 / (60.0 * f64::from(self.patch.sample_rate))
     }
 
+    fn refresh_effective_inserts(&mut self) {
+        let routes = self.patch.effective_performance_routes();
+        let (waveshaper, delay) = apply_to_insert_effects(
+            self.controls.waveshaper.as_ref(),
+            self.controls.delay.as_ref(),
+            &routes,
+            self.performance_values,
+        );
+        self.effective_waveshaper = waveshaper;
+        self.effective_delay = delay;
+    }
+
+    pub fn set_performance_values(
+        &mut self,
+        values: [f32; PERFORMANCE_SOURCE_COUNT],
+    ) -> Result<(), Error> {
+        validate_values(&values)?;
+        self.performance_values = values;
+        self.controls.performance_values = Some(values);
+        self.refresh_effective_inserts();
+        let sample_rate = self.patch.sample_rate;
+        for voice in &mut self.voices {
+            voice
+                .base_scalars
+                .apply(&voice.routes, values, &mut voice.patch);
+            if let Some(gate_frame) = voice.gate_frame {
+                voice.release_end_frame = Some(
+                    gate_frame
+                        + release_frame_count(voice.patch.envelope.release_seconds, sample_rate)
+                            as u64,
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Use an edited patch for subsequent notes, preserving held voices and tails.
     /// A sample-rate change requires a new audio source.
     pub fn set_patch(&mut self, patch: Patch) -> Result<(), Error> {
@@ -135,7 +196,15 @@ impl LiveSynth {
                 "live sample rate cannot change".to_owned(),
             ));
         }
+        let next_values = patch
+            .performance
+            .as_ref()
+            .map(|patchbay| patchbay.values)
+            .or(self.controls.performance_values)
+            .unwrap_or(crate::performance::CENTERED_PERFORMANCE_VALUES);
         self.patch = patch;
+        self.performance_values = next_values;
+        self.refresh_effective_inserts();
         Ok(())
     }
 
@@ -171,15 +240,53 @@ impl LiveSynth {
         } else {
             self.current_beat()
         };
-        let mut patch = self.patch.clone();
-        patch.filter.clone_from(&controls.filter);
-        patch.waveshaper.clone_from(&controls.waveshaper);
-        patch.delay.clone_from(&controls.delay);
-        patch.validate()?;
-        self.patch = patch;
-        for voice in &mut self.voices {
-            voice.patch.filter =
-                pitched_filter(controls.filter.clone(), voice.pitch, self.patch.sample_rate);
+        if let Some(values) = controls.performance_values {
+            validate_values(&values)?;
+        }
+        let next_performance_values = controls
+            .performance_values
+            .unwrap_or(self.performance_values);
+        let filter_changed = controls.filter != self.controls.filter;
+        let waveshaper_changed = controls.waveshaper != self.controls.waveshaper;
+        let delay_changed = controls.delay != self.controls.delay;
+        let performance_changed = next_performance_values != self.performance_values;
+        if filter_changed || waveshaper_changed || delay_changed {
+            // Only validate updated fields without cloning the whole sample patch.
+            let candidate = Patch {
+                sample_rate: self.patch.sample_rate,
+                filter: controls.filter.clone(),
+                waveshaper: controls.waveshaper.clone(),
+                delay: controls.delay.clone(),
+                ..Patch::default()
+            };
+            candidate.validate()?;
+            self.patch.filter.clone_from(&candidate.filter);
+            self.patch.waveshaper.clone_from(&candidate.waveshaper);
+            self.patch.delay.clone_from(&candidate.delay);
+        }
+        if filter_changed || performance_changed {
+            self.performance_values = next_performance_values;
+            for voice in &mut self.voices {
+                if filter_changed {
+                    voice.base_scalars.update_filter(pitched_filter(
+                        controls.filter.clone(),
+                        voice.pitch,
+                        self.patch.sample_rate,
+                    ));
+                }
+                voice
+                    .base_scalars
+                    .apply(&voice.routes, next_performance_values, &mut voice.patch);
+                if let Some(gate_frame) = voice.gate_frame {
+                    voice.release_end_frame = Some(
+                        gate_frame
+                            + release_frame_count(
+                                voice.patch.envelope.release_seconds,
+                                self.patch.sample_rate,
+                            ) as u64,
+                    );
+                }
+            }
         }
         if controls.delay.is_none() && self.controls.delay.is_some() {
             self.delay_line.fill([0.0; 2]);
@@ -198,6 +305,9 @@ impl LiveSynth {
         self.beat_anchor = next_beat;
         self.beat_anchor_frame = self.frame;
         self.controls = controls;
+        if waveshaper_changed || delay_changed || performance_changed {
+            self.refresh_effective_inserts();
+        }
         Ok(())
     }
 
@@ -255,6 +365,9 @@ impl LiveSynth {
             filter.cutoff_hz = (filter.cutoff_hz * 2.0_f32.powf(patch.accent_filter_octaves))
                 .min(patch.sample_rate as f32 * 0.49);
         }
+        let base_scalars = VoicePerformanceBase::from_patch(&patch);
+        let routes = self.patch.effective_performance_routes().into_owned();
+        base_scalars.apply(&routes, self.performance_values, &mut patch);
         match self.patch.voice_mode {
             VoiceMode::Poly => {
                 self.voices.retain(|voice| voice.pitch != pitch);
@@ -271,9 +384,12 @@ impl LiveSynth {
                     voice.pitch = pitch;
                     voice.glide_from_semitones = glide_from_semitones;
                     voice.held = true;
+                    voice.base_scalars = base_scalars;
+                    voice.routes = routes;
                     voice.patch = patch;
                     voice.state.select_note(&voice.patch, pitch);
                     voice.gate = None;
+                    voice.gate_frame = None;
                     voice.release_end_frame = None;
                     return Ok(());
                 }
@@ -289,11 +405,14 @@ impl LiveSynth {
             pitch,
             glide_from_semitones,
             held: true,
+            base_scalars,
+            routes,
             state: VoiceState::new(&patch, pitch),
             modulation,
             patch,
             frame: 0,
             gate: None,
+            gate_frame: None,
             release_end_frame: None,
         });
         Ok(())
@@ -406,12 +525,12 @@ impl LiveSynth {
             let angle = (self.controls.pan + 1.0) * std::f32::consts::FRAC_PI_4;
             [mono * angle.cos(), mono * angle.sin()]
         };
-        if let Some(waveshaper) = &self.controls.waveshaper {
+        if let Some(waveshaper) = &self.effective_waveshaper {
             for sample in &mut stereo {
                 *sample = waveshaper.process(*sample);
             }
         }
-        if let Some(delay) = &self.controls.delay {
+        if let Some(delay) = &self.effective_delay {
             let [left_frames, right_frames] =
                 stereo_delay_frame_counts(self.patch.sample_rate, delay, self.controls.tempo_bpm);
             let read_left =
@@ -1772,5 +1891,84 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn persisted_performance_values_match_offline_and_update_held_and_releasing_voices() {
+        let patch = crate::preset("brass-mono").unwrap();
+        let mut dry_routed = Patch {
+            sample_rate: 8_000,
+            voice_mode: VoiceMode::Poly,
+            delay: None,
+            performance: Some(crate::PerformancePatchbay {
+                values: [0.9, 0.8, 0.5, 0.5, 0.5],
+                routes: patch.effective_performance_routes().into_owned(),
+            }),
+            ..patch.clone()
+        };
+        assert_offline_matches_live(dry_routed.clone(), &[test_note(60, 0.0, 0.2)]);
+
+        // Re-center and verify updating performance values on a held + releasing voice changes output
+        // immediately while keeping oscillator/delay continuity and extended release tails.
+        let mut routed = Patch {
+            delay: patch.delay.clone(),
+            ..dry_routed.clone()
+        };
+        dry_routed.polyphony = Some(4);
+        routed.polyphony = dry_routed.polyphony;
+        routed.envelope.release_seconds = 0.2;
+        routed.performance = Some(crate::PerformancePatchbay {
+            values: [0.2, 0.5, 0.5, 0.5, 0.5],
+            routes: vec![
+                crate::PerformanceRoute {
+                    source: crate::PerformanceSource::Xy1X,
+                    destination: crate::PerformanceDestination::FilterCutoff,
+                    depth: 3.0,
+                },
+                crate::PerformanceRoute {
+                    source: crate::PerformanceSource::Xy2X,
+                    destination: crate::PerformanceDestination::AmpRelease,
+                    depth: 0.4,
+                },
+                crate::PerformanceRoute {
+                    source: crate::PerformanceSource::Knob,
+                    destination: crate::PerformanceDestination::DelayMix,
+                    depth: 0.4,
+                },
+            ],
+        });
+        let mut live = LiveSynth::new(routed.clone()).unwrap();
+        let mut reference = LiveSynth::new(routed).unwrap();
+        live.note_on(60, 100).unwrap();
+        live.note_on(64, 100).unwrap();
+        reference.note_on(60, 100).unwrap();
+        reference.note_on(64, 100).unwrap();
+        for _ in 0..800 {
+            live.next_frame();
+            reference.next_frame();
+        }
+        live.note_off(64);
+        reference.note_off(64);
+        for _ in 0..400 {
+            live.next_frame();
+            reference.next_frame();
+        }
+        live.set_performance_values([1.0, 0.5, 1.0, 0.5, 1.0])
+            .unwrap();
+        let changed: Vec<[f32; 2]> = (0..800).map(|_| live.next_frame()).collect();
+        let baseline: Vec<[f32; 2]> = (0..800).map(|_| reference.next_frame()).collect();
+        assert_ne!(changed, baseline);
+        assert!(
+            changed
+                .iter()
+                .flatten()
+                .all(|sample| sample.is_finite() && sample.abs() <= 1.0)
+        );
+        // Extended release keeps the releasing note alive longer than baseline.
+        for _ in 0..1_200 {
+            live.next_frame();
+            reference.next_frame();
+        }
+        assert!(live.voice_count() > reference.voice_count());
     }
 }

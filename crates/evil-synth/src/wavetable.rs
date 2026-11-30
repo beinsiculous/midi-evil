@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 const BASE_TABLE_LEN: usize = 2_048;
 const LEVEL_COUNT: usize = 10;
 const MAX_HARMONIC: usize = 64;
-const TABLE_COUNT: usize = 31;
+const TABLE_COUNT: usize = 43;
 
 struct WaveTable {
     levels: Vec<Vec<f32>>,
@@ -126,8 +126,165 @@ fn coefficient(index: usize, harmonic: usize) -> (f32, f32) {
             };
             (a, 0.0)
         }
-        _ => numerical_coefficient(index, harmonic),
+        23..=30 => numerical_coefficient(index, harmonic),
+        31..=42 => tonal_coefficient(index, harmonic),
+        _ => unreachable!("table index out of range"),
     }
+}
+
+fn sparse_harmonic_amplitude(harmonic: usize, weights: &[(usize, f32)]) -> f32 {
+    weights
+        .iter()
+        .find_map(|&(index, amplitude)| (index == harmonic).then_some(amplitude))
+        .unwrap_or(0.0)
+}
+
+fn tonal_coefficient(index: usize, harmonic: usize) -> (f32, f32) {
+    let n = harmonic as f32;
+    let b = match index {
+        // Warm tine EP
+        31 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.22),
+                (3, 0.14),
+                (4, 0.06),
+                (5, 0.09),
+                (7, 0.05),
+                (9, 0.025),
+            ],
+        ),
+        // Bright glassy EP
+        32 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.30),
+                (3, 0.26),
+                (4, 0.12),
+                (5, 0.18),
+                (6, 0.08),
+                (7, 0.12),
+                (9, 0.08),
+                (11, 0.05),
+                (13, 0.03),
+            ],
+        ),
+        // Metallic FM bell cluster
+        33 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.18),
+                (3, 0.34),
+                (4, 0.42),
+                (6, 0.24),
+                (7, 0.30),
+                (10, 0.18),
+                (13, 0.12),
+                (16, 0.07),
+            ],
+        ),
+        // Crystalline FM shimmer
+        34 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.45),
+                (5, 0.22),
+                (6, 0.35),
+                (8, 0.18),
+                (9, 0.28),
+                (12, 0.20),
+                (15, 0.14),
+                (18, 0.09),
+            ],
+        ),
+        // Tonewheel organ drawbar registration
+        35 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.85),
+                (3, 0.60),
+                (4, 0.55),
+                (6, 0.38),
+                (8, 0.32),
+                (12, 0.12),
+            ],
+        ),
+        // Principal + mixture pipe organ
+        36 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.78),
+                (3, 0.52),
+                (4, 0.48),
+                (5, 0.28),
+                (6, 0.34),
+                (8, 0.28),
+                (10, 0.15),
+                (12, 0.16),
+                (16, 0.08),
+            ],
+        ),
+        // Warm analog bass fundamental + smooth rolloff
+        37 => match harmonic {
+            1 => 1.0,
+            2 => 0.68,
+            3 => 0.42,
+            4 => 0.24,
+            5..=16 => 1.0 / n.powf(1.35),
+            _ => 0.0,
+        },
+        // Woody hollow odd-dominant bass
+        38 => sparse_harmonic_amplitude(
+            harmonic,
+            &[
+                (1, 1.0),
+                (2, 0.18),
+                (3, 0.62),
+                (4, 0.10),
+                (5, 0.38),
+                (7, 0.22),
+                (9, 0.12),
+                (11, 0.06),
+            ],
+        ),
+        // Plucked narrow-pulse clavinet comb
+        39 if harmonic <= 24 => {
+            let comb = (std::f32::consts::PI * n * 0.14).sin() / n.powf(0.65);
+            let boost = if (2..=9).contains(&harmonic) {
+                1.35
+            } else {
+                1.0
+            };
+            comb * boost
+        }
+        // Clarinet/oboe odd-core reed
+        40 => match harmonic {
+            2 => 0.12,
+            4 => 0.08,
+            6 => 0.05,
+            h if h <= 19 && h % 2 == 1 => 1.0 / n.powf(1.05),
+            _ => 0.0,
+        },
+        // Resonant brass formant
+        41 if harmonic <= 20 => {
+            let formant = (-((n - 3.5) / 2.2).powi(2)).exp();
+            (1.0 / n.powf(0.85)) * (0.55 + 0.75 * formant)
+        }
+        // Open vocal formant
+        42 if harmonic <= 20 => {
+            0.75 * (-((n - 1.0) / 1.2).powi(2)).exp()
+                + 0.95 * (-((n - 3.5) / 1.6).powi(2)).exp()
+                + 0.55 * (-((n - 8.0) / 2.0).powi(2)).exp()
+        }
+        _ => 0.0,
+    };
+    (0.0, b)
 }
 
 fn numerical_coefficient(index: usize, harmonic: usize) -> (f32, f32) {
@@ -196,5 +353,31 @@ mod tests {
         }
         assert_eq!(level_for_phase_step(0.49), LEVEL_COUNT - 1);
         assert_eq!(level_for_phase_step(0.0), 0);
+    }
+
+    #[test]
+    fn tonal_additive_tables_are_pairwise_distinct() {
+        let waveforms = (31..TABLE_COUNT)
+            .map(|index| {
+                (0..128)
+                    .map(|frame| sample(index, frame as f32 / 128.0, 1.0 / 128.0))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        for left in 0..waveforms.len() {
+            for right in (left + 1)..waveforms.len() {
+                let max_difference = waveforms[left]
+                    .iter()
+                    .zip(&waveforms[right])
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f32, f32::max);
+                assert!(
+                    max_difference > 0.01,
+                    "tonal tables {} and {} were nearly identical",
+                    left + 31,
+                    right + 31
+                );
+            }
+        }
     }
 }
