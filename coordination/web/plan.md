@@ -1889,6 +1889,325 @@ prompt and a real device are judged here.
 messages, which this build never asks the right to read; an event's own timestamp, which
 neither build uses — an issue for both, filed when this section settles.
 
+## W5a — the shared crates read and write bytes (`#7`, first half) — settled 2026-11-30
+
+The batch after W3. The Decisions hold (D10 is the one this batch answers: W5a is the byte
+interfaces, W4 the worker that stands on them, W5b the browser's dialogs, saves and
+downloads). Written against `jesse` at `266b6ac`; reviewed in plan mode over three rounds by
+deepseek and gemini, twenty-one findings of the first two rounds and all nine of the third
+taken in.
+One batch, one executor, no screen in it. Nothing a person sees or hears changes on the
+desktop; in the browser one error sentence changes (Builds, item 5), and the batch has no
+sitting.
+
+### What this section decides
+
+A browser has no file system. Today the shared crates reach the disk in four ways: a render
+resolves a track's sound by joining a name onto a directory (`evil-render`'s `load_patch` and
+`load_drum_kit`, through `RenderSnapshot`'s `reference_base: PathBuf`, and `evil-exports`'
+`patch_base: &Path`); audio is decoded from and encoded to a path (`evil-synth`'s `read_wav`,
+`read_aiff`, `read_audio`, `write_wav`; `evil-imports`' `read_wav`, `analyze_file`); a document
+is loaded from and saved to a path (`Project::load`, `save`, `atomic_write`, `DrumKit::read`,
+`import_midi_file`); and the recovery draft does all of it in one function (`create_draft`
+reads a recording by path and saves a project by path). All of it compiles for `wasm32` —
+`std::fs` exists there — and fails when called. So the browser build type-checks while holding
+calls that cannot work, and nothing says which.
+
+After this batch: **every one of those has a form that takes or gives bytes, on every target;
+the forms that take a path exist only where there is a file system; and on `wasm32` a call
+that would have needed the disk does not compile.** Kits and patches carry their audio inside
+their JSON, so a project has exactly two kinds of outside reference — a patch named by a
+`.json` path and a kit named by an `.evilkit` path — and the resolver is that small.
+
+### Builds
+
+1. **The resolver, in `evil-render`.** A trait, `InstrumentSources`, with two acts. **Read**:
+   given a kind (patch or kit), the reference a project holds for it (the string in
+   `InstrumentSource::Synth { patch }` or `DrumKit { kit }`) and the most bytes the caller
+   will take, give that source's bytes — **never more than the limit plus one byte, cut
+   there** — or say why not. The cut is the whole of the limit's enforcement in the
+   resolver: it is the loader that sees one byte too many and says so, in its own order and
+   its own words, so both implementations behave alike on the same file. **Shared**: give an owned copy of itself that a render can keep and send to
+   another thread (`Arc<dyn InstrumentSources + Send + Sync>`) — `render_project` is handed a
+   borrow and builds a `RenderSnapshot` that outlives it. Its error is a type of its own,
+   carrying the reference and one of two things: not among the sources given; an I/O
+   failure, with the path that was tried and the system's error. The limit
+   is a `u64` and "no limit" is `u64::MAX`, so the read's "one byte more" is a saturating
+   add: a kit is read under `MAX_BANK_BYTES`, **a patch under no limit, as now**
+   (`load_patch_file` reads a patch whole today, and a new refusal would be a new sentence).
+   The shape — a trait with these two acts, implemented for `Path` and `PathBuf`, held as
+   `Arc<dyn … + Send + Sync>`, passed as `&(impl … + ?Sized)`, a trait object passed back
+   through the same functions — was compiled and run as a model before this section was settled. Built-in names (`evil_synth::preset`'s, `"maxwell"`, `"chiptune"`) never reach it,
+   as now. Two implementations:
+   - **a directory** — `impl InstrumentSources for Path` and `for PathBuf`, compiled only where
+     `not(target_arch = "wasm32")`: it reads `self.join(reference)`, stopping at the limit plus
+     one byte as `DrumKit::read` does now, so an oversized bank is never read whole; the
+     bounded read is one helper over `impl Read`, so a test can hand it a reader
+     that counts. Its `shared` is its `PathBuf`. `load_patch` and `load_drum_kit` turn the
+     resolver's error into today's, sentence for sentence: `Error::PatchIo` with the joined
+     path; the kit's `InvalidKit` with the operating system's message; "bank exceeds 128 MiB";
+     and a file that is not UTF-8 says what `read_to_string` says now. **The order of a
+     kit's checks stays today's**: the bounded read, then UTF-8, then the length — a bank
+     over the limit whose first bytes are not text says it is not text, as now.
+   - **a set held in memory** — `MemorySources`, on every target: a map from a kind and a
+     reference to bytes, empty by default, filled by `insert`; the map and each entry's
+     bytes are behind `Arc`s, so `shared` copies no audio and an `insert` made while a
+     render holds a share copies only the map. A share is what the set held when it was
+     taken: a render sees every insert made before its snapshot and none after. A read cuts
+     at the limit plus one, as the directory's does. **Its key is the kind with the project's
+     reference string, byte for byte** — a patch and a kit may share a name and are two
+     entries — a `../` or an
+     absolute reference is a key like any other, and nothing is normalised: the desktop's
+     `join` normalises nothing either, and which picked file answers which reference is
+     W5b's to settle with the person. A reference it does not hold is an error that names
+     the reference and says it is not among the files given — one sentence, made once, since
+     W4 and W5b will show it to a person. **Where each caller says it:** `load_patch` and `load_drum_kit` give it as one new
+     variant of `evil_render::Error` that shows the resolver's sentence and nothing more
+     (the only new public variant in the batch; `compat/` may match on the enum, which is
+     gate 6's to find); `evil-exports` and `Sound::load` therefore show the bare sentence,
+     and a render shows it as it shows every failure to resolve today — inside
+     `InstrumentResolution`, "could not resolve instrument source …: " and then the
+     sentence, once. Each of the three is a test.
+   And one function for W4 and W5b to stand on: `required_sources(&Project)`, each kind-and-reference
+   a project names that is not built in, once, in instrument order. **It asks the loaders'
+   own question** — one predicate of a kind and a reference, used by `load_patch`,
+   `load_drum_kit`, it, and the application's two copies of the rule in `instruments.rs`
+   (`Sound::from_source` and the rebase), says whether a reference is built in — and the
+   rule is each loader's own, which differ: a patch is a file when its name ends `.json` in
+   any case; a kit is a file unless it is exactly `maxwell` or `chiptune`, so a kit named
+   `drums` is a file. It lists every
+   instrument's reference, whether or not a track sounds it: it is what the project names.
+   A render still resolves only what it plays, so a missing source nothing plays stops
+   nothing; W4 and W5b are owed that distinction in their sections.
+   `load_patch`, `load_drum_kit`, the whole render family — `render_project`,
+   `render_project_scoped`, `render_project_range`, `render_project_scoped_range` — and
+   `evil-exports`' `export_native_project` take `&(impl InstrumentSources + ?Sized)` where
+   they take `&Path` today; the family builds its snapshot from `sources.shared()`. **Because the trait is implemented for a path, every existing caller — this
+   workspace's, its tests', and `compat/`'s — compiles unchanged on the desktop, with no twin
+   names**; that is what the plan's "the old path-based signatures stay as thin wrappers"
+   comes to. `RenderSnapshot` holds `Arc<dyn InstrumentSources + Send + Sync>` in place of
+   `reference_base`, and its four constructors take
+   `impl InstrumentSources + Send + Sync + 'static` where they take `PathBuf`. **The first
+   thing built is the test that calls each widened function with a `&Path`, a `&PathBuf`,
+   `Path::new(".")` and a `&MemorySources`, and each constructor with a `PathBuf` and a
+   `MemorySources`** (`evil-exports`' in `evil-exports`, which is the crate that can see
+   both): if that shape does not compile, the executor stops and says so before touching a
+   call site. One caller this cannot keep: a constructor handed `Default::default()` no
+   longer infers its type. None is in this workspace; gate 6 says whether `compat/` has one.
+   `load_patch_file(path)` and `export_native_project_to_path` are files by their nature and
+   become native-only.
+2. **Audio as bytes, in `evil-synth`.** `decode_wav(&[u8])`, `decode_aiff(&[u8])` and
+   `decode_audio(file_name, &[u8])` — the last chooses by the name's extension exactly as
+   `read_audio` does — with every bound and message the path forms have now.
+   `RenderedSound::to_wav_bytes` and `StereoSound::to_wav_bytes`, each with its
+   cancellation-aware form, giving the same bytes `write_wav` puts in a file, held by a test
+   that compares them. **Each format's rules are written once, over `Read + Seek` for
+   decoding and `Write + Seek` for encoding; the path form hands that a file, the byte form a
+   cursor.** So the desktop still refuses a three-hour WAV from its header without reading
+   it, still writes a render a frame at a time, still discovers a full disk when it happens,
+   and a cancelled write still leaves the partial file `render_job.rs` describes. (AIFF is
+   read whole by `read_aiff` today and stays so.) **A cancelled `to_wav_bytes` gives the
+   cancellation error and no bytes.** The path forms stay, native-only — `read_mono_wav`
+   and `read_mono_aiff` with them; the byte forms need no mono twin, since
+   `DecodedAudio::into_mono` is the whole of it. Over a `Vec`, the encoder is handed
+   `&mut Cursor`, so the bytes are still there when hound's `finalize` has consumed the
+   writer. `SampleOscillator` and `DrumPad`
+   gain `from_audio_bytes(file_name, &[u8])` — the name gives the stem that becomes the
+   sample's name and the extension that chooses the decoder. **Their `read*` forms are not
+   wrappers of it**: they go on calling the path decoders, which refuse an over-long file
+   from its header, and both ways in meet at `from_decoded`. They become native-only.
+3. **Documents as bytes.** `Project::from_json` and `to_json_pretty`, `DrumKit::from_json` and
+   `to_json`, and `evil_imports::import_midi(&[u8])` already are. `DrumKit::from_bytes(&[u8])`
+   is added with `read`'s bound and `read`'s sentence, and `read` becomes the bounded read
+   and then it; `from_json` takes a string already in memory and stays unbounded, as now.
+   `Project::load` and `save`, `atomic_write`, `DrumKit::read`, `import_midi_file` and
+   `append_midi_file` become native-only (`append_midi` on bytes exists or is added, whichever
+   the executor finds). `DrumKit::read` hands `from_bytes` what its bounded read gave, so
+   the order of a kit's checks is `from_bytes`' and is one order for a file, a directory's
+   source and a memory set's. That removes `evil-project`'s atomic save from the `wasm32` build, and with it
+   the one lint (`drop(file)`) that kept the shared crates out of the `wasm32` clippy run.
+4. **The recovery draft, in `evil-imports`.** `decode_wav(&[u8])` and
+   `analyze_bytes(&[u8])` beside `read_wav` and `analyze_file`, which become native-only; and `draft_from_bytes(name,
+   bytes, bpm, grid)` giving the drafted `Project` and what the report holds apart from where
+   it was saved — everything `create_draft` does between reading the recording and saving the
+   project. `create_draft(source, output, …)` stays, native-only, and — like `read_wav` and
+   `analyze_file` — **goes on opening its recording through hound by path**, so a missing or
+   unreadable recording says what it says today; it shares everything after the decode with
+   `draft_from_bytes`, then saves and fills the report's `output`; its `DraftReport` reads as it does now, field for
+   field. The crate's binary (`src/main.rs`) is the desktop's and is not built for `wasm32`.
+   No bound is added to the analysis: the desktop has none and must not change, and the
+   browser's ceiling is W4's to state, where the analysis runs in the worker.
+5. **The application's own calls** (`crates/midi-evil`), where a path form is used outside a
+   test. Three kinds, and the executor lists every site it finds under one of them in its
+   report — the planner's list below is from a grep and is not to be trusted over the
+   compiler:
+   - **the render and the sounds a project names** — `app.rs`'s `RenderSnapshot`
+     constructions for a preview and `load_patch` / `load_drum_kit` against `patch_base()`,
+     and `instruments.rs`'s `Sound::load`, which takes the sources as an argument in place
+     of its `Path::new(".")`. `Sound::from_source` makes a sound for every instrument a
+     project names, and on the desktop turns a file's reference into an absolute path; on
+     the browser's platform it keeps the reference as the project wrote it, since that is
+     the memory set's key and a browser has no directory to join it to. The application
+     **owns one `MemorySources`** for the open document — a field, empty in this batch,
+     which W5b fills — and one function gives the sources for the open document: on the
+     desktop the directory `patch_base()` gives now; in the browser a share of that set. A
+     test on the browser's platform (the kind `front_end_browser_tests.rs` already runs
+     natively) holds the whole chain: a project naming a patch file and a kit file,
+     `required_sources`, the set filled with exactly those keys, `Sound::from_source`,
+     `load`, and a preview render that resolves both. So
+     W3a's "a track whose sound is named by a path cannot be resolved" becomes the resolver's
+     own sentence in the browser, and the playing row that hears today's error moves to it.
+   - **a file command the browser already refuses or does not show** — open, save, the linked
+     MIDI, MIDI import and export, the WAV, stem and part exports with their snapshots, patch load and save, the bank's kit and pad files, the patch
+     lab's sample import and audition export, the recovery draft, and the render job's
+     publication to a path. In `render_job.rs` that is a set, gated together:
+     `destination_identity`, `validate_destination_parent`, `PublicationLock`,
+     `TemporaryOutput`, `publish_wav`, `WavExportQueue`, the `start_*_wav` constructors, and
+     the branch of `spawn` that has an output path — **`RenderJob` itself, `WorkerPlace` and
+     the render that publishes nothing stay on `wasm32`, since they are how the browser
+     plays**; the executor's report gives the set as it found it. Each body that touches a path is compiled only for the
+     desktop; the browser's side is what it is today — the command refused through
+     `platform.rs` with its reason, or not shown — and **no reason, no show-list entry and no
+     refusal changes in this batch**. Where the compiler forces a browser-side body to exist,
+     it is the refusal the command already gives, not a new sentence and not a panic. **The
+     report says, for each command in this kind, how the browser keeps a person from it
+     today** (which refusal, or which show-list entry). One that turns out to be reachable
+     in the browser is a finding about the tree as it is: it is reported, given the
+     refusal its neighbours have, and named in the commit.
+6. **The lint that W1 could not have.** `scripts/check_wasm.sh` checks and lints
+   `-p evil-project -p evil-performance -p evil-synth -p evil-beats -p evil-imports
+   -p evil-exports -p evil-render`, their libraries (`--lib`), for `wasm32-unknown-unknown`
+   with `-D warnings`, beside
+   `midi-evil` and `evil-web`, in both feature sets; the `wasm-check` workflow runs the same
+   script, so CI holds it.
+
+### What must not change
+
+- **Desktop behaviour, by one byte or one sentence.** A project renders to the same samples; a
+  WAV written through the path form is the bytes it is today; every error a person can be
+  shown reads as it does now. The existing tests are the hold: none is deleted or loosened,
+  and one that must change is named in the report with why. They do not hold the sentences,
+  so tests are added that do, written against the tree *before* the change and passing
+  after it: a missing patch, a missing kit, a patch and a kit that are not UTF-8, a missing
+  WAV through `evil_synth::read_wav`, `DrumPad::read` and `SampleOscillator::read`, and
+  through `evil_imports::read_wav`, `analyze_file` and `create_draft`; and a render written
+  into a directory that is not there.
+- **Public names a caller outside the workspace may use.** `compat/` (not on bob-ross; issue
+  `#22`) calls the path forms. None is renamed or removed on the desktop; where a signature
+  widens from `&Path` to the trait, a `&Path`, a `&PathBuf` and `Path::new(".")` all still
+  pass. The executor proves it with a test in `evil-render` that calls each widened function
+  with each of the three.
+- **The DSP.** `evil-synth`'s synthesis, `evil-beats`' voices and `evil-render`'s mix are not
+  touched; this batch moves where bytes come from, not what is done with them.
+- **The browser's page.** No surface is shown or hidden, no command gains or loses a refusal.
+  **One sentence changes, and it is the only one:** a track whose sound is named by a path,
+  played in the browser, is refused with the memory set's sentence in place of the file
+  system's error.
+  The application's bundle stays inside its 7 MiB budget (6.10 MiB now); the report gives the
+  new size and, if it grew by more than 50 KiB, why.
+
+### Gate
+
+1. `cargo fmt --all -- --check`; `cargo test --workspace`; `cargo clippy --workspace
+   --all-targets -- -D warnings`; `tools/audit-public-packages.sh --allow-dirty`.
+2. New native tests, one per claim above: bytes in equals path in for WAV (mono, stereo, float,
+   each integer width the path tests cover), AIFF and AIFC; `to_wav_bytes` equals the file
+   `write_wav` writes, mono and stereo; `decode_audio` chooses as `read_audio` does for each
+   extension and for none; a project rendered through a directory and through a
+   `MemorySources` holding the same two files (a patch and a kit) gives equal samples; a
+   reference the memory set does not hold gives the one sentence, from a render and from the
+   MIDI export; the same with a `../` and an absolute reference as the keys; `required_sources`; the
+   limit is kept by both implementations (a source one byte over is refused, and the bounded
+   read, handed a counting reader, asks for no more than the limit plus one); a three-hour
+   WAV's header is refused by the path form having read no more than the header (the same
+   counting reader); the same refusal through `DrumPad::read` and `SampleOscillator::read`; a cancelled
+   `to_wav_bytes` gives the error; a patch file larger than a kit may be still loads; an
+   over-long bank that is not text says it is not text, from `DrumKit::read`, from a
+   directory and from a memory set alike; a patch and a kit under one reference both
+   resolve; an insert after a share is not in that share and is in the next; a missing reference as a render,
+   the MIDI export and `Sound::load` each say it; `required_sources` with a capitalised
+   suffix, a capitalised built-in, a repeat, a kit whose name ends `.json` and a kit with
+   no extension; `draft_from_bytes` gives
+   the project `create_draft` saves, compared after a load; the sentences listed under "What
+   must not change"; the three ways of passing a directory.
+3. **The `wasm32` side, which is the point of the batch.** `scripts/check_wasm.sh` with item
+   6's packages, clean. And a test that runs *in* wasm, not only compiles for it:
+   `wasm-bindgen-test` under Node — no browser, no page — in a crate of its own,
+   `wasm-tests/`, **not a member of the workspace** (its manifest has its own `[workspace]`
+   table, and the root's `exclude` names it), so `cargo test --workspace`, the workspace's
+   clippy and fmt, and the package audit's exact membership list never see it; its
+   tests are `cfg(target_arch = "wasm32")`, and `scripts/test_wasm.sh` is the only thing
+   that builds it — `--locked` — and also runs `cargo fmt --check` and clippy on it for this
+   target. Its
+   dependencies are the shared crates, `sha2` and `wasm-bindgen-test` and nothing that needs
+   an operating system (the shared crates' own test modules pull in `tempfile`, which does
+   not build for this target). `wasm-bindgen-test` is pinned to the release that goes with
+   the `wasm-bindgen` already locked (`=0.2.129`). Being outside the workspace it has a lock
+   of its own, tracked; **the script fails unless every package the two locks share is at one version in
+   both**, so the one runner serves both and the bytes under test are made by the code the
+   application ships. The runner is `wasm-bindgen-test-runner` from
+   `target/tools`, provisioned by the same function `build_wasm.sh` uses to install the
+   lock's version when it is absent or another — moved into `scripts/lib` so there is one
+   (`cargo install wasm-bindgen-cli` puts the runner beside the CLI: it is in
+   `target/tools/bin` now) — and the workflow sets up Node. It holds, with fixtures brought
+   in by `include_bytes!`: a project opened from bytes, rendered against a `MemorySources`
+   holding a patch file and a kit file, encoded by `to_wav_bytes`, gives bytes whose SHA-256
+   is a constant the test asserts — **this target's own constant**, recorded with the
+   `rustc` version that made it. GitHub's stable runs ahead of this machine's and the
+   target's mathematics is the standard library's own, so under another `rustc` the test
+   prints both hashes and both versions in a line the script repeats at its end, and does
+   not fail on the hash; under the recorded one a different hash fails. Everything else in
+   the crate is asserted under any version; a native test asserts the
+   desktop's constant for the same project, and whether the two constants are one is the
+   first-run question below, answered in the report and written into the plan; a missing
+   reference gives the sentence; a WAV decoded, drafted by `draft_from_bytes` and serialised
+   gives the JSON `draft_from_bytes` gives on the desktop, from a fixture whose onsets sit
+   well inside their grid steps (the analysis is floating point too, and is part of the
+   first-run question below); MIDI in, export out, equal to the
+   desktop's bytes. A script, `scripts/test_wasm.sh`, runs it; the `wasm-check`
+   workflow gains it as a step. Its negative control: with the fixture's patch left out of
+   the set, the render test fails — shown once in the report, not kept as a failing test.
+   **And the hold on the batch's own claim**, since a path form left in by a missed `cfg`
+   compiles clean and no test calls it: a probe, a small binary in `wasm-tests/` under no `cfg`, built only by the script, that
+   takes each path form this batch makes native-only as a typed function value, the list
+   written out in the script. The script builds it for the desktop, where it must compile —
+   so every name in the list is real — and for `wasm32`, where it must not, and where the compiler's output must name
+   each listed function as not found. A form on the list that still exists on `wasm32`
+   fails the script by name.
+4. `scripts/build_wasm.sh` and `--gate`, inside the budget; `web-smoke.sh`; and
+   `web-app-gate.sh` whole in both browsers, with the one playing row moved to the resolver's
+   sentence if that row exists (the executor says whether it does).
+5. The native gate, by the planner at the desktop: its transcript's expectations unchanged.
+6. `compat/`'s tests and clippy, on Iroh, **before the merge** (ruled with this
+   section's settling): the batch is committed and pushed as its branch, `w5a`, and merged to
+   `jesse` when `cargo test --manifest-path compat/Cargo.toml --workspace` and its clippy
+   pass against that branch on Iroh. `compat/` is the one caller outside the workspace, this
+   is the batch that changes what it calls, and it is not on bob-ross (`#22`).
+
+### What the first run may find
+
+- Whether `hound` reads and writes through a `Cursor` for every format the path forms accept,
+  cancellation included (the writer finalises a header on drop; over a `Vec` that must still
+  give a complete file when cancellation ends it early — or the cancelled bytes are simply
+  not returned).
+- Whether the same render, and the same recovery draft, are equal on `wasm32` and x86-64. `evil-synth` uses `f32` and
+  `f64` transcendental functions; Rust's `std` on `wasm32-unknown-unknown` takes them from its
+  own `libm` port, the desktop from the platform's. Each target asserts its own constant
+  either way. If the two differ, the report says by how much (peak sample difference, and
+  the first sample that differs), and the planner writes it into the plan: W4's gate then
+  compares within the stated bound, not by hash.
+- Whether `wasm-bindgen-test-runner` at the pinned version runs under Node 24 with no browser,
+  and with which Node flags, which then live in the script.
+  If it cannot, the fallback is a `cdylib` test entry driven by the Node script the web gate
+  already has — said in the report before it is built, since it changes the batch's shape.
+
+### Leaves out
+
+The worker and anything off the page's thread (W4). Pickers, saves, downloads, the discard
+prompt, the linked-MIDI bundle, the zip of stems, D13's revisions (W5b). What the browser's
+sound library remembers between visits (`instruments.rs`'s `eframe::Storage`; W5b decides).
+Showing any command the browser refuses today. `compat/` itself. Event timestamps (`#26`).
+
 ## The later batches — constraints, not yet sections
 
 Each is the record's step plus what follows. Each gets its files and gates in a reviewed revision of
