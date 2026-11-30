@@ -18,8 +18,10 @@ pub fn assert_matches_the_recorded_render(rendered: &[u8], recorded: &[u8]) {
     );
     let samples = |bytes: &[u8]| -> Vec<i16> {
         bytes[WAV_HEADER_BYTES..]
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair))
             .collect()
     };
     for (index, (sample, recorded_sample)) in samples(rendered)
