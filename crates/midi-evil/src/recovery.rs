@@ -93,18 +93,7 @@ impl RecoveryWindow {
                         if ui.add_enabled(self.source.is_some(), egui::Button::new("Create .evil draft…")).clicked()
                             && let Some(output) = FileDialog::new(dialogs).add_filter("MIDI Evil project", &["evil"])
                                 .set_file_name("recovered-rhythm.evil").save_file() {
-                            let source = self.source.clone().unwrap();
-                            let tempo = (!self.detect_tempo).then_some(self.tempo_bpm);
-                            let grid = self.grid;
-                            let (sender, receiver) = mpsc::channel();
-                            self.worker = Some(receiver);
-                            self.report = None;
-                            self.error = None;
-                            self.outcome = Some("Analyzing the audio and creating the draft…".to_owned());
-                            std::thread::spawn(move || {
-                                let result = recover(&source, &output, tempo, grid);
-                                let _ = sender.send(result);
-                            });
+                            self.start_draft(output);
                         }
                     });
                     if self.worker.is_some() { ui.spinner(); ui.label("Analyzing audio and creating the draft…"); }
@@ -130,8 +119,32 @@ impl RecoveryWindow {
     pub fn take_outcome(&mut self) -> Option<String> {
         self.outcome.take()
     }
+
+    /// Drafts the chosen recording into `output` on a worker of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_draft(&mut self, output: PathBuf) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        let tempo = (!self.detect_tempo).then_some(self.tempo_bpm);
+        let grid = self.grid;
+        let (sender, receiver) = mpsc::channel();
+        self.worker = Some(receiver);
+        self.report = None;
+        self.error = None;
+        self.outcome = Some("Analyzing the audio and creating the draft…".to_owned());
+        std::thread::spawn(move || {
+            let result = recover(&source, &output, tempo, grid);
+            let _ = sender.send(result);
+        });
+    }
+
+    /// The browser has no file system, and its dialogs choose nothing, so no draft is written there.
+    #[cfg(target_arch = "wasm32")]
+    fn start_draft(&mut self, _output: PathBuf) {}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn recover(
     source: &std::path::Path,
     output: &std::path::Path,

@@ -33,6 +33,8 @@ mod wavetable;
 
 pub use live::{LiveControls, LiveSynth};
 
+pub use aiff::decode_aiff;
+#[cfg(not(target_arch = "wasm32"))]
 pub use aiff::{read_aiff, read_mono_aiff};
 pub use aux_envelope::AuxEnvelope;
 pub use delay::{Delay, DelayMode};
@@ -78,24 +80,40 @@ pub use sync::OscillatorSync;
 use thiserror::Error;
 pub use unison::Unison;
 pub use voice::VoiceMode;
-pub use wav::{DecodedAudio, read_mono_wav, read_wav};
+pub use wav::{DecodedAudio, decode_wav};
+#[cfg(not(target_arch = "wasm32"))]
+pub use wav::{read_mono_wav, read_wav};
 
 /// Import WAV or uncompressed AIFF/AIFC audio based on file extension, preserving stereo.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_audio(path: impl AsRef<std::path::Path>) -> Result<DecodedAudio, Error> {
     let path = path.as_ref();
-    let is_aiff = path
-        .extension()
+    if names_aiff(path) {
+        read_aiff(path)
+    } else {
+        read_wav(path)
+    }
+}
+
+/// Decode WAV or uncompressed AIFF/AIFC audio held in memory, choosing by the file name's
+/// extension exactly as [`read_audio`] chooses by a path's, preserving stereo.
+pub fn decode_audio(file_name: &str, bytes: &[u8]) -> Result<DecodedAudio, Error> {
+    if names_aiff(std::path::Path::new(file_name)) {
+        decode_aiff(bytes)
+    } else {
+        decode_wav(bytes)
+    }
+}
+
+/// An `.aif`, `.aiff` or `.aifc` extension in any case; anything else, or none, is a WAV.
+fn names_aiff(path: &std::path::Path) -> bool {
+    path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
             extension.eq_ignore_ascii_case("aif")
                 || extension.eq_ignore_ascii_case("aiff")
                 || extension.eq_ignore_ascii_case("aifc")
-        });
-    if is_aiff {
-        read_aiff(path)
-    } else {
-        read_wav(path)
-    }
+        })
 }
 pub use waveshaper::Waveshaper;
 
@@ -168,4 +186,41 @@ pub enum Error {
     Wav(#[from] hound::Error),
     #[error("render cancelled")]
     RenderCancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_choose_their_decoder_by_name_as_a_path_chooses_by_extension() {
+        let directory = tempfile::tempdir().unwrap();
+        let wav = RenderedSound {
+            samples: vec![0.5, -0.5],
+            sample_rate: 48_000,
+        }
+        .to_wav_bytes()
+        .unwrap();
+        let aiff = aiff::tests::fixture(*b"AIFF", None, 1, 8, 8_000, vec![0x40, 0]);
+        for name in [
+            "sound.wav",
+            "sound.WAV",
+            "sound.aif",
+            "sound.AIFF",
+            "sound.aifc",
+            "sound.AiFc",
+            "sound.mp3",
+            "sound",
+        ] {
+            let path = directory.path().join(name);
+            for bytes in [&wav, &aiff] {
+                std::fs::write(&path, bytes).unwrap();
+                let from_path = read_audio(&path).map_err(|error| error.to_string());
+                let from_bytes = decode_audio(name, bytes).map_err(|error| error.to_string());
+                assert_eq!(from_bytes, from_path, "{name}");
+            }
+        }
+        assert!(decode_audio("sound.aiff", &aiff).is_ok());
+        assert!(decode_audio("sound", &wav).is_ok());
+    }
 }

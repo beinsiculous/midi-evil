@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::{io::Read, path::Path};
 
 use serde::{Deserialize, Serialize};
@@ -5,7 +6,12 @@ use serde::{Deserialize, Serialize};
 use crate::{BUS_COUNT, DrumBus, DrumPad, Error};
 
 pub const PAD_COUNT: usize = 16;
-const MAX_BANK_BYTES: u64 = 128 * 1024 * 1024;
+/// The most a bank may hold. A reader that cuts a bank at this many bytes plus one hands
+/// [`DrumKit::from_bytes`] enough to refuse it.
+pub const MAX_BANK_BYTES: u64 = 128 * 1024 * 1024;
+/// What reading a file that is not text has always said, in the standard library's words. A bank
+/// given as bytes is checked where it lies, with no copy, and says the same.
+const NOT_TEXT: &str = "stream did not contain valid UTF-8";
 
 /// A portable bank: sample audio is embedded, so moving the file keeps its sounds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,21 +128,41 @@ impl DrumKit {
         Ok(json)
     }
 
-    pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let file = std::fs::File::open(path).map_err(|e| Error::InvalidKit(e.to_string()))?;
-        let mut json = String::new();
-        file.take(MAX_BANK_BYTES + 1)
-            .read_to_string(&mut json)
-            .map_err(|e| Error::InvalidKit(e.to_string()))?;
+    /// A bank from bytes in memory. Its checks run in one order wherever the bytes came from: text
+    /// first, then the bank's limit, then the bank itself, so an over-long bank that is not text
+    /// says it is not text.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let json =
+            std::str::from_utf8(bytes).map_err(|_| Error::InvalidKit(NOT_TEXT.to_owned()))?;
         if json.len() as u64 > MAX_BANK_BYTES {
             return Err(Error::InvalidKit("bank exceeds 128 MiB".into()));
         }
-        Self::from_json(&json)
+        Self::from_json(json)
+    }
+
+    /// A bank file, of which no more than the bank's limit plus one byte is ever read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let file = std::fs::File::open(path).map_err(|e| Error::InvalidKit(e.to_string()))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BANK_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Error::InvalidKit(e.to_string()))?;
+        Self::from_bytes(&bytes)
     }
 }
 
 impl DrumPad {
+    /// Import WAV or uncompressed AIFF/AIFC audio already in memory, choosing the decoder by the
+    /// file name's extension and naming the pad by its stem, preserving stereo.
+    pub fn from_audio_bytes(file_name: &str, bytes: &[u8]) -> Result<Self, Error> {
+        let audio = evil_synth::decode_audio(file_name, bytes)
+            .map_err(|error| Error::InvalidPad(error.to_string()))?;
+        Self::from_decoded(std::path::Path::new(file_name), audio)
+    }
+
     /// Import WAV or uncompressed AIFF/AIFC audio based on file extension, preserving stereo.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let audio =
@@ -145,6 +171,7 @@ impl DrumPad {
     }
 
     /// Import PCM/float mono or stereo WAV, preserving stereo channels.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_wav(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let audio =
@@ -153,6 +180,7 @@ impl DrumPad {
     }
 
     /// Import mono or stereo uncompressed AIFF/AIFC, preserving stereo channels.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_aiff(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let audio =
@@ -160,7 +188,10 @@ impl DrumPad {
         Self::from_decoded(path, audio)
     }
 
-    fn from_decoded(path: &Path, audio: evil_synth::DecodedAudio) -> Result<Self, Error> {
+    fn from_decoded(
+        path: &std::path::Path,
+        audio: evil_synth::DecodedAudio,
+    ) -> Result<Self, Error> {
         let mut pad = match audio.right_samples {
             Some(right) => Self::new_stereo(audio.samples, right, audio.sample_rate),
             None => Self::new(audio.samples, audio.sample_rate),
@@ -178,6 +209,81 @@ impl DrumPad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bank_from_bytes_is_the_bank_its_file_holds_and_refused_alike() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bank.evilkit");
+        let mut kit = DrumKit::empty("Bytes");
+        kit.pads[3] = Some(KitPad::new(DrumPad::new(vec![0.5, -0.25], 48_000)));
+        let json = kit.to_json().unwrap();
+        std::fs::write(&path, &json).unwrap();
+        assert_eq!(DrumKit::from_bytes(json.as_bytes()).unwrap(), kit);
+        assert_eq!(DrumKit::read(&path).unwrap(), kit);
+        for bytes in [&b"{}"[..], &[0xff, 0xfe], b"not json"] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                DrumKit::from_bytes(bytes).unwrap_err().to_string(),
+                DrumKit::read(&path).unwrap_err().to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn bank_bytes_over_the_limit_are_refused_and_not_text_says_so_first() {
+        let mut long = vec![b' '; MAX_BANK_BYTES as usize + 1];
+        assert_eq!(
+            DrumKit::from_bytes(&long).unwrap_err().to_string(),
+            "invalid drum bank: bank exceeds 128 MiB"
+        );
+        long[0] = 0xff;
+        assert_eq!(
+            DrumKit::from_bytes(&long).unwrap_err().to_string(),
+            "invalid drum bank: stream did not contain valid UTF-8"
+        );
+    }
+
+    #[test]
+    fn a_pad_from_bytes_is_the_pad_its_file_makes_and_a_long_one_is_refused_alike() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Rim Shot.wav");
+        let wav = evil_synth::StereoSound {
+            left: vec![0.5, -0.5],
+            right: vec![0.0, 0.25],
+            sample_rate: 48_000,
+        }
+        .to_wav_bytes()
+        .unwrap();
+        std::fs::write(&path, &wav).unwrap();
+        let from_bytes = DrumPad::from_audio_bytes("Rim Shot.wav", &wav).unwrap();
+        assert_eq!(from_bytes, DrumPad::read(&path).unwrap());
+        assert_eq!(from_bytes.name, "Rim Shot");
+
+        // A mono 16-bit 48 kHz header that says it holds three hours, and nothing after it.
+        let data_bytes: u32 = 48_000 * 3 * 60 * 60 * 2;
+        let mut header = Vec::new();
+        header.extend(b"RIFF");
+        header.extend((36 + data_bytes).to_le_bytes());
+        header.extend(b"WAVEfmt ");
+        header.extend(16_u32.to_le_bytes());
+        header.extend([1, 0, 1, 0]);
+        header.extend(48_000_u32.to_le_bytes());
+        header.extend(96_000_u32.to_le_bytes());
+        header.extend([2, 0, 16, 0]);
+        header.extend(b"data");
+        header.extend(data_bytes.to_le_bytes());
+        let long = directory.path().join("long.wav");
+        std::fs::write(&long, &header).unwrap();
+        let sentence = "invalid drum pad: invalid WAV audio: \
+                        WAV instrument sources can be at most 30 seconds long";
+        assert_eq!(DrumPad::read(&long).unwrap_err().to_string(), sentence);
+        assert_eq!(
+            DrumPad::from_audio_bytes("long.wav", &header)
+                .unwrap_err()
+                .to_string(),
+            sentence
+        );
+    }
 
     #[test]
     fn bank_round_trip_keeps_empty_slots_audio_and_mixer_settings() {

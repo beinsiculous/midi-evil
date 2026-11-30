@@ -56,6 +56,7 @@ use crate::{
     workspace::View,
 };
 use evil_project::{Instrument, InstrumentSource, Project, Track};
+use evil_render::{InstrumentSources, MemorySources, SourceKind, is_built_in};
 
 use crate::announcer::Announcer;
 use crate::art;
@@ -70,7 +71,9 @@ use crate::patch_lab::{self, PatchLab};
 use crate::piano_roll::{self, RollState};
 use crate::preview_output::{PlayingPreview, PreviewOutput};
 use crate::regions::{self, Region};
-use crate::render_job::{RenderJob, RenderOwner, WavExportQueue};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::render_job::WavExportQueue;
+use crate::render_job::{RenderJob, RenderOwner};
 use crate::transport::Transport;
 
 pub struct StudioApp {
@@ -142,6 +145,9 @@ pub struct StudioApp {
     track_name_before_edit: Option<(usize, String)>,
     show_key_help: bool,
     dialogs: Box<dyn Dialogs>,
+    /// The files given for the open document, which its references resolve against where there
+    /// is no directory to read them from.
+    document_sources: MemorySources,
 }
 
 /// How long a preview's device may stay stopped before the preview is given up, in seconds: a
@@ -149,6 +155,8 @@ pub struct StudioApp {
 /// busy.
 const PREVIEW_DEVICE_PATIENCE_SECONDS: f64 = 3.0;
 
+/// A render the application has asked for. Those that write a WAV to a file are the desktop's
+/// alone; the browser renders only to play.
 enum PendingRender {
     Preview {
         start_tick: u64,
@@ -160,12 +168,15 @@ enum PendingRender {
         start_tick: u64,
         end_tick: Option<u64>,
     },
+    #[cfg(not(target_arch = "wasm32"))]
     Wav(PathBuf),
+    #[cfg(not(target_arch = "wasm32"))]
     RangeWav {
         output: PathBuf,
         start_tick: u64,
         end_tick: Option<u64>,
     },
+    #[cfg(not(target_arch = "wasm32"))]
     WavExport {
         current: evil_render::ExportSpec,
         queue: WavExportQueue,
@@ -280,6 +291,7 @@ impl StudioApp {
             track_name_before_edit: None,
             show_key_help: false,
             dialogs,
+            document_sources: MemorySources::default(),
         };
         if let Err(error) = app.add_track_quietly() {
             app.status = format!("Could not add a track: {error}");
@@ -361,9 +373,9 @@ impl StudioApp {
                 "The selected instrument is a drum kit; use the Pads workspace".to_owned();
             return false;
         };
-        match evil_render::load_patch(&source, self.patch_base()) {
+        match evil_render::load_patch(&source, self.instrument_sources().as_ref()) {
             Ok(patch) => {
-                let file_name = if source.to_ascii_lowercase().ends_with(".json") {
+                let file_name = if !is_built_in(SourceKind::Patch, &source) {
                     source
                 } else {
                     format!("{source}-custom.json")
@@ -396,6 +408,15 @@ impl StudioApp {
         else {
             return;
         };
+        self.save_patch_lab_to(lab, output);
+    }
+
+    /// The browser has no file system, and its dialogs choose nothing, so no patch is saved there.
+    #[cfg(target_arch = "wasm32")]
+    fn save_patch_lab_to(&mut self, _lab: &mut PatchLab, _output: PathBuf) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_patch_lab_to(&mut self, lab: &mut PatchLab, output: PathBuf) {
         let json = match lab.patch.to_json_pretty() {
             Ok(json) => json,
             Err(error) => {
@@ -633,27 +654,37 @@ impl StudioApp {
             .is_some_and(|queued| Self::is_file_render(&queued.action))
     }
 
+    /// Whether a render writes a file: anything that is not played or resampled.
     fn is_file_render(action: &PendingRender) -> bool {
-        matches!(
+        !matches!(
             action,
-            PendingRender::Wav(_)
-                | PendingRender::RangeWav { .. }
-                | PendingRender::WavExport { .. }
+            PendingRender::Preview { .. } | PendingRender::Resample { .. }
         )
     }
 
     fn render_output(action: &PendingRender) -> Option<PathBuf> {
         match action {
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::Wav(output) | PendingRender::RangeWav { output, .. } => {
                 Some(output.clone())
             }
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { current, queue } => Some(queue.output_for(current)),
             PendingRender::Preview { .. } | PendingRender::Resample { .. } => None,
         }
     }
 
     fn accept_render(&self, action: PendingRender) -> AcceptedRender {
+        let range_snapshot = |start_tick: u64, end_tick: Option<u64>| {
+            std::sync::Arc::new(evil_render::RenderSnapshot::with_range(
+                self.project.clone(),
+                self.instrument_sources(),
+                start_tick,
+                end_tick,
+            ))
+        };
         let snapshot = match &action {
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { queue, .. } => queue.snapshot(),
             PendingRender::Preview {
                 start_tick,
@@ -664,20 +695,17 @@ impl StudioApp {
                 start_tick,
                 end_tick,
                 ..
-            }
-            | PendingRender::RangeWav {
+            } => range_snapshot(*start_tick, *end_tick),
+            #[cfg(not(target_arch = "wasm32"))]
+            PendingRender::RangeWav {
                 start_tick,
                 end_tick,
                 ..
-            } => std::sync::Arc::new(evil_render::RenderSnapshot::with_range(
-                self.project.clone(),
-                self.patch_base().to_path_buf(),
-                *start_tick,
-                *end_tick,
-            )),
+            } => range_snapshot(*start_tick, *end_tick),
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::Wav(_) => std::sync::Arc::new(evil_render::RenderSnapshot::new(
                 self.project.clone(),
-                self.patch_base().to_path_buf(),
+                self.instrument_sources(),
             )),
         };
         AcceptedRender { action, snapshot }
@@ -726,9 +754,11 @@ impl StudioApp {
                 end_tick,
                 ..
             } => RenderJob::start_range(snapshot, *start_tick, *end_tick, &self.render_owner),
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::Wav(output) => {
                 RenderJob::start_wav(snapshot, output.clone(), &self.render_owner)
             }
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::RangeWav {
                 output,
                 start_tick,
@@ -740,6 +770,7 @@ impl StudioApp {
                 output.clone(),
                 &self.render_owner,
             ),
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { current, queue } => RenderJob::start_scoped_wav(
                 snapshot,
                 current.scope,
@@ -752,22 +783,26 @@ impl StudioApp {
             PendingRender::Resample { .. } => {
                 "Resampling the section in the background…".to_owned()
             }
-            PendingRender::Preview { .. }
-            | PendingRender::Wav(_)
-            | PendingRender::RangeWav { .. } => "Rendering in the background…".to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { current, queue } => format!(
                 "Rendering export {} of {}: {}…",
                 queue.completed + 1,
                 queue.total,
                 current.file_name
             ),
+            _ => "Rendering in the background…".to_owned(),
         };
         // A render the person asked for says it has begun; playback and the later items of an
         // export are the transport's and the queue's to show.
-        match &action {
-            PendingRender::Wav(_) | PendingRender::RangeWav { .. } => self.report(status),
-            PendingRender::WavExport { queue, .. } if queue.completed == 0 => self.report(status),
-            _ => self.status = status,
+        let asked_for = match &action {
+            #[cfg(not(target_arch = "wasm32"))]
+            PendingRender::WavExport { queue, .. } => queue.completed == 0,
+            _ => Self::is_file_render(&action),
+        };
+        if asked_for {
+            self.report(status);
+        } else {
+            self.status = status;
         }
         self.pending_render = Some(action);
     }
@@ -834,6 +869,7 @@ impl StudioApp {
                     Err(error) => self.status = format!("Could not embed resampled audio: {error}"),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (
                 Some(PendingRender::Wav(output) | PendingRender::RangeWav { output, .. }),
                 Ok(rendered),
@@ -853,6 +889,7 @@ impl StudioApp {
                     rendered.skipped_drum_notes,
                 ));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (
                 Some(PendingRender::WavExport {
                     current: _,
@@ -883,6 +920,7 @@ impl StudioApp {
                     ));
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (Some(PendingRender::WavExport { current, queue }), Err(error)) => {
                 self.report(if error.stage == crate::render_job::RenderStage::Resolution && !error.cancelled
                 {
@@ -964,6 +1002,7 @@ impl StudioApp {
         result: Result<crate::render_job::RenderSuccess, crate::render_job::RenderError>,
     ) {
         match (cancelled, result) {
+            #[cfg(not(target_arch = "wasm32"))]
             (Some(PendingRender::WavExport { current, mut queue }), Ok(success))
                 if success.published =>
             {
@@ -975,6 +1014,7 @@ impl StudioApp {
                     queue.total
                 ));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (Some(PendingRender::WavExport { current, queue }), Err(error)) => {
                 self.report(if error.stage == crate::render_job::RenderStage::Resolution && !error.cancelled
                 {
@@ -988,6 +1028,7 @@ impl StudioApp {
                     )
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (
                 Some(PendingRender::Wav(output) | PendingRender::RangeWav { output, .. }),
                 Ok(success),
@@ -997,6 +1038,7 @@ impl StudioApp {
                     output.display()
                 ));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (
                 Some(PendingRender::Wav(output) | PendingRender::RangeWav { output, .. }),
                 Err(error),
@@ -1196,6 +1238,23 @@ impl StudioApp {
             .unwrap_or_else(|| Path::new("."))
     }
 
+    /// The sources the open document's references resolve against: on the desktop the directory
+    /// they are relative to, as always; in the browser, which has no directory, the files given
+    /// for the document.
+    fn instrument_sources(&self) -> std::sync::Arc<dyn InstrumentSources + Send + Sync> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.platform() == crate::platform::Platform::Desktop {
+            return self.patch_base().shared();
+        }
+        self.document_sources.shared()
+    }
+
+    /// The directory a sound the project names is found from; in the browser none, so each
+    /// sound keeps the reference the project wrote, which is how its file was given.
+    fn sound_base(&self) -> Option<&Path> {
+        (self.platform() == crate::platform::Platform::Desktop).then(|| self.patch_base())
+    }
+
     fn sync_beats_instrument(&mut self) {
         let track_index = self.roll.selected_track;
         let Some(source) = self
@@ -1214,11 +1273,10 @@ impl StudioApp {
         if self.beats_binding.as_ref() == Some(&binding) || self.beats.has_unsaved_changes() {
             return;
         }
-        let base = self.patch_base().to_path_buf();
-        match evil_render::load_drum_kit(&source, &base) {
+        match evil_render::load_drum_kit(&source, self.instrument_sources().as_ref()) {
             Ok(kit) => {
-                let path = (!matches!(source.as_str(), "maxwell" | "chiptune"))
-                    .then(|| base.join(&source));
+                let path = (!is_built_in(SourceKind::Kit, &source))
+                    .then(|| self.patch_base().join(&source));
                 self.beats.load_instrument(kit, path, track_index);
                 self.status = format!("Pads linked to song track {:02}", track_index + 1);
             }

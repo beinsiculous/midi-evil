@@ -20,4 +20,5 @@ thiserror = "2"
 [dev-dependencies]
 evil-synth = { path = "../evil-synth", version = "0.1.0" }
 evil-imports = { path = "../evil-imports", version = "0.1.0" }
+serde_json = "1"
 tempfile = "3"

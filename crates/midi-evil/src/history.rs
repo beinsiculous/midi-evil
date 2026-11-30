@@ -40,6 +40,7 @@ impl<Selection> Default for EditorHistory<Selection> {
 }
 
 impl<Selection: Clone> EditorHistory<Selection> {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn rebase_instruments(&mut self, old_base: &std::path::Path, new_base: &std::path::Path) {
         self.open_gesture = None;
         for snapshot in self.undo.iter_mut().chain(&mut self.redo) {

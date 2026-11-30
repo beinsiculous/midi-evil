@@ -1,6 +1,15 @@
+//! The bank page's actions. Those that read or write a file are the desktop's alone: the browser
+//! has no file system and its dialogs choose nothing, so there each ends as one that chose nothing.
+
+use std::path::PathBuf;
+
 use super::{Action, BeatsPage, SampleUndo, kit_peaks};
-use crate::dialogs::{Dialogs, FileDialog};
-use evil_beats::{DrumHit, DrumKit, DrumPad, KitPad};
+use crate::dialogs::Dialogs;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::dialogs::FileDialog;
+#[cfg(not(target_arch = "wasm32"))]
+use evil_beats::DrumHit;
+use evil_beats::{DrumKit, DrumPad, KitPad};
 
 impl BeatsPage {
     pub(super) fn action(&mut self, action: Action, dialogs: &mut dyn Dialogs) {
@@ -22,13 +31,10 @@ impl BeatsPage {
                             (evil_beats::maxwell_kit().map_err(|e| e.to_string())?, None)
                         }
                         _ => {
-                            let Some(path) = FileDialog::new(dialogs)
-                                .add_filter("Evil drum bank", &["evilkit"])
-                                .pick_file()
-                            else {
+                            let Some((kit, path)) = open_bank_file(dialogs)? else {
                                 return Ok(());
                             };
-                            (DrumKit::read(&path).map_err(|e| e.to_string())?, Some(path))
+                            (kit, Some(path))
                         }
                     };
                     self.kit = kit;
@@ -45,29 +51,18 @@ impl BeatsPage {
                         .and_then(|p| p.file_name())
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "maxwell-kit.evilkit".into());
-                    let Some(path) = FileDialog::new(dialogs)
-                        .add_filter("Evil drum bank", &["evilkit"])
-                        .set_file_name(filename)
-                        .save_file()
-                    else {
+                    let Some(path) = save_bank_file(dialogs, &self.kit, filename)? else {
                         return Ok(());
                     };
-                    let json = self.kit.to_json().map_err(|e| e.to_string())?;
-                    evil_project::atomic_write(&path, json.as_bytes())
-                        .map_err(|e| e.to_string())?;
                     self.message = format!("Saved {}", path.display());
                     self.path = Some(path.clone());
                     self.saved_path = Some(path);
                     self.dirty = false;
                 }
                 Action::Import => {
-                    let Some(path) = FileDialog::new(dialogs)
-                        .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
-                        .pick_file()
-                    else {
+                    let Some(voice) = import_pad_file(dialogs)? else {
                         return Ok(());
                     };
-                    let voice = DrumPad::read(&path).map_err(|e| e.to_string())?;
                     let channels = if voice.is_stereo() { "stereo" } else { "mono" };
                     self.sample_undo = None;
                     self.kit.pads[self.selected] = Some(KitPad::new(voice));
@@ -151,31 +146,9 @@ impl BeatsPage {
                     let Some(pad) = &self.kit.pads[self.selected] else {
                         return Ok(());
                     };
-                    let Some(path) = FileDialog::new(dialogs)
-                        .add_filter("WAV audio", &["wav"])
-                        .set_file_name("pad.wav")
-                        .save_file()
-                    else {
+                    let Some(path) = export_pad_file(dialogs, pad)? else {
                         return Ok(());
                     };
-                    let hit = [DrumHit {
-                        start_seconds: 0.0,
-                        duration_seconds: pad.gate_seconds,
-                        velocity: 127,
-                    }];
-                    if pad.voice.is_stereo() {
-                        pad.voice
-                            .render_stereo(&hit)
-                            .map_err(|e| e.to_string())?
-                            .write_wav(&path)
-                            .map_err(|e| e.to_string())?;
-                    } else {
-                        pad.voice
-                            .render(&hit)
-                            .map_err(|e| e.to_string())?
-                            .write_wav(&path)
-                            .map_err(|e| e.to_string())?;
-                    }
                     self.message = format!("Saved {}", path.display());
                 }
                 Action::Clear => {
@@ -192,6 +165,108 @@ impl BeatsPage {
         }
         self.peaks = kit_peaks(&self.kit);
     }
+}
+
+/// Asks for a bank file and reads it; `None` when nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_bank_file(dialogs: &mut dyn Dialogs) -> Result<Option<(DrumKit, PathBuf)>, String> {
+    let Some(path) = FileDialog::new(dialogs)
+        .add_filter("Evil drum bank", &["evilkit"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        DrumKit::read(&path).map_err(|e| e.to_string())?,
+        path,
+    )))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_bank_file(_dialogs: &mut dyn Dialogs) -> Result<Option<(DrumKit, PathBuf)>, String> {
+    Ok(None)
+}
+
+/// Asks where to save the bank and writes it there; `None` when nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn save_bank_file(
+    dialogs: &mut dyn Dialogs,
+    kit: &DrumKit,
+    file_name: String,
+) -> Result<Option<PathBuf>, String> {
+    let Some(path) = FileDialog::new(dialogs)
+        .add_filter("Evil drum bank", &["evilkit"])
+        .set_file_name(file_name)
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    let json = kit.to_json().map_err(|e| e.to_string())?;
+    evil_project::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Some(path))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn save_bank_file(
+    _dialogs: &mut dyn Dialogs,
+    _kit: &DrumKit,
+    _file_name: String,
+) -> Result<Option<PathBuf>, String> {
+    Ok(None)
+}
+
+/// Asks for an audio file and reads it as a pad's voice; `None` when nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn import_pad_file(dialogs: &mut dyn Dialogs) -> Result<Option<DrumPad>, String> {
+    let Some(path) = FileDialog::new(dialogs)
+        .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    DrumPad::read(&path).map(Some).map_err(|e| e.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn import_pad_file(_dialogs: &mut dyn Dialogs) -> Result<Option<DrumPad>, String> {
+    Ok(None)
+}
+
+/// Asks where to save one full-velocity hit of the pad and writes it there as a WAV; `None` when
+/// nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_pad_file(dialogs: &mut dyn Dialogs, pad: &KitPad) -> Result<Option<PathBuf>, String> {
+    let Some(path) = FileDialog::new(dialogs)
+        .add_filter("WAV audio", &["wav"])
+        .set_file_name("pad.wav")
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    let hit = [DrumHit {
+        start_seconds: 0.0,
+        duration_seconds: pad.gate_seconds,
+        velocity: 127,
+    }];
+    if pad.voice.is_stereo() {
+        pad.voice
+            .render_stereo(&hit)
+            .map_err(|e| e.to_string())?
+            .write_wav(&path)
+            .map_err(|e| e.to_string())?;
+    } else {
+        pad.voice
+            .render(&hit)
+            .map_err(|e| e.to_string())?
+            .write_wav(&path)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(Some(path))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn export_pad_file(_dialogs: &mut dyn Dialogs, _pad: &KitPad) -> Result<Option<PathBuf>, String> {
+    Ok(None)
 }
 
 #[cfg(test)]

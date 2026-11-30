@@ -63,7 +63,7 @@ impl StudioApp {
                     let instrument = &self.project.instruments[track.instrument];
                     let source = crate::instruments::Sound::from_source(
                         &instrument.source,
-                        self.patch_base(),
+                        self.sound_base(),
                     )
                     .name;
                     let selected = self.roll.selected_track == index;

@@ -9,7 +9,7 @@ impl StudioApp {
         self.project
             .instrument_for_track(self.roll.selected_track)
             .ok()
-            .map(|instrument| Sound::from_source(&instrument.source, self.patch_base()))
+            .map(|instrument| Sound::from_source(&instrument.source, self.sound_base()))
     }
 
     pub(super) fn can_replace_sound(&mut self) -> bool {
@@ -104,7 +104,7 @@ impl StudioApp {
         let mut count = 0;
         for path in paths {
             let mut sound = Sound::file(path, kind);
-            match sound.load() {
+            match sound.load(self.instrument_sources().as_ref()) {
                 Ok(loaded) => {
                     sound.name = match loaded {
                         LoadedSound::Synth(patch) => patch.name,
@@ -151,6 +151,15 @@ impl StudioApp {
         else {
             return;
         };
+        self.load_patch_draft_from(path);
+    }
+
+    /// The browser has no file system, and its dialogs choose nothing, so no patch is opened there.
+    #[cfg(target_arch = "wasm32")]
+    fn load_patch_draft_from(&mut self, _path: PathBuf) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_patch_draft_from(&mut self, path: PathBuf) {
         let patch = match evil_render::load_patch_file(&path) {
             Ok(patch) => patch,
             Err(error) => {
@@ -182,7 +191,7 @@ impl StudioApp {
             return false;
         }
         // Decode before touching the track or its draft: a missing file is recoverable.
-        let loaded = match sound.load() {
+        let loaded = match sound.load(self.instrument_sources().as_ref()) {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.report(format!("Could not load {}: {error}", sound.name));
@@ -242,7 +251,7 @@ impl StudioApp {
         };
         let choices = self
             .sounds
-            .choices(&self.project, self.patch_base(), current.kind);
+            .choices(&self.project, self.sound_base(), current.kind);
         let mut cursor = current.clone();
         let mut skipped = 0;
         for _ in 0..choices.len() {
@@ -253,7 +262,7 @@ impl StudioApp {
             if sound.same_source(&current) {
                 continue;
             }
-            match sound.load() {
+            match sound.load(self.instrument_sources().as_ref()) {
                 Ok(loaded) => {
                     if self.assign_loaded_sound(sound.clone(), loaded) {
                         let mut text = self
@@ -284,7 +293,7 @@ impl StudioApp {
         let current = self.selected_sound()?;
         let choices = self
             .sounds
-            .choices(&self.project, self.patch_base(), current.kind);
+            .choices(&self.project, self.sound_base(), current.kind);
         let position = choices.iter().position(|sound| sound.same_source(&current));
         let name = position.map_or(current.name.as_str(), |index| choices[index].name.as_str());
         Some(speech::describe_sound(
@@ -370,7 +379,7 @@ impl StudioApp {
                         };
                         let choices =
                             self.sounds
-                                .choices(&self.project, self.patch_base(), current.kind);
+                                .choices(&self.project, self.sound_base(), current.kind);
                         let recording = self.recorder.is_some();
                         let no_other = !choices.iter().any(|sound| !sound.same_source(&current));
                         let cycle_refused = [

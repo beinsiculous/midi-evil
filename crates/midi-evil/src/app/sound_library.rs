@@ -48,7 +48,7 @@ impl StudioApp {
                     }
                 });
                 ui.separator();
-                let choices = self.sounds.choices(&self.project, self.patch_base(), current.kind);
+                let choices = self.sounds.choices(&self.project, self.sound_base(), current.kind);
                 let list = egui::ScrollArea::vertical().id_salt("sound-list")
                     .max_height(320.0).auto_shrink([false, false])
                     .show(ui, |ui| {

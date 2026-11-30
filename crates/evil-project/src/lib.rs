@@ -1,6 +1,10 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
 
 pub use evil_performance::{
     Aftertouch, ControllerEvent, EffectParameter, MixerAutomationEvent, MixerParameter, PitchBend,
@@ -383,6 +387,7 @@ impl Project {
             .map_or(self.tempo_bpm, |change| change.bpm)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let json = std::fs::read_to_string(path).map_err(|source| Error::Io {
@@ -419,6 +424,7 @@ impl Project {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), Error> {
         let json = self.to_json_pretty()?;
         atomic_write(path, json.as_bytes())
@@ -795,6 +801,7 @@ impl Project {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn atomic_write(path: impl AsRef<Path>, data: &[u8]) -> Result<(), Error> {
     let path = path.as_ref();
     let permissions = match fs::metadata(path) {

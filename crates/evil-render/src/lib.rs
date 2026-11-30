@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -16,9 +18,15 @@ use evil_synth::{
 use thiserror::Error;
 
 mod export;
+mod sources;
 
 pub use export::{
     ExportPlan, ExportSpec, part_export_plan, part_file_name, stem_export_plan, stem_file_name,
+};
+use sources::built_in_kit;
+pub use sources::{
+    InstrumentSources, MemorySources, SourceBytes, SourceError, SourceKind, instrument_reference,
+    is_built_in, required_sources,
 };
 
 /// Selects the original project material included in a render.
@@ -63,6 +71,9 @@ pub enum Error {
         #[source]
         error: Box<Error>,
     },
+    /// A file the project names that the sources given do not hold.
+    #[error(transparent)]
+    Source(SourceError),
 }
 
 enum ResolvedInstrument {
@@ -70,10 +81,11 @@ enum ResolvedInstrument {
     DrumKit(Box<DrumKit>),
 }
 
-/// A project, its original reference base, requested scopes, and cached instrument resolutions.
+/// A project, the sources its references resolve against, requested scopes, and cached
+/// instrument resolutions.
 pub struct RenderSnapshot {
     project: Project,
-    reference_base: PathBuf,
+    sources: Arc<dyn InstrumentSources + Send + Sync>,
     scopes: Vec<RenderScope>,
     range: Option<(u64, Option<u64>)>,
     instruments: Mutex<Vec<Option<Arc<ResolvedInstrument>>>>,
@@ -82,27 +94,27 @@ pub struct RenderSnapshot {
 }
 
 impl RenderSnapshot {
-    pub fn new(project: Project, reference_base: PathBuf) -> Self {
-        Self::with_scopes(project, reference_base, vec![RenderScope::FullMix])
+    pub fn new(project: Project, sources: impl InstrumentSources + Send + Sync + 'static) -> Self {
+        Self::with_scopes(project, sources, vec![RenderScope::FullMix])
     }
 
     pub fn with_scopes(
         project: Project,
-        reference_base: PathBuf,
+        sources: impl InstrumentSources + Send + Sync + 'static,
         scopes: Vec<RenderScope>,
     ) -> Self {
-        Self::with_scopes_and_range(project, reference_base, scopes, None)
+        Self::with_scopes_and_range(project, sources, scopes, None)
     }
 
     pub fn with_range(
         project: Project,
-        reference_base: PathBuf,
+        sources: impl InstrumentSources + Send + Sync + 'static,
         start_tick: u64,
         end_tick: Option<u64>,
     ) -> Self {
         Self::with_scopes_and_range(
             project,
-            reference_base,
+            sources,
             vec![RenderScope::FullMix],
             Some((start_tick, end_tick)),
         )
@@ -110,14 +122,14 @@ impl RenderSnapshot {
 
     pub fn with_scopes_and_range(
         project: Project,
-        reference_base: PathBuf,
+        sources: impl InstrumentSources + Send + Sync + 'static,
         scopes: Vec<RenderScope>,
         range: Option<(u64, Option<u64>)>,
     ) -> Self {
         let instrument_count = project.instruments.len();
         Self {
             project,
-            reference_base,
+            sources: sources.shared(),
             scopes,
             range,
             instruments: Mutex::new((0..instrument_count).map(|_| None).collect()),
@@ -197,9 +209,9 @@ impl RenderSnapshot {
             InstrumentSource::DrumKit { kit, .. } => kit,
         };
         let resolved = match &settings.source {
-            InstrumentSource::Synth { patch } => load_patch(patch, &self.reference_base)
+            InstrumentSource::Synth { patch } => load_patch(patch, self.sources.as_ref())
                 .map(|patch| ResolvedInstrument::Synth(Box::new(patch))),
-            InstrumentSource::DrumKit { kit, .. } => load_drum_kit(kit, &self.reference_base)
+            InstrumentSource::DrumKit { kit, .. } => load_drum_kit(kit, self.sources.as_ref())
                 .map(|kit| ResolvedInstrument::DrumKit(Box::new(kit))),
         }
         .map_err(|error| Error::InstrumentResolution {
@@ -242,28 +254,67 @@ pub struct RenderOutput {
     pub skipped_drum_notes: usize,
 }
 
-pub fn load_patch(source: &str, base: &Path) -> Result<Patch, Error> {
-    if source.to_ascii_lowercase().ends_with(".json") {
-        load_patch_file(&base.join(source))
-    } else {
-        Ok(evil_synth::preset(source)?)
+/// A built-in preset by name, or a patch file the sources hold. A patch is read whole, with no
+/// limit.
+pub fn load_patch(
+    source: &str,
+    sources: &(impl InstrumentSources + ?Sized),
+) -> Result<Patch, Error> {
+    if is_built_in(SourceKind::Patch, source) {
+        return Ok(evil_synth::preset(source)?);
     }
+    let read = sources
+        .read(SourceKind::Patch, source, u64::MAX)
+        .map_err(|error| match error {
+            SourceError::Io { path, error, .. } => Error::PatchIo {
+                path,
+                source: error,
+            },
+            not_given @ SourceError::NotGiven { .. } => Error::Source(not_given),
+        })?;
+    let path = read.path.unwrap_or_else(|| PathBuf::from(source));
+    patch_from_bytes(&read.bytes, path)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_patch_file(path: &Path) -> Result<Patch, Error> {
-    let json = std::fs::read_to_string(path).map_err(|source| Error::PatchIo {
+    let bytes = std::fs::read(path).map_err(|source| Error::PatchIo {
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(Patch::from_json(&json)?)
+    patch_from_bytes(&bytes, path.to_path_buf())
 }
 
-pub fn load_drum_kit(source: &str, base: &Path) -> Result<DrumKit, Error> {
-    match source {
-        "maxwell" => Ok(evil_beats::maxwell_kit()?),
-        "chiptune" => Ok(evil_beats::chiptune_kit()?),
-        _ => Ok(DrumKit::read(base.join(source))?),
+/// What reading a file that is not text has always said, in the standard library's words. A patch
+/// given as bytes is checked where it lies, with no copy, and says the same.
+const NOT_TEXT: &str = "stream did not contain valid UTF-8";
+
+/// A patch's bytes as text, reported by `path` when they are not text.
+fn patch_from_bytes(bytes: &[u8], path: PathBuf) -> Result<Patch, Error> {
+    let json = std::str::from_utf8(bytes).map_err(|_| Error::PatchIo {
+        path,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, NOT_TEXT),
+    })?;
+    Ok(Patch::from_json(json)?)
+}
+
+/// A built-in kit by name, or a bank file the sources hold, read under the bank's limit.
+pub fn load_drum_kit(
+    source: &str,
+    sources: &(impl InstrumentSources + ?Sized),
+) -> Result<DrumKit, Error> {
+    if let Some(built_in) = built_in_kit(source) {
+        return Ok(built_in()?);
     }
+    let read = sources
+        .read(SourceKind::Kit, source, evil_beats::MAX_BANK_BYTES)
+        .map_err(|error| match error {
+            SourceError::Io { error, .. } => {
+                Error::Beats(evil_beats::Error::InvalidKit(error.to_string()))
+            }
+            not_given @ SourceError::NotGiven { .. } => Error::Source(not_given),
+        })?;
+    Ok(DrumKit::from_bytes(&read.bytes)?)
 }
 
 pub fn render_audition(patch: &Patch) -> Result<RenderOutput, Error> {
@@ -338,11 +389,10 @@ pub fn render_audition(patch: &Patch) -> Result<RenderOutput, Error> {
 /// is not guaranteed to reproduce the full mix.
 pub fn render_project_scoped(
     project: &Project,
-    patch_base: &Path,
+    sources: &(impl InstrumentSources + ?Sized),
     scope: RenderScope,
 ) -> Result<RenderOutput, Error> {
-    let snapshot =
-        RenderSnapshot::with_scopes(project.clone(), patch_base.to_path_buf(), vec![scope]);
+    let snapshot = RenderSnapshot::with_scopes(project.clone(), sources.shared(), vec![scope]);
     render_snapshot_scoped(&snapshot, scope, &RenderCancellation::default())
 }
 
@@ -378,17 +428,11 @@ pub fn render_snapshot_scoped(
 /// voices, LFO phase, tempo changes, and effect tails retain their state.
 pub fn render_project_range(
     project: &Project,
-    patch_base: &Path,
+    sources: &(impl InstrumentSources + ?Sized),
     start_tick: u64,
     end_tick: Option<u64>,
 ) -> Result<RenderOutput, Error> {
-    render_project_scoped_range(
-        project,
-        patch_base,
-        RenderScope::FullMix,
-        start_tick,
-        end_tick,
-    )
+    render_project_scoped_range(project, sources, RenderScope::FullMix, start_tick, end_tick)
 }
 
 pub fn render_snapshot_range(
@@ -410,14 +454,14 @@ pub fn render_snapshot_range(
 /// crop a part to arbitrary boundaries; track stems retain the full-mix range semantics.
 pub fn render_project_scoped_range(
     project: &Project,
-    patch_base: &Path,
+    sources: &(impl InstrumentSources + ?Sized),
     scope: RenderScope,
     start_tick: u64,
     end_tick: Option<u64>,
 ) -> Result<RenderOutput, Error> {
     let snapshot = RenderSnapshot::with_scopes_and_range(
         project.clone(),
-        patch_base.to_path_buf(),
+        sources.shared(),
         vec![scope],
         Some((start_tick, end_tick)),
     );
@@ -480,8 +524,11 @@ pub fn render_snapshot_scoped_range(
     Ok(output)
 }
 
-pub fn render_project(project: &Project, patch_base: &Path) -> Result<RenderOutput, Error> {
-    render_project_scoped(project, patch_base, RenderScope::FullMix)
+pub fn render_project(
+    project: &Project,
+    sources: &(impl InstrumentSources + ?Sized),
+) -> Result<RenderOutput, Error> {
+    render_project_scoped(project, sources, RenderScope::FullMix)
 }
 
 /// Clone and isolate a selection while retaining original track/instrument indices and mix routing.

@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 
 use evil_project::{InstrumentSource, Project};
+use evil_render::{InstrumentSources, SourceKind, instrument_reference, is_built_in};
 use serde::{Deserialize, Serialize};
 
 const STORAGE_KEY: &str = "midi-evil.sound-library.v1";
@@ -41,28 +42,43 @@ pub enum LoadedSound {
     Kit(Box<evil_beats::DrumKit>),
 }
 
+impl SoundKind {
+    fn of(kind: SourceKind) -> Self {
+        match kind {
+            SourceKind::Patch => Self::Synth,
+            SourceKind::Kit => Self::Kit,
+        }
+    }
+}
+
 impl Sound {
-    pub fn from_source(source: &InstrumentSource, base: &Path) -> Self {
-        let (reference, kind, user) = match source {
-            InstrumentSource::Synth { patch } => (
-                patch,
-                SoundKind::Synth,
-                patch.to_ascii_lowercase().ends_with(".json"),
-            ),
-            InstrumentSource::DrumKit { kit, .. } => (
-                kit,
-                SoundKind::Kit,
-                !matches!(kit.as_str(), "maxwell" | "chiptune"),
-            ),
-        };
-        if user {
-            return Self::file(&base.join(reference), kind);
+    /// The sound an instrument names. A file the instrument names is found from `base`, the
+    /// directory the project's references are relative to, and is then known by its absolute
+    /// path; without a directory, as in the browser, it keeps the reference the project wrote,
+    /// which is how the files given for the project are known.
+    pub fn from_source(source: &InstrumentSource, base: Option<&Path>) -> Self {
+        let (source_kind, reference) = instrument_reference(source);
+        let kind = SoundKind::of(source_kind);
+        if !is_built_in(source_kind, reference) {
+            return match base {
+                Some(base) => Self::file(&base.join(reference), kind),
+                None => Self {
+                    name: Path::new(reference)
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    reference: reference.to_owned(),
+                    kind,
+                    user: true,
+                },
+            };
         }
         let name = match kind {
             SoundKind::Synth => evil_synth::preset(reference)
                 .map(|patch| patch.name)
-                .unwrap_or_else(|_| reference.clone()),
-            SoundKind::Kit => match reference.as_str() {
+                .unwrap_or_else(|_| reference.to_owned()),
+            SoundKind::Kit => match reference {
                 "chiptune" => "Chiptune".to_owned(),
                 _ => "Maxwell".to_owned(),
             },
@@ -96,11 +112,12 @@ impl Sound {
         self.kind == other.kind && self.reference == other.reference
     }
 
-    pub fn load(&self) -> Result<LoadedSound, String> {
+    /// Loads the sound, reading a file it names from `sources`.
+    pub fn load(&self, sources: &(impl InstrumentSources + ?Sized)) -> Result<LoadedSound, String> {
         match self.kind {
-            SoundKind::Synth => evil_render::load_patch(&self.reference, Path::new("."))
+            SoundKind::Synth => evil_render::load_patch(&self.reference, sources)
                 .map(|patch| LoadedSound::Synth(Box::new(patch))),
-            SoundKind::Kit => evil_render::load_drum_kit(&self.reference, Path::new("."))
+            SoundKind::Kit => evil_render::load_drum_kit(&self.reference, sources)
                 .map(|kit| LoadedSound::Kit(Box::new(kit))),
         }
         .map_err(|error| error.to_string())
@@ -138,7 +155,7 @@ impl SoundBrowser {
                         &InstrumentSource::Synth {
                             patch: (*name).to_owned(),
                         },
-                        Path::new("."),
+                        None,
                     )
                 })
                 .chain(["maxwell", "chiptune"].map(|name| {
@@ -147,7 +164,7 @@ impl SoundBrowser {
                             kit: name.to_owned(),
                             base_note: 48,
                         },
-                        Path::new("."),
+                        None,
                     )
                 }))
                 .collect(),
@@ -193,7 +210,7 @@ impl SoundBrowser {
             .any(|existing| existing.same_source(sound))
     }
 
-    pub fn choices(&self, project: &Project, base: &Path, kind: SoundKind) -> Vec<Sound> {
+    pub fn choices(&self, project: &Project, base: Option<&Path>, kind: SoundKind) -> Vec<Sound> {
         let mut choices: Vec<Sound> = Vec::new();
         for sound in self
             .factory_sounds
@@ -256,16 +273,13 @@ pub fn rebase_project_sources(project: &mut Project, old_base: &Path, new_base: 
         return;
     }
     for instrument in &mut project.instruments {
+        let (kind, reference) = instrument_reference(&instrument.source);
+        if is_built_in(kind, reference) {
+            continue;
+        }
         let reference = match &mut instrument.source {
-            InstrumentSource::Synth { patch } if patch.to_ascii_lowercase().ends_with(".json") => {
-                patch
-            }
-            InstrumentSource::DrumKit { kit, .. }
-                if !matches!(kit.as_str(), "maxwell" | "chiptune") =>
-            {
-                kit
-            }
-            _ => continue,
+            InstrumentSource::Synth { patch } => patch,
+            InstrumentSource::DrumKit { kit, .. } => kit,
         };
         // External library paths stay absolute; project assets retain their portability.
         if Path::new(reference).is_relative() {
@@ -357,8 +371,8 @@ mod tests {
         let restored = Project::load(relocated.join("new/song.evil")).unwrap();
         for instrument in &restored.instruments[..2] {
             assert!(
-                Sound::from_source(&instrument.source, &relocated.join("new"))
-                    .load()
+                Sound::from_source(&instrument.source, Some(&relocated.join("new")))
+                    .load(Path::new("."))
                     .is_ok()
             );
         }
@@ -413,8 +427,8 @@ mod tests {
         let restored = Project::load(&output).unwrap();
         for instrument in restored.instruments {
             assert!(
-                Sound::from_source(&instrument.source, new.path())
-                    .load()
+                Sound::from_source(&instrument.source, Some(new.path()))
+                    .load(Path::new("."))
                     .is_ok()
             );
         }
@@ -425,10 +439,10 @@ mod tests {
     fn every_factory_sound_is_loadable_and_cycles_in_both_directions() {
         let browser = SoundBrowser::restore(None);
         for kind in [SoundKind::Synth, SoundKind::Kit] {
-            let choices = browser.choices(&Project::new("test"), Path::new("."), kind);
+            let choices = browser.choices(&Project::new("test"), Some(Path::new(".")), kind);
             assert!(!choices.is_empty());
             for sound in &choices {
-                assert!(sound.load().is_ok(), "{}", sound.reference);
+                assert!(sound.load(Path::new(".")).is_ok(), "{}", sound.reference);
             }
             assert_eq!(cycle(&choices, &choices[0], true), choices.last());
             assert_eq!(
@@ -455,20 +469,20 @@ mod tests {
         project
             .add_instrument(evil_project::Instrument::synth("Lead", "lead.json"))
             .unwrap();
-        let choices = browser.choices(&project, first.path(), SoundKind::Synth);
+        let choices = browser.choices(&project, Some(first.path()), SoundKind::Synth);
         assert_eq!(choices.len(), 2);
         assert_eq!(choices[0], sound);
         browser.query = " LEAD.JSON ".into();
         assert_eq!(
             browser
-                .choices(&project, first.path(), SoundKind::Synth)
+                .choices(&project, Some(first.path()), SoundKind::Synth)
                 .len(),
             2
         );
         browser.query = "missing".into();
         assert!(
             browser
-                .choices(&project, first.path(), SoundKind::Synth)
+                .choices(&project, Some(first.path()), SoundKind::Synth)
                 .is_empty()
         );
         assert!(cycle(&[], &sound, false).is_none());
@@ -480,15 +494,15 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("custom.JSON");
         let sound = Sound::file(&path, SoundKind::Synth);
-        assert!(sound.load().is_err());
+        assert!(sound.load(Path::new(".")).is_err());
         std::fs::write(&path, "not a patch").unwrap();
-        assert!(sound.load().is_err());
+        assert!(sound.load(Path::new(".")).is_err());
         std::fs::write(
             &path,
             evil_synth::Patch::default().to_json_pretty().unwrap(),
         )
         .unwrap();
-        assert!(sound.load().is_ok());
+        assert!(sound.load(Path::new(".")).is_ok());
     }
 
     #[test]

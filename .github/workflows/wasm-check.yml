@@ -1,10 +1,11 @@
-# The browser build's compile gate: keeps the application and its web entry compiling, linting
-# clean and linking for wasm32-unknown-unknown, so a native change cannot silently break the
-# browser build.
+# The browser build's compile gate: keeps the application, its web entry and the shared crates
+# compiling, linting clean and linking for wasm32-unknown-unknown, so a native change cannot
+# silently break the browser build; and runs the shared crates' byte forms in wasm under Node.
 #
-# The gate is scripts/check_wasm.sh, run verbatim, so this workflow and the local command cannot
-# drift; the script's header says what it leaves out and why. This workflow deliberately builds
-# no bundle, installs no wasm-bindgen CLI and opens no browser: those are scripts/build_wasm.sh
+# The gates are scripts/check_wasm.sh and scripts/test_wasm.sh, run verbatim, so this workflow
+# and the local commands cannot drift; each script's header says what it leaves out and why. The
+# second installs this repository's own wasm-bindgen test runner under target/tools. This
+# workflow deliberately builds no bundle and opens no browser: those are scripts/build_wasm.sh
 # and the smoke test, run where a browser is.
 name: wasm check
 
@@ -28,9 +29,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-          components: clippy
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
 
       - name: wasm gate (check, clippy, link)
         run: scripts/check_wasm.sh
+
+      # The wasm tests run under Node, with no browser.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: wasm tests (in wasm under Node, the lock comparison, the probe)
+        run: scripts/test_wasm.sh

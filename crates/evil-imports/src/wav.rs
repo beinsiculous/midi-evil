@@ -1,5 +1,6 @@
 //! Repeatable analysis for assisted reconstruction of user-owned WAV recordings.
 
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use serde::Serialize;
@@ -50,8 +51,21 @@ pub struct DraftReport {
     pub tempo_candidates: Vec<TempoCandidate>,
 }
 
+/// A drafted project and everything its report says apart from where the project was saved.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecoveryDraft {
+    pub project: Project,
+    pub source: String,
+    pub bpm: f64,
+    pub grid: u8,
+    pub quantization_origin_seconds: f64,
+    pub note_count: usize,
+    pub tempo_candidates: Vec<TempoCandidate>,
+}
+
 /// Quantize detected onsets into an editable guide track. This is intentionally
 /// a starting point for review, not a claim that every onset is a drum note.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn create_draft(
     source: impl AsRef<Path>,
     output: impl AsRef<Path>,
@@ -60,7 +74,42 @@ pub fn create_draft(
 ) -> Result<DraftReport, Error> {
     let source = source.as_ref();
     let output = output.as_ref();
-    let analysis = analyze_file(source)?;
+    let draft = draft_from_analysis(source, analyze_file(source)?, bpm, grid)?;
+    draft.project.save(output)?;
+    Ok(DraftReport {
+        source: draft.source,
+        output: output.display().to_string(),
+        bpm: draft.bpm,
+        grid: draft.grid,
+        quantization_origin_seconds: draft.quantization_origin_seconds,
+        note_count: draft.note_count,
+        tempo_candidates: draft.tempo_candidates,
+    })
+}
+
+/// Draft a recording held in memory exactly as [`create_draft`] drafts a file, naming the project
+/// and the report's source by `file_name`.
+pub fn draft_from_bytes(
+    file_name: &str,
+    bytes: &[u8],
+    bpm: Option<f64>,
+    grid: u8,
+) -> Result<RecoveryDraft, Error> {
+    let analysis = AudioAnalysis {
+        source: file_name.to_owned(),
+        ..analyze_bytes(bytes)?
+    };
+    draft_from_analysis(Path::new(file_name), analysis, bpm, grid)
+}
+
+/// Everything a draft does between reading the recording and saving the project. The project is
+/// named by the stem of `source`.
+fn draft_from_analysis(
+    source: &Path,
+    analysis: AudioAnalysis,
+    bpm: Option<f64>,
+    grid: u8,
+) -> Result<RecoveryDraft, Error> {
     if analysis.onsets_seconds.is_empty() {
         return Err(Error::NoOnsets);
     }
@@ -104,15 +153,14 @@ pub fn create_draft(
         notes,
         ..Track::default()
     })?;
-    project.save(output)?;
-    Ok(DraftReport {
+    Ok(RecoveryDraft {
         source: analysis.source,
-        output: output.display().to_string(),
         bpm,
         grid,
         quantization_origin_seconds: origin,
         note_count: project.tracks[0].notes.len(),
         tempo_candidates: analysis.tempo_candidates,
+        project,
     })
 }
 
@@ -136,9 +184,19 @@ fn best_grid_origin(onsets: &[f64], step_seconds: f64) -> f64 {
         .expect("at least one grid origin")
 }
 
+/// A recording, downmixed to mono. Its file is opened by hound, so a missing or unreadable file
+/// says what it always has.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_wav(path: impl AsRef<Path>) -> Result<AudioBuffer, Error> {
-    let path = path.as_ref();
-    let mut reader = hound::WavReader::open(path)?;
+    decode_wav_from(hound::WavReader::open(path)?)
+}
+
+/// A recording held in memory, downmixed to mono, under the same rules as [`read_wav`].
+pub fn decode_wav(bytes: &[u8]) -> Result<AudioBuffer, Error> {
+    decode_wav_from(hound::WavReader::new(Cursor::new(bytes))?)
+}
+
+fn decode_wav_from(mut reader: hound::WavReader<impl Read>) -> Result<AudioBuffer, Error> {
     let spec = reader.spec();
     if spec.channels == 0 || spec.sample_rate == 0 {
         return Err(Error::InvalidWav(
@@ -191,6 +249,7 @@ pub fn read_wav(path: impl AsRef<Path>) -> Result<AudioBuffer, Error> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn analyze_file(path: impl AsRef<Path>) -> Result<AudioAnalysis, Error> {
     let path = path.as_ref();
     let buffer = read_wav(path)?;
@@ -199,6 +258,11 @@ pub fn analyze_file(path: impl AsRef<Path>) -> Result<AudioAnalysis, Error> {
         source: path.display().to_string(),
         ..analysis
     })
+}
+
+/// Analyse a recording held in memory. Its source is left empty, as [`analyze`] leaves it.
+pub fn analyze_bytes(bytes: &[u8]) -> Result<AudioAnalysis, Error> {
+    Ok(analyze(&decode_wav(bytes)?))
 }
 
 pub fn analyze(buffer: &AudioBuffer) -> AudioAnalysis {
@@ -377,6 +441,59 @@ mod tests {
                 .notes
                 .iter()
                 .all(|note| note.start_tick % 120 == 0)
+        );
+    }
+
+    #[test]
+    fn a_draft_from_bytes_is_the_project_a_draft_from_the_file_saves() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("pulse.wav");
+        let sample_rate = 48_000;
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&source, spec).unwrap();
+        for _beat in 0..12 {
+            for frame in 0..sample_rate as usize / 2 {
+                let value = if frame < 800 { 2_000_000 } else { 0 };
+                writer.write_sample(value).unwrap();
+                writer.write_sample(-value / 2).unwrap();
+            }
+        }
+        writer.finalize().unwrap();
+        let bytes = std::fs::read(&source).unwrap();
+        for bpm in [Some(120.0), None] {
+            let output = directory.path().join("draft.evil");
+            let report = create_draft(&source, &output, bpm, 8).unwrap();
+            let draft = draft_from_bytes("pulse.wav", &bytes, bpm, 8).unwrap();
+            assert_eq!(draft.project, Project::load(&output).unwrap());
+            assert_eq!(draft.project.name, "pulse recovery");
+            assert_eq!(draft.source, "pulse.wav");
+            assert_eq!(report.source, source.display().to_string());
+            assert_eq!(
+                (draft.bpm, draft.grid, draft.note_count),
+                (report.bpm, report.grid, report.note_count)
+            );
+            assert_eq!(
+                draft.quantization_origin_seconds,
+                report.quantization_origin_seconds
+            );
+            assert_eq!(
+                serde_json::to_string(&draft.tempo_candidates).unwrap(),
+                serde_json::to_string(&report.tempo_candidates).unwrap()
+            );
+        }
+        assert_eq!(decode_wav(&bytes).unwrap(), read_wav(&source).unwrap());
+        assert_eq!(
+            serde_json::to_string(&analyze_bytes(&bytes).unwrap()).unwrap(),
+            serde_json::to_string(&AudioAnalysis {
+                source: String::new(),
+                ..analyze_file(&source).unwrap()
+            })
+            .unwrap()
         );
     }
 

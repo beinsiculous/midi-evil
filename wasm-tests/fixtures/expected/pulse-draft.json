@@ -1,0 +1,107 @@
+{
+  "project": {
+    "format": "midi-evil-project",
+    "version": 2,
+    "name": "pulse recovery",
+    "tempo_bpm": 120.0,
+    "tempo_changes": [],
+    "beats_per_bar": 4,
+    "beat_unit": 4,
+    "ticks_per_quarter": 480,
+    "sample_rate": 48000,
+    "master_gain": 0.8,
+    "send_buses": [
+      {
+        "effect": null,
+        "gain": 0.0
+      },
+      {
+        "effect": null,
+        "gain": 0.0
+      }
+    ],
+    "source_midi": null,
+    "instruments": [
+      {
+        "name": "Recovery Onsets",
+        "source": {
+          "type": "synth",
+          "patch": "click"
+        },
+        "midi_program": null,
+        "gain": 0.8,
+        "pan": 0.0,
+        "pitch_bend_range_semitones": 2.0,
+        "inserts": [],
+        "send_gains": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "patterns": [],
+    "tracks": [
+      {
+        "name": "Recovery Onsets",
+        "instrument": 0,
+        "muted": false,
+        "notes": [
+          {
+            "pitch": 36,
+            "velocity": 100,
+            "start_tick": 0,
+            "duration_ticks": 120
+          },
+          {
+            "pitch": 36,
+            "velocity": 100,
+            "start_tick": 480,
+            "duration_ticks": 120
+          },
+          {
+            "pitch": 36,
+            "velocity": 100,
+            "start_tick": 960,
+            "duration_ticks": 120
+          },
+          {
+            "pitch": 36,
+            "velocity": 100,
+            "start_tick": 1440,
+            "duration_ticks": 120
+          },
+          {
+            "pitch": 36,
+            "velocity": 100,
+            "start_tick": 1920,
+            "duration_ticks": 120
+          }
+        ],
+        "pitch_bends": [],
+        "aftertouch": [],
+        "controllers": [],
+        "mixer_automation": [],
+        "parts": []
+      }
+    ]
+  },
+  "source": "pulse.wav",
+  "bpm": 120.0,
+  "grid": 16,
+  "quantization_origin_seconds": 0.9327044359410431,
+  "note_count": 5,
+  "tempo_candidates": [
+    {
+      "bpm": 60.09265988372093,
+      "score": 0.6446884870529175
+    },
+    {
+      "bpm": 117.45383522727273,
+      "score": 0.5351243615150452
+    },
+    {
+      "bpm": 123.046875,
+      "score": 0.5209527015686035
+    }
+  ]
+}

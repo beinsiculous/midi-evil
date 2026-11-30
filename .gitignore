@@ -50,3 +50,8 @@ review/*
 # Workbooks hold personal data. M's ruling (2026-10-19): every workbook is ignored in every
 # repo of the working set, so personal data stays on the machines that hold it.
 *.xlsx
+
+# The recording the wasm tests decode and the render both targets are held to are fixtures, not
+# generated audio.
+!/wasm-tests/fixtures/pulse.wav
+!/wasm-tests/fixtures/expected/song-render.wav

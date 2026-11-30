@@ -2,7 +2,9 @@ use std::{ops::Range, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DecodedAudio, Error, StereoSound, read_aiff, read_audio, read_wav};
+use crate::{DecodedAudio, Error, StereoSound, decode_audio};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{read_aiff, read_audio, read_wav};
 
 pub const MAX_SAMPLE_SECONDS: u32 = 30;
 
@@ -166,19 +168,32 @@ impl SampleOscillator {
         Ok(sample)
     }
 
-    /// Import a WAV or AIFF/AIFC source based on its file extension, preserving stereo.
+    /// Import a WAV or AIFF/AIFC source already in memory, choosing the decoder by the file name's
+    /// extension and naming the sample by its stem, preserving stereo.
+    pub fn from_audio_bytes(file_name: &str, bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_decoded(
+            Self::stem_name(Path::new(file_name)),
+            decode_audio(file_name, bytes)?,
+        )
+    }
+
+    /// Import a WAV or AIFF/AIFC source based on its file extension, preserving stereo. A WAV
+    /// longer than a sample may be is refused from its header, without its audio being read.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         Self::from_decoded(Self::stem_name(path), read_audio(path)?)
     }
 
     /// Import mono/stereo PCM or float WAV, preserving stereo channels.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_wav(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         Self::from_decoded(Self::stem_name(path), read_wav(path)?)
     }
 
     /// Import mono/stereo uncompressed AIFF/AIFC, preserving stereo channels.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_aiff(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         Self::from_decoded(Self::stem_name(path), read_aiff(path)?)
@@ -439,6 +454,53 @@ fn split_offset(index: usize, total: usize, parts: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_bytes_import_as_the_file_does_named_by_their_stem() {
+        let directory = tempfile::tempdir().unwrap();
+        let wav = StereoSound {
+            left: vec![0.5, -0.5],
+            right: vec![-0.25, 0.25],
+            sample_rate: 48_000,
+        }
+        .to_wav_bytes()
+        .unwrap();
+        let aiff = crate::aiff::tests::fixture(*b"AIFC", Some(*b"fl32"), 1, 32, 8_000, {
+            [0.25_f32, -0.5]
+                .into_iter()
+                .flat_map(f32::to_be_bytes)
+                .collect()
+        });
+        for (name, bytes) in [("Snare Hit.wav", &wav), ("Bell.aifc", &aiff)] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let from_bytes = SampleOscillator::from_audio_bytes(name, bytes).unwrap();
+            assert_eq!(from_bytes, SampleOscillator::read(&path).unwrap());
+            assert_eq!(
+                from_bytes.name,
+                Path::new(name).file_stem().unwrap().to_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_three_hour_wav_is_refused_by_the_file_and_by_its_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("long.wav");
+        let header = crate::wav::tests::three_hour_wav_header();
+        std::fs::write(&path, &header).unwrap();
+        let sentence = "invalid WAV audio: WAV instrument sources can be at most 30 seconds long";
+        assert_eq!(
+            SampleOscillator::read(&path).unwrap_err().to_string(),
+            sentence
+        );
+        assert_eq!(
+            SampleOscillator::from_audio_bytes("long.wav", &header)
+                .unwrap_err()
+                .to_string(),
+            sentence
+        );
+    }
 
     #[test]
     fn wav_import_preserves_stereo_and_embeds_mono_without_right_channel() {

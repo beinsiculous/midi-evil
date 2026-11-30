@@ -4,7 +4,9 @@ mod native;
 mod rename;
 
 use evil_performance::Performance;
-pub use native::{NativeMidiReport, export_native_project, export_native_project_to_path};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::export_native_project_to_path;
+pub use native::{NativeMidiReport, export_native_project};
 pub use rename::rename_midi_track;
 
 use midly::num::{u4, u28};

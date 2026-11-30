@@ -13,7 +13,7 @@ mod presets;
 mod render;
 mod routing;
 mod voice;
-pub use kit::{DrumKit, KitPad, PAD_COUNT};
+pub use kit::{DrumKit, KitPad, MAX_BANK_BYTES, PAD_COUNT};
 pub use machine::{DrumMachine, PreparedPad};
 pub use presets::{chiptune_kit, maxwell_kit};
 pub use render::{KitHit, render_kit, render_kit_with_cancellation};

@@ -7,11 +7,15 @@ pub use evil_performance::{
     Aftertouch, ControllerEvent, Performance, PerformanceNote, PerformanceTrack, PitchBend,
     TempoChange,
 };
-pub use midi::{append_midi, append_midi_file, import_midi, import_midi_file};
+pub use midi::{append_midi, import_midi};
+#[cfg(not(target_arch = "wasm32"))]
+pub use midi::{append_midi_file, import_midi_file};
 pub use wav::{
-    AudioAnalysis, AudioBuffer, DraftReport, TempoCandidate, analyze, analyze_file, create_draft,
-    read_wav,
+    AudioAnalysis, AudioBuffer, DraftReport, RecoveryDraft, TempoCandidate, analyze, analyze_bytes,
+    decode_wav, draft_from_bytes,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use wav::{analyze_file, create_draft, read_wav};
 
 use thiserror::Error;
 

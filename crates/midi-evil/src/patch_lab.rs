@@ -1,7 +1,9 @@
 use crate::controls::{self, Knob};
 use std::path::Path;
 
-use crate::dialogs::{Dialogs, FileDialog};
+use crate::dialogs::Dialogs;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::dialogs::FileDialog;
 use crate::{effect_ui, sample_recorder::SampleRecorder, theme};
 use eframe::egui::{self, ComboBox, DragValue, Ui};
 
@@ -106,6 +108,7 @@ impl PatchLab {
         self.patch = self.original_patch.clone();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn mark_saved(&mut self, file_name: String) {
         self.restore_edited_patch();
         self.unassigned = false;
@@ -633,14 +636,9 @@ fn show_samples(
                     "Load sample audio"
                 };
                 if ui.button(button).clicked()
-                    && let Some(path) = FileDialog::new(dialogs)
-                        .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
-                        .pick_file()
+                    && let Some(update) = choose_sample(dialogs, oscillator, index)
                 {
-                    message = Some(match import_sample(oscillator, index, &path) {
-                        Ok(message) => message,
-                        Err(error) => error.to_string(),
-                    });
+                    message = Some(update);
                 }
             }
             if oscillator.waveform == Waveform::Sample
@@ -658,6 +656,34 @@ fn show_samples(
     message
 }
 
+/// Asks for an audio file and loads it into the oscillator, saying what that came to; `None`
+/// when nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn choose_sample(
+    dialogs: &mut dyn Dialogs,
+    oscillator: &mut Oscillator,
+    index: usize,
+) -> Option<String> {
+    let path = FileDialog::new(dialogs)
+        .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
+        .pick_file()?;
+    Some(match import_sample(oscillator, index, &path) {
+        Ok(message) => message,
+        Err(error) => error.to_string(),
+    })
+}
+
+/// The browser has no file system, and its dialogs choose nothing.
+#[cfg(target_arch = "wasm32")]
+fn choose_sample(
+    _dialogs: &mut dyn Dialogs,
+    _oscillator: &mut Oscillator,
+    _index: usize,
+) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn import_sample(
     oscillator: &mut Oscillator,
     index: usize,
@@ -768,16 +794,10 @@ fn show_sample_mapping(
                 });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Load / replace zone WAV").clicked()
-                        && let Some(path) = FileDialog::new(dialogs)
-                            .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
-                            .pick_file()
+                        && let Some(update) =
+                            choose_zone_sample(dialogs, zone, oscillator_index, zone_index)
                     {
-                        message = Some(
-                            match import_zone_sample(zone, oscillator_index, zone_index, &path) {
-                                Ok(message) => message,
-                                Err(error) => error.to_string(),
-                            },
-                        );
+                        message = Some(update);
                     }
                     if zone_count > 1 && ui.button("Remove zone").clicked() {
                         remove_zone = Some(zone_index);
@@ -896,6 +916,38 @@ fn add_sample_zone(oscillator: &mut Oscillator) -> bool {
     true
 }
 
+/// Asks for an audio file and loads it into the zone, saying what that came to; `None` when
+/// nothing was chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn choose_zone_sample(
+    dialogs: &mut dyn Dialogs,
+    zone: &mut SampleZone,
+    oscillator_index: usize,
+    zone_index: usize,
+) -> Option<String> {
+    let path = FileDialog::new(dialogs)
+        .add_filter("WAV / AIFF audio", &["wav", "aif", "aiff", "aifc"])
+        .pick_file()?;
+    Some(
+        match import_zone_sample(zone, oscillator_index, zone_index, &path) {
+            Ok(message) => message,
+            Err(error) => error.to_string(),
+        },
+    )
+}
+
+/// The browser has no file system, and its dialogs choose nothing.
+#[cfg(target_arch = "wasm32")]
+fn choose_zone_sample(
+    _dialogs: &mut dyn Dialogs,
+    _zone: &mut SampleZone,
+    _oscillator_index: usize,
+    _zone_index: usize,
+) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn import_zone_sample(
     zone: &mut SampleZone,
     oscillator_index: usize,

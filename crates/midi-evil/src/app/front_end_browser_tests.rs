@@ -361,6 +361,130 @@ fn in_the_browser_a_sound_named_by_a_path_is_reported_and_the_transport_stops() 
     assert!(!harness.transport_started_then_stopped());
 }
 
+/// A project whose first track plays the patch file `patch` and whose second plays the kit file
+/// `kit`, both named relative to the project, as a saved project names them.
+fn naming_a_patch_and_a_kit(patch: &str, kit: &str) -> Project {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", patch);
+    let drums = project
+        .add_instrument(Instrument::drum_kit("Drums", kit))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Drums".to_owned(),
+            instrument: drums,
+            notes: vec![note_at(evil_project::DEFAULT_DRUM_BASE_NOTE, 0, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    project
+}
+
+fn file_bytes(kind: evil_render::SourceKind) -> Vec<u8> {
+    match kind {
+        evil_render::SourceKind::Patch => evil_synth::preset("lead")
+            .unwrap()
+            .to_json_pretty()
+            .unwrap()
+            .into_bytes(),
+        evil_render::SourceKind::Kit => {
+            let mut kit = evil_beats::DrumKit::empty("Given");
+            kit.pads[0] = Some(evil_beats::KitPad::new(evil_beats::DrumPad::new(
+                vec![0.5, -0.5, 0.25, -0.25],
+                48_000,
+            )));
+            kit.to_json().unwrap().into_bytes()
+        }
+    }
+}
+
+#[test]
+fn in_the_browser_the_files_a_project_names_are_found_among_the_files_given_and_play() {
+    let project = naming_a_patch_and_a_kit("patches/lead.json", "kits/drums.evilkit");
+    let mut harness = browser(project.clone());
+    let required = evil_render::required_sources(&project);
+    assert_eq!(
+        required,
+        vec![
+            (
+                evil_render::SourceKind::Patch,
+                "patches/lead.json".to_owned()
+            ),
+            (
+                evil_render::SourceKind::Kit,
+                "kits/drums.evilkit".to_owned()
+            ),
+        ]
+    );
+    for (kind, reference) in &required {
+        harness
+            .app
+            .document_sources
+            .insert(*kind, reference.clone(), file_bytes(*kind));
+    }
+    for instrument in &project.instruments {
+        let sound =
+            crate::instruments::Sound::from_source(&instrument.source, harness.app.sound_base());
+        let (_, reference) = evil_render::instrument_reference(&instrument.source);
+        assert_eq!(
+            sound.reference, reference,
+            "the reference the project wrote"
+        );
+        assert!(
+            sound
+                .load(harness.app.instrument_sources().as_ref())
+                .is_ok(),
+            "{reference}"
+        );
+    }
+    let output = harness.play_on_a_scripted_output();
+    spoken(&mut harness, vec![plain(egui::Key::Space)]);
+    let said = frames_until_rendered(&mut harness);
+    assert!(
+        said.iter().all(|line| !line.starts_with("Could not")),
+        "{said:?}"
+    );
+    assert_eq!(
+        output.plays(),
+        1,
+        "both sounds resolved and the preview plays"
+    );
+}
+
+#[test]
+fn in_the_browser_a_sound_not_among_the_files_given_is_named_and_nothing_plays() {
+    let project = naming_a_patch_and_a_kit("patches/lead.json", "kits/drums.evilkit");
+    let mut harness = browser(project.clone());
+    harness.app.document_sources.insert(
+        evil_render::SourceKind::Kit,
+        "kits/drums.evilkit",
+        file_bytes(evil_render::SourceKind::Kit),
+    );
+    let sound = crate::instruments::Sound::from_source(
+        &project.instruments[0].source,
+        harness.app.sound_base(),
+    );
+    assert_eq!(
+        sound
+            .load(harness.app.instrument_sources().as_ref())
+            .err()
+            .as_deref(),
+        Some("patches/lead.json is not among the files given")
+    );
+    let output = harness.play_on_a_scripted_output();
+    spoken(&mut harness, vec![plain(egui::Key::Space)]);
+    let said = frames_until_rendered(&mut harness);
+    assert_eq!(
+        said,
+        vec![
+            "Could not render audio: could not resolve instrument source patches/lead.json: \
+             patches/lead.json is not among the files given"
+                .to_owned()
+        ]
+    );
+    assert_eq!(output.plays(), 0);
+}
+
 #[test]
 fn in_the_browser_save_and_open_choose_nothing_and_say_so() {
     let mut harness = browser(three_notes());

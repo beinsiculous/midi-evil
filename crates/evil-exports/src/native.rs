@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, btree_map::Entry};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 use evil_project::{InstrumentSource, MixerParameter};
+use evil_render::InstrumentSources;
 
 use midly::num::{u4, u7, u15, u24, u28};
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
@@ -21,6 +23,7 @@ pub struct NativeMidiReport {
     pub native_only_mixer_automation_events: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn export_native_project_to_path(
     project: &evil_project::Project,
     patch_base: &Path,
@@ -31,9 +34,11 @@ pub fn export_native_project_to_path(
     Ok(report)
 }
 
+/// A project's MIDI, reading the patches it names from `sources` to choose each melodic
+/// instrument's channel and program.
 pub fn export_native_project(
     project: &evil_project::Project,
-    patch_base: &Path,
+    sources: &(impl InstrumentSources + ?Sized),
 ) -> Result<NativeMidiReport, Error> {
     let performance = project.to_performance()?;
     let mut tracks = vec![tempo_track(&performance)?];
@@ -47,7 +52,7 @@ pub fn export_native_project(
         let instrument = project.instrument_for_track(track_index)?;
         let patch_program = match &instrument.source {
             InstrumentSource::Synth { patch } => {
-                let patch = evil_render::load_patch(patch, patch_base)?;
+                let patch = evil_render::load_patch(patch, sources)?;
                 if let Entry::Vacant(entry) = instrument_channels.entry(track.instrument) {
                     let channel = if patch.pitch_tracking {
                         next_melodic_channel(&mut next_channel)?
@@ -640,6 +645,49 @@ mod tests {
         let smf = Smf::parse(&data).unwrap();
         assert_eq!(smf.tracks.len(), 2);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_patch_the_sources_do_not_hold_is_named_by_its_reference_alone() {
+        for reference in ["lead.json", "../lead.json", "/srv/sounds/lead.json"] {
+            let mut project = evil_project::Project::new("Missing");
+            let instrument = project
+                .add_instrument(evil_project::Instrument::synth("Lead", reference))
+                .unwrap();
+            project
+                .add_track(Track {
+                    instrument,
+                    notes: vec![Note::default()],
+                    ..Track::default()
+                })
+                .unwrap();
+            let mut sources = evil_render::MemorySources::default();
+            sources.insert(
+                evil_render::SourceKind::Kit,
+                reference,
+                evil_synth::preset("lead")
+                    .unwrap()
+                    .to_json_pretty()
+                    .unwrap()
+                    .into_bytes(),
+            );
+            assert_eq!(
+                export_native_project(&project, &sources)
+                    .unwrap_err()
+                    .to_string(),
+                format!("{reference} is not among the files given")
+            );
+            sources.insert(
+                evil_render::SourceKind::Patch,
+                reference,
+                evil_synth::preset("lead")
+                    .unwrap()
+                    .to_json_pretty()
+                    .unwrap()
+                    .into_bytes(),
+            );
+            assert!(export_native_project(&project, &sources).is_ok());
+        }
     }
 
     fn has_track_name(track: &[TrackEvent<'_>], expected: &str) -> bool {

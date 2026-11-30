@@ -2,9 +2,19 @@
 //! WAV renders. Each says what happened through the one report: what was opened or saved, what
 //! was discarded, and what a cancelled dialog left as it was. The dialogs are the application's
 //! one `Dialogs`, the desktop's own when it runs.
+//!
+//! What a command does with the file it was given is the desktop's alone. The browser has no file
+//! system and its dialogs choose nothing, so each command there ends as one whose dialog chose
+//! nothing ends; where a command's second half must still exist in the browser, it says that.
 
 use super::*;
 use crate::dialogs::FileDialog;
+
+const NOTHING_OPENED: &str = "Nothing opened.";
+const NOT_SAVED: &str = "Not saved.";
+const NOTHING_EXPORTED: &str = "Nothing exported.";
+const NOTHING_IMPORTED: &str = "Nothing imported.";
+const NOTHING_RENDERED: &str = "Nothing rendered.";
 
 /// "song.evil": a file as it is spoken, without the folder it is in.
 fn file_name(path: &Path) -> String {
@@ -105,12 +115,18 @@ impl StudioApp {
             .add_filter("MIDI Evil Projects", &["evil", "rmp"])
             .pick_file()
         else {
-            self.report("Nothing opened.");
+            self.report(NOTHING_OPENED);
             return;
         };
         self.open_project_path(&path);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn open_project_path(&mut self, _path: &Path) {
+        self.report(NOTHING_OPENED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn open_project_path(&mut self, path: &Path) {
         let discard = self.discard_changes();
         if discard == Discard::Kept {
@@ -125,6 +141,13 @@ impl StudioApp {
 
     /// Makes an opened project the document, saved to the file at `path` when it came from one,
     /// and says so by `name`.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "gate")),
+        allow(
+            dead_code,
+            reason = "a visitor's browser opens no document until it can be given one"
+        )
+    )]
     pub(super) fn adopt_project(
         &mut self,
         project: Project,
@@ -170,7 +193,7 @@ impl StudioApp {
             .set_file_name("Untitled.evil")
             .save_file()
         else {
-            self.report("Not saved.");
+            self.report(NOT_SAVED);
             return;
         };
         self.source_midi = None;
@@ -178,6 +201,12 @@ impl StudioApp {
         self.save_to(path);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn save_to(&mut self, _path: PathBuf) {
+        self.report(NOT_SAVED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save_to(&mut self, path: PathBuf) {
         let midi_output = match &self.source_midi {
             Some(midi_path) => {
@@ -262,12 +291,18 @@ impl StudioApp {
             .set_file_name("Untitled.mid")
             .save_file()
         else {
-            self.report("Nothing exported.");
+            self.report(NOTHING_EXPORTED);
             return;
         };
         self.export_midi_to(&output);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn export_midi_to(&mut self, _output: &Path) {
+        self.report(NOTHING_EXPORTED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn export_midi_to(&mut self, output: &Path) {
         match evil_exports::export_native_project_to_path(&self.project, self.patch_base(), output)
         {
@@ -290,12 +325,18 @@ impl StudioApp {
             .add_filter("Standard MIDI File", &["mid", "midi"])
             .pick_file()
         else {
-            self.report("Nothing imported.");
+            self.report(NOTHING_IMPORTED);
             return;
         };
         self.import_midi_path(&path);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn import_midi_path(&mut self, _path: &Path) {
+        self.report(NOTHING_IMPORTED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn import_midi_path(&mut self, path: &Path) {
         self.recording_commit_status = None;
         let discard = self.discard_changes();
@@ -387,7 +428,7 @@ impl StudioApp {
             .set_file_name(default_name)
             .save_file();
         if output.is_none() {
-            self.report("Nothing rendered.");
+            self.report(NOTHING_RENDERED);
         }
         output
     }
@@ -397,8 +438,18 @@ impl StudioApp {
             return;
         }
         if let Some(output) = self.wav_output("Untitled.wav") {
-            self.start_render(PendingRender::Wav(output));
+            self.render_mix_to(output);
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn render_mix_to(&mut self, _output: PathBuf) {
+        self.report(NOTHING_RENDERED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render_mix_to(&mut self, output: PathBuf) {
+        self.start_render(PendingRender::Wav(output));
     }
 
     pub(super) fn render_section_audio(&mut self) {
@@ -408,6 +459,16 @@ impl StudioApp {
         let Some(output) = self.wav_output("Section.wav") else {
             return;
         };
+        self.render_section_to(output);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn render_section_to(&mut self, _output: PathBuf) {
+        self.report(NOTHING_RENDERED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render_section_to(&mut self, output: PathBuf) {
         let (start_tick, end_tick) = self.transport.range();
         self.start_render(PendingRender::RangeWav {
             output,
@@ -456,7 +517,7 @@ impl StudioApp {
             }
         }
         let Some(output_directory) = self.file_dialog().pick_folder() else {
-            self.report("Nothing rendered.");
+            self.report(NOTHING_RENDERED);
             return;
         };
         self.finish_recording();
@@ -482,7 +543,7 @@ impl StudioApp {
             }
         }
         let Some(output_directory) = self.file_dialog().pick_folder() else {
-            self.report("Nothing rendered.");
+            self.report(NOTHING_RENDERED);
             return;
         };
         self.finish_recording();
@@ -492,6 +553,16 @@ impl StudioApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn start_wav_export_plan(
+        &mut self,
+        _output_directory: PathBuf,
+        _plan: evil_render::ExportPlan,
+    ) {
+        self.report(NOTHING_RENDERED);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn start_wav_export_plan(
         &mut self,
         output_directory: PathBuf,
@@ -500,7 +571,7 @@ impl StudioApp {
         self.finish_recording();
         let snapshot = std::sync::Arc::new(evil_render::RenderSnapshot::with_scopes(
             self.project.clone(),
-            self.patch_base().to_path_buf(),
+            self.instrument_sources(),
             plan.exports.iter().map(|spec| spec.scope).collect(),
         ));
         let mut queue = WavExportQueue::new(output_directory, plan, snapshot);

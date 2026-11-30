@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 use midly::{Format, MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
@@ -14,6 +15,7 @@ struct ActiveNote {
     velocity: u8,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn import_midi_file(path: impl AsRef<Path>) -> Result<Performance, Error> {
     let path = path.as_ref();
     let data = std::fs::read(path).map_err(|source| Error::Io {
@@ -33,6 +35,7 @@ pub fn append_midi(
 }
 
 /// Append a Standard MIDI file onto an existing project at the next bar boundary.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn append_midi_file(
     project: &mut evil_project::Project,
     path: impl AsRef<Path>,

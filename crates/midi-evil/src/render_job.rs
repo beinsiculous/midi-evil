@@ -1,26 +1,48 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+//! A render on its worker, and on the desktop the WAV it publishes. Publishing to a path — the
+//! destination's identity and lock, the temporary file beside it, the export queue and the jobs
+//! that write — is the desktop's alone; the browser has no file system, and its jobs render to
+//! play.
+
+use std::collections::HashSet;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsString;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::OpenOptions;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{
-    Arc, LazyLock, Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread::JoinHandle;
 
-use evil_render::{
-    ExportPlan, ExportSpec, RenderCancellation, RenderOutput, RenderScope, RenderSnapshot,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use evil_render::{ExportPlan, ExportSpec, RenderScope};
+use evil_render::{RenderCancellation, RenderOutput, RenderSnapshot};
 
 const CANCELLATION_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+#[cfg(not(target_arch = "wasm32"))]
 static TEMPORARY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(not(target_arch = "wasm32"))]
 static TEMPORARY_LIFECYCLE: LazyLock<Mutex<HashSet<OsString>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+#[cfg(not(target_arch = "wasm32"))]
 static SWEPT_DIRECTORIES: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Where a job publishes the WAV it renders. The browser has no file system, so there a job
+/// cannot be given one.
+#[cfg(not(target_arch = "wasm32"))]
+type WavOutput = PathBuf;
+#[cfg(target_arch = "wasm32")]
+type WavOutput = std::convert::Infallible;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +58,7 @@ type PublicationHook = Arc<dyn Fn(u64, PublicationTestPoint) + Send + Sync>;
 #[cfg(test)]
 type WorkerHook = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn destination_identity(output: &Path) -> PathBuf {
     fn normalize(path: &Path) -> PathBuf {
         let Some(file_name) = path.file_name() else {
@@ -81,17 +104,20 @@ fn destination_identity(output: &Path) -> PathBuf {
     current
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct PublicationLock {
     held: AtomicBool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PublicationGuard {
     lock: Arc<PublicationLock>,
     owner: RenderOwner,
     generation: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PublicationGuard {
     fn acquire(
         lock: Arc<PublicationLock>,
@@ -122,6 +148,7 @@ impl PublicationGuard {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for PublicationGuard {
     fn drop(&mut self) {
         self.owner
@@ -136,6 +163,7 @@ impl Drop for PublicationGuard {
 #[derive(Clone, Default)]
 pub struct RenderOwner {
     generation: Arc<AtomicU64>,
+    #[cfg(not(target_arch = "wasm32"))]
     publication: Arc<Mutex<HashMap<PathBuf, Arc<PublicationLock>>>>,
     publication_jobs: Arc<Mutex<HashSet<u64>>>,
     workers: Arc<AtomicUsize>,
@@ -160,10 +188,12 @@ impl RenderOwner {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn is_current(&self, generation: u64) -> bool {
         self.generation.load(Ordering::Acquire) == generation
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn publication_lock(
         &self,
         _generation: u64,
@@ -285,6 +315,10 @@ impl RenderOwner {
 
 pub struct RenderSuccess {
     pub output: RenderOutput,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop publishes a render to a file")
+    )]
     pub published: bool,
 }
 
@@ -300,13 +334,28 @@ impl std::ops::Deref for RenderSuccess {
 pub enum RenderStage {
     Resolution,
     Render,
+    #[cfg(not(target_arch = "wasm32"))]
     Publication,
 }
 
 #[derive(Debug)]
 pub struct RenderError {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            dead_code,
+            reason = "read only to report a desktop export batch that stopped"
+        )
+    )]
     pub stage: RenderStage,
     pub message: String,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            dead_code,
+            reason = "read only to report a desktop export batch that stopped"
+        )
+    )]
     pub cancelled: bool,
 }
 
@@ -319,6 +368,7 @@ impl RenderError {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn cancelled(stage: RenderStage) -> Self {
         Self {
             stage,
@@ -351,6 +401,7 @@ impl RenderError {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_synth(stage: RenderStage, error: evil_synth::Error) -> Self {
         let cancelled = matches!(error, evil_synth::Error::RenderCancelled);
         Self {
@@ -431,10 +482,12 @@ impl RenderJob {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_wav(snapshot: Arc<RenderSnapshot>, output: PathBuf, owner: &RenderOwner) -> Self {
         Self::start_scoped_wav(snapshot, RenderScope::FullMix, output, owner)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_range_wav(
         snapshot: Arc<RenderSnapshot>,
         start_tick: u64,
@@ -453,6 +506,7 @@ impl RenderJob {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_scoped_wav(
         snapshot: Arc<RenderSnapshot>,
         scope: RenderScope,
@@ -474,7 +528,7 @@ impl RenderJob {
         place: WorkerPlace,
         snapshot: Arc<RenderSnapshot>,
         owner: &RenderOwner,
-        output: Option<PathBuf>,
+        output: Option<WavOutput>,
         render: impl FnOnce(
             &RenderSnapshot,
             &RenderCancellation,
@@ -506,18 +560,13 @@ impl RenderJob {
                         .map_err(|error| RenderError::from_render(RenderStage::Render, error))
                 })
                 .and_then(|rendered| {
-                    let published = if let Some(output) = output {
-                        publish_wav(
-                            &rendered,
-                            &output,
-                            &worker_owner,
-                            generation,
-                            &worker_cancellation,
-                        )?;
-                        true
-                    } else {
-                        false
-                    };
+                    let published = publish(
+                        output,
+                        &rendered,
+                        &worker_owner,
+                        generation,
+                        &worker_cancellation,
+                    )?;
                     Ok(RenderSuccess {
                         output: rendered,
                         published,
@@ -730,12 +779,14 @@ impl Drop for WorkerGuard {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn temporary_lifecycle() -> std::sync::MutexGuard<'static, HashSet<OsString>> {
     TEMPORARY_LIFECYCLE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn is_job_temporary_name(name: &str) -> bool {
     let Some(identifier) = name
         .strip_prefix(".midi-evil-")
@@ -751,6 +802,7 @@ fn is_job_temporary_name(name: &str) -> bool {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn remove_stale_temporaries(output: &Path) {
     let directory = output
         .parent()
@@ -789,11 +841,13 @@ fn remove_stale_temporaries(output: &Path) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct TemporaryOutput {
     path: PathBuf,
     retained: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl TemporaryOutput {
     fn create(output: &Path, _owner: &RenderOwner) -> Result<Self, String> {
         remove_stale_temporaries(output);
@@ -832,6 +886,7 @@ impl TemporaryOutput {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for TemporaryOutput {
     fn drop(&mut self) {
         if !self.retained {
@@ -843,6 +898,7 @@ impl Drop for TemporaryOutput {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn validate_destination_parent(output: &Path) -> Result<(), RenderError> {
     let parent = output
         .parent()
@@ -866,6 +922,35 @@ fn validate_destination_parent(output: &Path) -> Result<(), RenderError> {
     Ok(())
 }
 
+/// Publishes a render to the file it was given, if any, and says whether it was given one.
+#[cfg(not(target_arch = "wasm32"))]
+fn publish(
+    output: Option<WavOutput>,
+    rendered: &RenderOutput,
+    owner: &RenderOwner,
+    generation: u64,
+    cancellation: &RenderCancellation,
+) -> Result<bool, RenderError> {
+    let Some(output) = output else {
+        return Ok(false);
+    };
+    publish_wav(rendered, &output, owner, generation, cancellation)?;
+    Ok(true)
+}
+
+/// A job in the browser is never given a file, so it publishes nothing.
+#[cfg(target_arch = "wasm32")]
+fn publish(
+    output: Option<WavOutput>,
+    _rendered: &RenderOutput,
+    _owner: &RenderOwner,
+    _generation: u64,
+    _cancellation: &RenderCancellation,
+) -> Result<bool, RenderError> {
+    Ok(output.is_some())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn publish_wav(
     rendered: &RenderOutput,
     output: &Path,
@@ -955,6 +1040,7 @@ fn publish_wav(
 }
 
 /// Remaining scoped exports and the immutable project/instrument snapshot shared by every job.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct WavExportQueue {
     pub output_directory: PathBuf,
     snapshot: Arc<RenderSnapshot>,
@@ -964,6 +1050,7 @@ pub struct WavExportQueue {
     pub skipped: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl WavExportQueue {
     pub fn new(output_directory: PathBuf, plan: ExportPlan, snapshot: Arc<RenderSnapshot>) -> Self {
         Self {

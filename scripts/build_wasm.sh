@@ -3,11 +3,8 @@
 # wasm-release profile, bound by the wasm-bindgen CLI, beside crates/evil-web/index.html; then
 # prints the wasm's size, raw and gzipped, and fails when it is over the budget below.
 #
-# The CLI must be the version Cargo.lock resolves for the wasm-bindgen crate, or it binds the
-# module wrongly without saying so. This script keeps its own under this repository's ignored
-# target/tools/, installing the lock's version there when none is there or the one there is any
-# other version, and calls only that one by its path: the wasm-bindgen on PATH belongs to other
-# projects with other pins, and is never called, replaced or installed over.
+# The CLI is this repository's own, at the version Cargo.lock resolves, provisioned by
+# scripts/lib/wasm-bindgen-tools.sh, which says why; the wasm-bindgen on PATH is never called.
 #
 # The bundle is made in a directory of its own and replaces target/web/dist/ only once the build,
 # the binding, the copy of the page and the size budget have all passed, so a failed run leaves
@@ -36,8 +33,8 @@ set -euo pipefail
 SIZE_BUDGET_MEBIBYTES=7
 
 repository=$(cd "$(dirname "$0")/.." && pwd)
-tools_root=$repository/target/tools
-wasm_bindgen=$tools_root/bin/wasm-bindgen
+# shellcheck source=lib/wasm-bindgen-tools.sh
+source "$repository/scripts/lib/wasm-bindgen-tools.sh"
 web_directory=$repository/target/web
 page=$repository/crates/evil-web/index.html
 case "${1:-}" in
@@ -59,32 +56,8 @@ case "${1:-}" in
         ;;
 esac
 
-lock_version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' \
-    "$repository/Cargo.lock")
-if [ -z "$lock_version" ]; then
-    echo "ERROR: Cargo.lock resolves no wasm-bindgen crate for the CLI to match." >&2
-    exit 1
-fi
-
-installed_version() {
-    if [ -x "$wasm_bindgen" ]; then
-        "$wasm_bindgen" --version 2> /dev/null | awk '{ print $2 }' || true
-    fi
-}
-
-if [ "$(installed_version)" != "$lock_version" ]; then
-    echo "==> installing wasm-bindgen-cli $lock_version under $tools_root"
-    # --force, or cargo refuses to replace a binary of another version that is already there.
-    if ! cargo install wasm-bindgen-cli --version "$lock_version" --locked --force \
-        --root "$tools_root"; then
-        echo "ERROR: could not install wasm-bindgen-cli $lock_version under $tools_root;" \
-            "nothing was built and $dist is as it was." >&2
-        exit 1
-    fi
-fi
-if [ "$(installed_version)" != "$lock_version" ]; then
-    echo "ERROR: $wasm_bindgen reports '$(installed_version)', not $lock_version, the version" \
-        "Cargo.lock resolves; nothing was built." >&2
+if ! wasm_bindgen_tools_ensure "$repository"; then
+    echo "ERROR: nothing was built and $dist is as it was." >&2
     exit 1
 fi
 

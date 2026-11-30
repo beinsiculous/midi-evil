@@ -25,6 +25,11 @@ impl StudioApp {
         self.view.view
     }
 
+    /// The platform the application draws for, as its context records it.
+    pub(super) fn platform(&self) -> platform::Platform {
+        platform::of(&self.view.context)
+    }
+
     /// Shows `view` when this platform shows it, and otherwise stays where it is; says whether
     /// `view` is what is shown now.
     pub(super) fn select_view(&mut self, view: View) -> bool {

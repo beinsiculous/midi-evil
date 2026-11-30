@@ -1,8 +1,9 @@
-use std::{fs, path::Path};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
-use crate::{
-    DecodedAudio, Error, RenderedSound, sample::MAX_SAMPLE_SECONDS, wav::deinterleave_audio,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::RenderedSound;
+use crate::{DecodedAudio, Error, sample::MAX_SAMPLE_SECONDS, wav::deinterleave_audio};
 
 #[derive(Clone, Copy)]
 enum Encoding {
@@ -19,9 +20,17 @@ struct CommonChunk {
     encoding: Encoding,
 }
 
-/// Read finite mono/stereo uncompressed AIFF/AIFC audio, preserving stereo channels.
+/// Read finite mono/stereo uncompressed AIFF/AIFC audio, preserving stereo channels. The file is
+/// read whole before it is decoded.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_aiff(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
-    let bytes = fs::read(path).map_err(|error| Error::InvalidAiff(error.to_string()))?;
+    let bytes = std::fs::read(path).map_err(|error| Error::InvalidAiff(error.to_string()))?;
+    decode_aiff(&bytes)
+}
+
+/// Decode finite mono/stereo uncompressed AIFF/AIFC audio held in memory, preserving stereo
+/// channels, under the same bounds and with the same messages as [`read_aiff`].
+pub fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio, Error> {
     if bytes.len() < 12 || &bytes[0..4] != b"FORM" {
         return Err(invalid("AIFF audio needs a FORM header"));
     }
@@ -78,6 +87,7 @@ pub fn read_aiff(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
 }
 
 /// Read finite mono/stereo uncompressed AIFF/AIFC audio and downmix it to mono.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_mono_aiff(path: impl AsRef<Path>) -> Result<RenderedSound, Error> {
     read_aiff(path).map(DecodedAudio::into_mono)
 }
@@ -244,7 +254,7 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
 
     use super::*;
@@ -374,7 +384,62 @@ mod tests {
         assert!(read_mono_aiff(&path).is_err());
     }
 
-    fn fixture(
+    #[test]
+    fn bytes_decode_as_the_file_reads_for_aiff_and_aifc() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.aiff");
+        let sixteen_bit: Vec<u8> = [16_384_i16, -8_192, -16_384, 8_192]
+            .into_iter()
+            .flat_map(i16::to_be_bytes)
+            .collect();
+        let little_endian: Vec<u8> = [16_384_i16, -16_384]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let float: Vec<u8> = [0.25_f32, -0.5]
+            .into_iter()
+            .flat_map(f32::to_be_bytes)
+            .collect();
+        let double: Vec<u8> = [0.25_f64, -0.5]
+            .into_iter()
+            .flat_map(f64::to_be_bytes)
+            .collect();
+        for bytes in [
+            fixture(*b"AIFF", None, 2, 16, 48_000, sixteen_bit),
+            fixture(*b"AIFF", None, 1, 8, 8_000, vec![0x80, 0x40]),
+            fixture(*b"AIFF", None, 1, 24, 8_000, vec![0x40, 0, 0, 0xc0, 0, 0]),
+            fixture(
+                *b"AIFF",
+                None,
+                1,
+                32,
+                8_000,
+                vec![0x40, 0, 0, 0, 0xc0, 0, 0, 0],
+            ),
+            fixture(*b"AIFC", Some(*b"sowt"), 1, 16, 44_100, little_endian),
+            fixture(*b"AIFC", Some(*b"fl32"), 1, 32, 8_000, float),
+            fixture(*b"AIFC", Some(*b"fl64"), 1, 64, 8_000, double),
+        ] {
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(decode_aiff(&bytes).unwrap(), read_aiff(&path).unwrap());
+        }
+    }
+
+    #[test]
+    fn aiff_bytes_are_refused_with_the_files_sentences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("invalid.aiff");
+        let bytes = fixture(*b"AIFF", None, 1, 16, 48_000, vec![0, 0]);
+        for end in 0..bytes.len() {
+            fs::write(&path, &bytes[..end]).unwrap();
+            assert_eq!(
+                decode_aiff(&bytes[..end]).unwrap_err().to_string(),
+                read_aiff(&path).unwrap_err().to_string()
+            );
+        }
+    }
+
+    pub(crate) fn fixture(
         form: [u8; 4],
         compression: Option<[u8; 4]>,
         channels: u16,

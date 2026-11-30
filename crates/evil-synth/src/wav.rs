@@ -1,6 +1,8 @@
+use std::io::{Cursor, Read, Seek, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
-use hound::{SampleFormat, WavSpec, WavWriter};
+use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 
 use crate::{Error, RenderCancellation, RenderedSound, StereoSound, sample::MAX_SAMPLE_SECONDS};
 
@@ -36,8 +38,20 @@ impl DecodedAudio {
 
 /// Read finite mono/stereo PCM or float WAV audio, preserving stereo channels.
 /// Instrument sources share the 8–192 kHz and 30-second bounds.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_wav(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
-    let mut reader = hound::WavReader::open(path)?;
+    decode_wav_from(WavReader::open(path)?)
+}
+
+/// Decode finite mono/stereo PCM or float WAV audio held in memory, preserving stereo channels,
+/// under the same bounds and with the same messages as [`read_wav`].
+pub fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, Error> {
+    decode_wav_from(WavReader::new(Cursor::new(bytes))?)
+}
+
+/// The WAV rules, once for a file and for bytes. The length is refused from the header, before a
+/// sample is read.
+pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<DecodedAudio, Error> {
     let spec = reader.spec();
     if !(1..=2).contains(&spec.channels) || !(8_000..=192_000).contains(&spec.sample_rate) {
         return Err(Error::InvalidWav(
@@ -65,6 +79,7 @@ pub fn read_wav(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
 
 /// Read finite mono/stereo PCM or float WAV audio and downmix it to mono.
 /// Instrument sources share the 8–192 kHz and 30-second bounds.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_mono_wav(path: impl AsRef<Path>) -> Result<RenderedSound, Error> {
     read_wav(path).map(DecodedAudio::into_mono)
 }
@@ -113,48 +128,96 @@ pub(crate) fn deinterleave_audio(
 }
 
 impl RenderedSound {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_wav(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        write_planar_wav(path, self.sample_rate, &[&self.samples])
+        self.write_wav_with_cancellation(path, &RenderCancellation::default())
     }
 
+    /// Writes a frame at a time; a cancelled write leaves the part already written in the file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_wav_with_cancellation(
         &self,
         path: impl AsRef<Path>,
         cancellation: &RenderCancellation,
     ) -> Result<(), Error> {
-        write_planar_wav_with_cancellation(path, self.sample_rate, &[&self.samples], cancellation)
+        write_planar_wav(
+            |spec| WavWriter::create(path, spec),
+            self.sample_rate,
+            &[&self.samples],
+            cancellation,
+        )
+    }
+
+    /// The bytes [`RenderedSound::write_wav`] puts in a file.
+    pub fn to_wav_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.to_wav_bytes_with_cancellation(&RenderCancellation::default())
+    }
+
+    /// A cancelled encoding gives the cancellation error and no bytes.
+    pub fn to_wav_bytes_with_cancellation(
+        &self,
+        cancellation: &RenderCancellation,
+    ) -> Result<Vec<u8>, Error> {
+        planar_wav_bytes(self.sample_rate, &[&self.samples], cancellation)
     }
 }
 
 impl StereoSound {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_wav(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        write_planar_wav(path, self.sample_rate, &[&self.left, &self.right])
+        self.write_wav_with_cancellation(path, &RenderCancellation::default())
     }
 
+    /// Writes a frame at a time; a cancelled write leaves the part already written in the file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_wav_with_cancellation(
         &self,
         path: impl AsRef<Path>,
         cancellation: &RenderCancellation,
     ) -> Result<(), Error> {
-        write_planar_wav_with_cancellation(
-            path,
+        write_planar_wav(
+            |spec| WavWriter::create(path, spec),
             self.sample_rate,
             &[&self.left, &self.right],
             cancellation,
         )
     }
+
+    /// The bytes [`StereoSound::write_wav`] puts in a file.
+    pub fn to_wav_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.to_wav_bytes_with_cancellation(&RenderCancellation::default())
+    }
+
+    /// A cancelled encoding gives the cancellation error and no bytes.
+    pub fn to_wav_bytes_with_cancellation(
+        &self,
+        cancellation: &RenderCancellation,
+    ) -> Result<Vec<u8>, Error> {
+        planar_wav_bytes(self.sample_rate, &[&self.left, &self.right], cancellation)
+    }
 }
 
-fn write_planar_wav(
-    path: impl AsRef<Path>,
+fn planar_wav_bytes(
     sample_rate: u32,
     channels: &[&[f32]],
-) -> Result<(), Error> {
-    write_planar_wav_with_cancellation(path, sample_rate, channels, &RenderCancellation::default())
+    cancellation: &RenderCancellation,
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Cursor::new(Vec::new());
+    // Handed by reference: hound's finalize consumes the writer, and the bytes must outlive it.
+    write_planar_wav(
+        |spec| WavWriter::new(&mut bytes, spec),
+        sample_rate,
+        channels,
+        cancellation,
+    )?;
+    Ok(bytes.into_inner())
 }
 
-fn write_planar_wav_with_cancellation(
-    path: impl AsRef<Path>,
+/// The WAV encoding, once for a file and for bytes: 16-bit PCM, one or two channels, a frame at a
+/// time. Nothing is created until the channels are known to be writable and the render is not
+/// cancelled.
+fn write_planar_wav<W: Write + Seek>(
+    create: impl FnOnce(WavSpec) -> hound::Result<WavWriter<W>>,
     sample_rate: u32,
     channels: &[&[f32]],
     cancellation: &RenderCancellation,
@@ -177,7 +240,7 @@ fn write_planar_wav_with_cancellation(
         sample_format: SampleFormat::Int,
     };
     cancellation.check()?;
-    let mut writer = WavWriter::create(path, spec)?;
+    let mut writer = create(spec)?;
     for frame in 0..frame_count {
         cancellation.check_frame(frame)?;
         for channel in channels {
@@ -191,8 +254,10 @@ fn write_planar_wav_with_cancellation(
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::{Patch, StereoSound, render};
+pub(crate) mod tests {
+    use std::io::Read;
+
+    use crate::{Patch, RenderCancellation, RenderedSound, StereoSound, render};
 
     #[test]
     fn wav_output_is_readable_16_bit_mono_audio() {
@@ -267,5 +332,177 @@ mod tests {
         assert_eq!(mono.samples, vec![0.5]);
         assert_eq!(mono.right_samples, None);
         assert!(!mono.is_stereo());
+    }
+
+    /// A reader that records how far into its source it has been asked to read, so a test can
+    /// show a decoder stopped at a header or a bounded read stopped at its limit.
+    pub(crate) struct CountingReader<R> {
+        inner: R,
+        handed: usize,
+        pub(crate) furthest_asked: usize,
+    }
+
+    impl<R> CountingReader<R> {
+        pub(crate) fn new(inner: R) -> Self {
+            Self {
+                inner,
+                handed: 0,
+                furthest_asked: 0,
+            }
+        }
+    }
+
+    impl<R: Read> Read for CountingReader<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.furthest_asked = self.furthest_asked.max(self.handed + buffer.len());
+            let count = self.inner.read(buffer)?;
+            self.handed += count;
+            Ok(count)
+        }
+    }
+
+    /// The 44-byte header of a mono 16-bit 48 kHz WAV that says it holds three hours.
+    pub(crate) fn three_hour_wav_header() -> Vec<u8> {
+        let data_bytes: u32 = 48_000 * 3 * 60 * 60 * 2;
+        let mut header = Vec::new();
+        header.extend(b"RIFF");
+        header.extend((36 + data_bytes).to_le_bytes());
+        header.extend(b"WAVEfmt ");
+        header.extend(16_u32.to_le_bytes());
+        header.extend(1_u16.to_le_bytes());
+        header.extend(1_u16.to_le_bytes());
+        header.extend(48_000_u32.to_le_bytes());
+        header.extend((48_000_u32 * 2).to_le_bytes());
+        header.extend(2_u16.to_le_bytes());
+        header.extend(16_u16.to_le_bytes());
+        header.extend(b"data");
+        header.extend(data_bytes.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn bytes_decode_as_the_file_reads_for_every_wav_format() {
+        let directory = tempfile::tempdir().unwrap();
+        let formats = [
+            ("mono-16", 1, 16, hound::SampleFormat::Int),
+            ("stereo-16", 2, 16, hound::SampleFormat::Int),
+            ("mono-8", 1, 8, hound::SampleFormat::Int),
+            ("stereo-24", 2, 24, hound::SampleFormat::Int),
+            ("mono-32", 1, 32, hound::SampleFormat::Int),
+            ("stereo-float", 2, 32, hound::SampleFormat::Float),
+        ];
+        for (name, channels, bits_per_sample, sample_format) in formats {
+            let path = directory.path().join(format!("{name}.wav"));
+            let spec = hound::WavSpec {
+                channels,
+                sample_rate: 44_100,
+                bits_per_sample,
+                sample_format,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            for index in 0..64_i32 {
+                let fraction = (index - 32) as f32 / 32.0;
+                match sample_format {
+                    hound::SampleFormat::Float => writer.write_sample(fraction).unwrap(),
+                    hound::SampleFormat::Int => {
+                        let scale = (1_i64 << (bits_per_sample - 1)) - 1;
+                        writer
+                            .write_sample((f64::from(fraction) * scale as f64) as i32)
+                            .unwrap()
+                    }
+                }
+            }
+            writer.finalize().unwrap();
+            let from_path = super::read_wav(&path).unwrap();
+            let from_bytes = super::decode_wav(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(from_bytes, from_path, "{name}");
+            assert_eq!(from_bytes.is_stereo(), channels == 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn bytes_are_refused_with_the_files_sentences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("long.wav");
+        std::fs::write(&path, three_hour_wav_header()).unwrap();
+        for bytes in [three_hour_wav_header(), b"not a wav".to_vec(), Vec::new()] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(
+                super::decode_wav(&bytes).unwrap_err().to_string(),
+                super::read_wav(&path).unwrap_err().to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn a_three_hour_wav_is_refused_from_its_header_alone() {
+        let mut source = three_hour_wav_header();
+        let header_length = source.len();
+        source.extend(vec![0; 1 << 20]);
+        let mut reader = CountingReader::new(source.as_slice());
+        let error =
+            super::decode_wav_from(hound::WavReader::new(&mut reader).unwrap()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid WAV audio: WAV instrument sources can be at most 30 seconds long"
+        );
+        assert!(
+            reader.furthest_asked <= header_length,
+            "read {} bytes of a {header_length}-byte header",
+            reader.furthest_asked
+        );
+    }
+
+    #[test]
+    fn wav_bytes_are_the_bytes_the_file_holds() {
+        let directory = tempfile::tempdir().unwrap();
+        let mono = render(&Patch::default()).unwrap();
+        let mono_path = directory.path().join("mono.wav");
+        mono.write_wav(&mono_path).unwrap();
+        assert_eq!(
+            mono.to_wav_bytes().unwrap(),
+            std::fs::read(&mono_path).unwrap()
+        );
+
+        let stereo = StereoSound {
+            left: mono.samples.clone(),
+            right: mono.samples.iter().map(|sample| -sample * 0.5).collect(),
+            sample_rate: mono.sample_rate,
+        };
+        let stereo_path = directory.path().join("stereo.wav");
+        stereo.write_wav(&stereo_path).unwrap();
+        assert_eq!(
+            stereo.to_wav_bytes().unwrap(),
+            std::fs::read(&stereo_path).unwrap()
+        );
+        assert_eq!(
+            stereo
+                .to_wav_bytes_with_cancellation(&RenderCancellation::default())
+                .unwrap(),
+            std::fs::read(&stereo_path).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_cancelled_encoding_gives_the_cancellation_and_no_bytes() {
+        let cancellation = RenderCancellation::default();
+        cancellation.cancel();
+        let mono = RenderedSound {
+            samples: vec![0.25; 1_024],
+            sample_rate: 48_000,
+        };
+        assert!(matches!(
+            mono.to_wav_bytes_with_cancellation(&cancellation),
+            Err(crate::Error::RenderCancelled)
+        ));
+        let stereo = StereoSound {
+            left: vec![0.25; 1_024],
+            right: vec![-0.25; 1_024],
+            sample_rate: 48_000,
+        };
+        assert!(matches!(
+            stereo.to_wav_bytes_with_cancellation(&cancellation),
+            Err(crate::Error::RenderCancelled)
+        ));
     }
 }
