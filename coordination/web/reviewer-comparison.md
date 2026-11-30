@@ -108,6 +108,10 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 43 | W3a (code) | gemini | 4 | 0 | 3 | 1 | none real: a context is not closed by a device change, the page has no Play element to click, and a rendered sound's channels are one length | 10:00 |
 | 43 | W3a (code) | deepseek | 6 | 1 | 2 | 3 | "`web-app-gate.sh` passes `--group-seconds` … to **every** probe invocation. `parseArguments` validates **all** rows"; `catch_unwind` catches nothing on this target | 18:00 |
 | 44 | W3a fixed (code) | codex | 2 | 1 | 0 | 1 | "its Bach fixture begins at tick 192, approximately 469 ms of silence … so starting and immediately stopping that buffer still passes the silence assertion" | 4:00 |
+| 45 | W3b (code) | codex | 5 | 4 | 0 | 1 | "Subsequent `MidiInput::refresh()` calls invoke the desktop's no-op `ask()`, then skip `read_ports()` because the standing is not `Granted`. Enumeration never runs again" — a desktop regression; and Space that could not stop a take with no preview | 3:00 |
+| 45 | W3b (code) | gemini | 5 | 2 | 2 | 1 | "`read_ports()` then returns `true`, causing `wake()` to immediately call `self.say(…)` in the very same turn" — the gone sentence overwritten by the count; that egui makes a label's id from its text was wrong | 16:00 |
+| 45 | W3b (code) | deepseek | 8 | 5 | 2 | 1 | "`transport_block`'s `active` is `render_job.is_some() \|\| preview.is_some()`, so the main control still reads and draws **PLAY**" — and that the wasm crate does not compile, on a tree whose gate had run | 17:00 |
+| 46 | W3b fixed (code) | codex | 2 | 1 | 0 | 1 | "`/proc/asound/seq/clients` does not exist, so `sequencerTable()` … throws `ToolingFailure`" — a machine with no sequencer stopped the gate the fix was meant to keep running | 3:00 |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

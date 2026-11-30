@@ -13,6 +13,7 @@ impl StudioApp {
         creation: &eframe::CreationContext<'_>,
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
+        midi_ports: Box<dyn MidiPorts>,
         name: &str,
         text: &str,
     ) -> Result<Self, String> {
@@ -23,6 +24,7 @@ impl StudioApp {
             None,
             dialogs,
             preview_output,
+            midi_ports,
         );
         app.adopt_project(project, None, name, files::Discard::NothingUnsaved);
         Ok(app)

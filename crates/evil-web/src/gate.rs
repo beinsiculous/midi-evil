@@ -146,6 +146,7 @@ pub fn application(
             None,
             Box::new(()),
             Box::new(crate::audio::PageOutput),
+            Box::new(crate::midi::PageMidi::new()),
         ));
     };
     let (_, text) = FIXTURES
@@ -156,6 +157,7 @@ pub fn application(
         creation,
         Box::new(()),
         Box::new(crate::audio::PageOutput),
+        Box::new(crate::midi::PageMidi::new()),
         &format!("{name}.evil"),
         text,
     )?)

@@ -29,7 +29,8 @@ judged by Playwright's computation.
   *text-fields*, *r12-every-stop-named*).
 - **F** — failing: none of the four. Every one is listed again at the end.
 
-The batches that bring an **X** back: **W3** gives the MIDI input announced states; **W5b** gives
+The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
+back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
 Mixer, Synth, Keyboard and Pads views and the Automation panel come back each with a batch and a
 gate of its own, none of them planned yet (D12). The stops only a pointer can drag are not brought
@@ -43,7 +44,7 @@ back to the browser: a window there does not move and the side panel does not re
 | Project | S | S | "Project, button, menu open" — *states* |
 | Save project | A | B | the same command as Control+S: "Not saved." — *nine-steps* |
 | PLAY / STOP / CANCEL | S | B (W3) | "PLAY, button", not unavailable — *unavailable*, *r22-unavailable-controls*; Space and a click play and stop, and are heard — *play-by-space*, *play-by-a-click*, *keys-alone*, *click-alone*; a song over the browser's limit says "Too much to play in the browser build yet." — *too-much* |
-| Record / Stop take | A | U (W3) | "Record, toggle button, not pressed, unavailable. Recording is not in the browser build yet.", and Enter says it — *unavailable*, *r22-unavailable-controls*, *record-says-its-reason* |
+| Record / Stop take | A | B (W3) | "Record, toggle button, not pressed", not unavailable — *unavailable*, *r22-unavailable-controls*; Enter starts a take, "Recording the unique timeline with the independent recording clock.", and the section is heard; Stop take says what the take holds — *record-plays-the-section*, *a-take*; a take that has no preview goes on and says why, "Recording with the independent clock; audio preview unavailable: …" — *record-over-the-limit*, *record-with-a-context-that-never-starts*, *record-with-a-constructor-that-throws*; Undo during a take — *r20-undo-during-a-take* |
 | Transport, … (the readout) | A | B | Enter reads it — *r21-tempo-and-a-new-project*; I reads it — *nine-steps*, *song-by-keyboard* |
 | Project name | S | S | *name-field-editing*; every fixture row reads it first |
 | Tempo in beats per minute | S | S | typed, stepped, committed and heard once — *text-fields*, *held-up-on-tempo*, *r21-tempo-and-a-new-project* |
@@ -57,8 +58,8 @@ back to the browser: a window there does not move and the side panel does not re
 | Loop end bar | S | S | the same |
 | Repeat section | S | S | "Repeat section, check box, checked", written once — *states* |
 | Quantize recording to 1/16 | S | S | *r12-every-stop-named* |
-| MIDI input port | S | X (W3) | *absence-walk* |
-| Refresh MIDI inputs | **F** | X (W3) | *absence-walk*; W3 gives the port its announced states and brings both back |
+| MIDI input port | S | B (W3) | reached by Tab, opened with Enter, an input chosen by Tab and Enter, focus back on the list; "Recording MIDI from …" once the port is open and not before, "Could not open the MIDI input: …" — *granted-with-two-inputs*, *a-port-that-will-not-open*, *an-opening-that-resolves-pending*; the chosen port kept as the list changes around it, and its going said once — *the-list-changing-around-the-chosen-port*, *the-chosen-port-removed-with-a-note-held*; a real port — *through-the-machines-midi-through-port* |
+| Refresh MIDI inputs | **F** | B (W3) | described "Press Refresh MIDI inputs to look for a MIDI input." until asked, and nothing is asked before it — *nothing-asked-before-refresh*; says it waits, the answer when it comes, a refusal, or that the browser has none — *asking*, *refused*, *unsupported*; during a take asks nothing — *refresh-during-a-take* |
 
 ## Toolbar, third row
 
@@ -233,9 +234,9 @@ rhythm window's eight among them.
 
 | ending | lines |
 |---|---|
-| B — announced in the browser, with its row | 47 |
-| U — unavailable until a named batch | 1 |
-| X — absent from the browser | 41 |
+| B — announced in the browser, with its row | 50 |
+| U — unavailable until a named batch | 0 |
+| X — absent from the browser | 39 |
 | S — a named standard control | 33 |
 | F — failing | 0 |
 
@@ -244,5 +245,5 @@ not a control and is counted in neither list.
 
 ## Every failing line
 
-None. W-A1's five failing lines end: *Refresh MIDI inputs* absent until W3; *Side panel width* and
+None. W-A1's five failing lines end: *Refresh MIDI inputs* announced since W3; *Side panel width* and
 the three windows' title bars absent from the browser, where nothing drags.

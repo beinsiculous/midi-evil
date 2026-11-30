@@ -13,6 +13,8 @@ mod beats;
 mod beats_player;
 mod controls;
 mod custom_editors;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_midi;
 mod dialogs;
 mod effect_ui;
 mod history;
@@ -23,10 +25,6 @@ mod keyboard;
 mod launch;
 mod live_player;
 mod midi_input;
-#[cfg(not(target_arch = "wasm32"))]
-mod midi_ports;
-#[cfg(target_arch = "wasm32")]
-#[path = "midi_ports_unavailable.rs"]
 mod midi_ports;
 mod mixer;
 mod mixer_automation;
@@ -56,6 +54,9 @@ pub use dialogs::Dialogs;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
+pub use midi_ports::{
+    MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
+};
 pub use preview_output::{MeterSnapshot, PlayingPreview, PreviewOutput};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};
 
@@ -78,6 +79,7 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
     };
     let dialogs = Box::new(dialogs::DesktopDialogs);
     let preview_output = Box::new(preview::DesktopPreviewOutput);
+    let midi_ports = Box::new(desktop_midi::DesktopMidiPorts::default());
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
@@ -94,6 +96,7 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
                 Some(instance),
                 dialogs,
                 preview_output,
+                midi_ports,
             )))
         }),
     )?;

@@ -10,7 +10,7 @@
 
 import { installAudioTap, onsets } from "./web-app-audio-tap.mjs";
 import { expectFixture } from "./web-app-matrix-rows.mjs";
-import { RECORDING_REFUSED, enterTheEditor, plain } from "./web-app-rows.mjs";
+import { enterTheEditor, plain } from "./web-app-rows.mjs";
 
 // Louder than this is sound; a tap that hears nothing reads exactly zero.
 const HEARD = 0.01;
@@ -38,7 +38,7 @@ function tap(probe, read, ...values) {
 
 // "Transport, playing, tempo 120 beats per minute, 4 4 time, bar 3 beat 2, position 0 minutes,
 // 5 seconds", as numbers: where it is, in seconds from the song's start by its bar and beat.
-function transportOf(text) {
+export function transportOf(text) {
   const found = /^Transport, (\w+), tempo ([\d.]+) beats per minute, (\d+) (\d+) time, bar (\d+) beat (\d+)/.exec(plain(text));
   if (!found) return null;
   const [, playing, tempo, beatsPerBar, , bar, beat] = found;
@@ -47,7 +47,7 @@ function transportOf(text) {
 }
 
 // I in the arranger: the one write it makes, read as the transport.
-async function readTransport(probe, label = "I, the transport") {
+export async function readTransport(probe, label = "I, the transport") {
   const state = await probe.press("i", label);
   const write = state.writes.map(plain).find((text) => text.startsWith("Transport, "));
   probe.check(Boolean(write), `${label}: I wrote no transport: ${JSON.stringify(state.writes)}`);
@@ -55,7 +55,7 @@ async function readTransport(probe, label = "I, the transport") {
 }
 
 // I until the transport says `word`, within `milliseconds`.
-async function readUntil(probe, word, milliseconds = RENDER_DEADLINE_MILLISECONDS) {
+export async function readUntil(probe, word, milliseconds = RENDER_DEADLINE_MILLISECONDS) {
   const until = Date.now() + milliseconds;
   let transport;
   do {
@@ -91,7 +91,7 @@ async function expectHeard(probe, since, label) {
 }
 
 // Nothing heard from `since`, by a tap that was listening the whole time.
-async function expectSilence(probe, since, label, seconds = 0.4) {
+export async function expectSilence(probe, since, label, seconds = 0.4) {
   const { peak, listened } = await tap(
     probe,
     (from) => ({ peak: window.midiEvilAudio.peakBetween(from), listened: window.midiEvilAudio.listenedSince(from) }),
@@ -102,13 +102,14 @@ async function expectSilence(probe, since, label, seconds = 0.4) {
   return probe.check(peak <= SILENT, `${label}: the tap heard ${peak.toFixed(5)}, not silence`);
 }
 
-// Space, then the transport read until playing and the sound heard.
+// Space, then the transport read until playing and the sound heard. The sound is waited for, not
+// looked for once: a song may open with a rest longer than any fixed wait after the transport
+// reads playing.
 async function playAndHear(probe, label) {
   const pressedAt = await pageNow(probe);
   await probe.press("Space", label);
   await readUntil(probe, "playing");
-  await wait(300);
-  await expectHeard(probe, pressedAt, label);
+  await waitToHear(probe, pressedAt, label);
   return pressedAt;
 }
 
@@ -165,7 +166,7 @@ async function expectHeardThroughTheConsole(probe, since, label) {
 
 // A row's errors and warnings since `since`: the page's own logger writes a warning or worse for
 // anything that goes wrong, and the tap's lines are its own.
-function logged(probe, since) {
+export function logged(probe, since) {
   return consoleSince(probe, since).filter((line) => line.type === "error" || line.type === "warning" || line.type === "warn");
 }
 
@@ -396,16 +397,23 @@ export const PLAYING_ROWS = {
     },
   },
 
-  "record-says-its-reason": {
-    title: "Record keeps its stop and says its own reason",
+  "record-plays-the-section": {
+    title: "Record starts a take and plays the section it repeats, heard; Stop take ends it, the tap falls silent",
     fixture: "long",
     async run(probe) {
       await enterTheEditor(probe);
       await probe.pressUntil("Tab", "Record, toggle button");
-      await probe.expectFocus(`Record, toggle button, not pressed, unavailable. ${RECORDING_REFUSED}`);
+      await probe.expectFocus("Record, toggle button, not pressed");
+      const pressedAt = await pageNow(probe);
       const pressed = await probe.press("Enter", "Enter on Record");
-      probe.expectWrites(pressed, [RECORDING_REFUSED], "Record activated");
-      probe.check(plain(pressed.current).startsWith("Record,"), "focus left Record");
+      probe.expectWrites(pressed, ["Recording the unique timeline with the independent recording clock."], "Record");
+      probe.check(plain(pressed.current).startsWith("Stop take, toggle button"), `after Record the button reads ${pressed.current}`);
+      await waitToHear(probe, pressedAt, "Record");
+      const stopped = await probe.press("Enter", "Enter on Stop take");
+      const stoppedAt = await pageNow(probe);
+      probe.expectWrites(stopped, ["Recorded 0 notes and 0 controller events; Undo removes the take."], "Stop take");
+      await wait(700);
+      await expectSilence(probe, stoppedAt + 250, "Stop take");
     },
   },
 
@@ -538,7 +546,7 @@ async function readUntilPast(probe, seconds) {
 }
 
 // A box of the transport's row, given a value typed in and committed with Enter.
-async function setTransportBox(probe, name, value) {
+export async function setTransportBox(probe, name, value) {
   await probe.pressUntil("Shift+Tab", name);
   await probe.press("Control+a");
   await probe.type(value);

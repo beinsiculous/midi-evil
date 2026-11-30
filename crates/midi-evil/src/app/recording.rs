@@ -6,7 +6,7 @@ use crate::{
 };
 
 impl StudioApp {
-    pub(super) fn toggle_recording(&mut self) {
+    pub(super) fn toggle_recording(&mut self, platform: crate::platform::Platform) {
         if self.recorder.is_some() {
             self.stop_preview();
             return;
@@ -24,7 +24,14 @@ impl StudioApp {
         let grid = self
             .record_quantize
             .then(|| (u64::from(self.project.ticks_per_quarter.max(1)) / 4).max(1));
-        self.preview_project();
+        // A take goes on without a preview the platform will not render; whatever was playing
+        // or rendering as a preview stops all the same, as the take's own render would stop it.
+        let too_much = self.preview_is_too_much(platform);
+        if too_much {
+            self.stop_preview();
+        } else {
+            self.preview_project();
+        }
         self.recording_snapshot = Some(self.editor_snapshot());
         self.recorder = Some(Recorder::new(
             target,
@@ -33,6 +40,12 @@ impl StudioApp {
             grid,
         ));
         self.recording_started_at = Some(web_time::Instant::now());
+        if too_much {
+            self.report(crate::speech::recording_without_preview(
+                crate::speech::TOO_MUCH_TO_PLAY,
+            ));
+            return;
+        }
         self.report(match target {
             RecordingTarget::Track(_) => {
                 "Recording the unique timeline with the independent recording clock."
@@ -96,7 +109,16 @@ impl StudioApp {
         }
     }
 
+    /// What the MIDI input has said since it was last asked, reported.
+    pub(super) fn report_midi_input(&mut self) {
+        for sentence in self.midi_input.take_sentences() {
+            self.report(sentence);
+        }
+    }
+
     pub(super) fn poll_midi_input(&mut self) {
+        self.midi_input.wake();
+        self.report_midi_input();
         let events = self.midi_input.poll();
         if events.is_empty() {
             return;

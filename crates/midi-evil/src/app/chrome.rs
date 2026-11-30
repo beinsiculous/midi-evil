@@ -194,9 +194,8 @@ impl StudioApp {
                                 format!("{} EVENTS IN TAKE", recorder.pending_events()),
                             );
                         }
-                        if platform::shows(ui.ctx(), Shown::MidiInput) {
-                            self.midi_input.show(ui);
-                        }
+                        self.midi_input.show(ui);
+                        self.report_midi_input();
                     });
                 });
             });

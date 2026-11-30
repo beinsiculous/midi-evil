@@ -157,8 +157,9 @@ fn in_the_browser_b_moves_where_playback_starts() {
 }
 
 #[test]
-fn in_the_browser_record_is_reached_and_says_recording_is_not_in_it_yet() {
+fn in_the_browser_record_is_reached_available_and_starts_a_take() {
     let mut harness = browser(three_notes());
+    harness.play_on_a_scripted_output();
     let mut record = None;
     for _ in 0..12 {
         let frame = spoken(&mut harness, vec![plain(egui::Key::Tab)]);
@@ -172,21 +173,19 @@ fn in_the_browser_record_is_reached_and_says_recording_is_not_in_it_yet() {
         }
     }
     let record = record.expect("Record is a Tab stop");
-    assert!(
-        record.ends_with("unavailable. Recording is not in the browser build yet."),
-        "{record}"
-    );
+    assert!(!record.contains("unavailable"), "{record}");
     let pressed = spoken(&mut harness, vec![plain(egui::Key::Enter)]);
     assert_eq!(
         pressed.happened.outcome.as_deref(),
-        Some("Recording is not in the browser build yet.")
+        Some("Recording the unique timeline with the independent recording clock.")
     );
-    assert!(harness.app.recorder.is_none());
+    assert!(harness.app.recorder.is_some());
+    harness.app.stop_preview();
 }
 
 /// Frames until the render a key or a click started has finished, and every announcement they
 /// made.
-fn frames_until_rendered(harness: &mut Harness) -> Vec<String> {
+pub(super) fn frames_until_rendered(harness: &mut Harness) -> Vec<String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut said = Vec::new();
     while harness.app.render_job.is_some() {
@@ -203,7 +202,7 @@ fn frames_until_rendered(harness: &mut Harness) -> Vec<String> {
 
 /// A project of `tracks` tracks of one-beat notes at 120 beats a minute, `beats` long: each
 /// track is a track-minute for every 120 beats.
-fn lines(tracks: usize, beats: u64) -> Project {
+pub(super) fn lines(tracks: usize, beats: u64) -> Project {
     let notes: Vec<_> = (0..beats)
         .map(|beat| note_at(60, beat * 480, 480))
         .collect();
@@ -265,7 +264,8 @@ fn in_the_browser_a_preview_whose_device_never_runs_is_stopped_after_three_secon
         );
         said.extend(spoken(&mut harness, vec![]).announcement);
     }
-    assert!(harness.time - started >= 2.9, "stopped too soon");
+    // The clock is a sum of tenths, which is not exact: half a frame short of the last one.
+    assert!(harness.time - started >= 2.85, "stopped too soon");
     assert_eq!(
         said,
         ["The browser is not playing the sound; press Play again."]

@@ -287,7 +287,11 @@ impl StudioApp {
                     self.stop_transport();
                 } else if self.render_is_cancelling() {
                     self.play(platform);
-                } else if self.preview.is_some() || self.render_job.is_some() {
+                } else if self.preview.is_some()
+                    || self.render_job.is_some()
+                    || self.recorder.is_some()
+                {
+                    // A take with no preview is still the transport running.
                     self.stop_transport();
                 } else {
                     self.play(platform);
