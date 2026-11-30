@@ -1,7 +1,13 @@
+mod basses;
+mod experimental;
+mod keys;
+mod leads;
+mod pads;
+
 use crate::{
-    Delay, DelayMode, Envelope, Error, Filter, FilterMode, Lfo, LfoDestination, LfoPhaseSync,
-    LfoWaveform, ModalPartial, Oscillator, OscillatorMode, OscillatorSync, Patch, VoiceMode,
-    Waveform, Waveshaper,
+    AuxEnvelope, Delay, DelayMode, Envelope, Error, Filter, FilterMode, Lfo, LfoDestination,
+    LfoPhaseSync, LfoWaveform, ModalPartial, Oscillator, OscillatorMode, OscillatorSync, Patch,
+    Unison, VoiceMode, Waveform, Waveshaper,
 };
 
 pub const PRESET_NAMES: &[&str] = &[
@@ -17,10 +23,59 @@ pub const PRESET_NAMES: &[&str] = &[
     "glocken",
     "bass",
     "pad",
+    "binary-bell",
+    "velvet-sub",
+    "starlight-arp",
+    "snarl-303",
+    "acid-shred",
+    "tractor-beam",
+    "abduction-ray",
+    "grav-sub",
+    "tine-keys",
+    "fm-tines",
+    "cathedral-organ",
+    "fifth-heaven",
+    "saw-strings",
+    "padded-cell",
+    "vintage-mono",
+    "sync-screamer",
+    "square-anthem",
+    "square-bass",
+    "jungle-sub",
+    "wobble-bass",
+    "crystal-pluck",
+    "rave-stab",
+    "metallic-bells",
+    "sample-hold",
+    "pipe-choir",
+    "drawbar-pulse",
+    "simple-chime",
+    "dojo-pluck",
+    "fm-zapper",
+    "velvet-cloud",
+    "windpipe-pad",
+    "sandstorm-sweep",
+    "desert-drone",
+    "falling-horizon",
+    "analog-lead",
+    "whistle-lead",
+    "synth-axe",
+    "driven-lead",
+    "wah-sync",
+    "detuned-bass",
+    "wood-bass",
+    "electro-bass",
+    "pulsar-bass",
+    "broken-cones",
+    "dirty-ring",
+    "ping-pong-arp",
+    "scifi-ray",
+    "steam-gate",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
-    let patch = match name.to_ascii_lowercase().as_str() {
+    let slug = name.to_ascii_lowercase();
+    let patch = match slug.as_str() {
         "laser" => Patch {
             name: "Laser".to_owned(),
             duration_seconds: 0.22,
@@ -94,17 +149,17 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
         "nasty" => Patch {
             name: "Max Nasty".to_owned(),
             duration_seconds: 0.35,
-            gain: 0.9,
+            gain: 0.78,
             midi_program: Some(80),
             pitch_gain_per_octave: 0.28,
             oscillators: vec![Oscillator {
-                waveform: Waveform::Square,
+                waveform: Waveform::Saw,
                 detune_cents: 15.5,
                 ..Oscillator::default()
             }],
             oscillator_mode: OscillatorMode::Sync,
             sync: Some(OscillatorSync {
-                ratio: 1.25,
+                ratio: 1.80,
                 modulation_octaves: true,
                 dc_block_hz: 15.0,
             }),
@@ -116,12 +171,12 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
             },
             filter: Some(Filter {
                 mode: FilterMode::LowPass,
-                cutoff_hz: 14_000.0,
+                cutoff_hz: 9_800.0,
                 envelope_amount: 0.0,
-                resonance: 0.017,
-                stages: 4,
+                resonance: 0.18,
+                stages: 2,
                 key_tracking: true,
-                key_tracking_ratio: 0.65,
+                key_tracking_ratio: 0.75,
             }),
             lfo: Some(Lfo {
                 rate_hz: 10.4,
@@ -138,7 +193,7 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
                     phase_sync: LfoPhaseSync::Beat,
                     destination: LfoDestination::SyncRatio,
                     waveform: LfoWaveform::RandomStep,
-                    sync_ratio_depth: 0.8,
+                    sync_ratio_depth: 1.0,
                     ..Lfo::default()
                 },
                 Lfo {
@@ -147,7 +202,7 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
                     phase_sync: LfoPhaseSync::Beat,
                     destination: LfoDestination::SyncRatio,
                     waveform: LfoWaveform::SawDown,
-                    sync_ratio_depth: 2.0,
+                    sync_ratio_depth: 2.3,
                     ..Lfo::default()
                 },
                 Lfo {
@@ -178,7 +233,7 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
         "nano-303" => Patch {
             name: "Evil-303".to_owned(),
             duration_seconds: 0.4,
-            gain: 0.16,
+            gain: 0.44,
             midi_program: Some(38),
             pitch_gain_per_octave: 0.37,
             velocity_exponent: 0.0,
@@ -188,11 +243,11 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
             accent_velocity_threshold: 127,
             accent_filter_octaves: 0.0,
             accent_gain: 0.08,
-            oscillators: vec![Oscillator {
-                waveform: Waveform::Saw,
-                detune_cents: 11.0,
-                ..Oscillator::default()
-            }],
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.80, -1_189.0),
+                detuned_osc(Waveform::Triangle, 0.42, -1_189.0),
+                detuned_osc(Waveform::SawOdd, 0.14, -1_189.0),
+            ],
             envelope: Envelope {
                 attack_seconds: 0.002,
                 decay_seconds: 0.5,
@@ -201,23 +256,23 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
             },
             filter: Some(Filter {
                 mode: FilterMode::LowPass,
-                cutoff_hz: 2_200.0,
-                envelope_amount: 0.5,
-                resonance: 0.65,
-                stages: 4,
+                cutoff_hz: 1_050.0,
+                envelope_amount: 0.55,
+                resonance: 0.44,
+                stages: 2,
                 key_tracking: true,
                 key_tracking_ratio: 1.0,
             }),
             filter_envelope: Some(Envelope {
-                attack_seconds: 0.1,
+                attack_seconds: 0.12,
                 decay_seconds: 0.4,
                 sustain_level: 0.6,
                 release_seconds: 0.05,
             }),
             waveshaper: Some(Waveshaper {
-                drive: 2.0,
+                drive: 2.6,
                 contour: 0.0,
-                level: 0.52,
+                level: 0.58,
             }),
             delay: Some(Delay {
                 time_seconds: 0.125,
@@ -351,7 +406,479 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
             },
             ..Patch::default()
         },
-        _ => return Err(Error::UnknownPreset(name.to_owned())),
+        "binary-bell" => Patch {
+            name: "Binary Bell".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.72,
+            send_gains: [0.24, 0.08],
+            midi_program: Some(10),
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.84, 0.0),
+                detuned_osc(Waveform::Triangle, 0.24, 0.0),
+                detuned_osc(Waveform::Sine, 0.10, 2.5),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.008,
+                decay_seconds: 1.35,
+                sustain_level: 0.16,
+                release_seconds: 0.85,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_250.0,
+                envelope_amount: 0.35,
+                resonance: 0.03,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.75,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.45,
+                sustain_level: 0.35,
+                release_seconds: 0.6,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 0.65,
+                phase_sync: LfoPhaseSync::Off,
+                depth_cents: 3.0,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                fade_in_seconds: 0.15,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.5),
+                feedback: 0.28,
+                mix: 0.22,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.0,
+            }),
+            ..Patch::default()
+        },
+        "velvet-sub" => Patch {
+            name: "Velvet Sub".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.84,
+            midi_program: Some(38),
+            pitch_gain_per_octave: 0.20,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.40, -1_200.0),
+                detuned_osc(Waveform::SawSoft, 0.72, 8.0),
+                detuned_osc(Waveform::Triangle, 0.22, 705.0),
+                detuned_osc(Waveform::Sine, 0.18, 1_205.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.85,
+                sustain_level: 0.40,
+                release_seconds: 0.18,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 330.0,
+                envelope_amount: 0.55,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.5,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.25,
+                sustain_level: 0.28,
+                release_seconds: 0.15,
+            }),
+            ..Patch::default()
+        },
+        "starlight-arp" => Patch {
+            name: "Starlight Arp".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.72,
+            send_gains: [0.30, 0.18],
+            midi_program: Some(98),
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.88, 0.0),
+                detuned_osc(Waveform::Triangle, 0.16, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.65,
+                sustain_level: 0.08,
+                release_seconds: 0.75,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 3_200.0,
+                envelope_amount: 0.35,
+                resonance: 0.04,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.5,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.375,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.48,
+                mix: 0.42,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.5,
+                tail_seconds: 5.5,
+            }),
+            ..Patch::default()
+        },
+        "snarl-303" => Patch {
+            name: "Snarl-303".to_owned(),
+            duration_seconds: 0.4,
+            gain: 0.44,
+            midi_program: Some(39),
+            pitch_gain_per_octave: 0.37,
+            velocity_exponent: 0.0,
+            velocity_filter_octaves: 0.1,
+            glide_seconds: 0.05,
+            voice_mode: VoiceMode::Mono,
+            accent_velocity_threshold: 127,
+            accent_filter_octaves: 0.0,
+            accent_gain: 0.08,
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.85, -1_189.0),
+                detuned_osc(Waveform::Saw, 0.38, -1_205.0),
+                detuned_osc(Waveform::Triangle, 0.42, -1_189.0),
+                detuned_osc(Waveform::SawOdd, 0.22, -1_189.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.55,
+                sustain_level: 0.72,
+                release_seconds: 0.06,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 960.0,
+                envelope_amount: 0.54,
+                resonance: 0.46,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 1.0,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.015,
+                decay_seconds: 0.34,
+                sustain_level: 0.42,
+                release_seconds: 0.05,
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 7.5,
+                contour: 0.40,
+                level: 0.52,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.125,
+                beats_per_cycle: Some(0.25),
+                maximum_time_seconds: None,
+                feedback: 0.86,
+                mix: 0.04,
+                mode: DelayMode::StereoCross,
+                tail_seconds: 6.0,
+                ..Delay::default()
+            }),
+            ..Patch::default()
+        },
+        "acid-shred" => Patch {
+            name: "Acid Shred".to_owned(),
+            duration_seconds: 0.4,
+            gain: 0.32,
+            send_gains: [0.16, 0.10],
+            midi_program: Some(81),
+            pitch_gain_per_octave: 0.37,
+            velocity_exponent: 0.0,
+            velocity_filter_octaves: 0.1,
+            glide_seconds: 0.05,
+            voice_mode: VoiceMode::Mono,
+            unison: Some(Unison {
+                voices: 2,
+                detune_cents: 18.0,
+            }),
+            accent_velocity_threshold: 127,
+            accent_filter_octaves: 0.0,
+            accent_gain: 0.08,
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 1.0, 11.0),
+                detuned_osc(Waveform::Square, 0.48, -11.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.45,
+                sustain_level: 0.72,
+                release_seconds: 0.06,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_100.0,
+                envelope_amount: 0.50,
+                resonance: 0.42,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 1.0,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.05,
+                decay_seconds: 0.40,
+                sustain_level: 0.50,
+                release_seconds: 0.06,
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 14.0,
+                contour: 0.72,
+                level: 0.42,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.125,
+                beats_per_cycle: Some(0.25),
+                maximum_time_seconds: None,
+                feedback: 0.86,
+                mix: 0.04,
+                mode: DelayMode::StereoCross,
+                tail_seconds: 6.0,
+                ..Delay::default()
+            }),
+            ..Patch::default()
+        },
+        "tractor-beam" => Patch {
+            name: "Tractor Beam".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.54,
+            send_gains: [0.24, 0.18],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.055,
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.85, 0.0),
+                Oscillator {
+                    waveform: Waveform::Square,
+                    amplitude: 0.45,
+                    detune_cents: 7.0,
+                    pulse_width: 0.36,
+                    ..Oscillator::default()
+                },
+                detuned_osc(Waveform::Triangle, 0.32, 700.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.32,
+                sustain_level: 0.78,
+                release_seconds: 0.16,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 680.0,
+                envelope_amount: 0.65,
+                resonance: 0.56,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.28,
+                sustain_level: 0.36,
+                release_seconds: 0.12,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.18,
+                    sustain_level: 0.0,
+                    release_seconds: 0.08,
+                },
+                pitch_depth_cents: 420.0,
+                filter_cutoff_depth_octaves: 2.4,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.6667,
+                beats_per_cycle: Some(0.5),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Triangle,
+                filter_cutoff_depth: 1.55,
+                fade_in_seconds: 0.14,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.0,
+                contour: 0.10,
+                level: 0.65,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.2143,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.44,
+                mix: 0.36,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.5,
+            }),
+            ..Patch::default()
+        },
+        "abduction-ray" => Patch {
+            name: "Abduction Ray".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.76,
+            send_gains: [0.28, 0.20],
+            midi_program: Some(82),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.09,
+            unison: Some(Unison {
+                voices: 2,
+                detune_cents: 16.0,
+            }),
+            oscillator_mode: OscillatorMode::Ring,
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.92, 0.0),
+                detuned_osc(Waveform::Triangle, 0.85, 702.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.012,
+                decay_seconds: 0.30,
+                sustain_level: 0.90,
+                release_seconds: 0.30,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_450.0,
+                envelope_amount: 0.38,
+                resonance: 0.46,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.010,
+                decay_seconds: 0.45,
+                sustain_level: 0.62,
+                release_seconds: 0.20,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.95,
+                    sustain_level: 0.0,
+                    release_seconds: 0.20,
+                },
+                pitch_depth_cents: 950.0,
+                filter_cutoff_depth_octaves: 1.6,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 9.3333,
+                beats_per_cycle: Some(0.25),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::Amplitude,
+                waveform: LfoWaveform::Triangle,
+                amplitude_depth: 0.46,
+                amplitude_transition_seconds: 0.008,
+                ..Lfo::default()
+            }),
+            modulation: vec![
+                Lfo {
+                    rate_hz: 5.8,
+                    phase_sync: LfoPhaseSync::Off,
+                    depth_cents: 16.0,
+                    destination: LfoDestination::Pitch,
+                    waveform: LfoWaveform::Sine,
+                    fade_in_seconds: 0.45,
+                    ..Lfo::default()
+                },
+                Lfo {
+                    rate_hz: 9.3333,
+                    beats_per_cycle: Some(0.25),
+                    phase_sync: LfoPhaseSync::Beat,
+                    destination: LfoDestination::FilterCutoff,
+                    waveform: LfoWaveform::Triangle,
+                    filter_cutoff_depth: 0.80,
+                    ..Lfo::default()
+                },
+            ],
+            waveshaper: Some(Waveshaper {
+                drive: 2.4,
+                contour: 0.14,
+                level: 0.68,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.3214,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.46,
+                mix: 0.38,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.6667,
+                tail_seconds: 4.0,
+            }),
+            ..Patch::default()
+        },
+        "grav-sub" => Patch {
+            name: "Grav Sub".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.74,
+            midi_program: Some(39),
+            pitch_gain_per_octave: 0.32,
+            velocity_exponent: 0.15,
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.025,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.96, -1_200.0),
+                detuned_osc(Waveform::Saw, 0.62, 0.0),
+                detuned_osc(Waveform::SawOdd, 0.34, 7.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.28,
+                sustain_level: 0.88,
+                release_seconds: 0.06,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 220.0,
+                envelope_amount: 0.40,
+                resonance: 0.22,
+                stages: 3,
+                key_tracking: true,
+                key_tracking_ratio: 0.60,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.20,
+                sustain_level: 0.45,
+                release_seconds: 0.05,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 2.3333,
+                beats_per_cycle: Some(1.0),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Triangle,
+                filter_cutoff_depth: 0.55,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.9,
+                contour: 0.14,
+                level: 0.68,
+            }),
+            ..Patch::default()
+        },
+        _ => keys::preset(&slug)
+            .or_else(|| pads::preset(&slug))
+            .or_else(|| leads::preset(&slug))
+            .or_else(|| basses::preset(&slug))
+            .or_else(|| experimental::preset(&slug))
+            .ok_or_else(|| Error::UnknownPreset(name.to_owned()))?,
     };
     patch.validate()?;
     Ok(patch)
@@ -381,6 +908,15 @@ fn oscillator(waveform: Waveform, start: f32, end: f32, amplitude: f32) -> Oscil
         pulse_width: 0.5,
         sample: None,
         sample_zones: Vec::new(),
+    }
+}
+
+pub(super) fn detuned_osc(waveform: Waveform, amplitude: f32, detune_cents: f32) -> Oscillator {
+    Oscillator {
+        waveform,
+        amplitude,
+        detune_cents,
+        ..Oscillator::default()
     }
 }
 
@@ -448,5 +984,262 @@ mod tests {
                 .iter()
                 .all(|lfo| lfo.destination != LfoDestination::Amplitude)
         );
+    }
+
+    #[test]
+    fn promoted_presets_validate_and_preserve_character() {
+        let bell = preset("binary-bell").unwrap();
+        assert_eq!(bell.name, "Binary Bell");
+        assert_eq!(
+            bell.lfo.as_ref().unwrap().destination,
+            LfoDestination::Pitch
+        );
+        assert!(bell.delay.is_some());
+
+        let sub = preset("velvet-sub").unwrap();
+        assert_eq!(sub.name, "Velvet Sub");
+        assert_eq!(sub.filter.as_ref().unwrap().stages, 4);
+
+        let arp = preset("starlight-arp").unwrap();
+        assert_eq!(arp.name, "Starlight Arp");
+        assert_eq!(arp.delay.unwrap().beats_per_cycle, Some(0.75));
+
+        let snarl = preset("snarl-303").unwrap();
+        assert_eq!(snarl.name, "Snarl-303");
+        assert_eq!(snarl.voice_mode, VoiceMode::Mono);
+        assert!(snarl.waveshaper.as_ref().unwrap().drive >= 5.0);
+
+        let shred = preset("acid-shred").unwrap();
+        assert_eq!(shred.name, "Acid Shred");
+        assert_eq!(shred.unison.as_ref().unwrap().voices, 2);
+
+        let tractor = preset("tractor-beam").unwrap();
+        assert_eq!(tractor.name, "Tractor Beam");
+        assert_eq!(tractor.lfo.as_ref().unwrap().phase_sync, LfoPhaseSync::Beat);
+        assert!(tractor.aux_envelope.is_some());
+
+        let ray = preset("abduction-ray").unwrap();
+        assert_eq!(ray.name, "Abduction Ray");
+        assert_eq!(ray.oscillator_mode, OscillatorMode::Ring);
+        assert!(ray.aux_envelope.is_some());
+        assert_eq!(ray.lfo.as_ref().unwrap().beats_per_cycle, Some(0.25));
+
+        let grav = preset("grav-sub").unwrap();
+        assert_eq!(grav.name, "Grav Sub");
+        assert_eq!(grav.lfo.as_ref().unwrap().beats_per_cycle, Some(1.0));
+    }
+
+    const CURATED_FACTORY_SLUGS: &[&str] = &[
+        "tine-keys",
+        "fm-tines",
+        "cathedral-organ",
+        "pipe-choir",
+        "drawbar-pulse",
+        "simple-chime",
+        "dojo-pluck",
+        "fm-zapper",
+        "fifth-heaven",
+        "saw-strings",
+        "padded-cell",
+        "velvet-cloud",
+        "windpipe-pad",
+        "sandstorm-sweep",
+        "desert-drone",
+        "falling-horizon",
+        "vintage-mono",
+        "sync-screamer",
+        "square-anthem",
+        "analog-lead",
+        "whistle-lead",
+        "synth-axe",
+        "driven-lead",
+        "wah-sync",
+        "square-bass",
+        "jungle-sub",
+        "wobble-bass",
+        "detuned-bass",
+        "wood-bass",
+        "electro-bass",
+        "pulsar-bass",
+        "broken-cones",
+        "crystal-pluck",
+        "rave-stab",
+        "metallic-bells",
+        "sample-hold",
+        "dirty-ring",
+        "ping-pong-arp",
+        "scifi-ray",
+        "steam-gate",
+    ];
+
+    #[test]
+    fn factory_presets_validate_round_trip_and_preserve_character() {
+        use std::collections::HashSet;
+
+        let all_slugs: HashSet<&str> = PRESET_NAMES.iter().copied().collect();
+        assert_eq!(all_slugs.len(), PRESET_NAMES.len());
+
+        let mut display_names = HashSet::new();
+        for slug in PRESET_NAMES {
+            let patch = preset(slug).unwrap();
+            assert!(!patch.name.trim().is_empty());
+            assert!(display_names.insert(patch.name.clone()));
+            assert_eq!(patch.polyphony, None);
+        }
+
+        for slug in CURATED_FACTORY_SLUGS {
+            assert!(all_slugs.contains(slug), "missing {slug} in PRESET_NAMES");
+            let patch = preset(slug).unwrap();
+            patch.validate().unwrap();
+            let json = patch.to_json_pretty().unwrap();
+            assert_eq!(Patch::from_json(&json).unwrap(), patch);
+        }
+
+        let tine_keys = preset("tine-keys").unwrap();
+        assert!(tine_keys.velocity_filter_octaves > 0.0);
+        let fm_tines = preset("fm-tines").unwrap();
+        assert!(fm_tines.velocity_filter_octaves > 0.0);
+
+        let organ = preset("cathedral-organ").unwrap();
+        assert_eq!(
+            organ.lfo.as_ref().unwrap().destination,
+            LfoDestination::OscillatorMix
+        );
+        let pipe = preset("pipe-choir").unwrap();
+        assert!(pipe.filter.is_none());
+
+        let heaven = preset("fifth-heaven").unwrap();
+        assert!(heaven.unison.is_some());
+        let stab = preset("rave-stab").unwrap();
+        assert!(stab.unison.is_some());
+        let horizon = preset("falling-horizon").unwrap();
+        assert_eq!(horizon.filter.as_ref().unwrap().mode, FilterMode::HighPass);
+
+        let vintage = preset("vintage-mono").unwrap();
+        assert_eq!(vintage.voice_mode, VoiceMode::Legato);
+        let whistle = preset("whistle-lead").unwrap();
+        assert_eq!(whistle.voice_mode, VoiceMode::Legato);
+
+        let sync = preset("sync-screamer").unwrap();
+        assert_eq!(sync.oscillator_mode, OscillatorMode::Sync);
+        assert!(sync.aux_envelope.as_ref().unwrap().sync_ratio_depth != 0.0);
+        let wah = preset("wah-sync").unwrap();
+        assert_eq!(wah.oscillator_mode, OscillatorMode::Sync);
+        assert_eq!(wah.filter.as_ref().unwrap().mode, FilterMode::BandPass);
+
+        let wobble = preset("wobble-bass").unwrap();
+        let rate_lane = &wobble.modulation[0];
+        assert_eq!(rate_lane.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(rate_lane.destination, LfoDestination::LfoRate);
+        assert_eq!(rate_lane.target_lfo, Some(0));
+
+        let pulsar = preset("pulsar-bass").unwrap();
+        let pulsar_lfo = pulsar.lfo.as_ref().unwrap();
+        assert_eq!(pulsar_lfo.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(pulsar_lfo.destination, LfoDestination::Amplitude);
+        assert!(pulsar_lfo.amplitude_transition_seconds > 0.0);
+
+        let steam = preset("steam-gate").unwrap();
+        let steam_lfo = steam.lfo.as_ref().unwrap();
+        assert_eq!(steam_lfo.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(steam_lfo.destination, LfoDestination::Amplitude);
+        assert!(steam_lfo.amplitude_transition_seconds > 0.0);
+
+        let bells = preset("metallic-bells").unwrap();
+        assert_eq!(bells.oscillator_mode, OscillatorMode::Ring2);
+        let dirty = preset("dirty-ring").unwrap();
+        assert_eq!(dirty.oscillator_mode, OscillatorMode::Ring);
+        let scifi = preset("scifi-ray").unwrap();
+        assert_eq!(scifi.oscillator_mode, OscillatorMode::Ring2);
+        assert!(scifi.aux_envelope.as_ref().unwrap().pitch_depth_cents != 0.0);
+
+        let sh = preset("sample-hold").unwrap();
+        let sh_lfo = sh.lfo.as_ref().unwrap();
+        assert_eq!(sh_lfo.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(sh_lfo.waveform, LfoWaveform::RandomStep);
+        assert_eq!(sh_lfo.destination, LfoDestination::FilterCutoff);
+    }
+
+    #[test]
+    fn factory_presets_render_deterministically_across_pitches_with_headroom() {
+        use crate::{SynthNote, render_notes};
+
+        for slug in CURATED_FACTORY_SLUGS {
+            let patch = preset(slug).unwrap();
+            for pitch in [48_u8, 60, 72] {
+                let notes = [SynthNote {
+                    start_seconds: 0.0,
+                    duration_seconds: 0.5,
+                    pitch,
+                    velocity: 100,
+                }];
+                let first = render_notes(&patch, &notes).unwrap();
+                if pitch == 60 {
+                    let second = render_notes(&patch, &notes).unwrap();
+                    assert_eq!(first.sample_rate, second.sample_rate);
+                    assert_eq!(first.samples, second.samples);
+                }
+                assert!(
+                    first
+                        .samples
+                        .iter()
+                        .all(|sample| sample.is_finite() && sample.abs() <= 1.0),
+                    "{slug} pitch {pitch} produced non-finite or out-of-range samples"
+                );
+                let held_frames = (patch.sample_rate as usize / 2).min(first.samples.len());
+                let held = &first.samples[..held_frames];
+                let held_rms = (held.iter().map(|sample| sample * sample).sum::<f32>()
+                    / held.len() as f32)
+                    .sqrt();
+                assert!(
+                    held_rms > 0.015,
+                    "{slug} pitch {pitch} too quiet: held_rms={held_rms:.5}"
+                );
+                if pitch == 60 {
+                    assert!(held_rms < 0.65, "{slug} C4 too hot: held_rms={held_rms:.5}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preset_sources_contain_no_external_reference_paths() {
+        let source_forbidden = [
+            concat!(".", "wine"),
+            concat!("Program", "Data"),
+            concat!("/", "home", "/"),
+            concat!(".", "bnk"),
+        ];
+        for source in [
+            include_str!("presets.rs"),
+            include_str!("presets/keys.rs"),
+            include_str!("presets/pads.rs"),
+            include_str!("presets/leads.rs"),
+            include_str!("presets/basses.rs"),
+            include_str!("presets/experimental.rs"),
+        ] {
+            for needle in source_forbidden {
+                assert!(
+                    !source.contains(needle),
+                    "preset source unexpectedly contains {needle}"
+                );
+            }
+        }
+        let json_forbidden = [
+            source_forbidden[0],
+            source_forbidden[1],
+            source_forbidden[2],
+            source_forbidden[3],
+            concat!(".", "wav"),
+        ];
+        for slug in PRESET_NAMES {
+            let json = preset(slug).unwrap().to_json_pretty().unwrap();
+            for needle in json_forbidden {
+                assert!(
+                    !json.contains(needle),
+                    "serialized preset {slug} unexpectedly contains {needle}"
+                );
+            }
+        }
     }
 }

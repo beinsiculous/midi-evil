@@ -1,0 +1,456 @@
+use super::detuned_osc;
+use crate::{
+    AuxEnvelope, Delay, DelayMode, Envelope, Filter, FilterMode, Lfo, LfoDestination, LfoPhaseSync,
+    LfoWaveform, OscillatorMode, OscillatorSync, Patch, VoiceMode, Waveform, Waveshaper,
+};
+
+pub(super) fn preset(slug: &str) -> Option<Patch> {
+    let patch = match slug {
+        "vintage-mono" => Patch {
+            name: "Vintage Mono".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.58,
+            send_gains: [0.40, 0.32],
+            midi_program: Some(80),
+            voice_mode: VoiceMode::Legato,
+            glide_seconds: 0.045,
+            oscillators: vec![
+                detuned_osc(Waveform::Pulse30, 0.65, -5.5),
+                detuned_osc(Waveform::Pulse20, 0.50, 1_205.5),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.55,
+                sustain_level: 0.83,
+                release_seconds: 0.18,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_550.0,
+                envelope_amount: 2.2,
+                resonance: 0.46,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.9,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.32,
+                decay_seconds: 0.95,
+                sustain_level: 0.38,
+                release_seconds: 0.60,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.6,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 8.0,
+                fade_in_seconds: 0.60,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.28,
+                mix: 0.26,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 2.5,
+            }),
+            ..Patch::default()
+        },
+        "sync-screamer" => Patch {
+            name: "Sync Screamer".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.56,
+            send_gains: [0.25, 0.24],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.075,
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![detuned_osc(Waveform::Saw, 0.90, 5.8)],
+            sync: Some(OscillatorSync {
+                ratio: 1.65,
+                modulation_octaves: true,
+                dc_block_hz: 15.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.50,
+                sustain_level: 0.92,
+                release_seconds: 0.45,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_600.0,
+                envelope_amount: 1.8,
+                resonance: 0.36,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.52,
+                sustain_level: 0.12,
+                release_seconds: 0.60,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.35,
+                    decay_seconds: 0.65,
+                    sustain_level: 0.85,
+                    release_seconds: 0.45,
+                },
+                sync_ratio_depth: 1.4,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 6.8,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 10.0,
+                fade_in_seconds: 0.80,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.28,
+                mix: 0.30,
+                mode: DelayMode::PingPong,
+                tail_seconds: 2.5,
+                ..Delay::default()
+            }),
+            ..Patch::default()
+        },
+        "square-anthem" => Patch {
+            name: "Square Anthem".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.54,
+            send_gains: [0.10, 0.18],
+            midi_program: Some(80),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.06,
+            oscillators: vec![
+                detuned_osc(Waveform::Square, 0.68, 1_193.5),
+                detuned_osc(Waveform::Sine, 0.45, 1_206.5),
+                detuned_osc(Waveform::Saw, 0.35, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.035,
+                decay_seconds: 0.40,
+                sustain_level: 1.0,
+                release_seconds: 0.24,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_200.0,
+                envelope_amount: 2.4,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.9,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.01,
+                decay_seconds: 0.35,
+                sustain_level: 0.85,
+                release_seconds: 0.35,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.4,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 9.0,
+                fade_in_seconds: 0.25,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 4.5,
+                contour: 0.24,
+                level: 0.62,
+            }),
+            ..Patch::default()
+        },
+        "analog-lead" => Patch {
+            name: "Analog Lead".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.58,
+            send_gains: [0.42, 0.38],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.055,
+            oscillators: vec![
+                detuned_osc(Waveform::Pulse40, 0.60, -6.0),
+                detuned_osc(Waveform::SawOdd, 0.56, 6.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.50,
+                sustain_level: 0.82,
+                release_seconds: 0.65,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_850.0,
+                envelope_amount: 1.4,
+                resonance: 0.30,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.55,
+                sustain_level: 0.55,
+                release_seconds: 0.65,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 3.7,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 9.0,
+                fade_in_seconds: 0.70,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 0.8,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::OscillatorMix,
+                waveform: LfoWaveform::RandomRamp,
+                oscillator_mix_depth: 0.50,
+                ..Lfo::default()
+            }],
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.24,
+                mix: 0.28,
+                mode: DelayMode::PingPong,
+                tail_seconds: 2.5,
+                ..Delay::default()
+            }),
+            ..Patch::default()
+        },
+        "whistle-lead" => Patch {
+            name: "Whistle Lead".to_owned(),
+            duration_seconds: 0.5,
+            gain: 0.62,
+            send_gains: [0.24, 0.14],
+            midi_program: Some(78),
+            voice_mode: VoiceMode::Legato,
+            glide_seconds: 0.075,
+            oscillators: vec![detuned_osc(Waveform::Sine, 0.88, 1_200.0)],
+            envelope: Envelope {
+                attack_seconds: 0.018,
+                decay_seconds: 0.15,
+                sustain_level: 1.0,
+                release_seconds: 0.20,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 4_400.0,
+                envelope_amount: 0.2,
+                resonance: 0.02,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 1.0,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 5.2,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 18.0,
+                fade_in_seconds: 0.25,
+                ..Lfo::default()
+            }),
+            ..Patch::default()
+        },
+        "synth-axe" => Patch {
+            name: "Synth Axe".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.54,
+            send_gains: [0.26, 0.22],
+            midi_program: Some(30),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.05,
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![detuned_osc(Waveform::Saw, 0.88, 4.3)],
+            sync: Some(OscillatorSync {
+                ratio: 1.90,
+                modulation_octaves: true,
+                dc_block_hz: 15.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.50,
+                sustain_level: 0.80,
+                release_seconds: 0.25,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_100.0,
+                envelope_amount: 1.4,
+                resonance: 0.42,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.70,
+                sustain_level: 0.42,
+                release_seconds: 0.35,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.45,
+                    sustain_level: 0.20,
+                    release_seconds: 0.25,
+                },
+                sync_ratio_depth: 1.1,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 5.0,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 8.0,
+                fade_in_seconds: 0.40,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 5.5,
+                contour: 0.35,
+                level: 0.58,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.375,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.42,
+                mix: 0.32,
+                mode: DelayMode::PingPong,
+                tail_seconds: 3.5,
+                ..Delay::default()
+            }),
+            ..Patch::default()
+        },
+        "driven-lead" => Patch {
+            name: "Driven Lead".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.52,
+            send_gains: [0.22, 0.16],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.04,
+            oscillators: vec![
+                detuned_osc(Waveform::TriangleBright, 0.60, -1_203.0),
+                detuned_osc(Waveform::SawFundamental, 0.54, 3.0),
+                detuned_osc(Waveform::Saw, 0.34, 700.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.012,
+                decay_seconds: 0.65,
+                sustain_level: 0.80,
+                release_seconds: 0.24,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 3_400.0,
+                envelope_amount: 0.6,
+                resonance: 0.52,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.01,
+                decay_seconds: 0.60,
+                sustain_level: 0.55,
+                release_seconds: 0.30,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.8,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 7.0,
+                fade_in_seconds: 0.35,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 6.5,
+                contour: 0.28,
+                level: 0.56,
+            }),
+            ..Patch::default()
+        },
+        "wah-sync" => Patch {
+            name: "Wah Sync".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.72,
+            send_gains: [0.20, 0.12],
+            midi_program: Some(81),
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![detuned_osc(Waveform::Pulse30, 0.88, 7.8)],
+            sync: Some(OscillatorSync {
+                ratio: 1.45,
+                modulation_octaves: true,
+                dc_block_hz: 15.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.50,
+                sustain_level: 0.78,
+                release_seconds: 0.22,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::BandPass,
+                cutoff_hz: 620.0,
+                envelope_amount: 2.6,
+                resonance: 0.38,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.85,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.22,
+                decay_seconds: 0.34,
+                sustain_level: 0.54,
+                release_seconds: 0.55,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 2.0,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::RandomStep,
+                sync_ratio_depth: 0.8,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.24,
+                mix: 0.32,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 2.5,
+            }),
+            ..Patch::default()
+        },
+        _ => return None,
+    };
+    Some(patch)
+}
