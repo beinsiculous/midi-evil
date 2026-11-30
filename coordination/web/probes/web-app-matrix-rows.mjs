@@ -6,7 +6,7 @@
 // Enter. web-app-probe.mjs runs them on the gate's bundle: the W0 and R rows as the matrix group,
 // the surfaces' sequences as a group of their own, each under its own deadline.
 
-import { RECORDING_REFUSED, enterTheEditor, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { enterTheEditor, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // The project the row opened: its name in the Project name field and its track count in the
 // arranger's name. Leaves egui's focus on the arranger.
@@ -495,7 +495,7 @@ export const MATRIX_ROWS = {
       const play = await probe.pressUntil("Shift+Tab", "PLAY, button", 150);
       probe.check(!plain(play.current).includes("unavailable"), `PLAY reads ${play.current}`);
       const record = await probe.pressUntil("Tab", "Record, toggle button", 150);
-      probe.check(plain(record.current).includes(RECORDING_REFUSED), `Record reads ${record.current}`);
+      probe.check(!plain(record.current).includes("unavailable"), `Record reads ${record.current}`);
     },
   },
 

@@ -7,6 +7,7 @@ use evil_project::{Note, Project};
 use crate::arranger::cursor::{self as arranger_cursor, SongCursor};
 use crate::arranger::edits::{SongCommand, SongOutcome};
 use crate::key_help::{self, AppCommand};
+use crate::midi_ports::MidiStanding;
 use crate::piano_roll::edits::{Outcome, RollCommand};
 use crate::platform::{Platform, Shown};
 use crate::workspace::View;
@@ -230,7 +231,6 @@ pub enum Unavailable {
     NoTrack,
     NoOtherSound,
     NoPartSelected,
-    NoRecordingInBrowser,
 }
 
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
@@ -242,7 +242,6 @@ pub fn unavailable_reason(reason: Unavailable) -> &'static str {
         Unavailable::NoTrack => "Add a track first.",
         Unavailable::NoOtherSound => "No other sound in this list.",
         Unavailable::NoPartSelected => "Select a part first.",
-        Unavailable::NoRecordingInBrowser => "Recording is not in the browser build yet.",
     }
 }
 
@@ -251,6 +250,52 @@ pub const TOO_MUCH_TO_PLAY: &str = "Too much to play in the browser build yet.";
 
 /// Said when a preview is given up because its device never ran or stopped running.
 pub const PREVIEW_NOT_HEARD: &str = "The browser is not playing the sound; press Play again.";
+
+/// Why a take has no preview when its device never ran or stopped running: the take goes on, so
+/// pressing Play, which would end it, is not offered.
+pub const PREVIEW_DEVICE_NOT_RUNNING: &str = "the browser is not playing the sound.";
+
+/// What a take says whenever it goes on without its preview, whatever the reason: the take is
+/// not lost with the sound, and saying only that the preview failed would leave a person to
+/// guess whether the take did.
+pub fn recording_without_preview(reason: &str) -> String {
+    format!("Recording with the independent clock; audio preview unavailable: {reason}")
+}
+
+/// The MIDI input before anyone has asked for access: the browser's standing from the start.
+pub const MIDI_NOT_ASKED: &str = "Press Refresh MIDI inputs to look for a MIDI input.";
+
+/// The MIDI input's label while no port is chosen, as the desktop has always shown it.
+pub const NO_MIDI_INPUT_CONNECTED: &str = "No MIDI input connected";
+
+/// Said when the chosen port is no longer among the ports there are.
+pub const MIDI_INPUT_GONE: &str = "The selected MIDI input is no longer available.";
+
+/// What the MIDI input says of where access stands, with the number of inputs when it is had.
+pub fn midi_standing(standing: &MidiStanding, input_count: usize) -> String {
+    match standing {
+        MidiStanding::Unsupported => "This browser has no MIDI input.".to_owned(),
+        MidiStanding::NotAsked => MIDI_NOT_ASKED.to_owned(),
+        MidiStanding::Asking => "Waiting for the browser's permission for MIDI.".to_owned(),
+        MidiStanding::Refused => {
+            "The browser refused MIDI input; allow it in the browser's settings for this page."
+                .to_owned()
+        }
+        MidiStanding::Granted if input_count == 0 => "No MIDI input found.".to_owned(),
+        MidiStanding::Granted => format!("MIDI inputs: {input_count}."),
+        MidiStanding::Failed(reason) => reason.clone(),
+    }
+}
+
+/// Said when a chosen port is open and its messages reach the take.
+pub fn recording_midi_from(port: &str) -> String {
+    format!("Recording MIDI from {port}")
+}
+
+/// Said when a chosen port could not be opened, which leaves nothing chosen.
+pub fn midi_input_failed(reason: &str) -> String {
+    format!("Could not open the MIDI input: {reason}")
+}
 
 /// "Bass, 4 of 12 synth sounds": which sound a track has and where it is in the list that
 /// Previous and Next walk. A sound the list does not hold says so.
@@ -267,7 +312,6 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
         Shown::Automation => "The Notes view's automation lanes",
-        Shown::MidiInput => "MIDI input from a device",
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",

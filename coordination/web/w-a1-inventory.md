@@ -55,7 +55,7 @@ Gate rows are named by the start of their title. Tests are in `crates/midi-evil/
 | Repeat section | check box | S | |
 | Quantize recording to 1/16 | check box | S | |
 | MIDI input port | combo box | S | its unsupported, denied and granted states are W3's |
-| Refresh MIDI inputs | button | **F** | refreshes the port list and says nothing; the "MIDI support could not be initialized" label beside it is not announced (owed to W3, whose section names the port's announced states) |
+| Refresh MIDI inputs | button | **F** | refreshes the port list and says nothing; the "MIDI support could not be initialized" label beside it is not announced (owed to W3, whose section names the port's announced states). **A** since W3: Refresh says what it reads — the inputs there are, or the failed enumeration's own sentence, "MIDI support could not be initialized" among them — and that sentence is then the control's description |
 
 ## Toolbar, third row (the views, Undo, Redo, Export)
 
@@ -267,6 +267,7 @@ once.
 
 1. **Refresh MIDI inputs** (toolbar) — refreshes silently; its "MIDI support could not be
    initialized" label is not announced. Owed to W3, whose section gives the port announced states.
+   **A** since W3: Refresh says what it reads, and the label's sentence is the control's description.
 2. **Relink MIDI…** (Project menu) — **A** since W1: the harness answers its dialog.
 3. **Side panel width, dragged with a pointer** — a Tab stop with no key path; Jesse's call since
    W-A1b.

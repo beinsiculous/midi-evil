@@ -12,10 +12,13 @@
 //       --gate-url http://127.0.0.1:PORT/gate/index.html --browser chromium \
 //       [--group matrix] [--rows nine-steps,held-key] [--shows-desktop] [--marker TEXT]
 //
-// The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs and the sound's in
-// web-app-playing-rows.mjs, every one with the audio tap of web-app-audio-tap.mjs installed
-// before the page's own scripts, so whatever a row plays is heard by the gate and by nobody
-// else. Each runs in a
+// The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the sound's in
+// web-app-playing-rows.mjs and the MIDI input's in web-app-midi-rows.mjs, every one with the
+// audio tap of web-app-audio-tap.mjs installed before the page's own scripts, so whatever a row
+// plays is heard by the gate and by nobody else; a row of the midi group has the stand-in of
+// web-app-midi-stand-in.mjs installed too, in place of the browser's own MIDI, unless it is the
+// row through the machine's real MIDI Through port. --midi-sends-nothing makes the stand-in's
+// inputs send nothing, the take row's negative control. Each runs in a
 // fresh page, on the bundle it names: the visitor's (--url) or the gate's (--gate-url), which
 // opens the row's fixture by `?fixture=`. --shows-desktop adds `?shows=desktop` to every page
 // of the gate's bundle, as the absence walk's negative control asks; --marker is the text only
@@ -35,6 +38,8 @@ import { createRequire } from "node:module";
 
 import { installAudioTap } from "./web-app-audio-tap.mjs";
 import { MATRIX_ROWS } from "./web-app-matrix-rows.mjs";
+import { MIDI_ROWS, midiThroughIsClear } from "./web-app-midi-rows.mjs";
+import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
@@ -46,6 +51,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(EARLIER_ROWS).map(([name, row]) => [name, { group: "keys-and-bridge", ...row }]),
     ...Object.entries(MATRIX_ROWS).map(([name, row]) => [name, { group: "matrix", bundle: "gate", ...row }]),
     ...Object.entries(PLAYING_ROWS).map(([name, row]) => [name, { group: "playing", bundle: "gate", ...row }]),
+    ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
   ],
 );
 
@@ -61,11 +67,12 @@ const VIEWPORT = { width: 1440, height: 900 };
 class ToolingFailure extends Error {}
 
 function parseArguments(argv) {
-  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, marker: null, groupSeconds: null };
+  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, marker: null, groupSeconds: null };
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
-    if (flag === "--shows-desktop") {
-      settings.showsDesktop = true;
+    if (flag === "--shows-desktop" || flag === "--midi-sends-nothing") {
+      if (flag === "--shows-desktop") settings.showsDesktop = true;
+      else settings.midiSendsNothing = true;
       index -= 1;
       continue;
     }
@@ -81,7 +88,7 @@ function parseArguments(argv) {
     else throw new ToolingFailure(`unknown argument ${flag}`);
   }
   if (!settings.url || !["chromium", "firefox"].includes(settings.browser)) {
-    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--marker TEXT]");
+    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--marker TEXT]");
   }
   for (const row of settings.rows ?? []) {
     if (!ROWS[row]) throw new ToolingFailure(`no row named ${row}`);
@@ -209,8 +216,12 @@ class Probe {
       viewport,
       ...(this.userAgent ? { userAgent: this.userAgent } : {}),
     });
+    if (this.permissions && this.browserName === "chromium") {
+      await context.grantPermissions(this.permissions, { origin: new URL(url).origin });
+    }
     this.page = await context.newPage();
     await this.page.addInitScript(installAudioTap, { reportThroughConsole: untouched });
+    if (this.midiStandIn) await this.page.addInitScript(installMidiStandIn, this.midiStandIn);
     await this.page.addInitScript(instrumentPage);
     this.console = [];
     this.untouchedCurrent = "";
@@ -411,10 +422,11 @@ class Probe {
 }
 
 async function runRow(engine, settings, name, log) {
+  const definition = ROWS[name];
   const browser = await engine
     .launch(
       settings.browser === "firefox"
-        ? { headless: true, firefoxUserPrefs: { "webgl.force-enabled": true } }
+        ? { headless: true, firefoxUserPrefs: { "webgl.force-enabled": true, ...definition.firefoxUserPrefs } }
         : { headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
     )
     .catch((error) => {
@@ -423,6 +435,12 @@ async function runRow(engine, settings, name, log) {
   try {
     const probe = new Probe(browser, settings.browser, ROWS[name].userAgent, log);
     probe.settings = settings;
+    // A row of the midi group plays the browser's MIDI with the stand-in, unless it names the
+    // real ports; `permissions` are Chromium's, granted to the page's origin.
+    probe.midiStandIn =
+      definition.group === "midi" && definition.standIn !== false ? { ...definition.standIn, sendsNothing: settings.midiSendsNothing } : null;
+    probe.permissions = definition.permissions ?? null;
+    probe.ToolingFailure = ToolingFailure;
     let timer;
     // A row that walks every stop several times says so by a deadline of its own.
     const rowDeadline = (ROWS[name].deadlineSeconds ?? ROW_DEADLINE_MILLISECONDS / 1000) * 1000;
@@ -439,6 +457,8 @@ async function runRow(engine, settings, name, log) {
     try {
       await Promise.race([row, deadline]);
     } catch (error) {
+      // A row the tooling refuses is not judged: the run stops as the tooling's failure.
+      if (error instanceof ToolingFailure) throw error;
       probe.fail(`the row stopped: ${error.message.split("\n")[0]}`);
     } finally {
       clearTimeout(timer);
@@ -454,12 +474,22 @@ async function main() {
   const settings = parseArguments(process.argv.slice(2));
   const playwright = loadPlaywright();
   const engine = settings.browser === "firefox" ? playwright.firefox : playwright.chromium;
-  const names = selectedRows(settings);
-  // Before any row that plays: the tap hears an oscillator and nothing without one, and the
-  // browser has an audio server to play to — without one, Firefox's context never starts, and
-  // the rows are refused, not failed.
-  if (names.some((name) => ROWS[name].group === "playing")) {
+  let names = selectedRows(settings);
+  // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
+  // and the browser has an audio server to play to — without one, Firefox's context never starts,
+  // and the rows are refused, not failed.
+  if (names.some((name) => ["playing", "midi"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
+  }
+  // A row through the machine's own MIDI Through port on a machine that has none is not run,
+  // and says so loudly; one with anything subscribed to it is refused. The row checks again
+  // itself, just before the page asks.
+  const realPorts = names.filter((name) => ROWS[name].realPort);
+  if (realPorts.length && !midiThroughIsClear((line) => console.log(line), ToolingFailure)) {
+    for (const name of realPorts) {
+      console.log(`\n################ NOT RUN: ${name}: this machine has no MIDI Through port (load snd-seq-dummy to run it)`);
+    }
+    names = names.filter((name) => !ROWS[name].realPort);
   }
   let failed = 0;
   for (const name of names) {
