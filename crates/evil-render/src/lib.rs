@@ -318,6 +318,9 @@ pub fn load_drum_kit(
 }
 
 pub fn render_audition(patch: &Patch) -> Result<RenderOutput, Error> {
+    patch.validate()?;
+    let patch = patch.with_applied_performance();
+    let patch = patch.as_ref();
     let notes = [SynthNote {
         start_seconds: 0.0,
         duration_seconds: f64::from(patch.duration_seconds),
@@ -636,6 +639,14 @@ fn render_project_with_analysis_range(
                 let mut patch = (**resolved).clone();
                 patch.sample_rate = project.sample_rate;
                 patch.pitch_bend_range_semitones = settings.pitch_bend_range_semitones;
+                patch.validate()?;
+                let send_deltas = patch.performance_send_deltas();
+                let mut effective_send_gains = settings.send_gains;
+                for (gain, delta) in effective_send_gains.iter_mut().zip(send_deltas) {
+                    *gain = (*gain + delta).clamp(0.0, 1.0);
+                }
+                let patch = patch.with_applied_performance();
+                let patch = patch.as_ref();
                 let notes: Vec<_> = track
                     .notes
                     .iter()
@@ -692,7 +703,7 @@ fn render_project_with_analysis_range(
                     .count();
                 if patch.has_stereo_sample() {
                     let sound = evil_synth::render_notes_stereo_dry_with_tempo_and_full_automation_and_cancellation(
-                        &patch,
+                        patch,
                         &notes,
                         &pitch_bends,
                         &aftertouch,
@@ -710,12 +721,12 @@ fn render_project_with_analysis_range(
                         controllers,
                         automation: mixer_automation,
                         inserts: settings.inserts.clone(),
-                        send_gains: settings.send_gains,
+                        send_gains: effective_send_gains,
                         dc_block: patch.uses_output_dc_block(),
                     });
                 } else {
                     let sound = evil_synth::render_notes_dry_with_tempo_and_full_automation_and_cancellation(
-                        &patch,
+                        patch,
                         &notes,
                         &pitch_bends,
                         &aftertouch,
@@ -733,7 +744,7 @@ fn render_project_with_analysis_range(
                         controllers,
                         mixer_automation,
                         settings.inserts.clone(),
-                        settings.send_gains,
+                        effective_send_gains,
                         patch.uses_output_dc_block(),
                     ));
                 }
@@ -2238,5 +2249,63 @@ mod tests {
             render_project_range(&project, directory.path(), 0, Some(480)).unwrap();
         assert_eq!(controlled_section.sound.left.len(), 24_000);
         assert!(!snapshot.is_resolving());
+    }
+
+    #[test]
+    fn persisted_performance_values_modulate_audition_project_mix_and_sends() {
+        let directory = tempfile::tempdir().unwrap();
+        let base_patch = evil_synth::preset("lead").unwrap();
+        let mut modulated_patch = evil_synth::Patch {
+            performance: Some(evil_synth::PerformancePatchbay {
+                values: [0.95, 0.8, 0.5, 0.5, 1.0],
+                routes: vec![
+                    evil_synth::PerformanceRoute {
+                        source: evil_synth::PerformanceSource::Xy1X,
+                        destination: evil_synth::PerformanceDestination::FilterCutoff,
+                        depth: 2.0,
+                    },
+                    evil_synth::PerformanceRoute {
+                        source: evil_synth::PerformanceSource::Knob,
+                        destination: evil_synth::PerformanceDestination::Send1,
+                        depth: 0.75,
+                    },
+                ],
+            }),
+            ..base_patch.clone()
+        };
+
+        let base_audition = render_audition(&base_patch).unwrap();
+        let mod_audition = render_audition(&modulated_patch).unwrap();
+        assert_ne!(base_audition.sound.left, mod_audition.sound.left);
+
+        let patch_path = directory.path().join("perf.json");
+        std::fs::write(&patch_path, base_patch.to_json_pretty().unwrap()).unwrap();
+        let mut project = Project::new("Performance Render");
+        let instrument = project
+            .add_instrument(evil_project::Instrument::synth("Perf", "perf.json"))
+            .unwrap();
+        project.send_buses[0].effect = Some(evil_synth::InsertEffect::Reverb(Default::default()));
+        project.send_buses[0].gain = 0.8;
+        project.instruments[instrument].send_gains = [0.0, 0.0];
+        project
+            .add_track(Track {
+                instrument,
+                notes: vec![Note::default()],
+                ..Track::default()
+            })
+            .unwrap();
+        let base_mix = render_project(&project, directory.path()).unwrap();
+
+        modulated_patch.performance = Some(evil_synth::PerformancePatchbay {
+            values: [0.5, 0.5, 0.5, 0.5, 1.0],
+            routes: vec![evil_synth::PerformanceRoute {
+                source: evil_synth::PerformanceSource::Knob,
+                destination: evil_synth::PerformanceDestination::Send1,
+                depth: 0.75,
+            }],
+        });
+        std::fs::write(&patch_path, modulated_patch.to_json_pretty().unwrap()).unwrap();
+        let mod_mix = render_project(&project, directory.path()).unwrap();
+        assert_ne!(base_mix.sound.left, mod_mix.sound.left);
     }
 }

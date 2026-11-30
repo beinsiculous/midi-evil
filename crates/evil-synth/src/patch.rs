@@ -1,8 +1,14 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
     AuxEnvelope, Delay, Envelope, Error, Filter, Lfo, LfoDestination, LfoPhaseSync, ModalPartial,
     Oscillator, OscillatorMode, OscillatorSync, SEND_COUNT, Unison, VoiceMode, Waveshaper,
+    performance::{
+        CENTERED_PERFORMANCE_VALUES, PERFORMANCE_SOURCE_COUNT, PerformancePatchbay,
+        PerformanceRoute, apply_to_patch, effective_routes_for, send_gain_deltas,
+    },
     sample::validate_sample_zones,
 };
 
@@ -68,6 +74,9 @@ pub struct Patch {
     pub waveshaper: Option<Waveshaper>,
     /// Second instrument insert.
     pub delay: Option<Delay>,
+    /// Assignable XY-pad and performance-knob routing; `None` keeps legacy routing omitted from JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformancePatchbay>,
 }
 
 impl Default for Patch {
@@ -107,6 +116,7 @@ impl Default for Patch {
             modulation: Vec::new(),
             waveshaper: None,
             delay: None,
+            performance: None,
         }
     }
 }
@@ -161,6 +171,41 @@ impl Patch {
                 .sync
                 .as_ref()
                 .is_none_or(|sync| sync.dc_block_hz == 0.0)
+    }
+
+    pub fn effective_performance_values(&self) -> [f32; PERFORMANCE_SOURCE_COUNT] {
+        self.performance
+            .as_ref()
+            .map_or(CENTERED_PERFORMANCE_VALUES, |patchbay| patchbay.values)
+    }
+
+    pub fn effective_performance_routes(&self) -> Cow<'_, [PerformanceRoute]> {
+        effective_routes_for(self)
+    }
+
+    pub fn performance_mut_or_insert_legacy(&mut self) -> &mut PerformancePatchbay {
+        self.performance
+            .get_or_insert_with(PerformancePatchbay::default)
+    }
+
+    pub fn with_applied_performance(&self) -> Cow<'_, Patch> {
+        let Some(patchbay) = &self.performance else {
+            return Cow::Borrowed(self);
+        };
+        if patchbay.is_centered() {
+            return Cow::Borrowed(self);
+        }
+        Cow::Owned(apply_to_patch(self, patchbay.values))
+    }
+
+    pub fn performance_send_deltas(&self) -> [f32; SEND_COUNT] {
+        let Some(patchbay) = &self.performance else {
+            return [0.0; SEND_COUNT];
+        };
+        if patchbay.is_centered() {
+            return [0.0; SEND_COUNT];
+        }
+        send_gain_deltas(self, patchbay.values)
     }
 
     pub(crate) fn sync_ratio(&self) -> f32 {
@@ -239,6 +284,9 @@ impl Patch {
             {
                 *target -= 1;
             }
+        }
+        if let Some(performance) = &mut self.performance {
+            performance.remove_lfo(index);
         }
     }
 
@@ -481,6 +529,9 @@ impl Patch {
         }
         if let Some(delay) = &self.delay {
             delay.validate()?;
+        }
+        if let Some(performance) = &self.performance {
+            performance.validate(self.lfo_count())?;
         }
         Ok(())
     }

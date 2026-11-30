@@ -5,9 +5,11 @@ mod leads;
 mod pads;
 
 use crate::{
-    AuxEnvelope, Delay, DelayMode, Envelope, Error, Filter, FilterMode, Lfo, LfoDestination,
-    LfoPhaseSync, LfoWaveform, ModalPartial, Oscillator, OscillatorMode, OscillatorSync, Patch,
-    Unison, VoiceMode, Waveform, Waveshaper,
+    AuxEnvelope, CENTERED_PERFORMANCE_VALUES, Delay, DelayMode, Envelope, Error, Filter,
+    FilterMode, Lfo, LfoDestination, LfoPhaseSync, LfoWaveform, ModalPartial, Oscillator,
+    OscillatorMode, OscillatorSync, PERFORMANCE_SOURCE_COUNT, Patch, PerformanceDestination,
+    PerformancePatchbay, PerformanceRoute, PerformanceSource, Unison, VoiceMode, Waveform,
+    Waveshaper,
 };
 
 pub const PRESET_NAMES: &[&str] = &[
@@ -31,46 +33,46 @@ pub const PRESET_NAMES: &[&str] = &[
     "tractor-beam",
     "abduction-ray",
     "grav-sub",
-    "tine-keys",
-    "fm-tines",
-    "cathedral-organ",
-    "fifth-heaven",
-    "saw-strings",
-    "padded-cell",
-    "vintage-mono",
-    "sync-screamer",
-    "square-anthem",
-    "square-bass",
-    "jungle-sub",
-    "wobble-bass",
-    "crystal-pluck",
-    "rave-stab",
-    "metallic-bells",
-    "sample-hold",
-    "pipe-choir",
-    "drawbar-pulse",
-    "simple-chime",
-    "dojo-pluck",
-    "fm-zapper",
-    "velvet-cloud",
-    "windpipe-pad",
-    "sandstorm-sweep",
-    "desert-drone",
-    "falling-horizon",
-    "analog-lead",
-    "whistle-lead",
-    "synth-axe",
-    "driven-lead",
-    "wah-sync",
-    "detuned-bass",
-    "wood-bass",
-    "electro-bass",
-    "pulsar-bass",
-    "broken-cones",
-    "dirty-ring",
-    "ping-pong-arp",
-    "scifi-ray",
-    "steam-gate",
+    "amber-tines",
+    "quartz-tines",
+    "crypt-organ",
+    "obsidian-fifth",
+    "crimson-strings",
+    "asylum-wash",
+    "brass-mono",
+    "razor-sync",
+    "cobalt-square",
+    "anvil-bass",
+    "abyss-sub",
+    "reactor-wobble",
+    "prism-pluck",
+    "warehouse-stab",
+    "foundry-chimes",
+    "stepped-seer",
+    "belfry-pipes",
+    "parlor-drawbars",
+    "clockwork-celesta",
+    "lacquer-koto",
+    "tesla-clavi",
+    "astral-mist",
+    "hollow-gale",
+    "dune-squall",
+    "canyon-drone",
+    "eclipse-sweep",
+    "solenoid-lead",
+    "ether-whistle",
+    "voltage-shred",
+    "furnace-lead",
+    "formant-sync",
+    "twin-grit-bass",
+    "cellar-upright",
+    "circuit-bass",
+    "strobe-bass",
+    "blown-cabinet",
+    "grime-ring",
+    "ricochet-arp",
+    "saucer-beam",
+    "piston-gate",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -289,7 +291,7 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
         // A09's measured near-harmonic modes use independent levels, decays, and
         // pitch response; one-shot decay continues naturally after note-off.
         "glocken" => Patch {
-            name: "GlockenBlocks".to_owned(),
+            name: "Iron Glocken".to_owned(),
             duration_seconds: 1.2,
             gain: 1.0,
             midi_program: Some(14),
@@ -920,6 +922,53 @@ pub(super) fn detuned_osc(waveform: Waveform, amplitude: f32, detune_cents: f32)
     }
 }
 
+pub(super) fn performance_bay(
+    values: [f32; PERFORMANCE_SOURCE_COUNT],
+    routes: &[(PerformanceSource, PerformanceDestination, f32)],
+) -> Option<PerformancePatchbay> {
+    Some(PerformancePatchbay {
+        values,
+        routes: routes
+            .iter()
+            .map(|&(source, destination, depth)| PerformanceRoute {
+                source,
+                destination,
+                depth,
+            })
+            .collect(),
+    })
+}
+
+pub(super) fn filter_performance_bay(
+    values: [f32; PERFORMANCE_SOURCE_COUNT],
+    cutoff_depth: f32,
+    resonance_depth: f32,
+    xy2_x: (PerformanceDestination, f32),
+    xy2_y: (PerformanceDestination, f32),
+    knob: (PerformanceDestination, f32),
+) -> Option<PerformancePatchbay> {
+    performance_bay(
+        values,
+        &[
+            (
+                PerformanceSource::Xy1X,
+                PerformanceDestination::FilterCutoff,
+                cutoff_depth,
+            ),
+            (
+                PerformanceSource::Xy1Y,
+                PerformanceDestination::FilterResonance,
+                resonance_depth,
+            ),
+            (PerformanceSource::Xy2X, xy2_x.0, xy2_x.1),
+            (PerformanceSource::Xy2Y, xy2_y.0, xy2_y.1),
+            (PerformanceSource::Knob, knob.0, knob.1),
+        ],
+    )
+}
+
+pub(super) const NEUTRAL_VALUES: [f32; PERFORMANCE_SOURCE_COUNT] = CENTERED_PERFORMANCE_VALUES;
+
 fn filter(mode: FilterMode, cutoff_hz: f32) -> Filter {
     Filter {
         mode,
@@ -1030,46 +1079,46 @@ mod tests {
     }
 
     const CURATED_FACTORY_SLUGS: &[&str] = &[
-        "tine-keys",
-        "fm-tines",
-        "cathedral-organ",
-        "pipe-choir",
-        "drawbar-pulse",
-        "simple-chime",
-        "dojo-pluck",
-        "fm-zapper",
-        "fifth-heaven",
-        "saw-strings",
-        "padded-cell",
-        "velvet-cloud",
-        "windpipe-pad",
-        "sandstorm-sweep",
-        "desert-drone",
-        "falling-horizon",
-        "vintage-mono",
-        "sync-screamer",
-        "square-anthem",
-        "analog-lead",
-        "whistle-lead",
-        "synth-axe",
-        "driven-lead",
-        "wah-sync",
-        "square-bass",
-        "jungle-sub",
-        "wobble-bass",
-        "detuned-bass",
-        "wood-bass",
-        "electro-bass",
-        "pulsar-bass",
-        "broken-cones",
-        "crystal-pluck",
-        "rave-stab",
-        "metallic-bells",
-        "sample-hold",
-        "dirty-ring",
-        "ping-pong-arp",
-        "scifi-ray",
-        "steam-gate",
+        "amber-tines",
+        "quartz-tines",
+        "crypt-organ",
+        "belfry-pipes",
+        "parlor-drawbars",
+        "clockwork-celesta",
+        "lacquer-koto",
+        "tesla-clavi",
+        "obsidian-fifth",
+        "crimson-strings",
+        "asylum-wash",
+        "astral-mist",
+        "hollow-gale",
+        "dune-squall",
+        "canyon-drone",
+        "eclipse-sweep",
+        "brass-mono",
+        "razor-sync",
+        "cobalt-square",
+        "solenoid-lead",
+        "ether-whistle",
+        "voltage-shred",
+        "furnace-lead",
+        "formant-sync",
+        "anvil-bass",
+        "abyss-sub",
+        "reactor-wobble",
+        "twin-grit-bass",
+        "cellar-upright",
+        "circuit-bass",
+        "strobe-bass",
+        "blown-cabinet",
+        "prism-pluck",
+        "warehouse-stab",
+        "foundry-chimes",
+        "stepped-seer",
+        "grime-ring",
+        "ricochet-arp",
+        "saucer-beam",
+        "piston-gate",
     ];
 
     #[test]
@@ -1095,65 +1144,65 @@ mod tests {
             assert_eq!(Patch::from_json(&json).unwrap(), patch);
         }
 
-        let tine_keys = preset("tine-keys").unwrap();
+        let tine_keys = preset("amber-tines").unwrap();
         assert!(tine_keys.velocity_filter_octaves > 0.0);
-        let fm_tines = preset("fm-tines").unwrap();
+        let fm_tines = preset("quartz-tines").unwrap();
         assert!(fm_tines.velocity_filter_octaves > 0.0);
 
-        let organ = preset("cathedral-organ").unwrap();
+        let organ = preset("crypt-organ").unwrap();
         assert_eq!(
             organ.lfo.as_ref().unwrap().destination,
             LfoDestination::OscillatorMix
         );
-        let pipe = preset("pipe-choir").unwrap();
+        let pipe = preset("belfry-pipes").unwrap();
         assert!(pipe.filter.is_none());
 
-        let heaven = preset("fifth-heaven").unwrap();
+        let heaven = preset("obsidian-fifth").unwrap();
         assert!(heaven.unison.is_some());
-        let stab = preset("rave-stab").unwrap();
+        let stab = preset("warehouse-stab").unwrap();
         assert!(stab.unison.is_some());
-        let horizon = preset("falling-horizon").unwrap();
+        let horizon = preset("eclipse-sweep").unwrap();
         assert_eq!(horizon.filter.as_ref().unwrap().mode, FilterMode::HighPass);
 
-        let vintage = preset("vintage-mono").unwrap();
+        let vintage = preset("brass-mono").unwrap();
         assert_eq!(vintage.voice_mode, VoiceMode::Legato);
-        let whistle = preset("whistle-lead").unwrap();
+        let whistle = preset("ether-whistle").unwrap();
         assert_eq!(whistle.voice_mode, VoiceMode::Legato);
 
-        let sync = preset("sync-screamer").unwrap();
+        let sync = preset("razor-sync").unwrap();
         assert_eq!(sync.oscillator_mode, OscillatorMode::Sync);
         assert!(sync.aux_envelope.as_ref().unwrap().sync_ratio_depth != 0.0);
-        let wah = preset("wah-sync").unwrap();
+        let wah = preset("formant-sync").unwrap();
         assert_eq!(wah.oscillator_mode, OscillatorMode::Sync);
         assert_eq!(wah.filter.as_ref().unwrap().mode, FilterMode::BandPass);
 
-        let wobble = preset("wobble-bass").unwrap();
+        let wobble = preset("reactor-wobble").unwrap();
         let rate_lane = &wobble.modulation[0];
         assert_eq!(rate_lane.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(rate_lane.destination, LfoDestination::LfoRate);
         assert_eq!(rate_lane.target_lfo, Some(0));
 
-        let pulsar = preset("pulsar-bass").unwrap();
+        let pulsar = preset("strobe-bass").unwrap();
         let pulsar_lfo = pulsar.lfo.as_ref().unwrap();
         assert_eq!(pulsar_lfo.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(pulsar_lfo.destination, LfoDestination::Amplitude);
         assert!(pulsar_lfo.amplitude_transition_seconds > 0.0);
 
-        let steam = preset("steam-gate").unwrap();
+        let steam = preset("piston-gate").unwrap();
         let steam_lfo = steam.lfo.as_ref().unwrap();
         assert_eq!(steam_lfo.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(steam_lfo.destination, LfoDestination::Amplitude);
         assert!(steam_lfo.amplitude_transition_seconds > 0.0);
 
-        let bells = preset("metallic-bells").unwrap();
+        let bells = preset("foundry-chimes").unwrap();
         assert_eq!(bells.oscillator_mode, OscillatorMode::Ring2);
-        let dirty = preset("dirty-ring").unwrap();
+        let dirty = preset("grime-ring").unwrap();
         assert_eq!(dirty.oscillator_mode, OscillatorMode::Ring);
-        let scifi = preset("scifi-ray").unwrap();
+        let scifi = preset("saucer-beam").unwrap();
         assert_eq!(scifi.oscillator_mode, OscillatorMode::Ring2);
         assert!(scifi.aux_envelope.as_ref().unwrap().pitch_depth_cents != 0.0);
 
-        let sh = preset("sample-hold").unwrap();
+        let sh = preset("stepped-seer").unwrap();
         let sh_lfo = sh.lfo.as_ref().unwrap();
         assert_eq!(sh_lfo.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(sh_lfo.waveform, LfoWaveform::RandomStep);
@@ -1240,6 +1289,80 @@ mod tests {
                     "serialized preset {slug} unexpectedly contains {needle}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn curated_factory_presets_support_performance_patchbay_and_corners() {
+        use crate::{PerformanceSource, SynthNote, performance, render_notes};
+
+        for slug in CURATED_FACTORY_SLUGS {
+            let patch = preset(slug).unwrap();
+            assert!(
+                patch.performance.is_some(),
+                "{slug} missing performance patchbay"
+            );
+            let routes = patch.effective_performance_routes();
+            assert!(
+                routes
+                    .iter()
+                    .all(|route| route.destination.is_active_for(&patch)),
+                "{slug} contains inactive performance route"
+            );
+            for extreme in [0.0_f32, 1.0_f32] {
+                let corner = [extreme; 5];
+                let applied = performance::apply_to_patch(&patch, corner);
+                applied.validate().unwrap();
+            }
+
+            let notes = [SynthNote {
+                start_seconds: 0.0,
+                duration_seconds: 0.25,
+                pitch: 60,
+                velocity: 100,
+            }];
+            let baseline = render_notes(&patch, &notes).unwrap();
+            for (axis_name, values) in [
+                ("XY1", [1.0, 0.9, 0.5, 0.5, 0.5]),
+                ("XY2", [0.5, 0.5, 1.0, 0.9, 0.5]),
+            ] {
+                let low_values = if axis_name == "XY1" {
+                    [0.0, 0.1, 0.5, 0.5, 0.5]
+                } else {
+                    [0.5, 0.5, 0.0, 0.1, 0.5]
+                };
+                let high_patch = performance::apply_to_patch(&patch, values);
+                let low_patch = performance::apply_to_patch(&patch, low_values);
+                let audio_differs = render_notes(&high_patch, &notes).unwrap().samples
+                    != render_notes(&low_patch, &notes).unwrap().samples;
+                let send_differs = performance::send_gain_deltas(&patch, values)
+                    != performance::send_gain_deltas(&patch, low_values);
+                assert!(
+                    audio_differs || send_differs,
+                    "{slug} {axis_name} produced no audible or send change"
+                );
+            }
+            let knob_high = [0.5, 0.5, 0.5, 0.5, 1.0];
+            let knob_low = [0.5, 0.5, 0.5, 0.5, 0.0];
+            assert!(
+                routes
+                    .iter()
+                    .any(|route| route.source == PerformanceSource::Knob),
+                "{slug} missing Knob route"
+            );
+            let knob_audio = render_notes(&performance::apply_to_patch(&patch, knob_high), &notes)
+                .unwrap()
+                .samples
+                != render_notes(&performance::apply_to_patch(&patch, knob_low), &notes)
+                    .unwrap()
+                    .samples;
+            let knob_send = performance::send_gain_deltas(&patch, knob_high)
+                != performance::send_gain_deltas(&patch, knob_low);
+            assert!(
+                knob_audio || knob_send,
+                "{slug} Knob produced no audio or send change"
+            );
+            assert!(baseline.samples.iter().all(|s| s.is_finite()));
         }
     }
 }

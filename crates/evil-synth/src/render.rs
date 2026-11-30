@@ -68,6 +68,8 @@ struct VoiceAutomation<'a> {
 
 pub fn render(patch: &Patch) -> Result<RenderedSound, Error> {
     patch.validate()?;
+    let patch = patch.with_applied_performance();
+    let patch = patch.as_ref();
     let controllers: &[SynthController] = &[];
     let mut samples = vec![0.0; voice_frame_count(patch)];
     render_voice_into(
@@ -417,6 +419,9 @@ fn render_notes_inner_with_cancellation(
     tempo_changes: &[SynthTempoChange],
     options: RenderOptions<'_>,
 ) -> Result<RenderedSound, Error> {
+    patch.validate()?;
+    let patch = patch.with_applied_performance();
+    let patch = patch.as_ref();
     let RenderBuffers::Mono(mut samples) = render_notes_channels_with_cancellation::<false>(
         patch,
         notes,
@@ -485,6 +490,8 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
 ) -> Result<RenderBuffers, Error> {
     cancellation.check()?;
     patch.validate()?;
+    let patch = patch.with_applied_performance();
+    let patch = patch.as_ref();
     validate_pitch_bends(pitch_bends)?;
     validate_aftertouch(aftertouch)?;
     validate_controllers(controllers)?;

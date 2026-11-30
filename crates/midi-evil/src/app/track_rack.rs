@@ -229,6 +229,7 @@ impl StudioApp {
                             for (title, page) in [
                                 ("Samples", patch_lab::PatchPage::Samples),
                                 ("Modulation", patch_lab::PatchPage::Modulation),
+                                ("Performance", patch_lab::PatchPage::Performance),
                             ] {
                                 if ui.button(title).clicked() {
                                     synth_page = Some(page);

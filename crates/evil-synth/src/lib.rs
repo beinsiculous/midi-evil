@@ -19,6 +19,7 @@ mod modal;
 mod modulation;
 mod oscillator;
 mod patch;
+pub mod performance;
 mod polyphony;
 mod presets;
 mod render;
@@ -62,6 +63,10 @@ pub use modal::ModalPartial;
 pub use modulation::{Chorus, Flanger};
 pub use oscillator::{Oscillator, OscillatorMode, Waveform};
 pub use patch::Patch;
+pub use performance::{
+    CENTERED_PERFORMANCE_VALUES, PERFORMANCE_ROUTE_LIMIT, PERFORMANCE_SOURCE_COUNT,
+    PerformanceDestination, PerformancePatchbay, PerformanceRoute, PerformanceSource,
+};
 pub use presets::{PRESET_NAMES, preset};
 pub use render::{
     RenderedSound, SynthAftertouch, SynthController, SynthNote, SynthPitchBend, SynthTempoChange,
