@@ -103,6 +103,8 @@ through review after W0's result. Settling this plan authorises W0 and nothing a
   same way. That is why W5 splits: **W5a** is the byte interfaces (the resolver in place of
   `patch_base: &Path`, the byte twins, `create_draft` on bytes), **W4** is the worker on top of
   them with a wasm-side gate, **W5b** is the browser's dialogs, saves and downloads.
+  *(Corrected with W4's section, 2026-11-30: the worker runs not "the same wasm module" but a
+  second, small module built from the same render crates — the spike's finding 1.)*
 
 - **D11 — The two surfaces are held to the same bar: queryable state, not only passing speech.**
   Natively the roll's value can be read at any time. On the web a live region alone cannot: a
@@ -2247,6 +2249,520 @@ Carried to W5b's section, which must answer them:
   pickers are what they become.
 - A file sound's reference in the browser's sound library is the project's own string
   (`patches/x.json`), no longer `./patches/x.json`.
+
+## W4 — the render leaves the page's thread (`#6`) — settled 2026-11-30
+
+The batch after W5a. Written against `jesse` at `74cd81f`, from a spike that measured what it
+stands on: `coordination/web/w4-spike-result.md`, cited below by its numbered findings. The
+Decisions hold, with one corrected (below). Reviewed in plan mode over three rounds by deepseek and gemini: fifty-seven findings,
+fifty taken in, four in part or another way, one refuted, two rebutted
+(`review/web-w4/rebuttal-1.md`). One batch, one executor. On the desktop nothing
+changes, by a byte or a sentence. In the browser Play no longer freezes the page, Stop stops a
+render, and more can be played; so this batch has a sitting.
+
+### What this section decides
+
+Today the browser renders in the frame that handles Play (`WorkerPlace::InPlace` in
+`crates/midi-evil/src/render_job.rs`): the page, its keys and its accessibility bridge answer
+nothing for 0.5 s in Chromium and 3 to 4 s in Firefox on the gate's largest fixture, Stop can
+interrupt nothing, and Play is refused over five track-minutes
+(`platform.rs`, `BROWSER_TRACK_MINUTES`) so that the freeze stays under about five seconds.
+
+After this batch, in the browser:
+
+- **A render runs in a dedicated worker**, never on the page's thread. The page sends the
+  project and the files it names as bytes and gets the sound back as transferred buffers.
+- **The worker is a second, small wasm artifact** built from the render crates alone, not
+  the application's module (finding 1): a third of a megabyte gzipped, a quarter of the
+  memory, and half the start. **This corrects D10's "the same wasm module"** to "a module
+  built from the same render crates"; the reasons D10 gives — no atomics, no COOP/COEP, the
+  DSP crates untouched — stand. The correction is Jesse's to make by settling this section.
+- **A worker lives for one render.** It is made when a render is asked for and terminated
+  when its answer arrives, when it is cancelled, when it fails and when it never starts.
+  Terminating is the only cancel there is (finding 5) and the only way a worker gives its
+  memory back (finding 6), so making every ending the same ending is the simple design: no
+  worker is ever reused after a trap, no worker idles holding its largest render, and a
+  cancel is not a special path. It costs 10 to 60 ms a Play (findings 1, 5) and about 13% on
+  Chromium's render (finding 4).
+- **The sound never enters the application's own wasm memory.** The transferred buffers stay
+  the browser's, are copied into the audio context's buffer in slices, one a frame, by the
+  browser's own call on its own array, and are let go; so the page's longest frame stays an
+  ordinary one at any length (findings 2, 3) and the application's memory, which can never
+  shrink, does not grow by a render.
+- **Between the answer and the sound is a state of its own**, with its own name in the
+  application, its own answers to Space, Play and Stop, and its own failure.
+- **How much the browser will render is a statement about memory, not track-minutes**
+  (finding 7), and a render over it is refused aloud before anything is made, as today.
+- **The library goes on naming no browser API.** The worker is a seam the application is
+  handed where it is made, as it is handed its sound, its MIDI and its dialogs.
+
+### The numbers this section states
+
+- **Frame time.** From the Play to the first sound, and through a Stop that cancels —
+  during the render or during the hand-over — no frame of the page is longer than
+  **50 ms**, measured by each frame's callback clock, not its timestamp (finding 10), in
+  Chromium and in Firefox, for every fixture including one long single track at the
+  maximum. The bound is promised for **a request of at most 8 MiB besides its sound** —
+  the project's text and the files sent, together; every gate fixture is far under it.
+  A larger request still plays; the frame that sends it is measured and printed by rows
+  of its own, and how a large file is held so that sending it costs nothing is W5b's to
+  decide, since W5b is where files arrive. (Measured: 17–29 ms; the bound leaves a frame
+  and a half for a loaded machine. The browser gate runs alone on the machine, never
+  beside the native gate.)
+- **The maximum.** The browser renders a preview whose **estimated worker memory is at most
+  1024 MiB**. The estimate, in MiB, for a render up to tick *e* — the renderer works from
+  the song's start to *e* whatever range it hands back, and pads its output with silence
+  to *e* when *e* is past the last sound, so the range's start does not enter and its end
+  does. All three lengths are in `platform.rs`'s track-minutes, **which are already
+  scaled by the project's sample rate over 48,000 and are scaled nowhere else**: *S*, what
+  `track_minutes` counts today (for each unmuted track that sounds before *e*, from the
+  song's start to where its sound ends, summed); *L*, the longest of those; *E*, the same
+  measure of *e* itself when an end is given, else *L*. And *B*, the request's bytes
+  besides its sound, in MiB: **`59.5 × L + 15.5 × S + 22 × (E − L, if positive) + 3 × B`**.
+  One track costs 75 MiB a minute (finding 7's upper figure), each further track 15.5 for
+  each of *its own* minutes, silence 22 (two channels of `f32`), and a request three
+  times its size (its text, its copy and what it parses to — a first figure the first run
+  measures). Against finding 7: 1×30 estimates 2250 for a measured 1922, 2×15 1357 for
+  1195, 4×15 1822 for 1662, 2×30 2715 for 2388, 1×60 4500 for 3842. That admits about
+  thirteen minutes of one track or five and a half of eight equal tracks, where today's
+  rule admits five of one and under one of eight; the whole browser then peaks near 2 GB
+  (finding 7), which is why the bound is a quarter of what the worker could hold. Over
+  it, Play says today's sentence, `TOO_MUCH_TO_PLAY`, unchanged. The estimate is
+  `platform.rs`'s, built on `track_minutes`, replacing `BROWSER_TRACK_MINUTES`; the
+  desktop still renders anything.
+- **On the page, for the largest render admitted**: the transferred buffers (about 300 MiB)
+  and the audio context's buffer (the same again) while the hand-over runs, the first let
+  go when it ends; the worker is terminated before the hand-over starts. A meter's blocks
+  are not decoded in the browser (Builds, item 4). The application's own wasm memory
+  after a render is where it was before, within the request it built.
+- **The start deadline.** A worker that has not said it is ready within **30 s** of being
+  made, or has not said it has started within 30 s of being sent its request, is
+  terminated and the render reported as failed (finding 8's silent cases all fall before
+  *started*). **Once it has started there is no deadline**: a slow machine is not a
+  broken one, the status says a render is running, and Stop is a person's answer to a
+  wait.
+- **Sizes.** The worker's wasm is held to **1.5 MiB** raw by `scripts/build_wasm.sh`, as
+  the application's is held to 7; the spike's, with the recovery draft in it, was 0.99.
+
+### Builds
+
+1. **The wire, in a new crate `crates/evil-render-worker`.** A library every target
+   compiles (`rlib`, which `evil-web` links for the wire) and on `wasm32` also the
+   worker's entry (`cdylib`, which `wasm-bindgen` binds). It depends on `evil-render`,
+   `evil-project`, `evil-synth`, `evil-beats`, `evil-imports` (the draft), `serde_json`
+   and `wasm-bindgen` — no `eframe`, no `midi-evil`. It owns both directions of what the
+   wasm on each side says:
+   - **A request**: what to do (a ranged render: the project as JSON text, start tick, end
+     tick or none; or a recovery draft: a file name, the recording's bytes, the tempo or
+     none, the grid); and for a render the files sent, each as its kind, its reference
+     and its bytes.
+   - **An answer**: for a render, left and right as `f32`, the sample rate, and every other
+     field of `RenderOutput` — `mix_analysis`, each channel's meter with its blocks, the
+     five counts; for a draft, the `RecoveryDraft` as JSON; or a failure the render itself
+     returned: the stage (resolution or render, as `RenderStage` has them), the error's
+     sentence exactly as `Display` gives it, and whether it was a cancellation.
+   - Everything that is not a large buffer is one small versioned form with an encoder and
+     a decoder side by side and a round-trip test on the desktop; the large buffers (PCM,
+     meter blocks, file bytes, the recording) travel beside it as their own buffers so
+     they can be transferred. **A decoder allocates nothing on the word of a length it has
+     not checked against the buffers it was actually handed.** `RenderOutput`,
+     `MixAnalysis` and `ChannelMeter` gain no serde derive in the shared crates: the wire
+     is this crate's, and it destructures `RenderOutput` exhaustively, so a field added
+     later fails to compile here rather than being dropped in silence.
+   - **The entry** (`wasm32` only): a function that takes a request and gives an answer,
+     resolving and rendering exactly as `RenderJob`'s closure does today
+     (`RenderSnapshot` over a `MemorySources` built from the request, `resolve`, then
+     `render_snapshot_range`). Its panic hook **hands the panic's message to the script
+     as it happens**, through a function the script gave it, before the trap. It holds no
+     state between calls.
+   - **A `gate` feature** adds the requests only the gate uses (panic, allocate until
+     refused, never start) and has every answer say how large the worker's memory is.
+     The visitor's bundle is built without it, as the application's is. Every kind of
+     request and answer has a number of its own written beside it, the gate's from a
+     range the others never use, so the two builds never read one number two ways.
+2. **The worker's script, its messages and its bundle.** A hand-written `worker.js` beside
+   `crates/evil-web/index.html`, small enough to read. **What the script itself says is
+   plain messages of its own, never the wire**: the wire needs a working module, and the
+   script speaks exactly when there is none.
+   - It sets `onmessage` in its first statement, and only then loads its glue by a
+     **dynamic** `import()` (a static import is fetched before the first statement runs,
+     and one that fails leaves no script at all), then the wasm. A failure of either is a
+     *could not load* message with the failure's sentence.
+   - When the module is ready it posts **ready**, with the build's identity, which
+     `scripts/build_wasm.sh` writes into the script and compiles into the wasm; the
+     script says *another release* instead if the two differ. The page posts its request
+     only after *ready* (finding 9: nothing is posted to a worker that may not hear it).
+   - On the request it posts **started**, then calls the entry **synchronously** inside a
+     `try`. A return is posted as the wire's answer with its buffers transferred (finding
+     2). A trap is caught and posted as *stopped unexpectedly*, with the panic's message
+     if the hook handed one over. **After a trap the script never calls into the module
+     again** — its stack and its allocator are where the trap left them.
+   - **Every URL the worker is loaded by carries the build's identity** as a query: the
+     page makes the worker from `worker.js?<identity>`, and the script loads its glue and
+     its wasm the same way, so a cache holding another release's files is never asked
+     for these. That, the identity in *ready*, and the script's own comparison are this
+     batch's guard against two releases meeting; names hashed by content are W6's.
+   - `scripts/build_wasm.sh` builds the worker crate with `wasm-bindgen --target web` —
+     without `gate` for the visitor's bundle, with it for the gate's — puts its wasm, its
+     glue and the stamped `worker.js` in each bundle beside the application's, under the
+     same lock and staging swap, and prints and holds its size. `web-app-gate.sh`
+     requires the three new files, that the gate's worker carries the gate's marker and
+     the visitor's does not, and that `worker.js` is the tracked script but for its
+     stamp. `scripts/check_wasm.sh` checks and lints the new crate on `wasm32` in both
+     feature sets.
+3. **The seam and the job, in `midi-evil`.**
+   - A trait the application is handed at construction beside `PreviewOutput`,
+     `MidiPorts` and `Dialogs` — called `RenderElsewhere` here; the executor names it —
+     with one act: begin this request, and get back a handle to ask each frame "has it
+     answered?" (nothing yet / an answer / a failure), to cancel, and to let a held sound
+     go.
+   - **One owned request is gathered at Play, and everything reads it.** Where the
+     platform renders elsewhere, Play gathers, once: the project's text, and — of the
+     files `required_sources` names — those an unmuted track's instrument uses, each read
+     once through the `InstrumentSources` trait's own `read` with the loaders' own
+     limits. A file that is not held is left out and nothing is said of it; any other
+     failure to read one is the render's failure, at the resolution stage, with that
+     error's sentence. **The estimate is made from that gathering** (*B* is its size), so
+     `renders_too_much` is given it and counts exactly what would be sent; a refusal lets
+     it go and nothing has been made. **`AcceptedRender` carries it** beside the
+     snapshot, so a queued render sends the project as it was when Play was pressed, as
+     the desktop's snapshot does, and nothing is read twice. The desktop gathers
+     nothing. `evil-render` does not change.
+   - **A file the project names that is not held fails where and as it does today**: in
+     the worker's `resolve`, only if a track that sounds in the range needs it, at the
+     resolution stage, with today's sentence. A project naming a missing file that nothing
+     plays goes on playing, as W5a's section promised. A file over its loader's limit is
+     sent cut at the limit and one byte, as the trait cuts it, and the worker's loader
+     refuses it in the loader's own words.
+   - `RenderJob` gains a third place beside `Thread` and `InPlace`: work that is
+     elsewhere. **Such a job has no thread and no channel: it holds the seam's handle.**
+     `try_finish` asks the handle; the "render worker disconnected" answer is the
+     thread's alone. **`cancel` cancels the handle, and a cancelled handle answers, at
+     the next asking, the failure that says it was cancelled** — as a cancelled thread's
+     render does — so the application's own path clears the job, says what it says, and
+     starts a queued render. `detach_if_stalled` and `shutdown` have nothing to wait for.
+     `WorkerPlace::OF_THIS_BUILD` cannot stay a constant that names the place, since it
+     now carries the seam; `start_range` is told where by the application, which holds
+     the seam. `RenderJob`'s face to the application is otherwise as it is: the owner's
+     generations, `is_resolving`, `RenderError` with its stage and its `cancelled`.
+     **`RenderSuccess` changes in one way**, next.
+   - **A sound the front end holds is a plain token.** An answer's PCM does not become a
+     `StereoSound`. `RenderSuccess`'s output carries either samples, as today, or a held
+     sound: its frame count, its sample rate and a number the front end gave it — plain
+     data, so everything the desktop sends between threads is still `Send` — and
+     `PreviewOutput::play` takes either. The front end keeps the arrays under the number;
+     at most one is ever held. **It is let go on every path that does not play it**: the
+     application tells the seam so when a result is discarded (a render nobody is waiting
+     for, a refusal by Resample, a `play` that fails), and the front end lets go of any
+     it still holds when the next render begins, when one is cancelled and when the page
+     leaves. The desktop's `PreviewOutput` is given samples as it always was, and says so
+     if ever handed a token. In the application only the Preview arm of `poll_render`
+     plays a result.
+   - **The transport's phase is the application's to say**: a read-only question —
+     stopped, rendering, handing over, playing, recording — that every build answers and
+     the gate's bundle publishes (item 9). It names no browser API.
+   - **A gate-only way to give the application its files**: with the `gate` feature the
+     application built from a fixture can be handed a `MemorySources`, since nothing
+     else fills one before W5b. The visitor's build has no such way, and the gate
+     asserts its absence as it asserts the fixtures'.
+   - `WorkerPlace::InPlace` stays for tests and for the gate's in-place route. **No
+     shipped browser build renders in place after this batch**: if the seam cannot make a
+     worker, the render fails with a sentence. (An in-place fallback would bring back,
+     unannounced, the freeze D10 rules out.)
+4. **`evil-web` implements the seam.** `web-sys`'s `Worker`, `WorkerOptions`,
+   `WorkerType`, `MessageEvent` and `ErrorEvent` join its features. For each request: a
+   module worker; listeners for `message`, `error` and `messageerror`; the two start
+   deadlines; the request posted on *ready* with its bytes **copied** (the application
+   keeps its set). A request the browser will not post is the render's failure at once, not
+   at a deadline. An `error` event with no message — which is what a script that never
+   loaded gives (finding 8) — is *could not load*, said in the application's own words;
+   a wasm that was fetched and would not instantiate is said as another release's,
+   reload, since that is what makes one that will not fit its glue.
+   Any message out of its order (an answer before *started*, a second *ready*) is *what
+   it sent could not be read*. An answer's small part is decoded by the worker crate's
+   decoder; **its PCM stays in the transferred arrays as the held sound, and a meter's
+   blocks stay undecoded and are let go with it** — no surface the browser shows reads
+   them, the peaks and counts are decoded as on the desktop, and the batch that first
+   shows the Mixer in the browser decides how its blocks arrive. **Every ending
+   terminates the worker**: an answer, a failure, an `error` or `messageerror` event, a
+   deadline, a cancel, and the page leaving. **Listeners outlive nothing they could call
+   into**: each is removed from the worker before the worker is terminated and before
+   its closure is dropped, and an event that was already queued finds a flag that says
+   the job is over and does nothing. **No callback drops itself**: a listener, a
+   deadline's timer or an animation frame that ends the job removes, cancels and
+   terminates from inside, and leaves its own closure to be dropped by the handle's next
+   asking or by the handle's own drop, after it has returned.
+5. **The hand-over: the sound goes to the context in slices, as a state of its own.**
+   `PagePreview` (`crates/evil-web/src/audio.rs`) fills its `AudioBuffer` from the held
+   arrays 1,048,576 frames at a time (finding 3), **by the browser's `copyToChannel` on
+   a view of the held array** — not through a Rust slice, which would pass every slice
+   through the application's memory — **on animation frames of its own**: the
+   application repaints only every 100 ms when nothing moves, which would make a
+   thirteen-minute sound four seconds late instead of 0.6. It starts the source when the
+   last slice is in. A sound of under one slice (21.8 s at 48 kHz) starts in the frame
+   it arrives, as now.
+   - `PlayingPreview` gains one question with three answers: **starting, started, or
+     failed with a sentence**. While it is starting, **the transport reads as it does
+     while a render runs**, not "playing"; position and the meters read nothing;
+     `is_finished` is false; and the application asks for a repaint each frame so the
+     change is said when it happens. The watch for a device that is not running
+     (`stop_a_preview_nobody_hears`, `PREVIEW_DEVICE_PATIENCE_SECONDS`) does not look
+     until the sound has started, however long the hand-over takes.
+   - **Space and Stop while it is starting stop it**, as they stop a render: the
+     animation frame is cancelled and the arrays and the buffer are let go **in the stop
+     itself**, not at the next frame (a hidden tab has no next frame), and no source is
+     ever started. **Play while it is starting** does what Play does while a sound is
+     playing: stops this one and begins a new render. The draft's "the queued render"
+     applies, as on the desktop, only while a render job exists.
+   - **A hand-over that fails** — a slice the browser will not copy, a source that will
+     not start, a context that closed — answers *failed* with a sentence; every call the
+     animation frame makes is one that can return its error, and none is unwrapped. The
+     application polls it as it polls the device, says the sentence, and clears the
+     preview.
+   - A sound of no frames ends as it does today, with no buffer asked for. A project
+     whose sample rate the context will not make a buffer at is a hand-over that fails,
+     with its sentence; the estimate does not judge rates.
+   - In a tab the browser has hidden, animation frames wait and so does the hand-over;
+     the sound starts when the tab is shown again. That is said here, not hidden.
+   - A sound handed over as samples (a test, the gate's in-place route) is filled the
+     same way from the application's memory.
+6. **A take begins with the sound.** `toggle_recording` today makes the recorder and
+   begins the take's clock on the lines after `preview_project()`, which in the browser
+   has already rendered: the take and the song start a frame apart, as W3's section
+   promised. With the render elsewhere those lines would run seconds before the sound,
+   and `transport_state` reads recording as soon as a recorder exists. So, where a take
+   plays the song and the render is elsewhere, **the take is made but not begun**:
+   - Until it begins, no clock runs, `recording_tick` does not advance, **no note is
+     taken**, and the transport and the playing time read as while rendering, not
+     recording.
+   - **It begins when the preview answers *started***, its clock set from the preview's
+     own position at the frame that sees it, so the take and the song agree to the
+     sample the position reports, not to the frame; and recording is announced then.
+   - **It begins at once, without the song, on any other ending**: a render that fails,
+     a worker that fails, a hand-over that fails. The person is told what W3 already
+     says when a take's preview cannot play — the failure and that the take goes on —
+     and is never left with a take that silently takes nothing.
+   - A Stop before it begins ends it with nothing taken and says so.
+   - A take that plays nothing (over the maximum) begins at once, as today.
+   The desktop's Record is not touched; whether its thread's render opens the same gap
+   is reported, not fixed here.
+7. **What a person is told.** Sentences live in `speech.rs` (D5); the executor proposes
+   the words and the planner settles them before the sitting. In the browser:
+   - While a render is elsewhere, and while its sound is being handed over, the status
+     says a render is running, as the desktop's "Rendering in the background…" does, and
+     the page goes on answering: focus moves, the roll reads, keys work.
+   - **A cancelled render or hand-over says it was stopped** and leaves Play usable at
+     once.
+   - **Each failure ends in one announced sentence** that begins as today's render
+     failures do ("Could not render audio: …") and says in a person's words which it
+     was, never `RuntimeError: unreachable`: the worker could not be made or did not
+     load; it did not start in time; it belongs to another release of the page, reload;
+     it stopped unexpectedly, with a panic's own message where the hook handed one over;
+     it stopped unexpectedly with none, which is said as "ran out of memory or stopped
+     unexpectedly" (an exhausted memory reaches no hook, so the two cannot honestly be
+     told apart — finding 8); what it sent could not be read; the sound could not be
+     handed to the browser's audio. After each, Play works again.
+   - Over the maximum: `TOO_MUCH_TO_PLAY`, unchanged.
+8. **The recovery draft in the worker.** The request and answer for a draft (item 1) and
+   the worker's handling of it are built and tested here, through the seam on the
+   browser's side, because the batch's settled outline asks for it and the worker's
+   budget already holds it. Nothing in the application calls it yet: the recovery window
+   is left out of the browser and its picker is W5b's.
+9. **The gate's clock and its eyes.** `web-app-audio-tap.mjs` records each frame's
+   callback time beside its timestamp, and `longestFrameBetween` answers with the larger
+   gap (finding 10). The gate's bundle alone shows, as attributes beside its other
+   markers: the transport's phase (item 3's question); the size of the application's own
+   wasm memory; the count of live workers and of held sounds; and the last answer's
+   worker memory (item 1's `gate` feature). It takes gate-only settings that make the
+   hand-over one slice every so many frames and shorten the deadlines. So a row that
+   must act *during the hand-over* waits to see it rather than sleeping, and every
+   memory a row prints or bounds has a named source; none is read from the browser's
+   own memory figures, which need an isolation the page does not have. **Every row that
+   reads a frame's length moves to the callback clock**: `in-time`,
+   `space-twice-across-the-render`, `too-much` and `frame-that-handles-play`. The rows
+   that asserted the page *was* held change meaning, named here so the change is not a
+   loosening by stealth: `space-twice-across-the-render` asserted a hold of at least
+   300 ms between the two Spaces and now asserts none over the bound and that the second
+   Space **cancels** the render; `frame-that-handles-play` asserted at most 5000 ms and
+   now asserts the bound; `in-time`'s deliberate 200 ms blocks are the row's own and
+   stay.
+
+### What must not change, and the tests that do
+
+- The desktop: no sentence, no byte of a render, and everything it sends between threads
+  still `Send` (a test sends a success and a failure through the job's channel).
+- In the browser, the PCM a person hears: **a render in the worker is equal, sample for
+  sample, to the same render in place in the same browser** (findings 1, 2), held by a
+  row.
+- `midi-evil` and the shared crates name no browser API; the worker crate's library half
+  compiles and is tested on the desktop.
+- The missing-source sentence, its stage, and that a missing file nothing plays stops
+  nothing; `TOO_MUCH_TO_PLAY`.
+- A take and the song it plays over start together in the browser, as today.
+- The application's bundle stays under 7 MiB; the page's `index.html` is unchanged (the
+  worker is made from Rust).
+- **`bach.evil` and every fixture not named in (d) below are not touched**, the matrix's,
+  the native gate's and the recorded render's among them.
+- **Existing tests that change, and only these kinds**: (a) tests of the limit —
+  `platform.rs`'s `track_minutes` tests keep every case they have (muted tracks, ranges,
+  parts, the sample rate) and gain the estimate's; the tests that build a project "over
+  the limit" (`front_end_browser_tests`' refused preview, `midi_input_tests`' three
+  over-the-limit takes, and any other the executor finds) are re-cut to a project over
+  the new estimate, which costs nothing to run since a refused render renders nothing —
+  **no native test renders at the new maximum; its edge is tested on the estimate
+  alone**; (b) call sites of `PreviewOutput::play`, `PlayingPreview`, `RenderSuccess`
+  and `RenderJob::start_range` whose signatures change, with no assertion changed; (c)
+  browser tests of Record's start, which now begins with the sound; (d) the fixtures
+  `bach-at-the-limit`, `chords-at-the-limit` and `chords-over-the-limit` (and any other
+  `*-over-the-limit`), re-cut to the new maximum, and the rows that open them or read a
+  frame's length — the playing rows `in-time`, `space-twice-across-the-render`,
+  `too-much` and `frame-that-handles-play`, and the midi row `record-over-the-limit` —
+  each changed only as far as its re-cut fixture or the clock requires. The report lists every one
+  with its kind. Anything else that must change is a finding to report before changing
+  it.
+
+### Gate
+
+In order, each on the final tree:
+
+1. `cargo fmt --all -- --check`; `cargo test --workspace`; `cargo clippy --workspace
+   --all-targets -- -D warnings`; `tools/audit-public-packages.sh --allow-dirty` (the new
+   crate is `publish = false` or passes the audit — the executor says which and why).
+   New desktop tests: the wire's round trip for a render answer (every field, with
+   meters), a draft answer and a returned failure; a decoder given lengths that lie
+   refuses without allocating them; the estimate against finding 7's five measured rows
+   (each at or over its figure), **at 8, 44.1, 96 and 192 kHz the same wall-clock song
+   estimated in proportion to its rate and no more**, a long pad with ten short parts
+   admitted, a range whose end is far past the last sound charged for its silence, and
+   the request's bytes counted; a file only a muted track uses neither sent nor counted;
+   a job whose work is elsewhere, driven through a fake seam: an answer, each failure
+   with its stage, each of the script's own messages, a message out of order, a cancel,
+   a late answer after a cancel, a queued render that renders the project as it was
+   accepted after the project is edited, and a project naming a missing file nothing
+   plays; **a queued render that starts after the render before it is cancelled**; a
+   request that fails to read a held file; a held sound through Preview, refused by
+   Resample, and let go on each path that does not play it; a preview that is starting,
+   through a fake `PreviewOutput`: the transport's phase, Space, Stop and Play during
+   it, a failure during it, a sound of no frames, the device watch not looking; and
+   **a take that is made and not begun**: no note taken and the phase rendering before
+   *started*, its clock from the preview's position at *started*, begun at once with
+   W3's sentence when the render fails and when the hand-over fails, and ended with
+   nothing by a Stop before.
+2. `scripts/check_wasm.sh`; `scripts/test_wasm.sh`, which gains: the worker crate's entry
+   called under Node with a request built by the encoder — a render whose answer decodes
+   to the fixture's render (within `recorded_render.rs`'s bound of the committed WAV), a
+   missing source's sentence and stage, a draft equal to `expected/pulse-draft.json`, and
+   (with `gate`) a panic whose message reaches the function the hook was given.
+3. `scripts/build_wasm.sh` and `--gate`: both budgets printed and held; the visitor's
+   worker holds none of the gate's requests.
+4. `coordination/web/probes/web-smoke.sh`.
+5. `coordination/web/probes/web-app-gate.sh`, both browsers, run alone on the machine,
+   with these rows new or changed, every one on the callback clock:
+   - **a long single track at the maximum** (a new fixture of one track just under the
+     estimate's bound): from Play to first sound no frame over 50 ms; the transport never
+     reads playing before sound is heard; the wall time and the worker's memory are
+     printed;
+   - `bach`, `bach-at-the-limit` and `chords-at-the-limit` held to the same bound;
+     `too-much` on a fixture just over the estimate, refused in a frame; a long pad with
+     ten short parts that a charge of the longest for every track would refuse,
+     **heard**; and a fixture the old rule admitted and the estimate refuses, or the
+     reverse, so the rule that runs is shown to be the new one;
+   - **equal to in place**: a gate-only route renders one fixture in the worker and in
+     place and the page reports the two equal, sample for sample;
+   - **cancel during the render**: Stop during the long render — the transport reads
+     stopped and the cancel is announced within the bound, no sound follows, and a Play
+     straight after is heard;
+   - **cancel during the hand-over**: with the hand-over slowed, the row waits to see
+     it, presses Stop — the state is gone, silence follows for as long as the row
+     listens, and a Play straight after is heard; the same with Space; and Play pressed
+     during it is heard once, from its start;
+   - **Stop in the frame the answer arrives**, as near as the row can make it, twenty
+     times: the page never throws, and every one ends stopped and silent;
+   - **a take over a long render**: Record on the long fixture, a note sent through the
+     MIDI stand-in on a known beat of the heard song — it is written at that beat; a
+     note sent before the sound is not in the take; and the same Record over a render
+     that fails (the gate's panic request) — the failure and that the take goes on are
+     announced, and a note sent after is in the take;
+   - **a forced abort**: the gate's panic request — the announced sentence with the
+     panic's message, the transport stopped, Play then heard;
+   - **a missing source**: a fixture whose sounding track names a patch file — today's
+     sentence; and a fixture whose *muted* track names one — heard;
+   - **a large file** and **a large project**: a gate-only route gives the application a
+     32 MiB kit a sounding track names, and a fixture the row generates holds 150,000
+     notes in one minute — each heard; the frame that sends it and the worker's memory
+     are printed against the estimate, and not held to the bound, since each is over
+     8 MiB;
+   - **a worker that does not load**: the gate's server made to refuse `worker.js`, then
+     its glue, then its wasm — each the announced sentence, **within a second, not at
+     the deadline**, Play then heard once it is served again;
+   - **a worker from another release**: the gate's server made to serve a script whose
+     stamp differs from its wasm's, and one whose both differ from the page's — the
+     reload sentence each time;
+   - **a worker that never starts**: the gate's never-start request, with the deadlines
+     shortened by a gate-only setting — the announced sentence at the deadline;
+   - **out of memory**: the gate's allocate-until-refused request — the "ran out of
+     memory or stopped unexpectedly" sentence, and the browser's memory back within a
+     stated margin of where it was once the worker has ended;
+   - **the draft**: a gate-only route sends `pulse.wav`'s bytes through the seam and the
+     page reports the draft equal to the expected JSON with no frame over the bound;
+     and a ten-minute recording the row generates, its frame printed;
+   - **twenty renders, twenty workers, none left**: after twenty Plays and Stops the
+     count of live workers is zero, no sound is held, and the application's own wasm
+     memory is within a stated margin of where it began.
+   Negative controls, each of which must fail for the reason it exists: the render forced
+   back in place (the long row's frame bound must fail); the hand-over done in one copy
+   (the same row must fail, which shows the row sees the hand-over and not only the
+   render); the sound decoded into the application's memory (the twenty-renders row's
+   memory margin must fail); a `worker.js` rewritten by the gate's server to swallow its
+   trap (the abort row must fail its sentence); a hand-over that ignores Stop (its row
+   must hear sound); a take whose clock starts at the press (the take row's note must be
+   written late); a hand-over held past the device watch's patience with the watch
+   left looking (the hand-over row must be stopped before it sounds).
+6. `coordination/web/probes/native-gate.sh`, the planner's, with Jesse at the desktop:
+   unchanged rows, all passing.
+7. `compat/` tests and clippy on Iroh against the batch's branch **before** the merge, as
+   W5a did: `RenderJob`, `PreviewOutput` and `evil-render` are shared ground.
+8. **A sitting**, Jesse's, in a browser with Orca: Play on the long fixture — "rendering"
+   is heard, focus moves and the roll reads while it renders, then the song; Stop during
+   a render is heard as stopped and Play works; Record over a render is heard to begin
+   when the song does; one failure heard as a sentence.
+
+### What the first run may find
+
+- **What a request costs the page and the worker**: the frame that posts a 32 MiB kit and
+  the one that serialises and posts 150,000 notes, and the worker's memory against
+  `3 × B`. The plan records them; the coefficient is corrected to what is measured; and
+  W5b's section is owed the answer to "how is a large file held so that each Play does
+  not copy it" (a file arrives there as the browser's own object, which can be posted
+  without a copy). **If the largest gate fixture's own request takes more than 5 ms of
+  the frame that handles Play**, the batch stops and reports before building further,
+  since the bound's precondition would then be wrong for ordinary projects.
+- Whether `web-sys` binds `copyToChannel` on a `Float32Array`; if it binds only a Rust
+  slice, the batch binds the browser's method itself in a few lines, and says so.
+- Whether Chromium's 1.8× first render (finding 4) makes the long row's wall time
+  surprising. It is printed, not bounded; if a person would call it a wait, the status
+  sentence carries it and the sitting judges.
+- Whether Firefox's estimate holds: finding 7's track figures are Chromium's alone. The
+  long row and a many-track fixture just under the bound, run in Firefox with the
+  worker's memory printed, settle it; if Firefox needs more, the coefficients rise and
+  the plan records them.
+- Whether the desktop's Record opens a gap between the take's clock and the sound while
+  its thread renders. Reported with a measurement; an issue if so, not this batch's work.
+- Whether a `messageerror` can be made to happen for the gate at all; if not, its
+  handling is tested on the desktop through the fake seam and the row is said to be
+  absent.
+
+### Leaves out
+
+Pickers, saves, downloads, and anything that fills the application's set of files (W5b).
+Showing the recovery window, the WAV renders, the Mixer or any other surface the browser
+leaves out, and with the Mixer its meters' blocks. A progress figure for a render (the
+worker cannot report mid-render without yielding; a later batch may chunk). A phone,
+Safari and any headed browser beyond the sitting. Raising the maximum past a quarter of
+the worker's memory. Reusing a worker, and with it keeping files in a worker between
+renders. Names hashed by content for the bundle's files, which belong with its sync to
+the site (W6). An in-place fallback. The desktop's Record. `compat/` itself. Event
+timestamps (`#26`).
 
 ## The later batches — constraints, not yet sections
 
