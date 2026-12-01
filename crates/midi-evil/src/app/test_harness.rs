@@ -216,7 +216,7 @@ impl ScriptedOutput {
 impl crate::preview_output::PreviewOutput for ScriptedOutput {
     fn play(
         &mut self,
-        _sound: evil_synth::StereoSound,
+        _sound: crate::preview_output::PreviewSound,
         _channel_meters: Vec<(usize, evil_synth::ChannelMeter)>,
         _repeats: bool,
     ) -> Result<Box<dyn PlayingPreview>, String> {
@@ -247,9 +247,137 @@ impl PlayingPreview for ScriptedPlaying {
     }
 }
 
+/// Renders elsewhere as the browser's worker does — the request through the wire to the
+/// worker's own work, on a thread of its own, and the answer through the wire back — so that the
+/// browser's paths run natively on the sound its worker would give. Nothing is held: the sound
+/// comes back as samples.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WorkerInThisProcess;
+
+impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
+    fn begin(
+        &mut self,
+        request: crate::render_elsewhere::RenderRequest,
+    ) -> Box<dyn crate::render_elsewhere::RenderHandle> {
+        use evil_render_worker::wire;
+        let files = request
+            .files
+            .into_iter()
+            .map(|file| wire::GivenFile {
+                kind: file.kind,
+                reference: file.reference,
+                bytes: file.bytes,
+            })
+            .collect();
+        let request = wire::Request::Render {
+            project_text: request.project_text,
+            start_tick: request.start_tick,
+            end_tick: request.end_tick,
+            files,
+        };
+        let encoded = wire::encode_request(&request);
+        let form = encoded.form.clone();
+        let buffers: Vec<Vec<u8>> = encoded
+            .buffers
+            .iter()
+            .map(|buffer| buffer.to_vec())
+            .collect();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let request = wire::decode_request(&form, buffers).expect("the request reads back");
+            let _ = sender.send(wire::encode_answer(evil_render_worker::work::answer(
+                request,
+            )));
+        });
+        Box::new(RenderInThisProcess {
+            receiver,
+            asked: false,
+        })
+    }
+
+    fn let_go(&mut self, _sound: crate::preview_output::HeldSound) {}
+}
+
+/// A render on its thread. Like a worker's, its answer is never had in the frame it was begun:
+/// a worker's message arrives in a later task of the page's.
+struct RenderInThisProcess {
+    receiver: std::sync::mpsc::Receiver<evil_render_worker::wire::EncodedAnswer>,
+    asked: bool,
+}
+
+impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<crate::render_job::RenderSuccess, crate::render_job::RenderError>> {
+        use evil_render_worker::wire;
+        if !std::mem::replace(&mut self.asked, true) {
+            return None;
+        }
+        let encoded = match self.receiver.try_recv() {
+            Ok(encoded) => encoded,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            // A thread that ended without answering is a render that failed, not one still
+            // running.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Some(Err(crate::render_job::RenderError {
+                    stage: crate::render_job::RenderStage::Render,
+                    message: "the render's thread ended without an answer".to_owned(),
+                    cancelled: false,
+                }));
+            }
+        };
+        let lengths = wire::AnswerBuffers {
+            left: encoded.left.len(),
+            right: encoded.right.len(),
+            meter_blocks: encoded.meter_blocks.len(),
+        };
+        let decoded = wire::decode_answer(&encoded.form, lengths).expect("the answer reads back");
+        Some(match decoded.form {
+            wire::AnswerForm::Rendered(form) => Ok(crate::render_job::RenderSuccess::of(
+                form.into_output(encoded.left, encoded.right, &encoded.meter_blocks)
+                    .expect("the answer's buffers are its own"),
+                false,
+            )),
+            wire::AnswerForm::Failed(failure) => Err(crate::render_job::RenderError {
+                stage: match failure.stage {
+                    wire::FailureStage::Resolution => crate::render_job::RenderStage::Resolution,
+                    wire::FailureStage::Render => crate::render_job::RenderStage::Render,
+                },
+                message: failure.message,
+                cancelled: failure.cancelled,
+            }),
+            wire::AnswerForm::Drafted { .. } => panic!("a render answered a draft"),
+        })
+    }
+
+    fn cancel(&mut self) {}
+}
+
+#[test]
+fn a_render_whose_thread_ended_without_an_answer_fails_rather_than_renders_on() {
+    use crate::render_elsewhere::RenderHandle;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    drop(sender);
+    let mut render = RenderInThisProcess {
+        receiver,
+        asked: false,
+    };
+    assert!(
+        render.answer().is_none(),
+        "nothing is had in the frame it began"
+    );
+    let failed = render
+        .answer()
+        .expect("an answer")
+        .err()
+        .expect("a failure");
+    assert_eq!(failed.stage, crate::render_job::RenderStage::Render);
+}
+
 impl StudioApp {
     /// An application whose dialogs fail the test if one is asked; `Harness` answers them. It
-    /// plays on the desktop's device and reads the desktop's MIDI ports, as the desktop does.
+    /// plays on the desktop's device and reads the desktop's MIDI ports, as the desktop does, and
+    /// renders what the browser renders elsewhere through its worker, run in this process.
     pub(super) fn create(
         context: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
@@ -267,6 +395,7 @@ impl StudioApp {
             dialogs,
             preview_output,
             midi_ports,
+            Box::new(WorkerInThisProcess),
         )
     }
 }

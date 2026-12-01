@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the shared crates in wasm, not only compiles them for it: the crate in wasm-tests/, which
 # is not a member of the workspace and which only this script builds, run under Node by
-# wasm-bindgen-test-runner, with no browser and no page. Then the probe: the shared crates'
-# forms that take a path must exist on the desktop and must not exist on wasm32.
+# wasm-bindgen-test-runner, with no browser and no page — the shared crates' byte forms, and the
+# render worker's entry called as its script calls it. Then the probe: the shared crates' forms
+# that take a path must exist on the desktop and must not exist on wasm32.
 #
 # In order, and failing at the first that fails:
 #   1. the runner: this repository's own, at the version Cargo.lock resolves;
@@ -11,7 +12,8 @@
 #      the application ships;
 #   3. the format and lints of wasm-tests, its tests for wasm32 and its probe for the desktop;
 #   4. the tests, in wasm. The render's hash is asserted only under the compiler that recorded it;
-#      under another, the test says both hashes in a line this script repeats at its end;
+#      under another, the test says both hashes in a line this script repeats at its end. Then
+#      the worker's gate build, which compiles in its one test of a panic and nothing else;
 #   5. the probe, built for the desktop, where it must compile, and for wasm32, where every form
 #      listed below must be reported as not found on its own line of the probe.
 #
@@ -97,6 +99,8 @@ echo "==> format and lints"
 cargo fmt "${manifest[@]}" -- --check
 cargo clippy --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --lib --tests \
     -- -D warnings
+cargo clippy --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --features gate \
+    --lib --tests -- -D warnings
 cargo clippy --locked "${manifest[@]}" "${target_directory[@]}" --bin native-only-probe \
     -- -D warnings
 
@@ -105,6 +109,7 @@ test_output=$(mktemp)
 trap 'rm -f -- "$test_output"' EXIT
 cargo test --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --lib \
     -- --nocapture 2>&1 | tee "$test_output"
+cargo test --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --features gate --lib
 
 echo "==> the probe"
 declared=$(grep -c '^ *let _: ' "$probe")

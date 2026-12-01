@@ -1,0 +1,1028 @@
+//! The browser's renders elsewhere, through whole frames of the application, run natively
+//! against a seam and an output a test plays the page's part for: the request is gathered once at
+//! Play and posted when the worker is ready; each failure is said once, in its own words; a
+//! cancel stops the render and a late answer is never played; a queued render sends the project
+//! as it was accepted; a held sound is played, or let go on every path that does not play it; a
+//! sound still being handed over reads as rendering and stops with Space or Stop; and a take
+//! waits for its song, takes nothing meanwhile, and begins with it.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::Duration;
+
+use super::front_end_tests::*;
+use super::midi_input_tests::{browser_reading, choose_by_keys, granted, send_note};
+use super::test_harness::*;
+use super::*;
+use crate::preview_output::{HeldSound, PreviewSound, PreviewStart};
+use crate::render_elsewhere::{RenderHandle, RenderRequest};
+use crate::render_job::{RenderError, RenderStage, RenderSuccess};
+use crate::speech::{self, PlayingState};
+use crate::worker_conversation::{WorkerConversation, WorkerEvent, WorkerStep};
+
+/// The release the scripted page is of; a worker of any other is another release's.
+const PAGE: &str = "midi-evil-build-scripted-page";
+
+/// One worker the scripted seam made: the request it was given, what it is to say, in order,
+/// and what became of it.
+pub(super) struct Worker {
+    pub(super) request: RenderRequest,
+    said: VecDeque<WorkerEvent>,
+    /// What its answer reads as, once it has said it.
+    answer: Option<Result<RenderSuccess, RenderError>>,
+    posted: bool,
+    cancelled: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Seam {
+    workers: Vec<Rc<RefCell<Worker>>>,
+    let_go: Vec<HeldSound>,
+}
+
+/// A seam the test plays the page's part for: each request a worker, which says what the test
+/// gives it to say and is heard through the same conversation the page's front end holds.
+#[derive(Clone, Default)]
+pub(super) struct ScriptedWorkers(Rc<RefCell<Seam>>);
+
+impl ScriptedWorkers {
+    pub(super) fn count(&self) -> usize {
+        self.0.borrow().workers.len()
+    }
+
+    pub(super) fn worker(&self, index: usize) -> Rc<RefCell<Worker>> {
+        Rc::clone(&self.0.borrow().workers[index])
+    }
+
+    fn last(&self) -> Rc<RefCell<Worker>> {
+        Rc::clone(self.0.borrow().workers.last().expect("a worker was made"))
+    }
+
+    /// The last worker is to say these, and then answer `answer`.
+    fn say(&self, events: impl IntoIterator<Item = WorkerEvent>) {
+        self.last().borrow_mut().said.extend(events);
+    }
+
+    fn answer(&self, answer: Result<RenderSuccess, RenderError>) {
+        let worker = self.last();
+        let mut worker = worker.borrow_mut();
+        worker.answer = Some(answer);
+        worker
+            .said
+            .extend([ready(), WorkerEvent::Started, WorkerEvent::Answer]);
+    }
+
+    fn let_go(&self) -> Vec<HeldSound> {
+        self.0.borrow().let_go.clone()
+    }
+}
+
+impl crate::render_elsewhere::RenderElsewhere for ScriptedWorkers {
+    fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle> {
+        let worker = Rc::new(RefCell::new(Worker {
+            request,
+            said: VecDeque::new(),
+            answer: None,
+            posted: false,
+            cancelled: 0,
+        }));
+        self.0.borrow_mut().workers.push(Rc::clone(&worker));
+        Box::new(ScriptedHandle {
+            worker,
+            conversation: WorkerConversation::new(PAGE),
+            seam: self.clone(),
+        })
+    }
+
+    fn let_go(&mut self, sound: HeldSound) {
+        self.0.borrow_mut().let_go.push(sound);
+    }
+}
+
+struct ScriptedHandle {
+    worker: Rc<RefCell<Worker>>,
+    conversation: WorkerConversation,
+    seam: ScriptedWorkers,
+}
+
+impl RenderHandle for ScriptedHandle {
+    fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
+        let mut worker = self.worker.borrow_mut();
+        while let Some(event) = worker.said.pop_front() {
+            match self.conversation.hear(event) {
+                WorkerStep::SendRequest => worker.posted = true,
+                WorkerStep::Wait => {}
+                WorkerStep::ReadAnswer => {
+                    return Some(worker.answer.take().expect("the test gave an answer"));
+                }
+                WorkerStep::Fail(failure) => {
+                    return Some(Err(RenderError {
+                        stage: RenderStage::Render,
+                        message: speech::render_worker_failure(&failure),
+                        cancelled: false,
+                    }));
+                }
+            }
+        }
+        None
+    }
+
+    /// The page ends the worker, and with it lets go of an answer it holds.
+    fn cancel(&mut self) {
+        let mut worker = self.worker.borrow_mut();
+        worker.cancelled += 1;
+        if let Some(held) = worker
+            .answer
+            .take()
+            .and_then(|answer| answer.ok())
+            .and_then(|answer| answer.sound.held())
+        {
+            self.seam.0.borrow_mut().let_go.push(held);
+        }
+    }
+}
+
+fn ready() -> WorkerEvent {
+    WorkerEvent::Ready {
+        identity: PAGE.to_owned(),
+    }
+}
+
+/// A render's success whose sound the page holds under `number`.
+fn held(number: u64, frames: u64) -> RenderSuccess {
+    RenderSuccess {
+        sound: PreviewSound::Held(HeldSound {
+            frames,
+            sample_rate: 48_000,
+            number,
+        }),
+        mix_analysis: evil_synth::MixAnalysis::default(),
+        channel_meters: Vec::new(),
+        note_count: 3,
+        track_count: 1,
+        unsupported_controller_events: 0,
+        unsupported_mixer_automation_events: 0,
+        skipped_drum_notes: 0,
+        published: false,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct HandOver {
+    played: Vec<Option<HeldSound>>,
+    start: Option<PreviewStart>,
+    position: Duration,
+    device_stopped: bool,
+    finished: bool,
+    stops: usize,
+    refusal: Option<String>,
+}
+
+/// An output a test plays the page's audio for: what it is handed, and how far its hand-over
+/// has come, which the test moves on.
+#[derive(Clone, Default)]
+pub(super) struct HandOverOutput(Rc<RefCell<HandOver>>);
+
+impl HandOverOutput {
+    fn set(&self, start: PreviewStart) {
+        self.0.borrow_mut().start = Some(start);
+    }
+
+    fn played(&self) -> Vec<Option<HeldSound>> {
+        self.0.borrow().played.clone()
+    }
+
+    fn stops(&self) -> usize {
+        self.0.borrow().stops
+    }
+}
+
+impl crate::preview_output::PreviewOutput for HandOverOutput {
+    fn play(
+        &mut self,
+        sound: PreviewSound,
+        _channel_meters: Vec<(usize, evil_synth::ChannelMeter)>,
+        _repeats: bool,
+    ) -> Result<Box<dyn PlayingPreview>, String> {
+        let mut state = self.0.borrow_mut();
+        if let Some(refusal) = &state.refusal {
+            return Err(refusal.clone());
+        }
+        state.played.push(sound.held());
+        Ok(Box::new(HandingOver(Rc::clone(&self.0))))
+    }
+}
+
+struct HandingOver(Rc<RefCell<HandOver>>);
+
+impl PlayingPreview for HandingOver {
+    fn stop(&self) {
+        self.0.borrow_mut().stops += 1;
+    }
+
+    fn start(&self) -> PreviewStart {
+        self.0
+            .borrow()
+            .start
+            .clone()
+            .unwrap_or(PreviewStart::Starting)
+    }
+
+    fn is_finished(&self) -> bool {
+        self.0.borrow().finished
+    }
+
+    fn position(&self) -> Duration {
+        self.0.borrow().position
+    }
+
+    fn device_running(&self) -> bool {
+        !self.0.borrow().device_stopped
+    }
+}
+
+/// The browser's build on `project`, rendering through scripted workers onto a scripted output.
+pub(super) fn elsewhere(project: Project) -> (Harness, ScriptedWorkers, HandOverOutput) {
+    let mut harness = browser(project);
+    let workers = ScriptedWorkers::default();
+    let output = HandOverOutput::default();
+    harness.app.render_elsewhere = Box::new(workers.clone());
+    harness.app.preview_output = Box::new(output.clone());
+    focus_roll_in_the_browser(&mut harness);
+    (harness, workers, output)
+}
+
+fn space(harness: &mut Harness) -> Vec<String> {
+    spoken(harness, vec![plain(egui::Key::Space)])
+        .announcement
+        .into_iter()
+        .collect()
+}
+
+fn frame(harness: &mut Harness) -> Vec<String> {
+    spoken(harness, vec![]).announcement.into_iter().collect()
+}
+
+fn phase(harness: &Harness) -> PlayingState {
+    harness.app.transport_phase()
+}
+
+#[test]
+fn a_render_elsewhere_is_gathered_at_play_posted_on_ready_and_its_held_sound_played_once_started() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+    assert_eq!(workers.count(), 1);
+    let request = workers.worker(0).borrow().request.clone();
+    assert_eq!(
+        Project::from_json(&request.project_text).unwrap(),
+        harness.app.project
+    );
+    assert_eq!(
+        (request.start_tick, request.end_tick),
+        harness.app.transport.range()
+    );
+    assert!(request.files.is_empty());
+    assert_eq!(phase(&harness), PlayingState::Rendering);
+    frame(&mut harness);
+    assert!(
+        !workers.worker(0).borrow().posted,
+        "nothing is posted before ready"
+    );
+    workers.say([ready()]);
+    frame(&mut harness);
+    assert!(workers.worker(0).borrow().posted);
+    workers.say([WorkerEvent::Started]);
+    frame(&mut harness);
+    assert_eq!(phase(&harness), PlayingState::Rendering);
+
+    workers.worker(0).borrow_mut().answer = Some(Ok(held(7, 96_000)));
+    workers.say([WorkerEvent::Answer]);
+    assert!(
+        frame(&mut harness).is_empty(),
+        "the hand-over says nothing new"
+    );
+    assert_eq!(
+        output.played(),
+        [Some(held(7, 96_000).sound.held().unwrap())]
+    );
+    assert_eq!(phase(&harness), PlayingState::HandingOver);
+    assert_eq!(PlayingState::HandingOver.word(), "rendering");
+    assert_eq!(harness.app.status, "Rendering in the background…");
+    assert!(harness.app.render_job.is_none());
+
+    output.set(PreviewStart::Started);
+    frame(&mut harness);
+    assert_eq!(phase(&harness), PlayingState::Playing);
+    assert_eq!(harness.app.status, "Previewing 3 notes");
+    assert!(
+        workers.let_go().is_empty(),
+        "a played sound is the output's to let go"
+    );
+}
+
+#[test]
+fn each_way_a_render_elsewhere_fails_is_said_once_and_play_works_again() {
+    let (mut harness, workers, _output) = elsewhere(three_notes());
+    let another = WorkerEvent::Ready {
+        identity: "midi-evil-build-another".to_owned(),
+    };
+    let cases: Vec<(Vec<WorkerEvent>, &str)> = vec![
+        (
+            vec![WorkerEvent::Error { message: None }],
+            "the render worker did not load",
+        ),
+        (
+            vec![WorkerEvent::CouldNotLoad {
+                reason: "its glue: HTTP 404".to_owned(),
+            }],
+            "the render worker did not load: its glue: HTTP 404",
+        ),
+        (
+            vec![ready(), WorkerEvent::Deadline],
+            "the render worker did not start in time",
+        ),
+        (
+            vec![another],
+            "the render worker belongs to another release of this page; reload the page",
+        ),
+        (
+            vec![WorkerEvent::AnotherRelease],
+            "the render worker belongs to another release of this page; reload the page",
+        ),
+        (
+            vec![
+                ready(),
+                WorkerEvent::Started,
+                WorkerEvent::Stopped {
+                    panic: Some("the gate asked for a panic".to_owned()),
+                },
+            ],
+            "the render stopped unexpectedly: the gate asked for a panic",
+        ),
+        (
+            vec![
+                ready(),
+                WorkerEvent::Started,
+                WorkerEvent::Stopped { panic: None },
+            ],
+            "the render ran out of memory or stopped unexpectedly",
+        ),
+        (
+            vec![ready(), WorkerEvent::Answer],
+            "what the render worker sent could not be read",
+        ),
+        (
+            vec![ready(), WorkerEvent::Started, WorkerEvent::Unreadable],
+            "what the render worker sent could not be read",
+        ),
+    ];
+    for (index, (events, sentence)) in cases.into_iter().enumerate() {
+        assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+        assert_eq!(workers.count(), index + 1);
+        workers.say(events);
+        let said = frame(&mut harness);
+        assert_eq!(said, [format!("Could not render audio: {sentence}")]);
+        assert!(frame(&mut harness).is_empty(), "said once");
+        assert!(harness.app.render_job.is_none() && harness.app.preview.is_none());
+        assert_eq!(phase(&harness), PlayingState::Stopped);
+    }
+    // A failure the render itself returned, in its own words.
+    space(&mut harness);
+    workers.answer(Err(RenderError {
+        stage: RenderStage::Resolution,
+        message: "could not resolve instrument source a.json: a.json is not among the files given"
+            .to_owned(),
+        cancelled: false,
+    }));
+    assert_eq!(
+        frame(&mut harness),
+        [
+            "Could not render audio: could not resolve instrument source a.json: a.json is not \
+          among the files given"
+        ]
+    );
+    assert_eq!(
+        space(&mut harness),
+        ["Rendering in the background…"],
+        "Play works again"
+    );
+}
+
+#[test]
+fn a_render_elsewhere_fails_with_the_stage_its_answer_names() {
+    let mut workers = ScriptedWorkers::default();
+    for stage in [RenderStage::Resolution, RenderStage::Render] {
+        let snapshot = std::sync::Arc::new(evil_render::RenderSnapshot::new(
+            three_notes(),
+            evil_render::MemorySources::default(),
+        ));
+        let request = crate::render_elsewhere::gather(
+            &three_notes(),
+            &evil_render::MemorySources::default(),
+            0,
+            None,
+        );
+        let mut job = RenderJob::start_range(
+            snapshot,
+            0,
+            None,
+            &RenderOwner::default(),
+            WorkerPlace::Elsewhere(request),
+            &mut workers,
+        );
+        assert!(!job.is_resolving());
+        assert!(!job.detach_if_stalled());
+        assert!(job.try_finish().is_none());
+        workers.answer(Err(RenderError {
+            stage,
+            message: "failed".to_owned(),
+            cancelled: false,
+        }));
+        let error = job.try_finish().unwrap().err().unwrap();
+        assert_eq!(
+            (error.stage, error.message.as_str(), error.cancelled),
+            (stage, "failed", false)
+        );
+    }
+}
+
+#[test]
+fn a_cancel_ends_the_worker_says_so_once_and_a_late_answer_is_never_played() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    space(&mut harness);
+    workers.say([ready(), WorkerEvent::Started]);
+    frame(&mut harness);
+    // The answer has arrived at the page but the application has not yet asked for it.
+    workers.worker(0).borrow_mut().answer = Some(Ok(held(3, 48_000)));
+    let stopped = space(&mut harness);
+    assert_eq!(workers.worker(0).borrow().cancelled, 1);
+    let mut said = stopped;
+    said.extend(frame(&mut harness));
+    assert_eq!(said, ["Render stopped."]);
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+    assert_eq!(workers.let_go(), [held(3, 48_000).sound.held().unwrap()]);
+    workers.say([WorkerEvent::Answer]);
+    for _ in 0..5 {
+        assert!(frame(&mut harness).is_empty());
+    }
+    assert!(output.played().is_empty(), "nothing late is played");
+    assert_eq!(workers.worker(0).borrow().cancelled, 1, "one cancel, once");
+    assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+    assert_eq!(
+        workers.count(),
+        2,
+        "Play straight after begins another worker"
+    );
+}
+
+#[test]
+fn a_render_queued_behind_a_cancel_sends_the_project_as_it_was_accepted() {
+    let (mut harness, workers, _output) = elsewhere(three_notes());
+    space(&mut harness);
+    let accepted = harness.app.project.clone();
+    // Stop and Play in one frame: the first is cancelling as the second is asked for.
+    harness.app.cancel_active_render();
+    harness.app.play(crate::platform::Platform::Browser);
+    assert!(harness.app.queued_render.is_some());
+    harness.app.project.tracks[0]
+        .notes
+        .push(note_at(72, 1_920, 480));
+    frame(&mut harness);
+    assert_eq!(
+        workers.count(),
+        2,
+        "the queued render began once the first was cancelled"
+    );
+    let request = workers.worker(1).borrow().request.clone();
+    assert_eq!(Project::from_json(&request.project_text).unwrap(), accepted);
+    assert!(harness.app.render_job.is_some());
+}
+
+#[test]
+fn a_held_sound_is_let_go_when_resample_refuses_it_and_when_its_play_fails() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    harness.app.start_render(PendingRender::Resample {
+        track_index: 0,
+        start_tick: 0,
+        end_tick: Some(480),
+    });
+    workers.answer(Ok(held(11, 480)));
+    frame(&mut harness);
+    assert_eq!(harness.app.status, speech::RESAMPLING_NOT_IN_THE_BROWSER);
+    assert_eq!(workers.let_go(), [held(11, 480).sound.held().unwrap()]);
+
+    output.0.borrow_mut().refusal = Some("the page has no audio yet".to_owned());
+    space(&mut harness);
+    workers.answer(Ok(held(12, 480)));
+    assert_eq!(
+        frame(&mut harness),
+        ["Could not start audio preview: the page has no audio yet"]
+    );
+    assert_eq!(
+        workers.let_go(),
+        [
+            held(11, 480).sound.held().unwrap(),
+            held(12, 480).sound.held().unwrap()
+        ]
+    );
+    assert!(output.played().is_empty());
+}
+
+/// Play, and a held sound the output is still handing over.
+fn handing_over(harness: &mut Harness, workers: &ScriptedWorkers, number: u64) {
+    space(harness);
+    workers.answer(Ok(held(number, 4_800_000)));
+    frame(harness);
+    assert_eq!(phase(harness), PlayingState::HandingOver);
+}
+
+#[test]
+fn a_sound_still_handed_over_stops_with_space_or_stop_and_play_during_it_renders_again() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    handing_over(&mut harness, &workers, 1);
+    assert_eq!(space(&mut harness), ["Render stopped."]);
+    assert_eq!(output.stops(), 1);
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+
+    handing_over(&mut harness, &workers, 2);
+    let stopped = spoken_click(&mut harness, "STOP");
+    assert_eq!(stopped.announcement.as_deref(), Some("Render stopped."));
+    assert_eq!(output.stops(), 2);
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+
+    handing_over(&mut harness, &workers, 3);
+    harness.app.play(crate::platform::Platform::Browser);
+    assert_eq!(output.stops(), 3, "Play stops the sound being handed over");
+    assert_eq!(workers.count(), 4, "and begins a new render");
+    assert_eq!(phase(&harness), PlayingState::Rendering);
+}
+
+#[test]
+fn a_hand_over_that_fails_says_so_once_and_play_works_again() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    handing_over(&mut harness, &workers, 1);
+    output.set(PreviewStart::Failed("the context was closed".to_owned()));
+    assert_eq!(
+        frame(&mut harness),
+        [
+            "Could not render audio: the sound could not be handed to the browser's audio: the \
+          context was closed"
+        ]
+    );
+    assert!(harness.app.preview.is_none());
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+    assert!(frame(&mut harness).is_empty());
+    output.set(PreviewStart::Starting);
+    assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+}
+
+#[test]
+fn the_device_watch_does_not_look_until_the_sound_has_started() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    output.0.borrow_mut().device_stopped = true;
+    handing_over(&mut harness, &workers, 1);
+    let mut said = Vec::new();
+    let until = harness.time + 5.0;
+    while harness.time < until {
+        said.extend(frame(&mut harness));
+    }
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(phase(&harness), PlayingState::HandingOver);
+    output.set(PreviewStart::Started);
+    let until = harness.time + 3.5;
+    while harness.time < until {
+        said.extend(frame(&mut harness));
+    }
+    assert_eq!(said, [speech::PREVIEW_NOT_HEARD]);
+}
+
+#[test]
+fn a_held_sound_of_no_frames_plays_and_ends() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    space(&mut harness);
+    output.set(PreviewStart::Started);
+    output.0.borrow_mut().finished = true;
+    workers.answer(Ok(held(5, 0)));
+    frame(&mut harness);
+    assert_eq!(output.played().len(), 1);
+    frame(&mut harness);
+    assert!(harness.app.preview.is_none());
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+}
+
+/// The browser's build on an empty track, with a MIDI input chosen, rendering through scripted
+/// workers: a take records into it.
+fn take_elsewhere() -> (
+    Harness,
+    ScriptedWorkers,
+    HandOverOutput,
+    crate::midi_input::scripted::ScriptedMidi,
+) {
+    let midi = granted(&[("a", "Keys")]);
+    let mut harness = browser_reading(project_with(&[&[]]), &midi);
+    let workers = ScriptedWorkers::default();
+    let output = HandOverOutput::default();
+    harness.app.render_elsewhere = Box::new(workers.clone());
+    harness.app.preview_output = Box::new(output.clone());
+    choose_by_keys(&mut harness, "Keys");
+    (harness, workers, output, midi)
+}
+
+fn record(harness: &mut Harness) -> Vec<String> {
+    spoken_click(harness, "Record")
+        .announcement
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn a_take_waits_for_its_song_takes_nothing_meanwhile_and_begins_on_its_clock() {
+    let (mut harness, workers, output, midi) = take_elsewhere();
+    assert_eq!(record(&mut harness), [speech::TAKE_WAITS_FOR_THE_SONG]);
+    assert!(harness.app.recorder.is_some());
+    assert_eq!(phase(&harness), PlayingState::Rendering);
+    send_note(&midi, "a", 60);
+    frame(&mut harness);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 0);
+    assert_eq!(
+        harness.app.recording_tick(),
+        harness.app.transport.start_tick
+    );
+
+    workers.answer(Ok(held(1, 4_800_000)));
+    frame(&mut harness);
+    assert_eq!(phase(&harness), PlayingState::HandingOver);
+    send_note(&midi, "a", 62);
+    frame(&mut harness);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 0);
+
+    // The song started a second and a half ago, by the preview's own clock.
+    output.0.borrow_mut().position = Duration::from_millis(1_500);
+    output.set(PreviewStart::Started);
+    assert_eq!(
+        frame(&mut harness),
+        ["Recording the unique timeline with the independent recording clock."]
+    );
+    assert_eq!(phase(&harness), PlayingState::Recording);
+    // A second and a half at 120 beats a minute is three beats of 480 ticks.
+    let tick = harness.app.recording_tick();
+    assert!((1_400..=1_560).contains(&tick), "{tick}");
+    send_note(&midi, "a", 64);
+    frame(&mut harness);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
+}
+
+#[test]
+fn a_take_whose_render_fails_begins_at_once_and_says_it_goes_on() {
+    let (mut harness, workers, _output, midi) = take_elsewhere();
+    record(&mut harness);
+    workers.say([WorkerEvent::Error { message: None }]);
+    assert_eq!(
+        frame(&mut harness),
+        [speech::recording_without_preview(
+            "the render worker did not load"
+        )]
+    );
+    assert_eq!(phase(&harness), PlayingState::Recording);
+    send_note(&midi, "a", 60);
+    frame(&mut harness);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
+}
+
+#[test]
+fn a_take_whose_hand_over_fails_begins_at_once_and_says_it_goes_on() {
+    let (mut harness, workers, output, midi) = take_elsewhere();
+    record(&mut harness);
+    workers.answer(Ok(held(1, 4_800_000)));
+    frame(&mut harness);
+    output.set(PreviewStart::Failed("the context was closed".to_owned()));
+    assert_eq!(
+        frame(&mut harness),
+        [speech::recording_without_preview(
+            &speech::hand_over_failed("the context was closed")
+        )]
+    );
+    assert_eq!(phase(&harness), PlayingState::Recording);
+    send_note(&midi, "a", 60);
+    frame(&mut harness);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
+}
+
+#[test]
+fn a_stop_before_a_take_begins_ends_it_with_nothing_taken_and_says_so() {
+    let (mut harness, workers, _output, midi) = take_elsewhere();
+    let before = harness.app.project.clone();
+    record(&mut harness);
+    send_note(&midi, "a", 60);
+    frame(&mut harness);
+    let stopped = spoken_click(&mut harness, "Stop take");
+    assert_eq!(
+        stopped.announcement.as_deref(),
+        Some(speech::TAKE_STOPPED_BEFORE_IT_BEGAN)
+    );
+    assert!(harness.app.recorder.is_none());
+    assert_eq!(harness.app.project, before);
+    assert_eq!(workers.worker(0).borrow().cancelled, 1);
+    assert!(
+        frame(&mut harness).is_empty(),
+        "the cancel is not said again"
+    );
+    assert_eq!(phase(&harness), PlayingState::Stopped);
+}
+
+#[test]
+fn a_file_only_a_muted_track_uses_is_neither_sent_nor_counted_and_one_not_held_is_left_out() {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
+    let drums = project
+        .add_instrument(Instrument::drum_kit("Drums", "kits/muted.evilkit"))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Drums".to_owned(),
+            instrument: drums,
+            muted: true,
+            notes: vec![note_at(evil_project::DEFAULT_DRUM_BASE_NOTE, 0, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    let mut sources = evil_render::MemorySources::default();
+    sources.insert(
+        evil_render::SourceKind::Kit,
+        "kits/muted.evilkit",
+        vec![0; 4_096],
+    );
+    let request = crate::render_elsewhere::gather(&project, &sources, 0, None).unwrap();
+    assert!(request.files.is_empty(), "{:?}", request.files);
+    assert_eq!(request.bytes(), request.project_text.len());
+    sources.insert(
+        evil_render::SourceKind::Patch,
+        "patches/lead.json",
+        b"{}".to_vec(),
+    );
+    let request = crate::render_elsewhere::gather(&project, &sources, 0, None).unwrap();
+    assert_eq!(request.files.len(), 1);
+    assert_eq!(request.files[0].reference, "patches/lead.json");
+    assert_eq!(request.bytes(), request.project_text.len() + 2);
+}
+
+/// Sources that hold every file and can read none of them.
+struct Unreadable;
+
+impl evil_render::InstrumentSources for Unreadable {
+    fn read(
+        &self,
+        _kind: evil_render::SourceKind,
+        reference: &str,
+        _limit_bytes: u64,
+    ) -> Result<evil_render::SourceBytes, evil_render::SourceError> {
+        Err(evil_render::SourceError::Io {
+            reference: reference.to_owned(),
+            path: std::path::PathBuf::from(reference),
+            error: std::io::Error::other("the disk is gone"),
+        })
+    }
+
+    fn shared(&self) -> std::sync::Arc<dyn evil_render::InstrumentSources + Send + Sync> {
+        std::sync::Arc::new(Unreadable)
+    }
+}
+
+#[test]
+fn a_held_file_that_cannot_be_read_fails_the_render_at_resolution_in_its_own_words() {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
+    let error = crate::render_elsewhere::gather(&project, &Unreadable, 0, None)
+        .err()
+        .unwrap();
+    assert_eq!(error.stage, RenderStage::Resolution);
+    assert_eq!(
+        error.message,
+        "could not resolve instrument source patches/lead.json: could not read patches/lead.json \
+         from patches/lead.json: the disk is gone"
+    );
+    // A job whose request could not be gathered begins nothing and answers that failure.
+    let mut workers = ScriptedWorkers::default();
+    let snapshot = std::sync::Arc::new(evil_render::RenderSnapshot::new(project, Unreadable));
+    let mut job = RenderJob::start_range(
+        snapshot,
+        0,
+        None,
+        &RenderOwner::default(),
+        WorkerPlace::Elsewhere(Err(error)),
+        &mut workers,
+    );
+    assert_eq!(workers.count(), 0);
+    let answered = job.try_finish().unwrap().err().unwrap();
+    assert_eq!(answered.stage, RenderStage::Resolution);
+    assert!(answered.message.contains("the disk is gone"));
+}
+
+#[test]
+fn a_project_naming_a_missing_file_that_nothing_plays_goes_on_playing() {
+    let mut project = three_notes();
+    let missing = project
+        .add_instrument(Instrument::synth("Missing", "patches/missing.json"))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Missing".to_owned(),
+            instrument: missing,
+            muted: true,
+            notes: vec![note_at(72, 0, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    let mut harness = browser(project);
+    let output = harness.play_on_a_scripted_output();
+    focus_roll_in_the_browser(&mut harness);
+    spoken(&mut harness, vec![plain(egui::Key::Space)]);
+    let said = super::front_end_browser_tests::frames_until_rendered(&mut harness);
+    assert!(
+        said.iter().all(|line| !line.starts_with("Could not")),
+        "{said:?}"
+    );
+    assert_eq!(output.plays(), 1);
+}
+
+#[test]
+fn everything_a_render_sends_between_threads_is_send() {
+    let (sender, receiver) = std::sync::mpsc::channel::<Result<RenderSuccess, RenderError>>();
+    std::thread::spawn(move || {
+        sender.send(Ok(held(1, 1))).unwrap();
+        let mut samples = held(2, 0);
+        samples.sound = PreviewSound::Samples(evil_synth::StereoSound {
+            left: vec![0.5],
+            right: vec![-0.5],
+            sample_rate: 48_000,
+        });
+        sender.send(Ok(samples)).unwrap();
+        sender
+            .send(Err(RenderError {
+                stage: RenderStage::Render,
+                message: "failed".to_owned(),
+                cancelled: false,
+            }))
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    let received: Vec<_> = receiver.iter().collect();
+    assert_eq!(received.len(), 3);
+    assert!(
+        received[0]
+            .as_ref()
+            .is_ok_and(|success| success.sound.held().is_some())
+    );
+    assert!(
+        received[1]
+            .as_ref()
+            .is_ok_and(|success| success.sound.samples().left == [0.5])
+    );
+    assert!(received[2].is_err());
+}
+
+/// How a test stops a take that waits for its song.
+#[derive(Clone, Copy, Debug)]
+enum StopBy {
+    RecordAgain,
+    Space,
+    TransportButton,
+}
+
+/// A take waiting for its song is stopped by `how`, while its render runs or, with `handing_over`,
+/// while its sound is handed over: afterwards no render, no preview and no sound is left, the stop
+/// is said once, and nothing sounds or begins later.
+fn stop_a_waiting_take(how: StopBy, handing_over: bool) {
+    let (mut harness, workers, output, _midi) = take_elsewhere();
+    let label = format!("{how:?}, handing over {handing_over}");
+    record(&mut harness);
+    if handing_over {
+        workers.answer(Ok(held(1, 4_800_000)));
+        frame(&mut harness);
+        assert_eq!(phase(&harness), PlayingState::HandingOver, "{label}");
+    } else {
+        // The answer has reached the page and not been asked for.
+        workers.worker(0).borrow_mut().answer = Some(Ok(held(1, 4_800_000)));
+        assert_eq!(phase(&harness), PlayingState::Rendering, "{label}");
+    }
+    let mut said: Vec<String> = match how {
+        StopBy::RecordAgain => spoken_click(&mut harness, "Stop take").announcement,
+        StopBy::Space => {
+            focus_roll_in_the_browser(&mut harness);
+            spoken(&mut harness, vec![plain(egui::Key::Space)]).announcement
+        }
+        StopBy::TransportButton => {
+            let button = if handing_over { "STOP" } else { "CANCEL" };
+            spoken_click(&mut harness, button).announcement
+        }
+    }
+    .into_iter()
+    .collect();
+    for _ in 0..5 {
+        said.extend(frame(&mut harness));
+    }
+    assert_eq!(said, [speech::TAKE_STOPPED_BEFORE_IT_BEGAN], "{label}");
+    assert!(harness.app.recorder.is_none(), "{label}");
+    assert!(harness.app.render_job.is_none(), "{label}");
+    assert!(harness.app.preview.is_none(), "{label}");
+    if handing_over {
+        assert_eq!(output.stops(), 1, "{label}: the hand-over was not stopped");
+    } else {
+        assert_eq!(
+            workers.worker(0).borrow().cancelled,
+            1,
+            "{label}: the render was not cancelled"
+        );
+        assert_eq!(
+            workers.let_go(),
+            [held(1, 4_800_000).sound.held().unwrap()],
+            "{label}"
+        );
+    }
+    // Whatever comes later — the worker's answer, the hand-over's end — sounds and begins nothing.
+    workers.say([ready(), WorkerEvent::Started, WorkerEvent::Answer]);
+    output.set(PreviewStart::Started);
+    for _ in 0..5 {
+        assert!(frame(&mut harness).is_empty(), "{label}");
+    }
+    assert_eq!(output.played().len(), usize::from(handing_over), "{label}");
+    assert!(
+        harness.app.recorder.is_none() && harness.app.preview.is_none(),
+        "{label}"
+    );
+}
+
+#[test]
+fn every_stop_of_a_take_waiting_for_its_song_cancels_its_render_and_its_hand_over() {
+    for how in [StopBy::RecordAgain, StopBy::Space, StopBy::TransportButton] {
+        for handing_over in [false, true] {
+            stop_a_waiting_take(how, handing_over);
+        }
+    }
+}
+
+#[test]
+fn record_on_a_project_now_too_much_cancels_the_render_in_flight() {
+    let (mut harness, workers, output) =
+        elsewhere(super::front_end_browser_tests::over_the_limit());
+    harness.app.transport.repeat = true;
+    harness.app.transport.set_bars(1, 3, 1_920);
+    space(&mut harness);
+    assert_eq!(workers.count(), 1);
+    workers.worker(0).borrow_mut().answer = Some(Ok(held(4, 96_000)));
+    // The whole song and a bar more, which is too much to play.
+    harness.app.transport.set_bars(1, 182, 1_920);
+    assert_eq!(
+        record(&mut harness),
+        [speech::recording_without_preview(speech::TOO_MUCH_TO_PLAY)]
+    );
+    assert_eq!(
+        workers.worker(0).borrow().cancelled,
+        1,
+        "the render in flight runs on"
+    );
+    assert_eq!(workers.count(), 1, "a refused take began another render");
+    frame(&mut harness);
+    assert!(harness.app.render_job.is_none());
+    assert_eq!(workers.let_go(), [held(4, 96_000).sound.held().unwrap()]);
+    workers.say([ready(), WorkerEvent::Started, WorkerEvent::Answer]);
+    for _ in 0..3 {
+        frame(&mut harness);
+    }
+    assert!(
+        output.played().is_empty(),
+        "the cancelled render was played"
+    );
+    assert_eq!(phase(&harness), PlayingState::Recording);
+}
+
+#[test]
+fn resampling_a_section_is_refused_in_the_browser_before_anything_is_gathered_or_rendered() {
+    let (mut harness, workers, output) = elsewhere(three_notes());
+    space(&mut harness);
+    output.set(PreviewStart::Started);
+    workers.answer(Ok(held(1, 480)));
+    frame(&mut harness);
+    assert_eq!(phase(&harness), PlayingState::Playing);
+    harness.app.resample_section(0);
+    let mut said = frame(&mut harness);
+    said.extend(frame(&mut harness));
+    assert_eq!(said, [speech::RESAMPLING_NOT_IN_THE_BROWSER]);
+    assert_eq!(workers.count(), 1, "the refusal began a render");
+    assert!(harness.app.render_job.is_none());
+    assert_eq!(
+        phase(&harness),
+        PlayingState::Playing,
+        "the preview stopped"
+    );
+
+    let mut desktop = Harness::new(three_notes());
+    desktop.app.resample_section(0);
+    assert!(
+        desktop.app.render_job.is_some(),
+        "the desktop resamples as before"
+    );
+    desktop.app.stop_preview();
+}

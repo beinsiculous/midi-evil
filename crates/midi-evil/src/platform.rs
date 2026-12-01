@@ -82,14 +82,35 @@ impl Platform {
     }
 
     /// Whether a preview of `project` that ends at `end_tick` — at the song's end, when none —
-    /// is more than this platform renders. The browser renders on the page's own thread, which
-    /// answers nothing until the render is done, so it renders only what it can in a few
-    /// seconds; the desktop renders on a thread of its own and renders anything.
-    pub fn renders_too_much(self, project: &Project, end_tick: Option<u64>) -> bool {
+    /// and sends `request_bytes` besides its sound is more than this platform renders. The
+    /// browser renders in a worker whose memory is bounded, so it renders what that memory is
+    /// estimated to hold with room to spare; the desktop renders on a thread of its own and
+    /// renders anything.
+    pub fn renders_too_much(
+        self,
+        project: &Project,
+        end_tick: Option<u64>,
+        request_bytes: usize,
+    ) -> bool {
         match self {
             Self::Desktop => false,
-            Self::Browser => track_minutes(project, end_tick) > BROWSER_TRACK_MINUTES,
+            Self::Browser => {
+                estimated_worker_mebibytes(project, end_tick, request_bytes)
+                    > BROWSER_WORKER_MEBIBYTES
+            }
         }
+    }
+
+    /// Whether a section can be resampled into a patch: it becomes samples in the patch, and
+    /// where renders run elsewhere the rendered sound never reaches the application.
+    pub fn resamples(self) -> bool {
+        !self.renders_elsewhere()
+    }
+
+    /// Whether a render runs elsewhere than on a thread of the application's own, from a request
+    /// gathered for it: the browser's page has no thread to give, so its renders run in a worker.
+    pub fn renders_elsewhere(self) -> bool {
+        self == Self::Browser
     }
 
     /// Whether an unavailable control keeps its place in the Tab order. A desktop screen reader
@@ -115,39 +136,85 @@ impl Platform {
     }
 }
 
-/// The most the browser renders in place, in track-minutes at the rate below: five stopped
-/// Firefox, which renders five to six times slower than Chromium, for no more than five seconds.
-/// Notes sounding together cost more than notes in a line, and nothing here counts them, so this
-/// is a bound on a render that blocks the page, not a promise about one.
-const BROWSER_TRACK_MINUTES: f64 = 5.0;
+/// The most the browser renders, in mebibytes of the worker's estimated memory: a quarter of the
+/// four gibibytes a worker's wasm memory can reach, since the whole browser peaks near twice
+/// what its worker holds, and the machine it runs on is someone's.
+const BROWSER_WORKER_MEBIBYTES: f64 = 1024.0;
 
-/// The sample rate the bound was measured at; a project at a higher rate makes more sound per
-/// minute, in proportion.
+/// What a render costs the worker, in mebibytes, as measured in Chromium: the longest track a
+/// minute — its own sound, the mix and the output — and every track again for each of its own
+/// minutes, the silence the output is padded with to the range's end, and the request three
+/// times over: its text, its copy and what it parses to.
+const LONGEST_TRACK_MEBIBYTES_A_MINUTE: f64 = 59.5;
+const EACH_TRACK_MEBIBYTES_A_MINUTE: f64 = 15.5;
+const SILENCE_MEBIBYTES_A_MINUTE: f64 = 22.0;
+const REQUEST_TIMES_OVER: f64 = 3.0;
+
+/// The sample rate the costs were measured at; a project at another rate makes more or less
+/// sound a minute, in proportion.
 const MEASURED_SAMPLE_RATE: f64 = 48_000.0;
 
-/// How much sound a render up to `end_tick` makes: for each track that sounds before it, the
-/// minutes from the song's start to where that track's sound ends — the renderer always works
-/// from the start, whatever range it hands back, and a note that starts before the end is made
-/// whole, however far past it runs — scaled by the sample rate. Read from the project's timing,
-/// without expanding the song into a performance, which is most of what a render costs. A
-/// project whose timing is invalid counts nothing: the render refuses it and says why.
+/// The estimate of a render up to `end_tick` that sends `request_bytes` besides its sound, in
+/// mebibytes of the worker's memory. Every length is in track-minutes, already scaled by the
+/// sample rate and scaled nowhere else: each sounding track to where its own sound ends, the
+/// longest of those, and the range itself when an end is given, whose silence past the longest
+/// is the output's alone.
+fn estimated_worker_mebibytes(
+    project: &Project,
+    end_tick: Option<u64>,
+    request_bytes: usize,
+) -> f64 {
+    let range_end = end_tick.unwrap_or_else(|| project.end_tick());
+    let lengths: Vec<f64> = sound_ends(project, range_end)
+        .map(|tick| minutes_to(project, tick))
+        .collect();
+    let longest = lengths.iter().copied().fold(0.0, f64::max);
+    let all: f64 = lengths.iter().sum();
+    let range = end_tick.map_or(longest, |end_tick| minutes_to(project, end_tick));
+    let request_mebibytes = request_bytes as f64 / 1_048_576.0;
+    LONGEST_TRACK_MEBIBYTES_A_MINUTE * longest
+        + EACH_TRACK_MEBIBYTES_A_MINUTE * all
+        + SILENCE_MEBIBYTES_A_MINUTE * (range - longest).max(0.0)
+        + REQUEST_TIMES_OVER * request_mebibytes
+}
+
+/// What the browser's rule counted while it rendered on the page's own thread: for each track
+/// that sounds before `end_tick`, the minutes from the song's start to the range's end, or to
+/// where its sound ends when a note that starts before the end runs past it — the renderer
+/// always works from the start, whatever range it hands back, and a note that starts before the
+/// end is made whole — scaled by the sample rate. Read from the project's timing, without
+/// expanding the song into a performance, which is most of what a render costs. A project whose
+/// timing is invalid counts nothing: the render refuses it and says why. The estimate measures
+/// each track to its own sound's end instead, so a short track beside a long one is not charged
+/// for the long one's length; this is kept beside it with its cases, which the estimate's
+/// measure differs from only where a track falls silent before the range ends.
+#[cfg(test)]
 fn track_minutes(project: &Project, end_tick: Option<u64>) -> f64 {
     let end_tick = end_tick.unwrap_or_else(|| project.end_tick());
-    let Ok(timing) = project.timing() else {
-        return 0.0;
-    };
-    let sounding_seconds: f64 = project
+    sound_ends(project, end_tick)
+        .map(|tick| minutes_to(project, tick.max(end_tick)))
+        .sum()
+}
+
+/// Where the sound of each unmuted track that sounds before `end_tick` ends, one a track.
+fn sound_ends(project: &Project, end_tick: u64) -> impl Iterator<Item = u64> + '_ {
+    project
         .tracks
         .iter()
         .filter(|track| !track.muted)
-        .filter_map(|track| last_sounding_tick(project, track, end_tick))
-        .map(|tick| timing.seconds_at(tick))
-        .sum();
-    sounding_seconds / 60.0 * f64::from(project.sample_rate) / MEASURED_SAMPLE_RATE
+        .filter_map(move |track| last_sounding_tick(project, track, end_tick))
+}
+
+/// The minutes from the song's start to `tick`, scaled by the sample rate; none when the
+/// project's timing is invalid, which its render refuses and says why.
+fn minutes_to(project: &Project, tick: u64) -> f64 {
+    project.timing().map_or(0.0, |timing| {
+        timing.seconds_at(tick) * f64::from(project.sample_rate) / MEASURED_SAMPLE_RATE / 60.0
+    })
 }
 
 /// Where the sound of a track played up to `end_tick` ends, or `None` when nothing of it starts
-/// before then: `end_tick`, or later when a note that starts before it runs past it.
+/// before then: where its last note that starts before `end_tick` ends, which may be past it.
 fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option<u64> {
     let own_notes = track
         .notes
@@ -159,10 +226,7 @@ fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option
         .iter()
         .filter(|part| part.start_tick < end_tick)
         .filter_map(|part| last_tick_of_a_part(project, part, end_tick));
-    own_notes
-        .chain(part_notes)
-        .max()
-        .map(|last_tick| last_tick.max(end_tick))
+    own_notes.chain(part_notes).max()
 }
 
 /// Where the last of a part's notes ends, of those that start before `end_tick` and before the
@@ -269,28 +333,143 @@ mod tests {
     fn the_bach_invention_is_three_and_three_eighths_track_minutes() {
         let minutes = track_minutes(&fixture("bach"), None);
         assert!((minutes - 3.375).abs() < 1e-9, "{minutes}");
-        assert!(!Platform::Browser.renders_too_much(&fixture("bach"), None));
+        assert!(!Platform::Browser.renders_too_much(&fixture("bach"), None, 0));
+    }
+
+    /// The bytes of the request a fixture's render sends: its text, as Play writes it.
+    fn request_bytes(project: &Project) -> usize {
+        serde_json::to_string(project).unwrap().len()
     }
 
     #[test]
     fn the_fixtures_at_the_limit_play_and_the_one_a_bar_longer_does_not() {
-        for name in ["bach-at-the-limit", "chords-at-the-limit"] {
+        for name in [
+            "bach-at-the-limit",
+            "chords-at-the-limit",
+            "one-track-at-the-limit",
+        ] {
             let project = fixture(name);
-            let minutes = track_minutes(&project, None);
+            let bytes = request_bytes(&project);
+            let estimate = estimated_worker_mebibytes(&project, None, bytes);
             assert!(
-                (minutes - BROWSER_TRACK_MINUTES).abs() < 1e-9,
-                "{name}: {minutes}"
+                estimate <= BROWSER_WORKER_MEBIBYTES && estimate > BROWSER_WORKER_MEBIBYTES - 15.0,
+                "{name}: {estimate}"
             );
             assert!(
-                !Platform::Browser.renders_too_much(&project, None),
+                !Platform::Browser.renders_too_much(&project, None, bytes),
                 "{name}"
             );
         }
         let longer = fixture("chords-over-the-limit");
-        assert!(Platform::Browser.renders_too_much(&longer, None));
+        let bytes = request_bytes(&longer);
+        assert!(Platform::Browser.renders_too_much(&longer, None, bytes));
         let bar = longer.bar_ticks();
-        assert!(!Platform::Browser.renders_too_much(&longer, Some(2 * bar)));
-        assert!(!Platform::Desktop.renders_too_much(&longer, None));
+        assert!(!Platform::Browser.renders_too_much(&longer, Some(2 * bar), bytes));
+        assert!(!Platform::Desktop.renders_too_much(&longer, None, bytes));
+    }
+
+    #[test]
+    fn the_estimate_now_admits_a_fixture_the_track_minute_rule_refused() {
+        let project = fixture("one-track-at-the-limit");
+        assert!(track_minutes(&project, None) > 13.0);
+        assert!(!Platform::Browser.renders_too_much(&project, None, request_bytes(&project)));
+    }
+
+    /// One track of a note a beat at 120 beats a minute, `minutes` long, at `sample_rate`.
+    fn one_track_of(minutes: u64, sample_rate: u32) -> Project {
+        let mut project = two_tracks_of(minutes * 120);
+        project.tracks.truncate(1);
+        project.sample_rate = sample_rate;
+        project
+    }
+
+    /// `tracks` tracks of `minutes` each, at 48 kHz.
+    fn tracks_of(tracks: usize, minutes: u64) -> Project {
+        let mut project = one_track_of(minutes, 48_000);
+        let track = project.tracks[0].clone();
+        for _ in 1..tracks {
+            project.add_track(track.clone()).unwrap();
+        }
+        project
+    }
+
+    #[test]
+    fn the_estimate_is_at_or_over_every_render_the_worker_was_measured_at() {
+        // Tracks, minutes each, and the worker's memory measured for them, in mebibytes.
+        for (tracks, minutes, measured) in [
+            (1, 30, 1922.0),
+            (2, 15, 1195.0),
+            (4, 15, 1662.0),
+            (2, 30, 2388.0),
+            (1, 60, 3842.0),
+        ] {
+            let estimate = estimated_worker_mebibytes(&tracks_of(tracks, minutes), None, 0);
+            assert!(
+                estimate >= measured,
+                "{tracks} of {minutes}: {estimate} for {measured}"
+            );
+        }
+        let one_of_thirty = estimated_worker_mebibytes(&tracks_of(1, 30), None, 0);
+        assert!((one_of_thirty - 2250.0).abs() < 1e-6, "{one_of_thirty}");
+    }
+
+    #[test]
+    fn a_song_at_another_rate_is_estimated_in_proportion_to_its_rate_and_no_more() {
+        let at_48 = estimated_worker_mebibytes(&one_track_of(2, 48_000), None, 0);
+        for rate in [8_000, 44_100, 96_000, 192_000] {
+            let estimate = estimated_worker_mebibytes(&one_track_of(2, rate), None, 0);
+            let expected = at_48 * f64::from(rate) / 48_000.0;
+            assert!(
+                (estimate - expected).abs() < 1e-6,
+                "{rate}: {estimate}, not {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_pad_with_ten_short_parts_is_charged_for_each_track_s_own_minutes() {
+        let project = fixture("pad-and-ten-parts");
+        let estimate = estimated_worker_mebibytes(&project, None, request_bytes(&project));
+        assert!(estimate <= BROWSER_WORKER_MEBIBYTES, "{estimate}");
+        // Each track charged for the longest, as the rule before it counted them, is eleven
+        // times the pad.
+        let charged_the_longest = 75.0 * track_minutes(&project, None);
+        assert!(
+            charged_the_longest > 11.0 * 75.0 * 11.9,
+            "{charged_the_longest}"
+        );
+        assert!(
+            charged_the_longest > BROWSER_WORKER_MEBIBYTES,
+            "{charged_the_longest}"
+        );
+    }
+
+    #[test]
+    fn a_range_whose_end_is_far_past_the_last_sound_is_charged_for_its_silence() {
+        let project = one_track_of(1, 48_000);
+        let to_its_end = estimated_worker_mebibytes(&project, None, 0);
+        let ten_minutes = Some(10 * 120 * 480);
+        let past_it = estimated_worker_mebibytes(&project, ten_minutes, 0);
+        assert!(
+            (past_it - to_its_end - 9.0 * 22.0).abs() < 1e-6,
+            "{past_it}"
+        );
+        // A range in which nothing sounds is charged for its silence alone.
+        let mut silent = project.clone();
+        silent.tracks[0].muted = true;
+        let silence = estimated_worker_mebibytes(&silent, ten_minutes, 0);
+        assert!((silence - 10.0 * 22.0).abs() < 1e-6, "{silence}");
+        assert!(Platform::Browser.renders_too_much(&silent, Some(47 * 120 * 480), 0));
+    }
+
+    #[test]
+    fn the_request_s_bytes_are_counted_three_times_over() {
+        let project = one_track_of(1, 48_000);
+        let without = estimated_worker_mebibytes(&project, None, 0);
+        let with = estimated_worker_mebibytes(&project, None, 100 * 1_048_576);
+        assert!((with - without - 300.0).abs() < 1e-6, "{with}");
+        assert!(Platform::Browser.renders_too_much(&project, None, 400 * 1_048_576));
+        assert!(!Platform::Browser.renders_too_much(&project, None, 0));
     }
 
     #[test]

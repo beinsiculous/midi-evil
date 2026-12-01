@@ -161,6 +161,9 @@ pub enum PlayingState {
     Stopped,
     Rendering,
     Cancelling,
+    /// The render has answered and its sound is still being handed to the device: a state of
+    /// its own, which reads as rendering, since nothing is heard yet.
+    HandingOver,
     Playing,
     Recording,
 }
@@ -169,7 +172,7 @@ impl PlayingState {
     pub fn word(self) -> &'static str {
         match self {
             Self::Stopped => "stopped",
-            Self::Rendering => "rendering",
+            Self::Rendering | Self::HandingOver => "rendering",
             Self::Cancelling => "cancelling",
             Self::Playing => "playing",
             Self::Recording => "recording",
@@ -254,6 +257,87 @@ pub const PREVIEW_NOT_HEARD: &str = "The browser is not playing the sound; press
 /// Why a take has no preview when its device never ran or stopped running: the take goes on, so
 /// pressing Play, which would end it, is not offered.
 pub const PREVIEW_DEVICE_NOT_RUNNING: &str = "the browser is not playing the sound.";
+
+/// Said when a render begins where it runs elsewhere, so a person who pressed Play knows the page
+/// is working and goes on answering; the desktop shows the same words without saying them.
+pub const RENDERING_ELSEWHERE: &str = "Rendering in the background…";
+
+/// Said when a render elsewhere or the hand-over of its sound is cancelled.
+pub const RENDER_STOPPED: &str = "Render stopped.";
+
+/// Said when Record is pressed where the song renders elsewhere: the take is made, and begins,
+/// with its clock, only when the song is heard.
+pub const TAKE_WAITS_FOR_THE_SONG: &str = "Rendering; the take begins when the song does.";
+
+/// Said when a take that was waiting for its song is stopped before it began.
+pub const TAKE_STOPPED_BEFORE_IT_BEGAN: &str =
+    "Stopped before the take began; nothing was recorded.";
+
+/// Why the desktop's audio refuses a sound held outside the application, which it is never
+/// given; after "Could not start audio preview: ".
+#[cfg(not(target_arch = "wasm32"))]
+pub const DESKTOP_PLAYS_ONLY_SAMPLES: &str =
+    "the desktop plays only the samples it rendered itself";
+
+/// Said when Resample is asked for where the song renders elsewhere: a resampled section becomes
+/// samples in the patch, and there the rendered sound never reaches the application.
+pub const RESAMPLING_NOT_IN_THE_BROWSER: &str =
+    "Resampling a section is not available in the browser yet.";
+
+/// Why a render that ran elsewhere ended without a sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderWorkerFailure {
+    /// The worker could not be made, or its script, its glue or its module did not load; with
+    /// the reason the browser gave, when it gave one.
+    CouldNotLoad(Option<String>),
+    /// It did not say it was ready, or that it had started, within its deadline.
+    DidNotStartInTime,
+    /// Its script or its module belongs to another release of the page than the page's own.
+    AnotherRelease,
+    /// It stopped unexpectedly, and its panic's own message was handed over.
+    Panicked(String),
+    /// It stopped with nothing said: an exhausted memory reaches no panic hook, so running out
+    /// of memory and any other stop cannot honestly be told apart.
+    StoppedUnexpectedly,
+    /// It sent something that could not be read.
+    CouldNotRead,
+    /// The page was left while it rendered, and has been come back to.
+    PageLeft,
+}
+
+/// What a render that ended elsewhere without a sound says, after "Could not render audio: ".
+pub fn render_worker_failure(failure: &RenderWorkerFailure) -> String {
+    match failure {
+        RenderWorkerFailure::CouldNotLoad(None) => "the render worker did not load".to_owned(),
+        RenderWorkerFailure::CouldNotLoad(Some(reason)) => {
+            format!("the render worker did not load: {reason}")
+        }
+        RenderWorkerFailure::DidNotStartInTime => {
+            "the render worker did not start in time".to_owned()
+        }
+        RenderWorkerFailure::AnotherRelease => {
+            "the render worker belongs to another release of this page; reload the page".to_owned()
+        }
+        RenderWorkerFailure::Panicked(message) => {
+            format!("the render stopped unexpectedly: {message}")
+        }
+        RenderWorkerFailure::StoppedUnexpectedly => {
+            "the render ran out of memory or stopped unexpectedly".to_owned()
+        }
+        RenderWorkerFailure::CouldNotRead => {
+            "what the render worker sent could not be read".to_owned()
+        }
+        RenderWorkerFailure::PageLeft => {
+            "the render stopped when the page was left; press Play again".to_owned()
+        }
+    }
+}
+
+/// What a sound that could not be handed to the page's audio says, after "Could not render
+/// audio: ".
+pub fn hand_over_failed(reason: &str) -> String {
+    format!("the sound could not be handed to the browser's audio: {reason}")
+}
 
 /// What a take says whenever it goes on without its preview, whatever the reason: the take is
 /// not lost with the sound, and saying only that the preview failed would leave a person to

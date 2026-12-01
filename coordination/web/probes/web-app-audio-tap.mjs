@@ -151,14 +151,32 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
   };
   // The longest wait between two animation frames that overlaps `from` to `to`: how long the page
   // answered nothing then. A wait that began before `from` or ended after `to` counts, so a stall
-  // that spans the whole window is never missed for want of a frame inside it.
+  // that spans the whole window is never missed for want of a frame inside it. Each frame is
+  // measured by its timestamp and by the clock read when its callback ran, and the larger gap is
+  // the answer: Chromium stamps a frame that ran late with the time it was due, which hides a
+  // block of a few tens of milliseconds from the timestamps alone.
   audio.longestFrameBetween = (from, to = Infinity) => {
     let longest = 0;
     for (let index = 1; index < audio.frames.length; index += 1) {
       const [before, after] = [audio.frames[index - 1], audio.frames[index]];
-      if (after >= from && before <= to) longest = Math.max(longest, after - before);
+      if (after.ran >= from && before.ran <= to) {
+        longest = Math.max(longest, after.stamped - before.stamped, after.ran - before.ran);
+      }
     }
     return longest;
+  };
+  // Every frame between `from` and `to` longer than `milliseconds` by either clock, for a row to
+  // print beside its bound: when each ended, and how long it took by each.
+  audio.framesOver = (milliseconds, from, to = Infinity) => {
+    const over = [];
+    for (let index = 1; index < audio.frames.length; index += 1) {
+      const [before, after] = [audio.frames[index - 1], audio.frames[index]];
+      const [ran, stamped] = [after.ran - before.ran, after.stamped - before.stamped];
+      if (after.ran >= from && before.ran <= to && Math.max(ran, stamped) > milliseconds) {
+        over.push({ endedAt: Math.round(after.ran - from), ran: Math.round(ran), stamped: Math.round(stamped) });
+      }
+    }
+    return over;
   };
   audio.block = (milliseconds) => {
     const until = performance.now() + milliseconds;
@@ -166,8 +184,8 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
       // The page's thread is held, as a long render holds it.
     }
   };
-  const frame = (time) => {
-    audio.frames.push(time);
+  const frame = (stamped) => {
+    audio.frames.push({ stamped, ran: performance.now() });
     if (audio.frames.length > 20000) audio.frames.splice(0, 10000);
     requestAnimationFrame(frame);
   };

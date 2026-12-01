@@ -27,12 +27,12 @@ fn the_bach_invention_at_the_limit_is_the_tracked_project_played_again_and_cut_t
     let at_the_limit = Project::load(fixtures.join("bach-at-the-limit.evil")).unwrap();
     let once = bach.end_tick();
     let cut = at_the_limit.end_tick();
-    assert!(once < cut && cut < 2 * once, "{once} {cut}");
+    assert!(once < cut, "{once} {cut}");
     let mut expected = bach.clone();
     expected.name = "bach-at-the-limit".to_owned();
     for (track, played) in expected.tracks.iter_mut().zip(&bach.tracks) {
-        track.notes = [0, once]
-            .into_iter()
+        track.notes = (0..cut.div_ceil(once))
+            .map(|repeat| repeat * once)
             .flat_map(|offset| {
                 played.notes.iter().map(move |note| evil_project::Note {
                     start_tick: note.start_tick + offset,
@@ -61,7 +61,17 @@ fn every_tracked_project_starts_the_workstation_from_its_text_with_no_file_behin
         let creation = eframe::CreationContext::_new_kittest(egui::Context::default());
         let dialogs = Box::new(super::test_harness::ScriptedDialogs::default());
         let output = Box::new(crate::preview::DesktopPreviewOutput);
-        let app = StudioApp::with_project_text(&creation, dialogs, output, &name, &text).unwrap();
+        let midi_ports = Box::new(crate::desktop_midi::DesktopMidiPorts::default());
+        let app = StudioApp::with_project_text(
+            &creation,
+            dialogs,
+            output,
+            midi_ports,
+            Box::new(()),
+            &name,
+            &text,
+        )
+        .unwrap();
         assert_eq!(app.project, Project::from_json(&text).unwrap(), "{name}");
         assert!(app.project_path.is_none() && !app.dirty, "{name}");
         assert!(
@@ -70,9 +80,21 @@ fn every_tracked_project_starts_the_workstation_from_its_text_with_no_file_behin
         );
         opened += 1;
     }
-    assert_eq!(opened, 15);
+    assert_eq!(opened, 21);
     let creation = eframe::CreationContext::_new_kittest(egui::Context::default());
     let dialogs = Box::new(super::test_harness::ScriptedDialogs::default());
     let output = Box::new(crate::preview::DesktopPreviewOutput);
-    assert!(StudioApp::with_project_text(&creation, dialogs, output, "broken.evil", "{").is_err());
+    let midi_ports = Box::new(crate::desktop_midi::DesktopMidiPorts::default());
+    assert!(
+        StudioApp::with_project_text(
+            &creation,
+            dialogs,
+            output,
+            midi_ports,
+            Box::new(()),
+            "broken.evil",
+            "{"
+        )
+        .is_err()
+    );
 }

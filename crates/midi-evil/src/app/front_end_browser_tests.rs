@@ -177,7 +177,13 @@ fn in_the_browser_record_is_reached_available_and_starts_a_take() {
     let pressed = spoken(&mut harness, vec![plain(egui::Key::Enter)]);
     assert_eq!(
         pressed.happened.outcome.as_deref(),
-        Some("Recording the unique timeline with the independent recording clock.")
+        Some("Rendering; the take begins when the song does.")
+    );
+    assert!(harness.app.recorder.is_some());
+    let said = frames_until_rendered(&mut harness);
+    assert_eq!(
+        said,
+        ["Recording the unique timeline with the independent recording clock."]
     );
     assert!(harness.app.recorder.is_some());
     harness.app.stop_preview();
@@ -211,9 +217,14 @@ pub(super) fn lines(tracks: usize, beats: u64) -> Project {
     project
 }
 
+/// Eight tracks of six minutes: a little more than the browser's worker is estimated to hold.
+pub(super) fn over_the_limit() -> Project {
+    lines(8, 6 * 120)
+}
+
 #[test]
 fn in_the_browser_a_preview_over_the_limit_is_refused_aloud_and_nothing_renders() {
-    let mut harness = browser(lines(5, 121));
+    let mut harness = browser(over_the_limit());
     let output = harness.play_on_a_scripted_output();
     let frame = spoken(&mut harness, vec![plain(egui::Key::Space)]);
     assert_eq!(
@@ -229,18 +240,27 @@ fn in_the_browser_a_preview_over_the_limit_is_refused_aloud_and_nothing_renders(
     assert_eq!(output.plays(), 1, "its first bars play");
     harness.app.stop_preview();
 
-    let mut at_the_limit = browser(lines(5, 120));
-    at_the_limit.play_on_a_scripted_output();
-    spoken(&mut at_the_limit, vec![plain(egui::Key::Space)]);
-    assert!(
-        at_the_limit.transport_started_then_stopped(),
-        "the limit itself plays"
+    // The limit itself plays: Space begins its render, through workers a test plays the page's
+    // part for, so nothing of it is rendered here.
+    let at_the_limit = lines(8, 5 * 120);
+    let (mut harness, workers, _output) = super::render_elsewhere_tests::elsewhere(at_the_limit);
+    let frame = spoken(&mut harness, vec![plain(egui::Key::Space)]);
+    assert_eq!(
+        frame.happened.outcome.as_deref(),
+        Some("Rendering in the background…")
     );
+    assert_eq!(workers.count(), 1, "the limit itself plays");
+    let request = workers.worker(0).borrow().request.clone();
+    assert_eq!(
+        Project::from_json(&request.project_text).unwrap(),
+        harness.app.project
+    );
+    harness.app.stop_preview();
 }
 
 #[test]
 fn on_the_desktop_no_preview_is_too_much() {
-    let mut harness = Harness::new(lines(5, 121));
+    let mut harness = Harness::new(over_the_limit());
     harness.play_on_a_scripted_output();
     harness.focus_roll();
     spoken(&mut harness, vec![plain(egui::Key::Space)]);

@@ -34,6 +34,8 @@ mod one_action_tests;
 mod patch_toolbar;
 mod recording;
 #[cfg(test)]
+mod render_elsewhere_tests;
+#[cfg(test)]
 mod shown_tests;
 #[cfg(test)]
 mod song_tests;
@@ -69,11 +71,12 @@ use crate::launch::LaunchOptions;
 use crate::midi_ports::MidiPorts;
 use crate::patch_lab::{self, PatchLab};
 use crate::piano_roll::{self, RollState};
-use crate::preview_output::{PlayingPreview, PreviewOutput};
+use crate::preview_output::{PlayingPreview, PreviewOutput, PreviewStart};
 use crate::regions::{self, Region};
+use crate::render_elsewhere::RenderElsewhere;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_job::WavExportQueue;
-use crate::render_job::{RenderJob, RenderOwner};
+use crate::render_job::{RenderJob, RenderOwner, RenderSuccess, WorkerPlace};
 use crate::transport::Transport;
 
 pub struct StudioApp {
@@ -100,8 +103,13 @@ pub struct StudioApp {
     show_about: bool,
     preview: Option<Box<dyn PlayingPreview>>,
     preview_output: Box<dyn PreviewOutput>,
+    /// What the status says once a preview that is still being handed over has started; until
+    /// then it says a render is running.
+    preview_status_once_started: Option<String>,
     /// When, by the frame's clock, the playing preview's device was last seen stop running.
     preview_device_stopped_at: Option<f64>,
+    /// Where a render runs when it runs elsewhere than on a thread of the application's own.
+    render_elsewhere: Box<dyn RenderElsewhere>,
     mixer: MixerState,
     transport: Transport,
     instance: Option<SingleInstance>,
@@ -127,6 +135,10 @@ pub struct StudioApp {
     beats_binding: Option<(usize, String)>,
     recorder: Option<crate::recording::Recorder>,
     recording_started_at: Option<web_time::Instant>,
+    /// Whether the take is made and waits for its song: where the song renders elsewhere it is
+    /// heard seconds after Record, and a take begins with it, so the two agree. Until it begins
+    /// no clock runs and nothing is taken.
+    take_waits_for_its_song: bool,
     recording_snapshot: Option<Snapshot<undo::EditorSelection>>,
     record_quantize: bool,
     midi_input: crate::midi_input::MidiInput,
@@ -148,6 +160,8 @@ pub struct StudioApp {
     /// The files given for the open document, which its references resolve against where there
     /// is no directory to read them from.
     document_sources: MemorySources,
+    #[cfg(feature = "gate")]
+    gate: gate::Settings,
 }
 
 /// How long a preview's device may stay stopped before the preview is given up, in seconds: a
@@ -186,6 +200,9 @@ enum PendingRender {
 struct AcceptedRender {
     action: PendingRender,
     snapshot: std::sync::Arc<evil_render::RenderSnapshot>,
+    /// Where it runs, with the request gathered for it when that is elsewhere, so that a queued
+    /// render sends the project as it was when it was asked for and nothing is read twice.
+    place: WorkerPlace,
 }
 
 enum PatchLabAction {
@@ -205,6 +222,7 @@ impl StudioApp {
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
         midi_ports: Box<dyn MidiPorts>,
+        render_elsewhere: Box<dyn RenderElsewhere>,
     ) -> Self {
         let egui_context = &context.egui_ctx;
         Self::with_dialogs(
@@ -215,9 +233,14 @@ impl StudioApp {
             dialogs,
             preview_output,
             midi_ports,
+            render_elsewhere,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one for each seam the application is handed, beside the launch and its context"
+    )]
     fn with_dialogs(
         context: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
@@ -226,6 +249,7 @@ impl StudioApp {
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
         midi_ports: Box<dyn MidiPorts>,
+        render_elsewhere: Box<dyn RenderElsewhere>,
     ) -> Self {
         theme::install(context);
         crate::platform::install(context, crate::platform::Platform::of_this_build());
@@ -248,7 +272,9 @@ impl StudioApp {
             show_about: true,
             preview: None,
             preview_output,
+            preview_status_once_started: None,
             preview_device_stopped_at: None,
+            render_elsewhere,
             mixer: MixerState::default(),
             transport: Transport::new(1_920),
             instance,
@@ -274,6 +300,7 @@ impl StudioApp {
             beats_binding: None,
             recorder: None,
             recording_started_at: None,
+            take_waits_for_its_song: false,
             recording_snapshot: None,
             record_quantize: true,
             midi_input: crate::midi_input::MidiInput::new(midi_ports),
@@ -292,6 +319,8 @@ impl StudioApp {
             show_key_help: false,
             dialogs,
             document_sources: MemorySources::default(),
+            #[cfg(feature = "gate")]
+            gate: gate::Settings::default(),
         };
         if let Err(error) = app.add_track_quietly() {
             app.status = format!("Could not add a track: {error}");
@@ -562,12 +591,7 @@ impl StudioApp {
                  Only one sample oscillator can be active.",
             )
             .clicked() {
-                let (start_tick, end_tick) = self.transport.range();
-                self.start_render(PendingRender::Resample {
-                    track_index: lab.track_index,
-                    start_tick,
-                    end_tick,
-                });
+                self.resample_section(lab.track_index);
             }
             let recording = lab.recording_active();
             let record_label = if recording { "Stop & embed mic" } else { "Record mic to Osc A" };
@@ -588,29 +612,54 @@ impl StudioApp {
         });
     }
 
-    /// Play, as a person asks for it: refused aloud, and nothing rendered, when it is more than
-    /// this platform renders.
-    fn play(&mut self, platform: crate::platform::Platform) {
-        if self.preview_is_too_much(platform) {
-            self.report(crate::speech::TOO_MUCH_TO_PLAY);
+    /// Renders the transport's section to embed in `track_index`'s patch, where the platform
+    /// resamples; elsewhere it is refused aloud before anything is gathered or rendered, and
+    /// nothing else changes.
+    fn resample_section(&mut self, track_index: usize) {
+        if !self.platform().resamples() {
+            self.report(crate::speech::RESAMPLING_NOT_IN_THE_BROWSER);
             return;
         }
-        self.preview_project();
-    }
-
-    /// Whether the transport's range is more than `platform` renders before it plays.
-    fn preview_is_too_much(&self, platform: crate::platform::Platform) -> bool {
-        let (_, end_tick) = self.transport.range();
-        platform.renders_too_much(&self.project, end_tick)
-    }
-
-    fn preview_project(&mut self) {
         let (start_tick, end_tick) = self.transport.range();
-        self.start_render(PendingRender::Preview {
+        self.start_render(PendingRender::Resample {
+            track_index,
+            start_tick,
+            end_tick,
+        });
+    }
+
+    /// Play, as a person asks for it: refused aloud, and nothing rendered, when it is more than
+    /// this platform renders. A render elsewhere says it has begun, since the page goes on
+    /// answering meanwhile.
+    fn play(&mut self, platform: crate::platform::Platform) {
+        if !self.preview_unless_too_much(platform) {
+            self.report(crate::speech::TOO_MUCH_TO_PLAY);
+        } else if platform.renders_elsewhere()
+            && self.render_job.is_some()
+            && self.queued_render.is_none()
+        {
+            self.report(crate::speech::RENDERING_ELSEWHERE);
+        }
+    }
+
+    /// Renders the transport's range to play, unless it is more than `platform` renders, when
+    /// nothing is made; says whether it was not too much.
+    fn preview_unless_too_much(&mut self, platform: crate::platform::Platform) -> bool {
+        self.start_render_within(self.preview_action(), Some(platform))
+    }
+
+    #[cfg(test)]
+    fn preview_project(&mut self) {
+        self.start_render(self.preview_action());
+    }
+
+    fn preview_action(&self) -> PendingRender {
+        let (start_tick, end_tick) = self.transport.range();
+        PendingRender::Preview {
             start_tick,
             end_tick,
             repeat: self.transport.repeat,
-        });
+        }
     }
 
     fn queued_export_blocks_source_write(&self) -> bool {
@@ -683,6 +732,20 @@ impl StudioApp {
                 end_tick,
             ))
         };
+        let place = match &action {
+            PendingRender::Preview {
+                start_tick,
+                end_tick,
+                ..
+            }
+            | PendingRender::Resample {
+                start_tick,
+                end_tick,
+                ..
+            } => self.place_of_a_range(*start_tick, *end_tick),
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => WorkerPlace::Thread,
+        };
         let snapshot = match &action {
             #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { queue, .. } => queue.snapshot(),
@@ -708,23 +771,72 @@ impl StudioApp {
                 self.instrument_sources(),
             )),
         };
-        AcceptedRender { action, snapshot }
+        AcceptedRender {
+            action,
+            snapshot,
+            place,
+        }
+    }
+
+    /// Where a render of a range runs: on a thread of its own, or, where the platform renders
+    /// elsewhere, from the request gathered for it now.
+    fn place_of_a_range(&self, start_tick: u64, end_tick: Option<u64>) -> WorkerPlace {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.platform().renders_elsewhere() {
+            return WorkerPlace::Thread;
+        }
+        WorkerPlace::Elsewhere(crate::render_elsewhere::gather(
+            &self.project,
+            self.instrument_sources().as_ref(),
+            start_tick,
+            end_tick,
+        ))
     }
 
     fn start_render(&mut self, action: PendingRender) {
+        self.start_render_within(action, None);
+    }
+
+    /// Starts `action`; with `limit`, only if it is not more than that platform renders, which
+    /// is judged on the request gathered for it and refused with nothing made. Says whether it
+    /// was not refused for that.
+    fn start_render_within(
+        &mut self,
+        action: PendingRender,
+        limit: Option<crate::platform::Platform>,
+    ) -> bool {
         if self.file_export_in_progress() {
             self.report("WAV export in progress; cancel it before requesting another render");
-            return;
+            return true;
         }
-        if Self::is_file_render(&action)
+        let ends_a_take = Self::is_file_render(&action)
             || matches!(
                 action,
                 PendingRender::Resample { .. } | PendingRender::Preview { .. }
-            )
-        {
-            self.finish_recording();
-        }
-        let accepted = self.accept_render(action);
+            );
+        let accepted = match limit {
+            // Judged before anything is ended, so a refused preview changes nothing: a take
+            // goes on as it was. A take the preview does end is committed first and the
+            // request gathered again, so that what is sent holds it.
+            Some(platform) => {
+                let judged = self.accept_render(action);
+                if self.is_too_much(&judged, platform) {
+                    return false;
+                }
+                if ends_a_take && self.recorder.is_some() {
+                    self.finish_recording();
+                    self.accept_render(judged.action)
+                } else {
+                    judged
+                }
+            }
+            None => {
+                if ends_a_take {
+                    self.finish_recording();
+                }
+                self.accept_render(action)
+            }
+        };
         self.recording_commit_status = None;
         if self.render_job.is_some() {
             self.stop_preview();
@@ -735,14 +847,32 @@ impl StudioApp {
             } else {
                 self.status = "Cancelling current render; requested action queued…".to_owned();
             }
-            return;
+            return true;
         }
         self.stop_preview();
         self.start_render_now(accepted);
+        true
+    }
+
+    /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
+    /// the request that would be sent for it, which is exactly what the estimate counts.
+    fn is_too_much(&self, accepted: &AcceptedRender, platform: crate::platform::Platform) -> bool {
+        let PendingRender::Preview { end_tick, .. } = accepted.action else {
+            return false;
+        };
+        let request_bytes = match &accepted.place {
+            WorkerPlace::Elsewhere(Ok(request)) => request.bytes(),
+            _ => 0,
+        };
+        platform.renders_too_much(&self.project, end_tick, request_bytes)
     }
 
     fn start_render_now(&mut self, accepted: AcceptedRender) {
-        let AcceptedRender { action, snapshot } = accepted;
+        let AcceptedRender {
+            action,
+            snapshot,
+            place,
+        } = accepted;
         let job = match &action {
             PendingRender::Preview {
                 start_tick,
@@ -753,7 +883,14 @@ impl StudioApp {
                 start_tick,
                 end_tick,
                 ..
-            } => RenderJob::start_range(snapshot, *start_tick, *end_tick, &self.render_owner),
+            } => RenderJob::start_range(
+                snapshot,
+                *start_tick,
+                *end_tick,
+                &self.render_owner,
+                place,
+                self.render_elsewhere.as_mut(),
+            ),
             #[cfg(not(target_arch = "wasm32"))]
             PendingRender::Wav(output) => {
                 RenderJob::start_wav(snapshot, output.clone(), &self.render_owner)
@@ -842,11 +979,19 @@ impl StudioApp {
                     rendered.unsupported_mixer_automation_events,
                     rendered.skipped_drum_notes,
                 );
-                self.play_render(rendered.output, status, repeat);
+                self.play_render(rendered, status, repeat);
+            }
+            (Some(PendingRender::Resample { .. }), Ok(rendered))
+                if rendered.sound.held().is_some() =>
+            {
+                self.let_go_of_a_sound_nobody_plays(&rendered);
+                self.status = crate::speech::RESAMPLING_NOT_IN_THE_BROWSER.to_owned();
             }
             (Some(PendingRender::Resample { track_index, .. }), Ok(rendered)) => {
-                match evil_synth::SampleOscillator::from_stereo("Project section", &rendered.sound)
-                {
+                let crate::preview_output::PreviewSound::Samples(sound) = &rendered.sound else {
+                    unreachable!("a held sound is refused above");
+                };
+                match evil_synth::SampleOscillator::from_stereo("Project section", sound) {
                     Ok(sample) => {
                         if let Some(lab) = self
                             .patch_lab
@@ -996,11 +1141,21 @@ impl StudioApp {
         }
     }
 
+    /// Tells the front end that holds a render's sound that nothing will play it.
+    fn let_go_of_a_sound_nobody_plays(&mut self, rendered: &RenderSuccess) {
+        if let Some(held) = rendered.sound.held() {
+            self.render_elsewhere.let_go(held);
+        }
+    }
+
     fn finish_cancelled_render(
         &mut self,
         cancelled: Option<PendingRender>,
-        result: Result<crate::render_job::RenderSuccess, crate::render_job::RenderError>,
+        result: Result<RenderSuccess, crate::render_job::RenderError>,
     ) {
+        if let Ok(rendered) = &result {
+            self.let_go_of_a_sound_nobody_plays(rendered);
+        }
         match (cancelled, result) {
             #[cfg(not(target_arch = "wasm32"))]
             (Some(PendingRender::WavExport { current, mut queue }), Ok(success))
@@ -1051,30 +1206,71 @@ impl StudioApp {
             (Some(PendingRender::Preview { .. } | PendingRender::Resample { .. }), _)
                 if self.status == "Cancelling current render…" =>
             {
-                self.status = self
-                    .recording_commit_status
-                    .take()
-                    .unwrap_or_else(|| "Stopped".to_owned());
+                match self.recording_commit_status.take() {
+                    Some(status) => self.status = status,
+                    // A render elsewhere stops at once, and the page that goes on answering says
+                    // so; the desktop shows its word without saying it.
+                    None if self.platform().renders_elsewhere() => {
+                        self.report(crate::speech::RENDER_STOPPED);
+                    }
+                    None => self.status = "Stopped".to_owned(),
+                }
             }
             (Some(PendingRender::Preview { .. } | PendingRender::Resample { .. }), _) => {}
             _ => {}
         }
     }
 
-    fn play_render(&mut self, rendered: evil_render::RenderOutput, status: String, repeat: bool) {
+    fn play_render(&mut self, rendered: RenderSuccess, status: String, repeat: bool) {
         self.mixer.last_analysis = Some(rendered.mix_analysis.clone());
         self.mixer.last_channel_meters = rendered.channel_meters.clone();
+        let held = rendered.sound.held();
         let result = self
             .preview_output
             .play(rendered.sound, rendered.channel_meters, repeat);
         match result {
             Ok(player) => {
+                // A sound still being handed over is not yet heard: the status goes on saying a
+                // render runs until it starts.
+                if player.start() == PreviewStart::Started {
+                    self.status = status;
+                } else {
+                    self.preview_status_once_started = Some(status);
+                }
                 self.preview = Some(player);
                 self.preview_device_stopped_at = None;
-                self.status = status;
             }
             Err(error) => {
+                if let Some(held) = held {
+                    self.render_elsewhere.let_go(held);
+                }
                 self.report_no_preview(&error, format!("Could not start audio preview: {error}"));
+            }
+        }
+    }
+
+    /// Follows a preview whose sound is still being handed over: once started the status says
+    /// what plays; a hand-over that failed is said and the preview cleared. The front end asks
+    /// for the frame that sees either, so the application does not repaint while it waits.
+    fn poll_preview_start(&mut self) {
+        let Some(start) = self.preview.as_ref().map(|preview| preview.start()) else {
+            self.preview_status_once_started = None;
+            return;
+        };
+        match start {
+            PreviewStart::Starting => {}
+            PreviewStart::Started => {
+                if let Some(status) = self.preview_status_once_started.take() {
+                    self.status = status;
+                }
+            }
+            PreviewStart::Failed(reason) => {
+                if let Some(preview) = self.preview.take() {
+                    preview.stop();
+                }
+                self.preview_status_once_started = None;
+                let sentence = crate::speech::hand_over_failed(&reason);
+                self.report_no_preview(&sentence, format!("Could not render audio: {sentence}"));
             }
         }
     }
@@ -1094,10 +1290,12 @@ impl StudioApp {
     /// its middle, and says so: its position stands still meanwhile, so the transport would go
     /// on saying it plays a song nobody hears. `now` is the frame's clock, in seconds.
     fn stop_a_preview_nobody_hears(&mut self, now: f64) {
-        let running = self
-            .preview
-            .as_ref()
-            .is_none_or(|preview| preview.device_running());
+        // A sound still being handed over has not reached the device, however long that takes.
+        let watching_the_hand_over = self.watches_the_device_while_handing_over();
+        let running = self.preview.as_ref().is_none_or(|preview| {
+            (preview.start() != PreviewStart::Started && !watching_the_hand_over)
+                || preview.device_running()
+        });
         if running {
             self.preview_device_stopped_at = None;
             return;
@@ -1169,6 +1367,28 @@ impl StudioApp {
         }
     }
 
+    /// Stops the preview because a person asked: one whose sound was still being handed over
+    /// says it was stopped, as a cancelled render does, since nothing was heard of it — unless
+    /// the stop ended a take, which says so itself.
+    pub(super) fn stop_preview_as_asked(&mut self) {
+        let handing_over = self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.start() == PreviewStart::Starting);
+        let ends_a_take = self.recorder.is_some();
+        self.stop_preview();
+        if handing_over && !ends_a_take {
+            self.report(crate::speech::RENDER_STOPPED);
+        }
+    }
+
+    /// Whether the device watch looks while a sound is still being handed over: only the gate's
+    /// negative control, which shows its row would see the watch give up too soon, asks for it.
+    #[cfg(not(feature = "gate"))]
+    fn watches_the_device_while_handing_over(&self) -> bool {
+        false
+    }
+
     fn render_is_cancelling(&self) -> bool {
         self.render_job
             .as_ref()
@@ -1190,6 +1410,8 @@ impl StudioApp {
             }
             self.pending_render = None;
             self.status = "Cancelling current render…".to_owned();
+            // Work elsewhere has stopped already; the next frame says so.
+            self.request_frame();
         }
         self.withdraw_queued_render();
         self.stop_preview();
@@ -1225,7 +1447,7 @@ impl StudioApp {
                 self.cancel_active_render();
             }
         } else {
-            self.stop_preview();
+            self.stop_preview_as_asked();
         }
     }
 
@@ -1373,6 +1595,8 @@ impl eframe::App for StudioApp {
             .request_repaint_after(std::time::Duration::from_millis(100));
 
         self.poll_render();
+        self.poll_preview_start();
+        self.begin_a_take_that_waits_for_its_song();
         self.poll_instance(root.ctx());
         self.poll_midi_input();
         self.sync_sound_drafts();

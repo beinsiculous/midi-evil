@@ -45,5 +45,8 @@ evil-synth = { path = "../evil-synth", version = "0.1.0" }
 rfd = "0.17"
 
 [dev-dependencies]
+# The render worker's wire and work, without its entry, so the browser's renders run natively in
+# tests exactly as its worker would run them.
+evil-render-worker = { path = "../evil-render-worker", default-features = false }
 hound = "3"
 tempfile = "3"

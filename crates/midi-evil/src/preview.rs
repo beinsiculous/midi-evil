@@ -11,7 +11,7 @@ use rodio::mixer::MixerSource;
 use rodio::{DeviceSinkBuilder, DeviceSinkError, MixerDeviceSink, Player, Source};
 use web_time::Instant;
 
-use crate::preview_output::{MeterSnapshot, PlayingPreview, PreviewOutput};
+use crate::preview_output::{MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound};
 
 #[derive(Default)]
 struct MeterState {
@@ -219,12 +219,17 @@ impl PlayingPreview for PreviewPlayer {
 pub struct DesktopPreviewOutput;
 
 impl PreviewOutput for DesktopPreviewOutput {
+    /// The desktop renders in its own memory and is handed samples; a sound held elsewhere
+    /// never reaches it, and is refused if one ever did.
     fn play(
         &mut self,
-        sound: StereoSound,
+        sound: PreviewSound,
         channel_meters: Vec<(usize, ChannelMeter)>,
         repeats: bool,
     ) -> Result<Box<dyn PlayingPreview>, String> {
+        let PreviewSound::Samples(sound) = sound else {
+            return Err(crate::speech::DESKTOP_PLAYS_ONLY_SAMPLES.to_owned());
+        };
         PreviewPlayer::play_with_meters(sound, channel_meters, repeats)
             .map(|player| Box::new(player) as Box<dyn PlayingPreview>)
             .map_err(|error| error.to_string())

@@ -22,10 +22,13 @@ const RECORDING_STARTED = "Recording the unique timeline with the independent re
 const WITHOUT_PREVIEW = "Recording with the independent clock; audio preview unavailable: ";
 const TOO_MUCH = "Too much to play in the browser build yet.";
 const NOT_RUNNING = "the browser is not playing the sound.";
-const KEYS = { id: "stand-in-keys", name: "Stand-in Keys" };
+export const KEYS = { id: "stand-in-keys", name: "Stand-in Keys" };
 const PADS = { id: "stand-in-pads", name: "Stand-in Pads" };
 // An answer from the browser is said within the application's next wake, a tenth of a second.
 const ANSWER_MILLISECONDS = 1000;
+// A take begins with its song, which is rendered in a worker first.
+const TAKE_BEGINS_MILLISECONDS = 30000;
+const TAKE_WAITS = "Rendering; the take begins when the song does.";
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -33,7 +36,7 @@ function midi(probe, steer, ...values) {
   return probe.page.evaluate(steer, ...values);
 }
 
-const sentence = {
+export const sentence = {
   inputs: (count) => `MIDI inputs: ${count}.`,
   recordingFrom: (name) => `Recording MIDI from ${name}`,
   recorded: (notes, controllers) => `Recorded ${notes} notes and ${controllers} controller events; Undo removes the take.`,
@@ -66,7 +69,7 @@ async function writesFor(probe, milliseconds) {
 }
 
 // The fixture, and the stand-in's inputs added before anything is asked.
-async function start(probe, { project = "clean", tracks = 1, inputs = [], answer = "grant" } = {}) {
+export async function start(probe, { project = "clean", tracks = 1, inputs = [], answer = "grant" } = {}) {
   await midi(probe, ([given, how]) => {
     window.midiEvilMidi.answer = how;
     for (const input of given) window.midiEvilMidi.addInput(input.id, input.name, input);
@@ -80,7 +83,7 @@ async function refresh(probe, label = "Enter on Refresh MIDI inputs") {
 }
 
 // Refresh, and the answer the stand-in gives at once.
-async function refreshAndHear(probe, answer) {
+export async function refreshAndHear(probe, answer) {
   const pressed = await refresh(probe);
   const writes = await waitForWrite(probe, answer, ANSWER_MILLISECONDS, "Refresh", pressed.writes);
   probe.check(writes[0] === WAITING, `Refresh first wrote ${JSON.stringify(writes[0])}, not that it waits`);
@@ -98,28 +101,42 @@ async function choose(probe, name) {
   return chosen;
 }
 
-async function chooseAndHearIt(probe, input) {
+export async function chooseAndHearIt(probe, input) {
   const chosen = await choose(probe, `${input.name}, toggle button`);
   return waitForWrite(probe, sentence.recordingFrom(input.name), ANSWER_MILLISECONDS, `choosing ${input.name}`, chosen.writes);
 }
 
-// Record reached by Tab and pressed with Enter; `pressedAt` is when the Enter was sent.
-async function record(probe) {
+// Record reached by Tab and pressed with Enter; `pressedAt` is when the Enter was sent. The take
+// waits for its song, rendered in its worker, and the transport reads recording once it has begun
+// — with the song, or at once without it; `begun` are the writes made until then.
+export async function record(probe) {
   await probe.pressUntil("Tab", "Record, toggle button");
   const pressedAt = Date.now();
   const pressed = await probe.press("Enter", "Enter on Record");
   pressed.pressedAt = pressedAt;
   probe.check(plain(pressed.current).startsWith("Stop take, toggle button"), `after Record the button reads ${pressed.current}`);
+  pressed.begun = [...pressed.writes.map(plain)];
+  const until = Date.now() + TAKE_BEGINS_MILLISECONDS;
+  while ((await transportPhase(probe)) !== "recording" && Date.now() < until) {
+    await probe.settle(20);
+    pressed.begun.push(...(await probe.read()).writes.map(plain));
+  }
+  probe.check((await transportPhase(probe)) === "recording", `the take never began within ${TAKE_BEGINS_MILLISECONDS / 1000} s`);
   return pressed;
 }
 
-async function stopTake(probe) {
+// The transport's phase, as the gate's bundle publishes it.
+function transportPhase(probe) {
+  return probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.transportPhase);
+}
+
+export async function stopTake(probe) {
   await probe.pressUntil("Tab", "Stop take, toggle button");
   const stopped = await probe.press("Enter", "Enter on Stop take");
   return stopped.writes.map(plain);
 }
 
-function sendNote(probe, input, pitch, on = true) {
+export function sendNote(probe, input, pitch, on = true) {
   return midi(probe, ([id, bytes]) => window.midiEvilMidi.send(id, bytes), [input.id, on ? [0x90, pitch, 100] : [0x80, pitch, 0]]);
 }
 
@@ -140,7 +157,7 @@ function listenerLog(probe, input) {
 // The roll of the arranger's first track — entered from the arranger, unless it has focus
 // already — walked from its first note to its last: each note's pitch, bar and beat, and length
 // in beats, as the roll names it.
-async function notesInTheRoll(probe) {
+export async function notesInTheRoll(probe) {
   if (!plain(probe.last.current).startsWith("Piano roll")) {
     await probe.pressUntil("Alt+PageDown", "Song,");
     const opened = await probe.press("Enter", "Enter, into the roll");
@@ -161,7 +178,7 @@ async function notesInTheRoll(probe) {
 }
 
 // Where a note starts, in seconds, at the clean fixture's 120 beats a minute in 4 4.
-function secondsOf(note) {
+export function secondsOf(note) {
   return ((note.bar - 1) * 4 + note.beat - 1) * 0.5;
 }
 
@@ -434,7 +451,8 @@ export const MIDI_ROWS = {
       await refreshAndHear(probe, sentence.inputs(1));
       await chooseAndHearIt(probe, KEYS);
       const recording = await record(probe);
-      probe.check(recording.writes.map(plain).some((write) => write.includes(RECORDING_STARTED)), `Record wrote ${JSON.stringify(recording.writes)}`);
+      probe.check(recording.writes.map(plain).some((write) => write.includes(TAKE_WAITS)), `Record wrote ${JSON.stringify(recording.writes)}`);
+      probe.check(recording.begun.some((write) => write.includes(RECORDING_STARTED)), `the take began saying ${JSON.stringify(recording.begun)}`);
       await probe.pressUntil("Alt+PageDown", "Song,");
       // The moment the transport crosses into its next beat is a position known to within one
       // read; the note is sent then.
@@ -484,7 +502,7 @@ export const MIDI_ROWS = {
     fixture: "chords-over-the-limit",
     async run(probe) {
       await start(probe, { project: "chords-over-the-limit", tracks: 4, inputs: [KEYS] });
-      await setTransportBox(probe, "Loop end bar", "33");
+      await setTransportBox(probe, "Loop end bar", "205");
       await refreshAndHear(probe, sentence.inputs(1));
       await chooseAndHearIt(probe, KEYS);
       const startedAt = await probe.page.evaluate(() => performance.now());
@@ -519,7 +537,7 @@ export const MIDI_ROWS = {
       await refreshAndHear(probe, sentence.inputs(1));
       await chooseAndHearIt(probe, KEYS);
       const pressed = await record(probe);
-      await waitForWrite(probe, `${WITHOUT_PREVIEW}${NOT_RUNNING}`, 4500, "a context that never starts", pressed.writes);
+      await waitForWrite(probe, `${WITHOUT_PREVIEW}${NOT_RUNNING}`, 4500, "a context that never starts", pressed.begun);
       const seconds = (Date.now() - pressed.pressedAt) / 1000;
       probe.log(`    the sentence was said within ${seconds.toFixed(1)} s of Record`);
       probe.check(seconds <= 4.5, `the sentence took ${seconds.toFixed(1)} s, more than four`);
@@ -541,7 +559,7 @@ export const MIDI_ROWS = {
       await refreshAndHear(probe, sentence.inputs(1));
       await chooseAndHearIt(probe, KEYS);
       const pressed = await record(probe);
-      await waitForWrite(probe, `${WITHOUT_PREVIEW}the browser made no audio context: `, 2000, "a constructor that throws", pressed.writes);
+      await waitForWrite(probe, `${WITHOUT_PREVIEW}the browser made no audio context: `, 2000, "a constructor that throws", pressed.begun);
       await probe.pressUntil("Alt+PageDown", "Song,");
       const transport = await readTransport(probe, "I, the take going on");
       probe.check(transport.playing === "recording", `the transport reads ${transport.text}`);

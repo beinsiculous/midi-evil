@@ -43,6 +43,7 @@ import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
+import { WORKER_ROWS } from "./web-app-worker-rows.mjs";
 
 // Every row, each in the group it runs in. The groups run apart, each under its own deadline.
 const ROWS = Object.fromEntries(
@@ -52,6 +53,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(MATRIX_ROWS).map(([name, row]) => [name, { group: "matrix", bundle: "gate", ...row }]),
     ...Object.entries(PLAYING_ROWS).map(([name, row]) => [name, { group: "playing", bundle: "gate", ...row }]),
     ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
+    ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
   ],
 );
 
@@ -67,7 +69,7 @@ const VIEWPORT = { width: 1440, height: 900 };
 class ToolingFailure extends Error {}
 
 function parseArguments(argv) {
-  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, marker: null, groupSeconds: null };
+  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, marker: null, groupSeconds: null, gateQuery: null };
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
     if (flag === "--shows-desktop" || flag === "--midi-sends-nothing") {
@@ -85,6 +87,7 @@ function parseArguments(argv) {
     else if (flag === "--group") settings.group = value;
     else if (flag === "--marker") settings.marker = value;
     else if (flag === "--group-seconds") settings.groupSeconds = Number(value);
+    else if (flag === "--gate-query") settings.gateQuery = value;
     else throw new ToolingFailure(`unknown argument ${flag}`);
   }
   if (!settings.url || !["chromium", "firefox"].includes(settings.browser)) {
@@ -112,13 +115,18 @@ function selectedRows(settings) {
   return settings.rows ?? Object.keys(ROWS).filter((name) => !settings.group || ROWS[name].group === settings.group);
 }
 
-// The page a row starts on: its bundle's, with its fixture and, for the negative control, the
-// desktop's set of controls.
-function rowUrl(settings, row) {
+// The page a row starts on: its bundle's, with its fixture and the gate's settings it asks for,
+// and, for a negative control, the desktop's set of controls or the control's own setting.
+export function rowUrl(settings, row, query = row.query) {
   if (row.bundle !== "gate" && !settings.showsDesktop) return settings.url;
   if (!settings.gateUrl) throw new ToolingFailure("a row on the gate's bundle needs --gate-url");
-  const query = [row.fixture ? `fixture=${row.fixture}` : null, settings.showsDesktop ? "shows=desktop" : null].filter(Boolean);
-  return `${settings.gateUrl}${query.length ? `?${query.join("&")}` : ""}`;
+  const parts = [
+    row.fixture ? `fixture=${row.fixture}` : null,
+    query ?? null,
+    settings.showsDesktop ? "shows=desktop" : null,
+    settings.gateQuery,
+  ].filter(Boolean);
+  return `${settings.gateUrl}${parts.length ? `?${parts.join("&")}` : ""}`;
 }
 
 function loadPlaywright() {
@@ -478,7 +486,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["playing", "midi", "worker"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

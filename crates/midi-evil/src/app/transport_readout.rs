@@ -6,6 +6,7 @@
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
 use crate::key_help::AppCommand;
+use crate::preview_output::PreviewStart;
 use crate::regions::{self, Region};
 use crate::speech::{self, Meter, PlayingState, TransportState};
 
@@ -49,7 +50,7 @@ impl StudioApp {
             } else if self.render_job.is_some() {
                 self.cancel_active_render();
             } else if active {
-                self.stop_preview();
+                self.stop_preview_as_asked();
             } else {
                 self.play(platform);
             }
@@ -208,21 +209,36 @@ impl StudioApp {
         response.on_hover_text(speech::TRANSPORT_READOUT_HELP);
     }
 
-    /// What the transport is doing now, made from live state each time it is asked for.
-    pub(super) fn transport_state(&self) -> TransportState {
-        let playing = if self.recorder.is_some() {
+    /// What the transport is doing now: stopped, rendering, cancelling a render, handing a
+    /// rendered sound over to the device, playing or recording. A take that waits for its song
+    /// reads as its song does until it begins. Read-only, and asked by the browser gate's bundle
+    /// as well as the readout.
+    pub fn transport_phase(&self) -> PlayingState {
+        let handing_over = self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.start() == PreviewStart::Starting);
+        if self.recorder.is_some() && !self.take_waits_for_its_song {
             PlayingState::Recording
         } else if self.render_is_cancelling() {
             PlayingState::Cancelling
         } else if self.render_job.is_some() {
             PlayingState::Rendering
+        } else if handing_over {
+            PlayingState::HandingOver
         } else if self.preview.is_some() {
             PlayingState::Playing
+        } else if self.recorder.is_some() {
+            PlayingState::Recording
         } else {
             PlayingState::Stopped
-        };
+        }
+    }
+
+    /// What the transport is doing now, made from live state each time it is asked for.
+    pub(super) fn transport_state(&self) -> TransportState {
         TransportState {
-            playing,
+            playing: self.transport_phase(),
             tempo_beats_per_minute: self.project.tempo_bpm,
             meter: Meter::of(&self.project),
             position_tick: self.song_playhead_tick(),

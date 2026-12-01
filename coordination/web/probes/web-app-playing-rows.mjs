@@ -23,8 +23,13 @@ const PLAY_AT = { x: 368, y: 103 };
 const NOTE_SPACING_SECONDS = 0.5;
 const ONSET_TOLERANCE_SECONDS = 0.025;
 const RENDER_DEADLINE_MILLISECONDS = 30000;
+// No frame of the page may be longer while a render runs elsewhere or its sound is handed over.
+export const FRAME_BOUND_MILLISECONDS = 50;
 const STOPPED_SENTENCE = "The browser is not playing the sound; press Play again.";
 const TOO_MUCH = "Too much to play in the browser build yet.";
+const RENDER_STOPPED = "Render stopped.";
+const TAKE_WAITS = "Rendering; the take begins when the song does.";
+const TAKE_BEGINS = "Recording the unique timeline with the independent recording clock.";
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -136,8 +141,9 @@ async function expectInTime(probe, since, label) {
   probe.check(worst <= ONSET_TOLERANCE_SECONDS, `${label}: a note came ${(worst * 1000).toFixed(1)} ms off half a second after the last`);
 }
 
-// A key while the page is held, and the longest the page then answered nothing.
-async function longestFrame(probe, since, until = Infinity) {
+// The longest the page answered nothing between two of its clock's readings, by each frame's
+// callback clock as well as its timestamp.
+export async function longestFrame(probe, since, until = Infinity) {
   return tap(probe, ([from, to]) => window.midiEvilAudio.longestFrameBetween(from, to), [since, until]);
 }
 
@@ -288,7 +294,7 @@ export const PLAYING_ROWS = {
   },
 
   "space-twice-across-the-render": {
-    title: "Space twice with the render between: the second Space, sent while the page renders, stops it; the tap hears nothing and the transport reads stopped",
+    title: "Space twice with the render between: the second Space, sent while the worker renders, cancels it; no frame between them is over the bound, nothing is heard, the cancel is said and the transport reads stopped",
     // Chords that sound from the song's first frame: a preview started and then stopped within
     // one frame has no silence of the song's own to hide behind.
     fixture: "chords-at-the-limit",
@@ -296,18 +302,21 @@ export const PLAYING_ROWS = {
       await arranger(probe, "chords-at-the-limit", 4);
       const pressedAt = await pageNow(probe);
       await probe.page.keyboard.press("Space");
-      // The render runs in the next frame and holds the page for half a second or more; a key
-      // sent now waits in the browser until the render is done.
+      // The render runs in its worker for seconds; the page answers the second Space meanwhile.
       await wait(60);
+      const phase = await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.transportPhase);
+      probe.check(phase === "rendering", `between the two Spaces the transport's phase is ${phase}`);
       await probe.page.keyboard.press("Space");
       await probe.settle(500);
       const inputs = await tap(probe, (from) => window.midiEvilAudio.inputs.filter((input) => input.heardAt >= from && input.name === "keydown"), pressedAt);
       probe.check(inputs.length === 2, `${inputs.length} keydowns reached the page, not two`);
-      // The page was held between the two, and the second was sent 60 ms after the first: it
-      // was sent while the render held the page.
-      const held = inputs.length === 2 ? await longestFrame(probe, inputs[0].heardAt, inputs[1].heardAt) : 0;
-      probe.log(`    between the two Spaces the page was held ${Math.round(held)} ms`);
-      probe.check(held >= 300, `the page was not rendering between the two Spaces: its longest frame was ${Math.round(held)} ms`);
+      const longest = inputs.length === 2 ? await longestFrame(probe, inputs[0].heardAt, inputs[1].heardAt + 500) : Infinity;
+      probe.log(`    from the first Space to half a second past the second the longest frame was ${Math.round(longest)} ms`);
+      await logFramesOver(probe, pressedAt);
+      probe.check(longest <= FRAME_BOUND_MILLISECONDS, `a frame across the two Spaces took ${Math.round(longest)} ms`);
+      const said = (await probe.read()).writes.map(plain);
+      probe.log(`    written across the two Spaces: ${JSON.stringify(said)}`);
+      probe.check(said.some((text) => text.includes(RENDER_STOPPED)), `the cancel was not said: ${JSON.stringify(said)}`);
       const stopped = await readTransport(probe, "I, after both");
       probe.check(stopped.playing === "stopped", `after both the transport reads ${stopped.text}`);
       await wait(700);
@@ -382,8 +391,8 @@ export const PLAYING_ROWS = {
         await expectSilence(probe, pressedAt, label);
       };
       await refuse("Space, the whole of the chords a bar too long");
-      // Start bar 30 of 31, playing through to the end: the renderer still works from the start.
-      await setTransportBox(probe, "Start bar", "30");
+      // Start bar 202 of 203, playing through to the end: the renderer still works from the start.
+      await setTransportBox(probe, "Start bar", "202");
       await probe.pressUntil("Alt+PageDown", "Song,");
       await refuse("Space, its last two bars");
       // Bars 1 to 2, repeated: well within the limit.
@@ -398,7 +407,7 @@ export const PLAYING_ROWS = {
   },
 
   "record-plays-the-section": {
-    title: "Record starts a take and plays the section it repeats, heard; Stop take ends it, the tap falls silent",
+    title: "Record makes a take that waits for its song, which plays the section it repeats, heard, and begins with it; Stop take ends it, the tap falls silent",
     fixture: "long",
     async run(probe) {
       await enterTheEditor(probe);
@@ -406,9 +415,11 @@ export const PLAYING_ROWS = {
       await probe.expectFocus("Record, toggle button, not pressed");
       const pressedAt = await pageNow(probe);
       const pressed = await probe.press("Enter", "Enter on Record");
-      probe.expectWrites(pressed, ["Recording the unique timeline with the independent recording clock."], "Record");
+      const said = pressed.writes.map(plain);
+      probe.check(said[0]?.startsWith(TAKE_WAITS), `Record wrote ${JSON.stringify(said)}, not first that the take waits for its song`);
       probe.check(plain(pressed.current).startsWith("Stop take, toggle button"), `after Record the button reads ${pressed.current}`);
       await waitToHear(probe, pressedAt, "Record");
+      if (!said.some((text) => text.includes(TAKE_BEGINS))) await waitForWriteOf(probe, TAKE_BEGINS, "the take beginning with its song");
       const stopped = await probe.press("Enter", "Enter on Stop take");
       const stoppedAt = await pageNow(probe);
       probe.expectWrites(stopped, ["Recorded 0 notes and 0 controller events; Undo removes the take."], "Stop take");
@@ -426,8 +437,12 @@ export const PLAYING_ROWS = {
       });
       await arranger(probe, "long", 1);
       const failed = await probe.press("Space", "Space, with no context to be had");
-      await probe.settle(300);
-      const said = [...failed.writes, ...(await probe.read()).writes].map(plain);
+      const said = failed.writes.map(plain);
+      const until = Date.now() + RENDER_DEADLINE_MILLISECONDS;
+      while (!said.some((text) => text.startsWith("Could not start audio preview: ")) && Date.now() < until) {
+        await probe.settle(50);
+        said.push(...(await probe.read()).writes.map(plain));
+      }
       probe.log(`    written: ${JSON.stringify(said)}`);
       probe.check(
         said.some((text) => text.startsWith("Could not start audio preview: the browser made no audio context: ")),
@@ -511,26 +526,58 @@ export const PLAYING_ROWS = {
   },
 
   "frame-that-handles-play": {
-    title: "measured: the frame that handles Play, for the Bach invention, the invention at the limit and the four tracks of chords at the limit; none holds the page more than five seconds",
+    title: "the frames from Play to the first sound, each rendered in its worker: for the Bach invention, the invention at the limit and the long single track at the limit none is over the bound; the four tracks of chords at the limit are heard and measured",
     fixture: "bach",
-    deadlineSeconds: 120,
+    deadlineSeconds: 240,
     async run(probe) {
-      for (const [fixture, project, tracks] of [
-        ["bach", "bach-invention-02", 2],
-        ["bach-at-the-limit", "bach-at-the-limit", 2],
-        ["chords-at-the-limit", "chords-at-the-limit", 4],
+      for (const [fixture, project, tracks, bounded] of [
+        ["bach", "bach-invention-02", 2, true],
+        ["bach-at-the-limit", "bach-at-the-limit", 2, true],
+        ["one-track-at-the-limit", "one-track-at-the-limit", 1, true],
+        // One repaint of this arranger alone is over the bound in Chromium, so the row could
+        // not tell the render's frames from the arranger's: it is heard and measured, and the
+        // bound is held on the others.
+        ["chords-at-the-limit", "chords-at-the-limit", 4, false],
       ]) {
         if (fixture !== "bach") await probe.open(probe.url.replace(/fixture=[^&]*/, `fixture=${fixture}`));
         await arranger(probe, project, tracks);
         const playedAt = await playAndHear(probe, `Space, ${fixture}`);
-        const frame = await longestFrame(probe, playedAt);
-        probe.log(`    MEASURED: the frame that handles Play for ${fixture}: ${Math.round(frame)} ms`);
-        probe.check(frame <= 5000, `the frame that handles Play for ${fixture} held the page ${Math.round(frame)} ms, over five seconds`);
+        const heardAt = await firstSoundSince(probe, playedAt);
+        const frame = await longestFrame(probe, playedAt, heardAt);
+        const workerMemory = await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.workerMemory);
+        probe.log(`    MEASURED: from Play to the first sound of ${fixture}, ${Math.round(heardAt - playedAt)} ms, the longest frame ${Math.round(frame)} ms, the worker's memory ${(Number(workerMemory) / 1048576).toFixed(1)} MiB`);
+        await logFramesOver(probe, playedAt, heardAt);
+        if (bounded) {
+          probe.check(frame <= FRAME_BOUND_MILLISECONDS, `a frame from Play to the first sound of ${fixture} took ${Math.round(frame)} ms`);
+        }
         await stopAndHearSilence(probe, `Space, to stop ${fixture}`);
       }
     },
   },
 };
+
+// Prints the frames since `since` longer than half the bound, to show where a long one came.
+export async function logFramesOver(probe, since, until = Infinity) {
+  const over = await tap(probe, ([from, to, milliseconds]) => window.midiEvilAudio.framesOver(milliseconds, from, to), [since, until, FRAME_BOUND_MILLISECONDS / 2]);
+  probe.log(`    frames over ${FRAME_BOUND_MILLISECONDS / 2} ms since: ${over.length ? JSON.stringify(over) : "none"}`);
+}
+
+// When the tap first heard sound from `since`, on the page's clock; Infinity if it never did.
+export async function firstSoundSince(probe, since) {
+  return tap(probe, (from) => window.midiEvilAudio.chunks.find((chunk) => chunk.arrivedAt >= from && chunk.peak > 0.01)?.arrivedAt ?? Infinity, since);
+}
+
+// Frames and reads until a write holding `text` has arrived, within the render's deadline.
+export async function waitForWriteOf(probe, text, label = text) {
+  const until = Date.now() + RENDER_DEADLINE_MILLISECONDS;
+  while (Date.now() < until) {
+    const state = await probe.read();
+    if (state.writes.map(plain).some((write) => write.includes(text))) return true;
+    await probe.settle(20);
+  }
+  probe.fail(`${label}: nothing holding ${JSON.stringify(text)} was written within ${RENDER_DEADLINE_MILLISECONDS / 1000} s`);
+  return false;
+}
 
 // I until the position is at least `seconds` into the song.
 async function readUntilPast(probe, seconds) {

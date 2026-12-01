@@ -180,6 +180,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "evil-render-worker"
+version = "0.1.0"
+dependencies = [
+ "evil-imports",
+ "evil-project",
+ "evil-render",
+ "evil-synth",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "evil-synth"
 version = "0.1.0"
 dependencies = [
@@ -199,9 +212,12 @@ dependencies = [
  "evil-imports",
  "evil-project",
  "evil-render",
+ "evil-render-worker",
  "evil-synth",
+ "js-sys",
  "serde_json",
  "sha2",
+ "wasm-bindgen",
  "wasm-bindgen-test",
 ]
 

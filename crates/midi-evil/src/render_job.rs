@@ -14,16 +14,25 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::LazyLock;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicUsize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread::JoinHandle;
 
 #[cfg(not(target_arch = "wasm32"))]
+use evil_render::RenderOutput;
+#[cfg(not(target_arch = "wasm32"))]
 use evil_render::{ExportPlan, ExportSpec, RenderScope};
-use evil_render::{RenderCancellation, RenderOutput, RenderSnapshot};
+use evil_render::{RenderCancellation, RenderSnapshot};
+use evil_synth::{ChannelMeter, MixAnalysis};
+
+use crate::preview_output::PreviewSound;
+use crate::render_elsewhere::{Answered, RenderElsewhere, RenderHandle, RenderRequest};
 
 const CANCELLATION_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -37,12 +46,9 @@ static TEMPORARY_LIFECYCLE: LazyLock<Mutex<HashSet<OsString>>> =
 static SWEPT_DIRECTORIES: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Where a job publishes the WAV it renders. The browser has no file system, so there a job
-/// cannot be given one.
+/// Where a job publishes the WAV it renders.
 #[cfg(not(target_arch = "wasm32"))]
 type WavOutput = PathBuf;
-#[cfg(target_arch = "wasm32")]
-type WavOutput = std::convert::Infallible;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +172,7 @@ pub struct RenderOwner {
     #[cfg(not(target_arch = "wasm32"))]
     publication: Arc<Mutex<HashMap<PathBuf, Arc<PublicationLock>>>>,
     publication_jobs: Arc<Mutex<HashSet<u64>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     workers: Arc<AtomicUsize>,
     #[cfg(test)]
     worker_test_hook: Arc<Mutex<Option<WorkerHook>>>,
@@ -313,8 +320,17 @@ impl RenderOwner {
     }
 }
 
+/// What a render made, as the application is given it: its sound, as samples or as a sound the
+/// front end holds, and everything else the render reported of it.
 pub struct RenderSuccess {
-    pub output: RenderOutput,
+    pub sound: PreviewSound,
+    pub mix_analysis: MixAnalysis,
+    pub channel_meters: Vec<(usize, ChannelMeter)>,
+    pub note_count: usize,
+    pub track_count: usize,
+    pub unsupported_controller_events: usize,
+    pub unsupported_mixer_automation_events: usize,
+    pub skipped_drum_notes: usize,
     #[cfg_attr(
         target_arch = "wasm32",
         allow(dead_code, reason = "only the desktop publishes a render to a file")
@@ -322,11 +338,33 @@ pub struct RenderSuccess {
     pub published: bool,
 }
 
-impl std::ops::Deref for RenderSuccess {
-    type Target = RenderOutput;
-
-    fn deref(&self) -> &Self::Target {
-        &self.output
+impl RenderSuccess {
+    /// A render made in the application's memory, as its samples.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn of(output: RenderOutput, published: bool) -> Self {
+        // Exhaustive, so a field added to a render's output fails to compile here rather than
+        // being dropped on the way to the application.
+        let RenderOutput {
+            sound,
+            mix_analysis,
+            channel_meters,
+            note_count,
+            track_count,
+            unsupported_controller_events,
+            unsupported_mixer_automation_events,
+            skipped_drum_notes,
+        } = output;
+        Self {
+            sound: PreviewSound::Samples(sound),
+            mix_analysis,
+            channel_meters,
+            note_count,
+            track_count,
+            unsupported_controller_events,
+            unsupported_mixer_automation_events,
+            skipped_drum_notes,
+            published,
+        }
     }
 }
 
@@ -360,7 +398,7 @@ pub struct RenderError {
 }
 
 impl RenderError {
-    fn new(stage: RenderStage, message: impl Into<String>) -> Self {
+    pub(crate) fn new(stage: RenderStage, message: impl Into<String>) -> Self {
         Self {
             stage,
             message: message.into(),
@@ -368,7 +406,6 @@ impl RenderError {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn cancelled(stage: RenderStage) -> Self {
         Self {
             stage,
@@ -377,7 +414,7 @@ impl RenderError {
         }
     }
 
-    fn from_render(stage: RenderStage, error: evil_render::Error) -> Self {
+    pub(crate) fn from_render(stage: RenderStage, error: evil_render::Error) -> Self {
         fn is_cancellation(error: &evil_render::Error) -> bool {
             match error {
                 evil_render::Error::Synth(evil_synth::Error::RenderCancelled)
@@ -420,31 +457,35 @@ impl std::fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Where a job's work runs. A page gives this build no thread, so there the work runs before the
-/// job is returned and its result waits in the channel, taken on the next poll as a thread's
-/// would be; the page answers nothing meanwhile, which is why the browser renders only a short
-/// preview. A job run in place has no worker, so nothing about it can stall and none of it is
-/// ever detached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WorkerPlace {
+/// Where the application has a render of a range run: on a thread of its own, or elsewhere,
+/// from the request gathered for it, through the seam the application holds — the browser's,
+/// since a page gives this build no thread. A job whose request could not be gathered fails as
+/// its render would have.
+pub(crate) enum WorkerPlace {
     #[cfg(not(target_arch = "wasm32"))]
     Thread,
-    #[cfg(any(target_arch = "wasm32", test))]
+    Elsewhere(Result<RenderRequest, RenderError>),
+}
+
+/// Where in this process a job's work runs: on a thread of its own, or, in tests, before the job
+/// is returned, its result waiting in the channel to be taken on the next poll as a thread's
+/// would be. Work run in place has no worker, so nothing about it can stall and none of it is
+/// ever detached; nor is work elsewhere. The browser's work is only ever elsewhere.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+enum Here {
+    Thread,
+    #[cfg(test)]
     InPlace,
 }
 
-impl WorkerPlace {
-    #[cfg(not(target_arch = "wasm32"))]
-    const OF_THIS_BUILD: Self = Self::Thread;
-    #[cfg(target_arch = "wasm32")]
-    const OF_THIS_BUILD: Self = Self::InPlace;
-
+#[cfg(not(target_arch = "wasm32"))]
+impl Here {
     /// Runs `work` here, or spawns the worker that runs it and returns its handle.
     fn run(self, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
         match self {
-            #[cfg(not(target_arch = "wasm32"))]
             Self::Thread => Some(std::thread::spawn(work)),
-            #[cfg(any(target_arch = "wasm32", test))]
+            #[cfg(test)]
             Self::InPlace => {
                 work();
                 None
@@ -453,33 +494,82 @@ impl WorkerPlace {
     }
 }
 
+/// A job's work: in this process, its result coming through a channel; or elsewhere, asked of
+/// the seam's handle, with no thread and no channel.
+enum Work {
+    #[cfg(not(target_arch = "wasm32"))]
+    Here {
+        receiver: Receiver<Result<RenderSuccess, RenderError>>,
+        worker: Option<JoinHandle<()>>,
+    },
+    Elsewhere(std::cell::RefCell<Box<dyn RenderHandle>>),
+}
+
 pub struct RenderJob {
-    receiver: Receiver<Result<RenderSuccess, RenderError>>,
+    work: Work,
     snapshot: Arc<RenderSnapshot>,
     cancellation: RenderCancellation,
     owner: RenderOwner,
     generation: u64,
     resolving: Arc<AtomicBool>,
     cancelled_at: std::cell::Cell<Option<web_time::Instant>>,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl RenderJob {
-    pub fn start_range(
+    /// A render of the range to play, run where the application says, through `seam` when that
+    /// is elsewhere.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            unused_variables,
+            reason = "the browser's range travels in the request gathered for it"
+        )
+    )]
+    pub(crate) fn start_range(
         snapshot: Arc<RenderSnapshot>,
         start_tick: u64,
         end_tick: Option<u64>,
         owner: &RenderOwner,
+        place: WorkerPlace,
+        seam: &mut dyn RenderElsewhere,
     ) -> Self {
-        Self::spawn(
-            WorkerPlace::OF_THIS_BUILD,
+        match place {
+            WorkerPlace::Elsewhere(request) => Self::elsewhere(snapshot, owner, request, seam),
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkerPlace::Thread => Self::spawn(
+                Here::Thread,
+                snapshot,
+                owner,
+                None,
+                move |snapshot, cancellation| {
+                    evil_render::render_snapshot_range(snapshot, start_tick, end_tick, cancellation)
+                },
+            ),
+        }
+    }
+
+    /// A job whose work is elsewhere: it holds the seam's handle and nothing else that runs. Its
+    /// request was gathered from the snapshot's project, which the job keeps only to say, as every
+    /// job does, whether it is resolving; it never is.
+    fn elsewhere(
+        snapshot: Arc<RenderSnapshot>,
+        owner: &RenderOwner,
+        request: Result<RenderRequest, RenderError>,
+        seam: &mut dyn RenderElsewhere,
+    ) -> Self {
+        let handle = match request {
+            Ok(request) => seam.begin(request),
+            Err(error) => Box::new(Answered(Some(Err(error)))),
+        };
+        Self {
+            work: Work::Elsewhere(std::cell::RefCell::new(handle)),
             snapshot,
-            owner,
-            None,
-            move |snapshot, cancellation| {
-                evil_render::render_snapshot_range(snapshot, start_tick, end_tick, cancellation)
-            },
-        )
+            cancellation: RenderCancellation::default(),
+            owner: owner.clone(),
+            generation: owner.begin(),
+            resolving: Arc::new(AtomicBool::new(false)),
+            cancelled_at: std::cell::Cell::new(None),
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -496,7 +586,7 @@ impl RenderJob {
         owner: &RenderOwner,
     ) -> Self {
         Self::spawn(
-            WorkerPlace::OF_THIS_BUILD,
+            Here::Thread,
             snapshot,
             owner,
             Some(output),
@@ -514,7 +604,7 @@ impl RenderJob {
         owner: &RenderOwner,
     ) -> Self {
         Self::spawn(
-            WorkerPlace::OF_THIS_BUILD,
+            Here::Thread,
             snapshot,
             owner,
             Some(output),
@@ -524,8 +614,9 @@ impl RenderJob {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn spawn(
-        place: WorkerPlace,
+        here: Here,
         snapshot: Arc<RenderSnapshot>,
         owner: &RenderOwner,
         output: Option<WavOutput>,
@@ -545,7 +636,7 @@ impl RenderJob {
         let worker_resolving = resolving.clone();
         let job_snapshot = snapshot.clone();
         owner.workers.fetch_add(1, Ordering::AcqRel);
-        let worker = place.run(move || {
+        let worker = here.run(move || {
             let _worker = WorkerGuard(worker_owner.clone());
             #[cfg(test)]
             worker_owner.call_worker_test_hook();
@@ -567,30 +658,33 @@ impl RenderJob {
                         generation,
                         &worker_cancellation,
                     )?;
-                    Ok(RenderSuccess {
-                        output: rendered,
-                        published,
-                    })
+                    Ok(RenderSuccess::of(rendered, published))
                 });
             #[cfg(test)]
             worker_owner.call_result_test_hook();
             let _ = sender.send(result);
         });
         Self {
-            receiver,
+            work: Work::Here { receiver, worker },
             snapshot: job_snapshot,
             cancellation,
             owner: owner.clone(),
             generation,
             resolving,
             cancelled_at: std::cell::Cell::new(None),
-            worker,
         }
     }
 
+    /// Cancels the render. Work elsewhere is stopped where it is, and the job answers its
+    /// cancellation at the next asking, as a cancelled thread's render does.
     pub fn cancel(&self) {
         if self.cancelled_at.get().is_none() {
             self.cancelled_at.set(Some(web_time::Instant::now()));
+        }
+        if !self.cancellation.is_cancelled()
+            && let Some(handle) = self.handle_elsewhere()
+        {
+            handle.borrow_mut().cancel();
         }
         self.cancellation.cancel();
         self.owner.invalidate(self.generation);
@@ -618,16 +712,33 @@ impl RenderJob {
             .contains(&self.generation)
     }
 
+    /// The seam's handle, which only work elsewhere has.
+    fn handle_elsewhere(&self) -> Option<&std::cell::RefCell<Box<dyn RenderHandle>>> {
+        match &self.work {
+            Work::Elsewhere(handle) => Some(handle),
+            #[cfg(not(target_arch = "wasm32"))]
+            Work::Here { .. } => None,
+        }
+    }
+
+    /// The thread's handle, which only work on a thread has.
+    fn worker(&mut self) -> Option<&mut Option<JoinHandle<()>>> {
+        match &mut self.work {
+            #[cfg(not(target_arch = "wasm32"))]
+            Work::Here { worker, .. } => Some(worker),
+            Work::Elsewhere(_) => None,
+        }
+    }
+
     pub fn detach_if_stalled(&mut self) -> bool {
-        if self.worker.is_none()
-            || self
-                .cancelled_at
-                .get()
-                .is_none_or(|cancelled_at| cancelled_at.elapsed() < CANCELLATION_GRACE)
-        {
+        let stalled = self
+            .cancelled_at
+            .get()
+            .is_some_and(|cancelled_at| cancelled_at.elapsed() >= CANCELLATION_GRACE);
+        if !stalled {
             return false;
         }
-        let Some(worker) = self.worker.take() else {
+        let Some(worker) = self.worker().and_then(Option::take) else {
             return false;
         };
         Self::retire(worker);
@@ -643,40 +754,66 @@ impl RenderJob {
     }
 
     pub fn try_finish(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
-        let result = match self.receiver.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err(RenderError::new(
-                RenderStage::Render,
-                "render worker disconnected",
-            )),
-        };
-        if let Err(error) = self.join_worker() {
-            return Some(Err(error));
+        match &mut self.work {
+            Work::Elsewhere(_) if self.cancellation.is_cancelled() => {
+                Some(Err(RenderError::cancelled(RenderStage::Render)))
+            }
+            Work::Elsewhere(handle) => handle.get_mut().answer(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Work::Here { receiver, .. } => {
+                let result = match receiver.try_recv() {
+                    Ok(result) => result,
+                    Err(TryRecvError::Empty) => return None,
+                    Err(TryRecvError::Disconnected) => Err(RenderError::new(
+                        RenderStage::Render,
+                        "render worker disconnected",
+                    )),
+                };
+                self.finished(result)
+            }
         }
-        Some(result)
     }
 
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(unused_variables, reason = "work elsewhere has nothing to wait for")
+    )]
     fn finish_timeout(
         &mut self,
         timeout: std::time::Duration,
     ) -> Option<Result<RenderSuccess, RenderError>> {
-        let result = match self.receiver.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => return None,
-            Err(RecvTimeoutError::Disconnected) => Err(RenderError::new(
-                RenderStage::Render,
-                "render worker disconnected",
-            )),
-        };
+        match &mut self.work {
+            Work::Elsewhere(_) => self.try_finish(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Work::Here { receiver, .. } => {
+                let result = match receiver.recv_timeout(timeout) {
+                    Ok(result) => result,
+                    Err(RecvTimeoutError::Timeout) => return None,
+                    Err(RecvTimeoutError::Disconnected) => Err(RenderError::new(
+                        RenderStage::Render,
+                        "render worker disconnected",
+                    )),
+                };
+                self.finished(result)
+            }
+        }
+    }
+
+    /// The result of work on a thread, once its thread has been joined.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finished(
+        &mut self,
+        result: Result<RenderSuccess, RenderError>,
+    ) -> Option<Result<RenderSuccess, RenderError>> {
         if let Err(error) = self.join_worker() {
             return Some(Err(error));
         }
         Some(result)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn join_worker(&mut self) -> Result<(), RenderError> {
-        if let Some(worker) = self.worker.take()
+        if let Some(worker) = self.worker().and_then(Option::take)
             && worker.join().is_err()
         {
             return Err(RenderError::new(
@@ -689,8 +826,10 @@ impl RenderJob {
 
     #[cfg(test)]
     fn wait(mut self) -> Result<RenderSuccess, RenderError> {
-        let result = self
-            .receiver
+        let Work::Here { receiver, .. } = &self.work else {
+            panic!("only work in this process can be waited for");
+        };
+        let result = receiver
             .recv()
             .map_err(|error| RenderError::new(RenderStage::Render, error.to_string()))?;
         self.join_worker()?;
@@ -702,7 +841,10 @@ impl RenderJob {
         let (sender, receiver) = mpsc::channel();
         drop(sender);
         Self {
-            receiver,
+            work: Work::Here {
+                receiver,
+                worker: None,
+            },
             snapshot: Arc::new(RenderSnapshot::new(
                 evil_project::Project::new("Resolution fixture"),
                 PathBuf::from("."),
@@ -712,7 +854,6 @@ impl RenderJob {
             generation: 0,
             resolving: Arc::new(AtomicBool::new(true)),
             cancelled_at: std::cell::Cell::new(None),
-            worker: None,
         }
     }
 
@@ -751,28 +892,33 @@ impl RenderJob {
 impl Drop for RenderJob {
     fn drop(&mut self) {
         self.cancel();
-        if let Some(worker) = self.worker.take() {
+        if let Some(worker) = self.worker().and_then(Option::take) {
             Self::retire(worker);
         }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct ResolutionGuard(Arc<AtomicBool>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ResolutionGuard {
     fn finish(&self) {
         self.0.store(false, Ordering::Release);
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for ResolutionGuard {
     fn drop(&mut self) {
         self.finish();
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct WorkerGuard(RenderOwner);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
         self.0.workers.fetch_sub(1, Ordering::AcqRel);
@@ -936,18 +1082,6 @@ fn publish(
     };
     publish_wav(rendered, &output, owner, generation, cancellation)?;
     Ok(true)
-}
-
-/// A job in the browser is never given a file, so it publishes nothing.
-#[cfg(target_arch = "wasm32")]
-fn publish(
-    output: Option<WavOutput>,
-    _rendered: &RenderOutput,
-    _owner: &RenderOwner,
-    _generation: u64,
-    _cancellation: &RenderCancellation,
-) -> Result<bool, RenderError> {
-    Ok(output.is_some())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1122,13 +1256,12 @@ mod tests {
         };
         let snapshot = Arc::new(RenderSnapshot::new(project(), PathBuf::from(".")));
         let owner = RenderOwner::default();
-        let threaded =
-            RenderJob::spawn(WorkerPlace::Thread, snapshot.clone(), &owner, None, render)
-                .wait()
-                .unwrap();
-        let mut in_place = RenderJob::spawn(WorkerPlace::InPlace, snapshot, &owner, None, render);
+        let threaded = RenderJob::spawn(Here::Thread, snapshot.clone(), &owner, None, render)
+            .wait()
+            .unwrap();
+        let mut in_place = RenderJob::spawn(Here::InPlace, snapshot, &owner, None, render);
         assert!(
-            in_place.worker.is_none(),
+            in_place.worker().is_some_and(|worker| worker.is_none()),
             "the work ran before spawn returned"
         );
         assert_eq!(owner.worker_count(), 0);
@@ -1138,12 +1271,13 @@ mod tests {
         let in_place = in_place
             .try_finish()
             .expect("the result waits in the channel");
-        let (threaded, in_place) = (threaded.output, in_place.unwrap().output);
-        assert_eq!(in_place.sound.left, threaded.sound.left);
-        assert_eq!(in_place.sound.right, threaded.sound.right);
-        assert_eq!(in_place.sound.sample_rate, threaded.sound.sample_rate);
+        let in_place = in_place.unwrap();
+        let (threaded_sound, in_place_sound) = (threaded.sound.samples(), in_place.sound.samples());
+        assert_eq!(in_place_sound.left, threaded_sound.left);
+        assert_eq!(in_place_sound.right, threaded_sound.right);
+        assert_eq!(in_place_sound.sample_rate, threaded_sound.sample_rate);
         assert_eq!(in_place.note_count, threaded.note_count);
-        assert!(!in_place.sound.left.is_empty());
+        assert!(!in_place_sound.left.is_empty());
     }
 
     #[test]
@@ -1153,6 +1287,8 @@ mod tests {
             0,
             None,
             &RenderOwner::default(),
+            WorkerPlace::Thread,
+            &mut (),
         );
         assert_eq!(job.wait().unwrap().note_count, 1);
     }
@@ -1161,7 +1297,14 @@ mod tests {
     fn resolved_snapshot_does_not_report_spurious_resolution() {
         let snapshot = Arc::new(RenderSnapshot::new(project(), PathBuf::from(".")));
         snapshot.resolve(&RenderCancellation::default()).unwrap();
-        let job = RenderJob::start_range(snapshot, 0, None, &RenderOwner::default());
+        let job = RenderJob::start_range(
+            snapshot,
+            0,
+            None,
+            &RenderOwner::default(),
+            WorkerPlace::Thread,
+            &mut (),
+        );
         assert!(!job.is_resolving());
         assert_eq!(job.wait().unwrap().note_count, 1);
     }
@@ -1192,7 +1335,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
         let data = wav.windows(4).position(|chunk| chunk == b"data").unwrap();
         let data_bytes = u32::from_le_bytes(wav[data + 4..data + 8].try_into().unwrap());
-        assert_eq!(data_bytes as usize, rendered.sound.left.len() * 4);
+        assert_eq!(data_bytes as usize, rendered.sound.samples().left.len() * 4);
     }
 
     #[test]
@@ -1218,12 +1361,21 @@ mod tests {
         )
         .wait()
         .unwrap();
-        assert_eq!(section.sound.left.len(), 24_000);
-        assert_eq!(section.sound.right.len(), 24_000);
-        assert_eq!(section.sound.left, full.sound.left[24_000..48_000]);
-        assert_eq!(section.sound.right, full.sound.right[24_000..48_000]);
+        assert_eq!(section.sound.samples().left.len(), 24_000);
+        assert_eq!(section.sound.samples().right.len(), 24_000);
+        assert_eq!(
+            section.sound.samples().left,
+            full.sound.samples().left[24_000..48_000]
+        );
+        assert_eq!(
+            section.sound.samples().right,
+            full.sound.samples().right[24_000..48_000]
+        );
 
-        for (path, expected) in [(&full_path, full.sound.left.len()), (&section_path, 24_000)] {
+        for (path, expected) in [
+            (&full_path, full.sound.samples().left.len()),
+            (&section_path, 24_000),
+        ] {
             let mut reader = hound::WavReader::open(path).unwrap();
             assert_eq!(reader.spec().channels, 2);
             assert_eq!(reader.spec().sample_rate, 48_000);
@@ -1335,7 +1487,10 @@ mod tests {
             let mut wav = hound::WavReader::open(output).unwrap();
             assert_eq!(wav.spec().channels, 2);
             assert_eq!(wav.spec().bits_per_sample, 16);
-            assert_eq!(wav.samples::<i16>().count(), rendered.sound.left.len() * 2);
+            assert_eq!(
+                wav.samples::<i16>().count(),
+                rendered.sound.samples().left.len() * 2
+            );
             queue.complete_current();
             assert!(queue.next_spec().is_none());
             assert_eq!(queue.completed, 1);

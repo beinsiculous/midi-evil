@@ -7,6 +7,7 @@ members = [
     "crates/evil-performance",
     "crates/evil-project",
     "crates/evil-render",
+    "crates/evil-render-worker",
     "crates/evil-web",
     "crates/midi-evil",
 ]

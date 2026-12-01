@@ -1,10 +1,21 @@
 //! What the browser gate's own bundle asks of the workstation, and a visitor's bundle never can:
-//! to start from a project given as text, since a page cannot be handed a file, and to show what
-//! the desktop shows, which is how the gate proves its walk would find a control the browser
-//! leaves out.
+//! to start from a project given as text, since a page cannot be handed a file; to be handed the
+//! files that project names, which nothing else fills before the browser has pickers; to show
+//! what the desktop shows, which is how the gate proves its walk would find a control the browser
+//! leaves out; and the two settings its negative controls are made with.
 
 use super::*;
 use crate::platform::{self, Platform};
+
+/// The gate's settings, each of which makes the application do what it must not, so a row can
+/// be shown to see it.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Settings {
+    /// A take's clock starts at the press, as before takes waited for their song.
+    begins_takes_at_the_press: bool,
+    /// The device watch looks while a sound is still being handed over.
+    watches_the_device_while_handing_over: bool,
+}
 
 impl StudioApp {
     /// The workstation started on the project `text` holds, as if opened from a file called
@@ -14,6 +25,7 @@ impl StudioApp {
         dialogs: Box<dyn Dialogs>,
         preview_output: Box<dyn PreviewOutput>,
         midi_ports: Box<dyn MidiPorts>,
+        render_elsewhere: Box<dyn RenderElsewhere>,
         name: &str,
         text: &str,
     ) -> Result<Self, String> {
@@ -25,6 +37,7 @@ impl StudioApp {
             dialogs,
             preview_output,
             midi_ports,
+            render_elsewhere,
         );
         app.adopt_project(project, None, name, files::Discard::NothingUnsaved);
         Ok(app)
@@ -33,5 +46,28 @@ impl StudioApp {
     /// Draws everything the desktop draws, in a build that goes on behaving as a browser's.
     pub fn show_what_the_desktop_shows(context: &egui::Context) {
         platform::install_shown(context, Platform::Desktop);
+    }
+
+    /// Gives the open document the files its references name, as the browser's pickers will.
+    pub fn give_files_for_the_gate(&mut self, files: MemorySources) {
+        self.document_sources = files;
+    }
+
+    /// Has every take begin at the press, wherever its song renders.
+    pub fn begin_takes_at_the_press_for_the_gate(&mut self) {
+        self.gate.begins_takes_at_the_press = true;
+    }
+
+    /// Has the device watch look while a sound is still being handed over.
+    pub fn watch_the_device_while_handing_over_for_the_gate(&mut self) {
+        self.gate.watches_the_device_while_handing_over = true;
+    }
+
+    pub(super) fn begins_takes_at_the_press(&self) -> bool {
+        self.gate.begins_takes_at_the_press
+    }
+
+    pub(super) fn watches_the_device_while_handing_over(&self) -> bool {
+        self.gate.watches_the_device_while_handing_over
     }
 }
