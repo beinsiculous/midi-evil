@@ -17,13 +17,21 @@ evil-exports = { path = "../crates/evil-exports" }
 evil-imports = { path = "../crates/evil-imports" }
 evil-project = { path = "../crates/evil-project" }
 evil-render = { path = "../crates/evil-render" }
+evil-render-worker = { path = "../crates/evil-render-worker" }
 evil-synth = { path = "../crates/evil-synth" }
 serde_json = "1"
 sha2 = "0.10"
 
 # The release that goes with the wasm-bindgen the root lock resolves, so one runner serves both.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.106"
+wasm-bindgen = "=0.2.129"
 wasm-bindgen-test = "=0.3.79"
+
+# The render worker's gate requests, for the one test of a panic, which this feature compiles in
+# alone: a panic stops the module it happens in and replaces the runner's own panic hook.
+[features]
+gate = ["evil-render-worker/gate"]
 
 # The probe is built only by scripts/test_wasm.sh, which expects it to compile for the desktop
 # and to fail for wasm32; it has no tests of its own.

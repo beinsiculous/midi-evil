@@ -8,9 +8,11 @@ mod audio;
 mod bridge;
 #[cfg(feature = "gate")]
 mod gate;
+mod held;
 mod keyboard;
 mod midi;
 mod shell;
+mod worker;
 
 use std::rc::Rc;
 
@@ -19,12 +21,9 @@ use wasm_bindgen::{JsCast, prelude::*};
 /// The id of the canvas the page gives the workstation to draw on.
 const CANVAS_ID: &str = "midi-evil-canvas";
 
-/// What the bundle was built from, as `scripts/build_identity.sh` names it; `scripts/build_wasm.sh`
-/// sets it for both bundles, so the browser gate can refuse a pair built from different trees.
-const BUILD_IDENTITY: &str = match option_env!("MIDI_EVIL_BUILD_IDENTITY") {
-    Some(identity) => identity,
-    None => "midi-evil-build-unidentified",
-};
+/// What the bundle was built from, so the browser gate can refuse a pair built from different
+/// trees and a worker of another release is told apart; one constant for the page and its worker.
+const BUILD_IDENTITY: &str = evil_render_worker::BUILD_IDENTITY;
 
 /// Writes the `log` records eframe and the workstation raise to the console, warnings and worse.
 /// An error is written as a console error: eframe's own web logger writes it as a warning, which
@@ -84,7 +83,7 @@ fn start() {
 
 /// Starts the workstation with the launch a desktop gets with no arguments: no file, no single
 /// instance to answer to, dialogs that choose nothing, previews played on the page's own audio,
-/// and the page's own MIDI inputs.
+/// the page's own MIDI inputs, and renders in the page's workers.
 async fn start_on_canvas() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("the page has no window")?;
     let document = window.document().ok_or("the page has no document")?;
@@ -99,6 +98,7 @@ async fn start_on_canvas() -> Result<(), JsValue> {
     // Installed before eframe's own listeners, which it adds to the canvas when it starts; a
     // window listener in the capture phase runs before them all the same.
     keyboard::install(&window, &canvas, &shared)?;
+    end_every_render_when_the_page_leaves(&window)?;
     #[cfg(feature = "gate")]
     let gate_canvas = canvas.clone();
     // The runner's event handlers hold their own references to it, so it keeps running after
@@ -121,8 +121,9 @@ async fn start_on_canvas() -> Result<(), JsValue> {
                     midi_evil::LaunchOptions::default(),
                     None,
                     Box::new(()),
-                    Box::new(audio::PageOutput),
+                    Box::new(audio::PageOutput(creation.egui_ctx.clone())),
                     Box::new(midi::PageMidi::new()),
+                    Box::new(worker::PageWorkers(creation.egui_ctx.clone())),
                 );
                 #[cfg(feature = "gate")]
                 let app = gate::application(creation, &gate_canvas)
@@ -131,4 +132,14 @@ async fn start_on_canvas() -> Result<(), JsValue> {
             }),
         )
         .await
+}
+
+/// Ends every render still running and lets go of a held sound when the page is left: a worker
+/// would end with its page all the same, but a page kept for going back keeps what it holds.
+fn end_every_render_when_the_page_leaves(window: &web_sys::Window) -> Result<(), JsValue> {
+    let leaving = Closure::<dyn FnMut()>::new(worker::end_every_render);
+    window.add_event_listener_with_callback("pagehide", leaving.as_ref().unchecked_ref())?;
+    // The page's own listener, for the page's life.
+    leaving.forget();
+    Ok(())
 }

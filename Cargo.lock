@@ -1251,6 +1251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "evil-render-worker"
+version = "0.1.0"
+dependencies = [
+ "evil-imports",
+ "evil-project",
+ "evil-render",
+ "evil-synth",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "evil-synth"
 version = "0.1.0"
 dependencies = [
@@ -1267,6 +1280,10 @@ name = "evil-web"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "evil-beats",
+ "evil-project",
+ "evil-render",
+ "evil-render-worker",
  "log",
  "midi-evil",
  "wasm-bindgen",
@@ -2076,6 +2093,7 @@ dependencies = [
  "evil-imports",
  "evil-project",
  "evil-render",
+ "evil-render-worker",
  "evil-synth",
  "hound",
  "midir",

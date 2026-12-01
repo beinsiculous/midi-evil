@@ -1,0 +1,40 @@
+[package]
+name = "evil-render-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "MIDI Evil's browser render worker: the wire a page and its worker speak, and the worker's entry"
+# The browser's private wire, a sibling of evil-web: it describes what two builds of this one
+# repository say to each other and nothing outside it links it.
+publish = false
+
+# The library — the wire and the work — is every target's, and evil-web links it for the wire.
+# The entry is the worker's own module: built alone for wasm32 it is the second artifact
+# scripts/build_wasm.sh binds. evil-web asks for this crate without its default features, since
+# an entry linked into the application's module would export the worker's functions from it.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["entry"]
+entry = ["dep:wasm-bindgen", "dep:js-sys"]
+# The requests only the browser gate makes — a panic, memory exhausted, a worker that never says
+# it has started — and an answer that says how large the worker's memory is. The visitor's
+# bundle is built without it.
+gate = []
+
+[dependencies]
+evil-imports = { path = "../evil-imports" }
+evil-project = { path = "../evil-project" }
+evil-render = { path = "../evil-render" }
+evil-synth = { path = "../evil-synth" }
+serde_json = "1"
+
+# The entry's alone, so a native build of the workspace resolves what it did; wasm-bindgen is
+# pinned exactly because the CLI that binds the worker must be this version.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3.106", optional = true }
+wasm-bindgen = { version = "=0.2.129", optional = true }

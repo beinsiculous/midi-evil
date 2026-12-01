@@ -3,7 +3,7 @@
 //! says where things stand, a port is chosen by keys, and a take records what it sends — with
 //! the preview or without it, by the take's own clock, saying why.
 
-use super::front_end_browser_tests::{frames_until_rendered, lines};
+use super::front_end_browser_tests::{frames_until_rendered, over_the_limit};
 use super::front_end_tests::*;
 use super::test_harness::*;
 use super::*;
@@ -15,14 +15,14 @@ const NOT_ASKED: &str = "Press Refresh MIDI inputs to look for a MIDI input.";
 const WAITING: &str = "Waiting for the browser's permission for MIDI.";
 
 /// The browser's build with its MIDI read from `midi`.
-fn browser_reading(project: Project, midi: &ScriptedMidi) -> Harness {
+pub(super) fn browser_reading(project: Project, midi: &ScriptedMidi) -> Harness {
     let mut harness = browser(project);
     harness.read_midi_from(midi);
     harness.run(vec![]);
     harness
 }
 
-fn granted(ports: &[(&str, &str)]) -> ScriptedMidi {
+pub(super) fn granted(ports: &[(&str, &str)]) -> ScriptedMidi {
     let midi = ScriptedMidi::new(MidiStanding::Granted, MidiStanding::Granted);
     midi.set_ports(ports.iter().map(|(id, name)| port(id, name)).collect());
     midi
@@ -48,7 +48,7 @@ fn tab_to(harness: &mut Harness, name: &str) -> SpokenFrame {
 }
 
 /// The port list opened by Enter, Tab to the port called `name`, and Enter on it.
-fn choose_by_keys(harness: &mut Harness, name: &str) -> Vec<String> {
+pub(super) fn choose_by_keys(harness: &mut Harness, name: &str) -> Vec<String> {
     tab_to(harness, "MIDI input port");
     spoken(harness, vec![plain(egui::Key::Enter)]);
     let mut said = Vec::new();
@@ -69,16 +69,16 @@ fn choose_by_keys(harness: &mut Harness, name: &str) -> Vec<String> {
     panic!("Tab in the open list never reached {name}");
 }
 
-fn send_note(midi: &ScriptedMidi, port: &str, pitch: u8) {
+pub(super) fn send_note(midi: &ScriptedMidi, port: &str, pitch: u8) {
     midi.send(port, &[0x90, pitch, 100]);
 }
 
-fn release_note(midi: &ScriptedMidi, port: &str, pitch: u8) {
+pub(super) fn release_note(midi: &ScriptedMidi, port: &str, pitch: u8) {
     midi.send(port, &[0x80, pitch, 0]);
 }
 
 /// Frames for about `seconds` of the harness's clock, and what they said.
-fn frames_for(harness: &mut Harness, seconds: f64) -> Vec<String> {
+pub(super) fn frames_for(harness: &mut Harness, seconds: f64) -> Vec<String> {
     let mut said = Vec::new();
     let until = harness.time + seconds;
     while harness.time < until {
@@ -188,10 +188,10 @@ fn a_take_records_the_notes_bend_and_controller_the_chosen_port_sends_as_one_und
 #[test]
 fn record_over_the_limit_goes_on_by_its_own_clock_and_says_why_there_is_no_sound() {
     let midi = granted(&[("a", "Keys")]);
-    let mut harness = browser_reading(lines(5, 121), &midi);
+    let mut harness = browser_reading(over_the_limit(), &midi);
     let output = harness.play_on_a_scripted_output();
     // A take repeats its section; this one is the whole song and a bar more.
-    harness.app.transport.set_bars(1, 32, 1_920);
+    harness.app.transport.set_bars(1, 182, 1_920);
     choose_by_keys(&mut harness, "Keys");
     let pressed = spoken_click(&mut harness, "Record");
     assert_eq!(
@@ -262,13 +262,13 @@ fn a_render_that_fails_during_a_take_says_the_take_goes_on_through_the_same_sent
         .into_iter()
         .collect();
     said.extend(frames_until_rendered(&mut harness));
-    // Record says the take has begun and, in the same frame, the render's failure that it goes
-    // on.
-    assert_eq!(said.len(), 1, "{said:?}");
+    // Record says the take waits for its song, and the render's failure then that the take goes
+    // on without it.
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0], "Rendering; the take begins when the song does.");
     assert!(
-        said[0].starts_with(
-            "Recording the unique timeline with the independent recording clock. \
-             Recording with the independent clock; audio preview unavailable: could not resolve"
+        said[1].starts_with(
+            "Recording with the independent clock; audio preview unavailable: could not resolve"
         ),
         "{said:?}"
     );
@@ -340,9 +340,9 @@ fn expect_a_note_in_the_take(harness: &mut Harness, midi: &ScriptedMidi) {
 
 /// A take with no preview, over the browser's limit, with a note sent into it.
 fn a_take_over_the_limit(midi: &ScriptedMidi) -> Harness {
-    let mut harness = browser_reading(lines(5, 121), midi);
+    let mut harness = browser_reading(over_the_limit(), midi);
     harness.play_on_a_scripted_output();
-    harness.app.transport.set_bars(1, 32, 1_920);
+    harness.app.transport.set_bars(1, 182, 1_920);
     choose_by_keys(&mut harness, "Keys");
     harness.click("Record");
     spoken(&mut harness, vec![]);
@@ -352,6 +352,33 @@ fn a_take_over_the_limit(midi: &ScriptedMidi) -> Harness {
     release_note(midi, "a", 72);
     spoken(&mut harness, vec![]);
     harness
+}
+
+#[test]
+fn a_play_refused_during_a_take_with_no_preview_changes_nothing_of_the_take() {
+    let midi = granted(&[("a", "Keys")]);
+    let mut harness = a_take_over_the_limit(&midi);
+    let before = harness.app.project.clone();
+    let pending = harness.app.recorder.as_ref().unwrap().pending_events();
+    harness.app.play(crate::platform::Platform::Browser);
+    assert_eq!(
+        harness.app.status,
+        "Too much to play in the browser build yet."
+    );
+    assert!(
+        harness.app.recorder.is_some(),
+        "the refused Play ended the take"
+    );
+    assert_eq!(
+        harness.app.recorder.as_ref().unwrap().pending_events(),
+        pending
+    );
+    assert_eq!(
+        harness.app.project, before,
+        "the refused Play committed the take"
+    );
+    assert!(harness.app.recording_commit_status.is_none());
+    assert!(harness.app.render_job.is_none() && harness.app.preview.is_none());
 }
 
 #[test]
@@ -391,14 +418,14 @@ fn the_transport_button_of_a_take_with_no_preview_reads_stop_and_ends_it() {
 #[test]
 fn record_over_the_limit_stops_the_preview_that_was_playing() {
     let midi = granted(&[("a", "Keys")]);
-    let mut harness = browser_reading(lines(5, 121), &midi);
+    let mut harness = browser_reading(over_the_limit(), &midi);
     let output = harness.play_on_a_scripted_output();
     harness.app.transport.repeat = true;
     harness.app.transport.set_bars(1, 3, 1_920);
     spoken(&mut harness, vec![plain(egui::Key::Space)]);
     frames_until_rendered(&mut harness);
     assert!(harness.app.preview.is_some(), "{}", harness.app.status);
-    harness.app.transport.set_bars(1, 32, 1_920);
+    harness.app.transport.set_bars(1, 182, 1_920);
     let pressed = spoken_click(&mut harness, "Record");
     assert_eq!(
         pressed.happened.outcome.as_deref(),

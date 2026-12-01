@@ -1,4 +1,5 @@
 use super::*;
+use crate::preview_output::PreviewStart;
 use crate::{
     beats::PadHit,
     keyboard::NoteEvent,
@@ -26,11 +27,9 @@ impl StudioApp {
             .then(|| (u64::from(self.project.ticks_per_quarter.max(1)) / 4).max(1));
         // A take goes on without a preview the platform will not render; whatever was playing
         // or rendering as a preview stops all the same, as the take's own render would stop it.
-        let too_much = self.preview_is_too_much(platform);
+        let too_much = !self.preview_unless_too_much(platform);
         if too_much {
             self.stop_preview();
-        } else {
-            self.preview_project();
         }
         self.recording_snapshot = Some(self.editor_snapshot());
         self.recorder = Some(Recorder::new(
@@ -39,24 +38,57 @@ impl StudioApp {
             self.transport.end_tick,
             grid,
         ));
-        self.recording_started_at = Some(web_time::Instant::now());
         if too_much {
+            self.recording_started_at = Some(web_time::Instant::now());
             self.report(crate::speech::recording_without_preview(
                 crate::speech::TOO_MUCH_TO_PLAY,
             ));
             return;
         }
-        self.report(match target {
-            RecordingTarget::Track(_) => {
-                "Recording the unique timeline with the independent recording clock."
+        if platform.renders_elsewhere()
+            && self.render_job.is_some()
+            && !self.begins_takes_at_the_press()
+        {
+            self.take_waits_for_its_song = true;
+            self.report(crate::speech::TAKE_WAITS_FOR_THE_SONG);
+            return;
+        }
+        self.recording_started_at = Some(web_time::Instant::now());
+        self.report(take_begun(target));
+    }
+
+    /// Begins a take that waits for its song: when the song's preview has started, with its
+    /// clock set from the preview's own position as this frame sees it, so the take and the
+    /// song agree to the sample the position reports; or at once, by its own clock, when the
+    /// render or its hand-over ended without a sound, which has said why and that the take goes
+    /// on.
+    pub(super) fn begin_a_take_that_waits_for_its_song(&mut self) {
+        if !self.take_waits_for_its_song {
+            return;
+        }
+        let Some(target) = self.recorder.as_ref().map(Recorder::target) else {
+            self.take_waits_for_its_song = false;
+            return;
+        };
+        let now = web_time::Instant::now();
+        let started_at = match &self.preview {
+            Some(preview) if preview.start() == PreviewStart::Starting => return,
+            Some(preview) => {
+                let started_at = now.checked_sub(preview.position()).unwrap_or(now);
+                self.report(take_begun(target));
+                started_at
             }
-            RecordingTarget::Part { .. } => {
-                "Recording loop overdub into the selected shared pattern."
-            }
-        });
+            None if self.render_job.is_some() || self.queued_render.is_some() => return,
+            None => now,
+        };
+        self.take_waits_for_its_song = false;
+        self.recording_started_at = Some(started_at);
     }
 
     pub(super) fn record_note_events(&mut self, events: &[NoteEvent]) {
+        if self.take_waits_for_its_song {
+            return;
+        }
         let tick = self.recording_tick();
         if events.contains(&NoteEvent::Panic)
             && self.recorder.is_some()
@@ -76,7 +108,7 @@ impl StudioApp {
     }
 
     pub(super) fn record_pad_hits(&mut self, hits: &[PadHit]) {
-        if hits.is_empty() {
+        if hits.is_empty() || self.take_waits_for_its_song {
             return;
         }
         let Some(target_track) = self.recorder.as_ref().map(Recorder::target_track) else {
@@ -184,6 +216,12 @@ impl StudioApp {
             return;
         };
         self.recording_snapshot = None;
+        if std::mem::take(&mut self.take_waits_for_its_song) {
+            // Nothing is taken before a take begins, so there is nothing to commit.
+            self.report(crate::speech::TAKE_STOPPED_BEFORE_IT_BEGAN);
+            self.recording_commit_status = Some(self.status.clone());
+            return;
+        }
         let tick = self.recording_tick();
         self.recording_started_at = None;
         match recorder.finish(tick, &mut self.project) {
@@ -197,7 +235,7 @@ impl StudioApp {
     }
 
     fn record_input(&mut self, events: &[InputEvent]) {
-        if events.is_empty() {
+        if events.is_empty() || self.take_waits_for_its_song {
             return;
         }
         let tick = self.recording_tick();
@@ -208,6 +246,13 @@ impl StudioApp {
         }
     }
 
+    /// Whether takes begin at the press wherever the song renders: only the gate's negative
+    /// control, which shows its row would see a take whose clock starts too soon, asks for it.
+    #[cfg(not(feature = "gate"))]
+    fn begins_takes_at_the_press(&self) -> bool {
+        false
+    }
+
     fn recording_target(&self) -> RecordingTarget {
         let track = self.roll.selected_track;
         self.roll
@@ -216,5 +261,15 @@ impl StudioApp {
             .map_or(RecordingTarget::Track(track), |part| {
                 RecordingTarget::Part { track, part }
             })
+    }
+}
+
+/// What a take says when it begins.
+fn take_begun(target: RecordingTarget) -> &'static str {
+    match target {
+        RecordingTarget::Track(_) => {
+            "Recording the unique timeline with the independent recording clock."
+        }
+        RecordingTarget::Part { .. } => "Recording loop overdub into the selected shared pattern.",
     }
 }

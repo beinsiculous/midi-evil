@@ -77,6 +77,8 @@ impl eframe::App for Shell {
         self.stops = (spoken.first_stop, spoken.last_stop);
         self.shared.frame_finished(&spoken);
         self.publish(&spoken, entering.is_some());
+        #[cfg(feature = "gate")]
+        crate::gate::each_frame(&mut self.bridge, &self.app, &context);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

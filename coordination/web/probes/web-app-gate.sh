@@ -2,12 +2,14 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in seven groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in eight groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's sixty synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
-# WEB_APP_PLAYING_TIMEOUT_SECONDS, default 600; the midi group, which records takes,
-# WEB_APP_MIDI_TIMEOUT_SECONDS, default 900), and a group that runs out says its name:
+# WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
+# WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
+# browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400), and a group that runs out says
+# its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -27,9 +29,16 @@
 #                    "NOT RUN" line of its own, on a machine with no such port, and refused,
 #                    not failed, if anything of the machine's is subscribed to it. Like the
 #                    playing group it listens through the tap, so a browser with no audio
-#                    server refuses it.
-# Then six negative controls, in both browsers, each run on the row that shows it and each of
-# which must fail for the reason it exists to show:
+#                    server refuses it;
+#   worker           the render in its worker: the longest render admitted and every frame from
+#                    Play to its sound, a cancel during the render and during the hand-over, Stop
+#                    as the answer arrives, takes over a long render and a failed one, each way a
+#                    worker fails — its files refused or of another release by the gate's server
+#                    below, a panic, a worker that never starts, memory exhausted — a missing
+#                    source, a large file and a large project, the recovery draft, and twenty
+#                    renders that leave nothing behind.
+# Then thirteen negative controls, in both browsers, each run on the row that shows it and each
+# of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
 #                       described by a control it is no longer on;
@@ -40,17 +49,47 @@
 #   play-never-pressed  the page keeps Space from the application, so Play is never pressed and
 #                       the row that expects sound hears nothing;
 #   midi-sends-nothing  the MIDI stand-in's inputs send nothing, so the take row's take is
-#                       empty.
+#                       empty;
+#   render-in-place     the render back on the page's thread, so the longest render's frame
+#                       bound fails;
+#   hand-over-in-one-copy
+#                       its sound handed over in one copy, so the same bound fails: the row sees
+#                       the hand-over and not only the render;
+#   sound-in-application-memory
+#                       each sound copied into the application's memory before it is handed
+#                       over, so twenty renders' memory margin fails;
+#   worker-swallows-its-trap
+#                       a worker script that says nothing of a trap, so the forced abort's
+#                       sentence is never said;
+#   hand-over-ignores-stop
+#                       a hand-over a stop does not end, so the row that stops it hears sound;
+#   take-clock-at-the-press
+#                       a take whose clock starts at Record, so the take row's note is written
+#                       late;
+#   device-watch-during-hand-over
+#                       the device watch looking while a sound is handed over, so a hand-over
+#                       longer than its patience is given up before it sounds.
 # The first three are copies of the visitor's bundle with one line put into the page,
-# play-never-pressed a copy of the gate's bundle with one line put into its page, and the last the
-# gate's bundle with the stand-in told to send nothing. The gate
+# play-never-pressed a copy of the gate's bundle with one line put into its page,
+# midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
+# worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
+# and the rest the gate's bundle with a setting of its query. The gate
 # refuses to start, as a tooling failure, without a gate bundle whose wasm carries the marker
 # only the gate's build compiles in, carries the digest of the fixture set it was built from and
-# that digest is the tracked files' own, and whose page is the page in the source tree; and
-# unless both bundles carry the build identity of this tree (scripts/build_identity.sh): a missing
+# that digest is the tracked files' own, and whose page is the page in the source tree; without
+# the render worker's three files in each bundle — its script, which must be the tracked
+# crates/evil-web/worker.js but for its stamp, its glue and its module — with the gate's worker
+# carrying the worker's gate marker and the visitor's not; and unless every wasm of both bundles
+# carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all twelve controls failed as they must.
+# and all twenty-six controls failed as they must.
+#
+# The server serves the gate's bundle as it is, but for two switches a row of the worker group
+# throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
+# bundle with a 404 until /__gate/refuse clears it, and /__gate/release?which=script serves the
+# worker script stamped with another release than its module, or which=both serves the script
+# and the module both of another release than the page's, until /__gate/release clears it.
 #
 #   coordination/web/probes/web-app-gate.sh > web-app-gate-transcript.txt
 #
@@ -95,6 +134,28 @@ if [ -z "$marker" ]; then
     echo "web-app-gate: the tooling failed: no marker found in crates/evil-web/src/gate.rs" >&2
     exit 2
 fi
+# The worker's gate marker's one home is the worker's entry, read from there.
+worker_marker=$(sed -n 's/^const GATE_MARKER: &str = "\(.*\)";$/\1/p' "$repository/crates/evil-render-worker/src/entry.rs")
+if [ -z "$worker_marker" ]; then
+    echo "web-app-gate: the tooling failed: no gate marker found in crates/evil-render-worker/src/entry.rs" >&2
+    exit 2
+fi
+for built in "$bundle" "$gate_bundle"; do
+    for file in worker.js evil_render_worker.js evil_render_worker_bg.wasm; do
+        if [ ! -f "$built/$file" ]; then
+            echo "web-app-gate: refuses to start: the bundle at '$built' has no $file; run scripts/build_wasm.sh and scripts/build_wasm.sh --gate" >&2
+            exit 2
+        fi
+    done
+done
+if ! grep -a -q -F -- "$worker_marker" "$gate_bundle/evil_render_worker_bg.wasm"; then
+    echo "web-app-gate: refuses to start: the gate bundle's worker does not carry the worker's gate marker; run scripts/build_wasm.sh --gate" >&2
+    exit 2
+fi
+if grep -a -q -F -- "$worker_marker" "$bundle/evil_render_worker_bg.wasm"; then
+    echo "web-app-gate: refuses to start: the visitor's worker carries the gate's requests; run scripts/build_wasm.sh" >&2
+    exit 2
+fi
 if [ ! -f "$gate_bundle/evil_web_bg.wasm" ] || ! grep -a -q -F -- "$marker" "$gate_bundle/evil_web_bg.wasm"; then
     echo "web-app-gate: refuses to start: no gate bundle carrying the gate's marker at '$gate_bundle'; run scripts/build_wasm.sh --gate" >&2
     exit 2
@@ -120,8 +181,14 @@ fi
 # matrix on code the visitor's bundle no longer has.
 build_identity=$("$repository/scripts/build_identity.sh")
 for built in "$bundle" "$gate_bundle"; do
-    if ! grep -a -q -F -- "$build_identity" "$built/evil_web_bg.wasm"; then
-        echo "web-app-gate: refuses to start: the bundle at '$built' was not built from this tree ($build_identity); run scripts/build_wasm.sh and scripts/build_wasm.sh --gate" >&2
+    for wasm in evil_web_bg.wasm evil_render_worker_bg.wasm; do
+        if ! grep -a -q -F -- "$build_identity" "$built/$wasm"; then
+            echo "web-app-gate: refuses to start: the $wasm at '$built' was not built from this tree ($build_identity); run scripts/build_wasm.sh and scripts/build_wasm.sh --gate" >&2
+            exit 2
+        fi
+    done
+    if ! sed "s/$build_identity/midi-evil-build-unstamped/" "$built/worker.js" | cmp -s - "$repository/crates/evil-web/worker.js"; then
+        echo "web-app-gate: refuses to start: the worker.js at '$built' is not crates/evil-web/worker.js stamped with this tree's identity; run scripts/build_wasm.sh and scripts/build_wasm.sh --gate" >&2
         exit 2
     fi
 done
@@ -168,12 +235,26 @@ control live-never-written '<script>Object.defineProperty(document.getElementByI
 control current-stale '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); let writes = 0; Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { if (writes++ === 0) descriptor.set.call(current, text); } }); })();</script>'
 control binds-not-bound '<script>window.addEventListener("keydown", (event) => { if (event.ctrlKey && event.key.toLowerCase() === "o") { event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); } }, true);</script>'
 control play-never-pressed '<script>window.addEventListener("keydown", (event) => { if (event.key === " ") event.stopImmediatePropagation(); }, true);</script>' gate
+# The gate's bundle with the line that says a trap happened taken out of its worker script.
+cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
+python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
+import sys
+
+path = sys.argv[1]
+script = open(path).read()
+said = '    say({ kind: "stopped", panic });\n'
+assert script.count(said) == 1, f"{path} must say a trap exactly once"
+open(path, "w").write(script.replace(said, ""))
+PYTHON
 port_file=$runtime/port
 
-python3 - "$runtime" "$port_file" > "$runtime/server.log" 2>&1 <<'PYTHON' &
-import functools, http.server, os, sys
+python3 - "$runtime" "$port_file" "$build_identity" > "$runtime/server.log" 2>&1 <<'PYTHON' &
+import functools, http.server, os, sys, urllib.parse
 
-directory, port_file = sys.argv[1], sys.argv[2]
+directory, port_file, identity = sys.argv[1], sys.argv[2], sys.argv[3]
+# Another release's identity, as long as this one's, so a module rewritten with it stays whole.
+another = identity[: -32] + "".join("0123456789abcdef"[(int(digit, 16) + 1) % 16] for digit in identity[-32:])
+switches = {"refuse": "", "release": ""}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -186,6 +267,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, *arguments):
         pass
+
+    # Nothing is kept by the browser between requests, so a file the server is told to refuse or
+    # to serve as another release's is asked for again, as a new release's would be.
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path.startswith("/__gate/"):
+            switch = url.path.removeprefix("/__gate/")
+            if switch not in switches:
+                self.send_error(404)
+                return
+            values = urllib.parse.parse_qs(url.query)
+            switches[switch] = (values.get("name") or values.get("which") or [""])[0]
+            self.send_response(204)
+            self.end_headers()
+            return
+        name = url.path.rsplit("/", 1)[-1]
+        if url.path.startswith("/gate/") and name == switches["refuse"]:
+            self.send_error(404)
+            return
+        rewritten = url.path.startswith("/gate/") and (
+            (name == "worker.js" and switches["release"] in ("script", "both"))
+            or (name == "evil_render_worker_bg.wasm" and switches["release"] == "both")
+        )
+        if not rewritten:
+            super().do_GET()
+            return
+        with open(os.path.join(directory, url.path.lstrip("/")), "rb") as served:
+            body = served.read().replace(identity.encode(), another.encode())
+        self.send_response(200)
+        self.send_header("Content-Type", "application/wasm" if name.endswith(".wasm") else "text/javascript")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 server = http.server.ThreadingHTTPServer(
@@ -227,14 +345,16 @@ fi
 base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
 matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
-playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-600}
-midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-900}
+playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
+midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
+worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
         matrix) echo "$matrix_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
+        worker) echo "$worker_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -258,7 +378,7 @@ stop_for_tooling() {
 
 failed=0
 for browser in chromium firefox; do
-    for group in keys-and-bridge matrix surfaces absence page playing midi; do
+    for group in keys-and-bridge matrix surfaces absence page playing midi worker; do
         started=$SECONDS
         echo
         echo "################ $browser: the $group group"
@@ -294,6 +414,14 @@ must_fail() {
         page=bundle
         flags=(--midi-sends-nothing)
         seconds=$midi_timeout
+    elif [ "$control" = worker-swallows-its-trap ]; then
+        page=bundle
+        flags=(--gate-url "$base/$control/index.html")
+        seconds=$worker_timeout
+    elif [ -n "${gate_query[$control]:-}" ]; then
+        page=bundle
+        flags=(--gate-query "${gate_query[$control]}")
+        seconds=$worker_timeout
     fi
     echo
     echo "################ $browser: negative control: $control, on $rows"
@@ -313,6 +441,16 @@ must_fail() {
     fi
 }
 
+# The controls that are the gate's bundle with one setting of its query.
+declare -A gate_query=(
+    [render-in-place]=render=in-place
+    [hand-over-in-one-copy]=hand-over=one-copy
+    [sound-in-application-memory]=hand-over=through-memory
+    [hand-over-ignores-stop]=hand-over=ignores-stop
+    [take-clock-at-the-press]=take-clock=press
+    [device-watch-during-hand-over]=device-watch=during-hand-over
+)
+
 for browser in chromium firefox; do
     case $browser in
         chromium) judge="Chromium's tree over CDP" ;;
@@ -331,6 +469,20 @@ for browser in chromium firefox; do
         "FAILED: Space, to play: the tap heard nothing"
     must_fail "$browser" midi-sends-nothing a-take \
         "not that the take is two notes and two controller events"
+    must_fail "$browser" render-in-place long-at-the-limit \
+        "FAILED: a frame from Play to the first sound took"
+    must_fail "$browser" hand-over-in-one-copy long-at-the-limit \
+        "FAILED: a frame from Play to the first sound took"
+    must_fail "$browser" sound-in-application-memory twenty-renders \
+        "FAILED: the application's wasm memory grew"
+    must_fail "$browser" worker-swallows-its-trap forced-abort \
+        "the render stopped unexpectedly: the gate asked for a panic\" was written within"
+    must_fail "$browser" hand-over-ignores-stop cancel-during-the-hand-over \
+        "FAILED: the hand-over stopped by the STOP button: the tap heard"
+    must_fail "$browser" take-clock-at-the-press a-take-over-a-long-render \
+        "FAILED: the note is written"
+    must_fail "$browser" device-watch-during-hand-over hand-over-past-the-device-watch \
+        "FAILED: four seconds into the hand-over the phase is"
 done
 
 echo
@@ -339,4 +491,4 @@ if [ "$failed" -ne 0 ]; then
     echo "web-app gate: FAILED"
     exit 1
 fi
-echo "web-app gate: passed in Chromium and Firefox; all twelve negative controls failed as they must"
+echo "web-app gate: passed in Chromium and Firefox; all twenty-six negative controls failed as they must"

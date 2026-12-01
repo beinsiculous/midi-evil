@@ -1,0 +1,160 @@
+//! Where a render runs when it does not run on a thread of the application's own: a seam the
+//! application is handed where it is made, as it is handed its sound, its MIDI and its dialogs.
+//! In the browser the page runs each render in a worker of its own and holds the sound it gets
+//! back; the library names no browser API. Here too is the one request gathered at Play for it —
+//! the project's text and the files its sounding tracks need, each read once — so that what is
+//! estimated is exactly what is sent, and a queued render sends the project as it was when Play
+//! was pressed.
+
+use std::collections::BTreeSet;
+
+use evil_project::Project;
+use evil_render::{InstrumentSources, SourceError, SourceKind};
+
+use crate::preview_output::HeldSound;
+use crate::render_job::{RenderError, RenderStage, RenderSuccess};
+
+/// Renders requests elsewhere.
+pub trait RenderElsewhere {
+    /// Begins rendering `request` and gives back what to ask of the render. A front end that
+    /// still holds a sound lets it go now: at most one is ever held.
+    fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle>;
+
+    /// Lets go of a held sound that will not be played.
+    fn let_go(&mut self, sound: HeldSound);
+}
+
+/// One render begun elsewhere.
+pub trait RenderHandle {
+    /// Whether it has answered: nothing yet, then once its sound and what it reported, or why it
+    /// failed. Asked once a frame, and never again once it has answered.
+    fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>>;
+
+    /// Stops the render wherever it has got to and lets go of anything it holds. Nothing is
+    /// asked of it afterwards: the job answers its cancellation itself, as a cancelled thread's
+    /// render does.
+    fn cancel(&mut self);
+}
+
+/// A render as it is sent elsewhere: everything the render needs, owned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderRequest {
+    pub project_text: String,
+    pub start_tick: u64,
+    pub end_tick: Option<u64>,
+    pub files: Vec<SentFile>,
+}
+
+/// A file the project names, as it is sent: read once, through the sources, as its loader
+/// would read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFile {
+    pub kind: SourceKind,
+    pub reference: String,
+    pub bytes: Vec<u8>,
+}
+
+impl RenderRequest {
+    /// Its bytes besides its sound: the project's text and the files', together.
+    pub fn bytes(&self) -> usize {
+        self.project_text.len()
+            + self
+                .files
+                .iter()
+                .map(|file| file.bytes.len())
+                .sum::<usize>()
+    }
+}
+
+/// Renders nothing: what a build is handed that renders only on threads of its own. A request
+/// that ever reached it fails at once, as a worker that could not be made does.
+impl RenderElsewhere for () {
+    fn begin(&mut self, _request: RenderRequest) -> Box<dyn RenderHandle> {
+        Box::new(Answered(Some(Err(RenderError::new(
+            RenderStage::Render,
+            crate::speech::render_worker_failure(
+                &crate::speech::RenderWorkerFailure::CouldNotLoad(None),
+            ),
+        )))))
+    }
+
+    fn let_go(&mut self, _sound: HeldSound) {}
+}
+
+/// A render that answered before it was begun.
+pub(crate) struct Answered(pub(crate) Option<Result<RenderSuccess, RenderError>>);
+
+impl RenderHandle for Answered {
+    fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
+        self.0.take()
+    }
+
+    fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// The most each loader reads of a file, as `evil_render`'s `load_patch` and `load_drum_kit`
+/// read them. Kept beside them only in this sense: a file over its limit is sent cut where the
+/// sources cut it, at the limit and one byte, and the worker's loader refuses it in its own words.
+fn read_limit(kind: SourceKind) -> u64 {
+    match kind {
+        SourceKind::Patch => u64::MAX,
+        SourceKind::Kit => evil_beats::MAX_BANK_BYTES,
+    }
+}
+
+/// The request a render of `project` from `start_tick` to `end_tick` sends: its text, and of the
+/// files it names those an unmuted track's instrument uses, each read once from `sources`. A
+/// file the sources do not hold is left out and nothing is said of it: the worker's render says
+/// so, in today's words, only if a track that sounds in the range needs it. Any other failure to
+/// read one is the render's, at the resolution stage, in that failure's words.
+pub(crate) fn gather(
+    project: &Project,
+    sources: &dyn InstrumentSources,
+    start_tick: u64,
+    end_tick: Option<u64>,
+) -> Result<RenderRequest, RenderError> {
+    let project_text = serde_json::to_string(project).map_err(|error| {
+        RenderError::new(
+            RenderStage::Resolution,
+            format!("could not write the project for its render: {error}"),
+        )
+    })?;
+    let sounding: BTreeSet<(SourceKind, &str)> = project
+        .tracks
+        .iter()
+        .filter(|track| !track.muted)
+        .filter_map(|track| project.instruments.get(track.instrument))
+        .map(|instrument| evil_render::instrument_reference(&instrument.source))
+        .collect();
+    let mut files = Vec::new();
+    for (kind, reference) in evil_render::required_sources(project) {
+        if !sounding.contains(&(kind, reference.as_str())) {
+            continue;
+        }
+        match sources.read(kind, &reference, read_limit(kind)) {
+            Ok(read) => files.push(SentFile {
+                kind,
+                reference,
+                bytes: read.bytes,
+            }),
+            Err(SourceError::NotGiven { .. }) => {}
+            Err(error) => {
+                return Err(RenderError::from_render(
+                    RenderStage::Resolution,
+                    evil_render::Error::InstrumentResolution {
+                        source: reference,
+                        error: Box::new(evil_render::Error::Source(error)),
+                    },
+                ));
+            }
+        }
+    }
+    Ok(RenderRequest {
+        project_text,
+        start_tick,
+        end_tick,
+        files,
+    })
+}

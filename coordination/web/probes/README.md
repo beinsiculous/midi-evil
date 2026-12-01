@@ -42,12 +42,19 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   a minute; `tempo` — one note at 90 beats a minute; `lane-point` — two notes and one pitch-bend
   point; `clean` and `saved` — one note each, nothing unsaved; `arrangement` — two tracks, the
   first playing one shared pattern in bars 1 and 3, the second a unique timeline of one note;
-  `bach-at-the-limit` — the Bach invention played again from its start after its end and cut at
-  two and a half minutes, five track-minutes, the most the browser renders
-  (`the_bach_invention_at_the_limit_is_the_tracked_project_played_again_and_cut_there` holds it
-  to `bach.evil`); `chords-at-the-limit` — four tracks of four-note chords, one a beat, thirty
-  bars at 96 beats a minute, the same five track-minutes; `chords-over-the-limit` — the same a
-  bar longer, which the browser refuses to play.
+  `bach-at-the-limit` — the Bach invention played again and again from its start and cut at 180
+  bars, eleven and a quarter minutes, the most of it the browser's render worker is estimated to
+  hold (`the_bach_invention_at_the_limit_is_the_tracked_project_played_again_and_cut_there` holds
+  it to `bach.evil`); `chords-at-the-limit` — four tracks of four-note chords, one a beat, 202
+  bars at 96 beats a minute, at the same estimate; `chords-over-the-limit` — the same a bar
+  longer, which the browser refuses to play; `one-track-at-the-limit` — one track of a note a
+  beat at 120 beats a minute for thirteen and a half minutes, at the estimate, which the
+  track-minute rule before it refused; `pad-and-ten-parts` — a pad of a whole note a bar for
+  twelve minutes and ten tracks each playing one bar's part, admitted only because each track is
+  charged for its own minutes; `missing-patch` — three notes on a patch file nobody gives;
+  `missing-patch-muted` — `long` beside a muted track on such a file; `large-kit` — a drum track
+  on `large.evilkit`, which only the gate's `?give=large-kit` gives; `take-over-a-long-render` —
+  an empty track a take records into, and eight minutes of a note a beat beside it.
 
 Steps, run in command-line order:
 
@@ -476,8 +483,39 @@ is past, because `page.evaluate` is itself a gesture to both browsers: the tap a
 two elements report there. A real click is the browser's own pointer, moved to Play's stated place
 at the gate's 1440 by 900 window and pressed; the row passes on what the tap then hears, so a click
 that misses fails. `frame-that-handles-play` prints `MEASURED:` lines — the longest the page
-answered nothing after Play, for `bach`, `bach-at-the-limit` and `chords-at-the-limit` — and fails
-when any is over five seconds, the bound the browser's render limit is set by.
+answered nothing between Play and the first sound, for `bach`, `bach-at-the-limit`,
+`one-track-at-the-limit` and `chords-at-the-limit`, each rendered in its worker — and fails when
+any frame of the first three is over 50 ms. `chords-at-the-limit` is heard and measured but not
+held to the bound: one repaint of its arranger alone is over it in headless Chromium, so the row
+could not tell the render's frames from the arranger's. Every
+frame a row bounds is measured by the clock its callback ran at as well as its timestamp, the
+larger gap counting: Chromium stamps a frame that ran late with the time it was due.
+
+## `web-app-worker-rows.mjs` — the render in its worker
+
+The **worker** group runs on the gate's bundle, each row from a fixture and, where it names them,
+the gate's settings of its query (`crates/evil-web/src/gate.rs` lists them). It reads what the
+gate's bundle publishes on the canvas each frame — the transport's phase (`data-transport-phase`:
+stopped, rendering, cancelling, handing-over, playing, recording), the application's own wasm
+memory, the workers running, the sounds held and the last worker's memory — so a row that must act
+during the hand-over waits to see it, and every memory it prints or bounds has a named source; the
+browser's own memory figures need an isolation the page does not have, so the out-of-memory row
+reads the browser's processes' resident memory from `/proc`. The rows: the longest single track
+admitted, every frame from Play to its first sound within 50 ms and the transport never reading
+playing before it is heard; the pad and ten parts, heard; the Bach invention rendered in a worker
+and in place and found equal sample for sample; a cancel during the render, and during a slowed
+hand-over by the STOP button, by Space, and Space twice; a hand-over longer than the device
+watch's patience with the context held suspended through it, heard; Stop twenty times as the
+answer arrives — half as the worker's message reaches the page, half as the application takes it;
+a take over eight minutes of song, its note written at the heard song's beat and a note sent
+before the sound not taken; a take over a render that panics; the forced abort; a missing source,
+and one nothing plays; a 32 MiB kit and 150,000 notes, heard, their frames and the worker's memory
+printed; a worker whose script, glue or module the gate's server refuses, each said within a
+second; a worker of another release, its script alone and its script and module both; a worker
+that never starts, said at a shortened deadline; memory exhausted; the recovery draft of
+`pulse.wav` equal to the desktop's and of ten minutes of clicks; and twenty renders that leave no
+worker running, no sound held and the application's memory where it was. The take rows run in the
+**midi** group, since they play the MIDI stand-in.
 
 ## `web-app-midi-stand-in.mjs` and `web-app-midi-rows.mjs` — the MIDI input and a take
 

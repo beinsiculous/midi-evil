@@ -30,6 +30,11 @@ impl StudioApp {
         platform::of(&self.view.context)
     }
 
+    /// Asks for the next frame at once rather than when the idle repaint comes round.
+    pub(super) fn request_frame(&self) {
+        self.view.context.request_repaint();
+    }
+
     /// Shows `view` when this platform shows it, and otherwise stays where it is; says whether
     /// `view` is what is shown now.
     pub(super) fn select_view(&mut self, view: View) -> bool {

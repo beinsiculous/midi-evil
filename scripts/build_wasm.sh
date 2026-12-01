@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds MIDI Evil's browser bundle into target/web/dist/: the web entry compiled with the
-# wasm-release profile, bound by the wasm-bindgen CLI, beside crates/evil-web/index.html; then
-# prints the wasm's size, raw and gzipped, and fails when it is over the budget below.
+# wasm-release profile, bound by the wasm-bindgen CLI, beside crates/evil-web/index.html; and its
+# render worker — the render crates alone, crates/evil-render-worker, bound the same way — beside
+# crates/evil-web/worker.js, stamped with the build's identity; then prints each wasm's size, raw
+# and gzipped, and fails when either is over its budget below.
 #
 # The CLI is this repository's own, at the version Cargo.lock resolves, provisioned by
 # scripts/lib/wasm-bindgen-tools.sh, which says why; the wasm-bindgen on PATH is never called.
@@ -16,7 +18,8 @@
 #
 # With --gate it builds the browser gate's own bundle instead, into target/web/dist-gate/: the
 # entry with its `gate` feature, which compiles the gate's tracked projects in and reads the
-# page's ?fixture= and ?shows=. A visitor never gets that bundle, so it is compiled in a cargo
+# page's ?fixture= and ?shows=, and the worker with its own, which adds the requests only the gate
+# makes. A visitor never gets that bundle, so it is compiled in a cargo
 # target directory of its own, target/gate/, and a gate build can never leave its wasm where the
 # visitor's build picks one up. Both builds take the same lock and the same swap.
 #
@@ -31,6 +34,9 @@ set -euo pipefail
 # the next mebibyte, plus one; that build was 5.94 MiB. A batch that needs more raises this number
 # and says why; it is never only a warning. The gate's bundle is measured and not held to it.
 SIZE_BUDGET_MEBIBYTES=7
+# The same for the visitor's render worker, in kibibytes: a mebibyte and a half, half a mebibyte
+# over the first measured worker of the render crates alone, which was 0.99 MiB.
+WORKER_BUDGET_KIBIBYTES=1536
 
 repository=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=lib/wasm-bindgen-tools.sh
@@ -42,12 +48,14 @@ case "${1:-}" in
         bundle="the visitor's"
         target_directory=$repository/target
         features=()
+        worker_features=()
         dist=$web_directory/dist
         ;;
     --gate)
         bundle="the gate's"
         target_directory=$repository/target/gate
         features=(--features gate)
+        worker_features=(--features gate)
         dist=$web_directory/dist-gate
         ;;
     *)
@@ -74,6 +82,17 @@ cargo build --locked -p evil-web "${features[@]}" --profile wasm-release \
     --target wasm32-unknown-unknown --manifest-path "$repository/Cargo.toml" \
     --target-dir "$target_directory"
 wasm=$target_directory/wasm32-unknown-unknown/wasm-release/evil_web.wasm
+echo "==> $bundle worker: cargo build -p evil-render-worker ${worker_features[*]} --profile wasm-release --target wasm32-unknown-unknown"
+cargo build --locked -p evil-render-worker "${worker_features[@]}" --profile wasm-release \
+    --target wasm32-unknown-unknown --manifest-path "$repository/Cargo.toml" \
+    --target-dir "$target_directory"
+worker_wasm=$target_directory/wasm32-unknown-unknown/wasm-release/evil_render_worker.wasm
+worker_script=$repository/crates/evil-web/worker.js
+unstamped=midi-evil-build-unstamped
+if [ "$(grep -c -F -- "$unstamped" "$worker_script")" -ne 1 ]; then
+    echo "ERROR: $worker_script must name $unstamped exactly once, for its stamp; $dist is as it was." >&2
+    exit 1
+fi
 
 mkdir -p "$web_directory"
 # One build at a time from here on: two that reached the swap together could each see the other's
@@ -84,20 +103,30 @@ flock 9
 staging=$(mktemp -d "$web_directory/.dist-staging.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 "$wasm_bindgen" --target web --no-typescript --out-dir "$staging" "$wasm"
+"$wasm_bindgen" --target web --no-typescript --out-dir "$staging" "$worker_wasm"
 cp -- "$page" "$staging/index.html"
+sed "s/$unstamped/$MIDI_EVIL_BUILD_IDENTITY/" "$worker_script" > "$staging/worker.js"
 chmod 755 "$staging"
 
-bound_wasm=$staging/evil_web_bg.wasm
-raw_bytes=$(stat -c %s "$bound_wasm")
-gzipped_bytes=$(gzip -9 -c "$bound_wasm" | wc -c)
 mebibytes() { awk -v bytes="$1" 'BEGIN { printf "%.2f MiB", bytes / 1048576 }'; }
-echo "wasm size: $(mebibytes "$raw_bytes") raw ($raw_bytes bytes)," \
-    "$(mebibytes "$gzipped_bytes") gzipped ($gzipped_bytes bytes)"
-if [ ${#features[@]} -eq 0 ] && [ "$raw_bytes" -gt $((SIZE_BUDGET_MEBIBYTES * 1048576)) ]; then
-    echo "FAIL: the wasm is over its budget of $SIZE_BUDGET_MEBIBYTES MiB; $dist is as" \
-        "it was. Raise SIZE_BUDGET_MEBIBYTES at the top of this script only with a stated reason." >&2
-    exit 1
-fi
+# Prints an artifact's sizes, and fails when the visitor's is over `budget` bytes.
+measure() {
+    local name=$1 bound=$2 budget=$3 what=$4
+    local raw gzipped
+    raw=$(stat -c %s "$bound")
+    gzipped=$(gzip -9 -c "$bound" | wc -c)
+    echo "$name size: $(mebibytes "$raw") raw ($raw bytes)," \
+        "$(mebibytes "$gzipped") gzipped ($gzipped bytes)"
+    if [ ${#features[@]} -eq 0 ] && [ "$raw" -gt "$budget" ]; then
+        echo "FAIL: the $name is over its budget of $what; $dist is as it was. Raise its budget" \
+            "at the top of this script only with a stated reason." >&2
+        exit 1
+    fi
+}
+measure wasm "$staging/evil_web_bg.wasm" $((SIZE_BUDGET_MEBIBYTES * 1048576)) \
+    "$SIZE_BUDGET_MEBIBYTES MiB"
+measure "worker's wasm" "$staging/evil_render_worker_bg.wasm" \
+    $((WORKER_BUDGET_KIBIBYTES * 1024)) "$WORKER_BUDGET_KIBIBYTES KiB"
 
 # The last good bundle is set aside, never deleted, until the new one is in place, and put back if
 # it cannot be. A swap that failed in an earlier run left it aside with no dist/: it goes back

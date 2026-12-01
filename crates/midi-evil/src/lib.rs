@@ -37,6 +37,7 @@ mod preview_output;
 mod recording;
 mod recovery;
 mod regions;
+mod render_elsewhere;
 mod render_job;
 #[cfg(not(target_arch = "wasm32"))]
 mod sample_recorder;
@@ -47,6 +48,7 @@ mod speech;
 mod spoken;
 mod theme;
 mod transport;
+mod worker_conversation;
 mod workspace;
 
 pub use app::StudioApp;
@@ -57,8 +59,14 @@ pub use launch::LaunchOptions;
 pub use midi_ports::{
     MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
 };
-pub use preview_output::{MeterSnapshot, PlayingPreview, PreviewOutput};
+pub use preview_output::{
+    HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
+};
+pub use render_elsewhere::{RenderElsewhere, RenderHandle, RenderRequest, SentFile};
+pub use render_job::{RenderError, RenderStage, RenderSuccess};
+pub use speech::{PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};
+pub use worker_conversation::{WorkerConversation, WorkerEvent, WorkerStep};
 
 /// The desktop application: reads the command line, hands the launch to a running copy when
 /// there is one, and otherwise opens the window and runs until it closes.
@@ -97,6 +105,7 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
                 dialogs,
                 preview_output,
                 midi_ports,
+                Box::new(()),
             )))
         }),
     )?;

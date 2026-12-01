@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The browser build's compile gate: the application, its web entry and the shared crates beneath
-# them must keep compiling, linting clean and linking for wasm32-unknown-unknown, without the gate
-# feature and with it, so a native change cannot silently break either browser build. The shared
+# The browser build's compile gate: the application, its web entry, its render worker and the
+# shared crates beneath them must keep compiling, linting clean and linking for
+# wasm32-unknown-unknown, without the gate feature and with it, so a native change cannot silently
+# break either browser build. The shared
 # crates are checked and linted as libraries: on this target their forms that take a path do not
 # exist, so a call that would need a file system fails here rather than at run time. The workflow
 # in .github/workflows/wasm-check.yml runs exactly this script, so the local command and the CI
@@ -18,36 +19,48 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-packages=(-p midi-evil -p evil-web)
+packages=(-p midi-evil -p evil-web -p evil-render-worker)
 shared_libraries=(-p evil-project -p evil-performance -p evil-synth -p evil-beats -p evil-imports
     -p evil-exports -p evil-render)
 target=(--target wasm32-unknown-unknown)
 
 # Each feature set in its own cargo target directory: the visitor's build in the default one, and
 # the gate's, which compiles the gate's tracked projects in, in one of its own, as
-# scripts/build_wasm.sh --gate keeps it.
+# scripts/build_wasm.sh --gate keeps it. `features` names the entry's feature and the worker's
+# beside it; the worker built alone is given its own.
 check() {
     local name=$1
-    shift
-    echo "==> $name: cargo check ${packages[*]} ${target[*]} $*"
-    cargo check --locked "${packages[@]}" "${target[@]}" "$@"
+    echo "==> $name: cargo check ${packages[*]} ${target[*]} ${features[*]} ${directory[*]}"
+    cargo check --locked "${packages[@]}" "${target[@]}" "${features[@]}" "${directory[@]}"
 
-    echo "==> $name: cargo clippy ${packages[*]} --no-deps ${target[*]} $* -- -D warnings"
-    cargo clippy --locked "${packages[@]}" --no-deps "${target[@]}" "$@" -- -D warnings
+    echo "==> $name: cargo clippy ${packages[*]} --no-deps ${target[*]} ${features[*]} ${directory[*]} -- -D warnings"
+    cargo clippy --locked "${packages[@]}" --no-deps "${target[@]}" "${features[@]}" \
+        "${directory[@]}" -- -D warnings
 
     # The entry is selected beside the shared crates so the gate's feature names a package in
     # the run; it changes nothing in them.
-    echo "==> $name: cargo check and clippy ${shared_libraries[*]} --lib ${target[*]} $*"
-    cargo check --locked -p evil-web "${shared_libraries[@]}" --lib "${target[@]}" "$@"
+    echo "==> $name: cargo check and clippy ${shared_libraries[*]} --lib ${target[*]} ${features[*]} ${directory[*]}"
+    cargo check --locked -p evil-web "${shared_libraries[@]}" --lib "${target[@]}" "${features[@]}" \
+        "${directory[@]}"
     cargo clippy --locked -p evil-web "${shared_libraries[@]}" --lib --no-deps "${target[@]}" \
-        "$@" -- -D warnings
+        "${features[@]}" "${directory[@]}" -- -D warnings
 
-    # A type check never runs the linker; building the entry does.
-    echo "==> $name: cargo build -p evil-web ${target[*]} $*"
-    cargo build --locked -p evil-web "${target[@]}" "$@"
+    # A type check never runs the linker; building the entry and the worker does, each alone, so
+    # the page's module is linked without the worker's entry, as scripts/build_wasm.sh links it.
+    echo "==> $name: cargo build -p evil-web ${target[*]} ${features[*]} ${directory[*]}"
+    cargo build --locked -p evil-web "${target[@]}" "${features[@]}" "${directory[@]}"
+    echo "==> $name: cargo build -p evil-render-worker ${target[*]} ${worker_features[*]} ${directory[*]}"
+    cargo build --locked -p evil-render-worker "${target[@]}" "${worker_features[@]}" \
+        "${directory[@]}"
 }
 
+features=()
+worker_features=()
+directory=()
 check "the visitor's build"
-check "the gate's build" --features evil-web/gate --target-dir target/wasm-check-gate
+features=(--features evil-web/gate)
+worker_features=(--features evil-render-worker/gate)
+directory=(--target-dir target/wasm-check-gate)
+check "the gate's build"
 
 echo "wasm gate: clean, both feature sets"

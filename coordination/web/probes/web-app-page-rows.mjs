@@ -290,12 +290,14 @@ export const PAGE_ROWS = {
 
   "visitor-ignores-the-gate": {
     group: "page",
-    title: "the visitor's bundle ignores ?fixture= and ?shows=, and only the gate's wasm carries the gate's marker",
+    title: "the visitor's bundle ignores ?fixture=, ?shows= and the gate's way of giving the application its files, and only the gate's wasm carries the gate's marker",
     opens: false,
     async run(probe) {
-      await probe.open(`${probe.settings.url}?fixture=twins&shows=desktop`);
+      await probe.open(`${probe.settings.url}?fixture=twins&shows=desktop&give=large-kit`);
       const canvasMarked = await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.gateBundle ?? "");
       probe.check(canvasMarked === "", `the visitor's canvas carries ${canvasMarked}`);
+      const given = await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.gateGivenBytes ?? "");
+      probe.check(given === "", `?give=large-kit gave the visitor's application ${given} bytes`);
       await enterTheEditor(probe);
       const seen = [];
       for (let count = 0; count < 12; count += 1) {
