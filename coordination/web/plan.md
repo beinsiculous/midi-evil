@@ -2250,7 +2250,7 @@ Carried to W5b's section, which must answer them:
 - A file sound's reference in the browser's sound library is the project's own string
   (`patches/x.json`), no longer `./patches/x.json`.
 
-## W4 — the render leaves the page's thread (`#6`) — BUILT 2026-12-01
+## W4 — the render leaves the page's thread (`#6`) — DONE 2026-12-01
 
 The batch after W5a. Written against `jesse` at `74cd81f`, from a spike that measured what it
 stands on: `coordination/web/w4-spike-result.md`, cited below by its numbered findings. The
@@ -2773,8 +2773,8 @@ negative controls failing as they must, and the native gate on the debug build �
 tests and clippy passed on Iroh against the branch before the merge. `jesse` had moved under the
 batch by two commits of review tooling alone; the merged tree differs from the tested one in
 those four scripts and nothing else. The code review is `review/web-w4/rebuttal-2.md`: twelve
-findings, seven taken, three refuted, two rebutted. **The sitting is pending**
-(`review/web-w4/w4-sitting.md`).
+findings, seven taken, three refuted, two rebutted. **The sitting passed on 2026-12-01** (`review/web-w4/w4-sitting.md`; Jesse: "sitting passes",
+unitemised, so no step is recorded singly and the proposed sentences stand as built).
 
 What the first run found, by the gate's own printed lines (Chromium, then Firefox):
 
