@@ -211,10 +211,7 @@ impl RenderedForm {
                     ChannelMeter {
                         pre_sum_peak: meter.pre_sum_peak,
                         clipped_frames: meter.clipped_frames,
-                        meter_blocks: blocks
-                            .chunks_exact(2)
-                            .map(|block| [block[0], block[1]])
-                            .collect(),
+                        meter_blocks: blocks.as_chunks::<2>().0.to_vec(),
                     },
                 )
             })
