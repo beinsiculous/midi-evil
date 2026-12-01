@@ -2250,7 +2250,7 @@ Carried to W5b's section, which must answer them:
 - A file sound's reference in the browser's sound library is the project's own string
   (`patches/x.json`), no longer `./patches/x.json`.
 
-## W4 — the render leaves the page's thread (`#6`) — settled 2026-11-30
+## W4 — the render leaves the page's thread (`#6`) — BUILT 2026-12-01
 
 The batch after W5a. Written against `jesse` at `74cd81f`, from a spike that measured what it
 stands on: `coordination/web/w4-spike-result.md`, cited below by its numbered findings. The
@@ -2763,6 +2763,68 @@ the worker's memory. Reusing a worker, and with it keeping files in a worker bet
 renders. Names hashed by content for the bundle's files, which belong with its sync to
 the site (W6). An in-place fallback. The desktop's Record. `compat/` itself. Event
 timestamps (`#26`).
+
+### Landed
+
+W4 landed on `jesse` at `f170d3f` on 2026-12-01 (the batch is `9985801`; `ee0271a` after it is
+one line of the worker's wire that the continuous integration's newer clippy asked for). Every
+gate ran on the batch's tree — the web-app gate in Chromium and Firefox with all twenty-six
+negative controls failing as they must, and the native gate on the debug build — and `compat/`'s
+tests and clippy passed on Iroh against the branch before the merge. `jesse` had moved under the
+batch by two commits of review tooling alone; the merged tree differs from the tested one in
+those four scripts and nothing else. The code review is `review/web-w4/rebuttal-2.md`: twelve
+findings, seven taken, three refuted, two rebutted. **The sitting is pending**
+(`review/web-w4/w4-sitting.md`).
+
+What the first run found, by the gate's own printed lines (Chromium, then Firefox):
+
+- **The estimate holds in both browsers, and the worker's memory is the same in each.** The
+  long single track at the limit: 912.4 MiB against an estimate of 1012.5. The Bach invention
+  at the limit 877.6, the four tracks of chords at the limit 979.3, the pad and ten parts
+  795.4. Firefox needed no coefficient of its own.
+- **The wait is a wait.** From Play to the first sound: `bach` 1.4 s and 4.3 s;
+  `bach-at-the-limit` 4.2 s and 12.9 s; `one-track-at-the-limit` 3.3 s and 8.8 s;
+  `chords-at-the-limit` 5.2 s and 16.0 s. Firefox renders about three times slower than
+  Chromium. The status sentence carries it and the sitting judges.
+- **The longest frame, Play to first sound**: 17, 17 and 25 ms in Chromium and 28, 35 and 29 ms
+  in Firefox for the three fixtures the row bounds at 50. **The row is narrower than this
+  section settled**: `chords-at-the-limit` measured 53 ms and 47 ms and is printed, not
+  asserted, because one ordinary repaint of that arranger in headless Chromium is 44 ms at the
+  median with nothing rendering (`#29`). The fixture returns to the bound when `#29` closes.
+- **A large request costs a frame, as foreseen, and more in Firefox.** The 39.9 MiB kit: the
+  frame that sent it 28 ms and 36 ms, the worker's memory 97.8 MiB against three times the
+  request, 119.7. The 150,000 notes: the frame that sent them 37 ms and **119 ms**, the
+  worker's memory 108.1 MiB. Both are over the 8 MiB the bound is promised for, and both
+  play. The request's coefficient stays at three: the kit reads under it.
+- **`web-sys` binds `copyToChannel` on a `Float32Array`**, with a start in the channel; no
+  binding of the batch's own was needed.
+- **The desktop's Record does open a gap**, by the render's time: 58 ms on `long`, 386 ms on
+  `bach`, 571 ms on an eight-minute song, in a release build. Filed as `#28`; the desktop is
+  unchanged by this batch.
+- **No browser row makes a `messageerror` happen.** A message that cannot be read, or arrives
+  out of its order, is held natively by the conversation's tests in
+  `worker_conversation.rs`; the browser's listener for the event is not exercised by the gate.
+- Memory after: the application's wasm memory is 7.8 MiB before the first render and after the
+  twentieth, in both browsers; after a worker runs out of memory the browser's resident memory
+  is within 9 MiB of where it was.
+
+Where the built batch differs from this section's words: Resample is refused in the browser
+before anything is gathered ("Resampling a section is not available in the browser yet."),
+since a render's sound never enters the application's memory there; resampling in the browser
+is `#30`, and unreachable today with the Synth view left out. A page restored from the
+back/forward cache has every render it left ended with an outcome, and says so. The hand-over
+wakes the application when it starts, fails or ends, and does not repaint it each frame.
+
+Carried to W5b's section, which must answer them:
+
+- **How a large file is held so that each Play does not copy it.** The kit's frame is 28 to 36
+  ms for 40 MiB; a file a picker gives arrives as the browser's own object, which can be
+  posted without a copy.
+- **A large project's own text is the dearer half in Firefox** (119 ms for 150,000 notes), and
+  no picker changes that; whether the request is built off the frame that handles Play, or the
+  bound's 8 MiB is restated per browser, is to be decided there or filed.
+- W5a's two questions stand as written: when the application's set in memory is cleared, and
+  what Open and Save become.
 
 ## The later batches — constraints, not yet sections
 
