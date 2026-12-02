@@ -2826,6 +2826,585 @@ Carried to W5b's section, which must answer them:
 - W5a's two questions stand as written: when the application's set in memory is cleared, and
   what Open and Save become.
 
+## W5b — the browser's files (`#7`, second half) — settled 2026-12-01
+
+The batch after W4. Written against `jesse` at `c0b2839`, from a spike that measured what it
+stands on: `coordination/web/w5b-spike-result.md`, cited below by its numbered findings. The
+Decisions hold; D13 is completed by a ruling (below). On the desktop nothing changes, by a byte
+or a sentence. In the browser a person can open a project and save it; then MIDI and a WAV;
+then stems, sound files and recovery. Three batches, one executor each, each with a sitting.
+Reviewed in plan mode by codex, gemini and deepseek over four rounds: a hundred and ten findings,
+answered in `review/web-w5b/rebuttal-1.md` to `rebuttal-4.md`.
+
+### What Jesse ruled (2026-12-01)
+
+1. **A Yes clears it.** After a download the application asks whether the file was kept
+   (D13). Yes marks that revision of that document saved, exactly as a completed write does.
+   Anything else leaves it unsaved. A Yes that is not true is the person's statement, and the
+   question is worded and focused so that it is not made by accident (below).
+2. **Everything the record lists comes in, in three batches.** W5b-1, documents: New, Open,
+   Save, Save As and the two questions. W5b-2: Import MIDI, Export MIDI, Relink MIDI with the
+   linked `.mid` saved beside the `.evil`, and Render WAV of the mix and of a section. W5b-3:
+   the stems and the arrangement parts as one zip, Load files…, and Recover rhythm from WAV.
+3. **A loaded sound file lasts for the visit**, and the interface says it must be loaded
+   again next time. No bytes are stored between visits.
+
+This section settles the design all three share and W5b-1 in full. W5b-2 and W5b-3 are given
+their constraints here and each gets its own reviewed revision before its handoff, as W-A2b
+and W3b did.
+
+### What this section decides
+
+- **The page's own `<input type="file">`, not `rfd`.** rfd's web overlay has no dialog role,
+  no name and no focus trap, its write answers `Ok` whatever happened, and in Firefox its pick
+  can hang for ever (finding 4). `rfd` stays the desktop's dependency alone. The record's
+  "`rfd::AsyncFileDialog` for picking" is corrected with this section.
+- **One way to open, in both browsers.** Open clicks an input the page made; the chooser is
+  the browser's. Chromium's `showOpenFilePicker` is not used: no driver reaches it (finding
+  7), and two ways to open would be two things to gate. The cost is stated: a file opened in
+  Chromium carries no place to write back to, so its first Save asks where, once.
+- **Two ways to save, by what the browser has.** Where `showSaveFilePicker` exists (Chromium),
+  Save As asks it for a place, writes, and the write's `close` resolving is the completion;
+  the place is kept for the visit, so the next Save writes there. Where it does not
+  (Firefox), every save is a download, and the application asks whether it was kept. Which of
+  the two a browser gets is asked of
+  the browser once, when the front end is made, and is never guessed from its name. A
+  picker that is there and refuses to open for a reason that is not the person's — the page
+  is framed, or the browser forbids it — turns that save and the rest of the visit to
+  downloads, and says so once.
+- **A second seam, `Files`, handed to the application where it is made**, beside its sound,
+  its MIDI, its dialogs and its renders. The library names no browser API. The desktop is
+  handed `()`, which is never asked: the desktop's file commands go on through `Dialogs` and
+  paths, unchanged. `Platform::keeps_files_elsewhere()` is the one question that sends a
+  command down the browser's road, as `renders_elsewhere()` does for a render.
+- **The seam is shaped around files the page holds, not bytes the application holds.** A
+  pick answers with a held file — a number, a name and a size — and the application asks for
+  its bytes only when it means to use them, and only for a small document. A save takes a
+  body that is bytes today and may be a held file tomorrow. So W5b-2's WAV and W5b-3's zip
+  and sound files, none of which may enter the application's memory, add a variant each and
+  replace nothing.
+- **Everything the seam does answers later, the application never waits, and the seam wakes
+  it.** A pick, a read, a write and a download are each begun and then asked once a frame for
+  an answer, as a render's handle is. The browser's side holds the frame's context and asks
+  for a repaint whenever one of them settles, as `PageWorkers` does for a worker's answer; a
+  quiet page would otherwise never ask. A pick that never answers is an ordinary state, not
+  an error (finding 2): Firefox may never say a chooser was cancelled, so nothing is said,
+  nothing is held, and the next Open replaces it.
+- **The application's questions are its own window, not the browser's**, and while one is
+  open it is the whole application. "Discard unsaved changes?" and "Was the file kept?" are
+  one egui window, as the About window is: named, with two buttons, announced through the
+  bridge. While it is open the application's key table holds the question's keys alone —
+  Tab and Shift+Tab between the two buttons, Enter and Space on the focused one, Escape for
+  No — no command runs, and the pointer reaches nothing behind it: a layer over the whole
+  view takes every click that is not on the question (egui's own modal, if 0.35's serves,
+  else an area of the application's). **The seam is polled at the start of a frame, before
+  any key or click of that frame is handled**, so a question that a settlement opens is
+  already the whole application for the input that arrived with it. `window.confirm` is not used: it blocks the page and
+  its speech is the browser's.
+- **One file operation at a time.** An Open is an operation from the moment its file is
+  picked until it is adopted or refused; a Save from its command until it ends, its
+  question included. While one is under way the other does not start: Save and Save As
+  during an Open are refused — "Opening NAME; wait for it to finish." — and a file picked
+  while a save is in flight waits for the save to end before anything is asked or read. A
+  chooser left open is not an operation (Firefox may never say it closed): a Save begun
+  while one is open simply drops it. So no question is ever asked over a question, nothing
+  is adopted behind a save picker, and a question about one document is never answered
+  while another is on the screen.
+- **A save is a statement about one revision of one document (D13), held by equality at the
+  moment it completes.** A save takes a snapshot: the document's number and a copy of the
+  project. **What is written is the snapshot's text, never the live project's.** A save
+  completes when its write closes, or when its kept-question is answered Yes — a download
+  handed to the browser is not a completion, and until its question is answered the save is
+  still in flight and nothing about the document has changed. When it completes, and the
+  document's number is the same: the document's name and its kept place become the save's,
+  **whether or not it has changed since** — the place a person chose is theirs from then on
+  — and `dirty` becomes whether the project now differs from the snapshot (`Project` is
+  `PartialEq`). **The comparison is made at the frame's end, after that frame's edits,
+  undos and commands**: the completion puts what was written into `saved_this_frame`, which
+  holds a project, not a flag (`app.rs:118`), and the frame's end compares the live project
+  with it as it does after the desktop's save (`app/undo.rs:280`); a New or an adopted Open
+  in that frame leaves the new document clean. There is no revision
+  counter threaded through the edit sites. After that frame `dirty` is the flag it is on the
+  desktop: an edit sets it and an undo does not clear it, as today. The live project is
+  never replaced by the snapshot. The document's number changes at New, at an Open that is adopted, and at an
+  import; a completion for another number changes nothing but what is said.
+- **One save in flight**, where a save is one command's whole work — one file in W5b-1, the
+  `.evil` and its `.mid` in turn in W5b-2, each through a handle of its own. While it has not
+  ended another Save or Save As is refused in a sentence. A write that has not closed within
+  **30 s** of its body being given is **abandoned**, which is not the same as dropped: the
+  application asks the browser to abort it, lets go of the place, and says it **could not confirm** the save — not that the file is as it was, since
+  a close the browser has already begun cannot be recalled and may still land. The document
+  stays unsaved and the next Save asks where. **The abandoned write is remembered until it
+  settles**: a later save whose chosen file is the same file (the browser's `isSameEntry`)
+  is refused — "NAME is still being written by an earlier save; choose another name." — so
+  an old write can never land on a newer one; and when it does settle the application says
+  which way: "The earlier save of NAME finished after all; it holds the project as it was
+  then." or that it did not. A destination that never answers must not hold a person's work
+  in the page.
+- **Every wait on the machine has that deadline; no wait on a person has one.** The read of
+  a picked file: "Could not open NAME: the browser did not give the file." The look at a
+  kept place before it is written: treated as a file that cannot be read, so the Replace
+  question. Each releases the operation and ignores a late answer. Choosing a file, choosing
+  a place and answering a question are a person's, and wait as long as the person does.
+- **An adoption is authorised for the work it was asked about, and no other.** A Yes to the
+  discard question first ends a take that is recording, as the desktop's question does by
+  stopping the keyboard, so that what is discarded is all in the project. Open's "may I" —
+  nothing unsaved, or that Yes — is remembered with a copy of the project as it then was.
+  When the file has been read, the application looks again: if the project differs from the
+  copy, **or a take is recording**, or anything is now unsaved that was not, the discard
+  question is asked again before anything is adopted. Editing is not blocked while a file
+  is read.
+- **A kept place is checked before it is written again.** The browser is asked for the
+  file's modification time and size, which the application recorded when its last write
+  there closed; if either differs, or the file cannot be read, someone else — another tab,
+  another program — has been at it, and the application asks "NAME has changed since it was
+  saved here. Replace it?" before writing. If they could not be recorded after a write that
+  closed, the write is still a completed save, and the next one to that place asks the
+  question, since what the file now holds is not known.
+- **A copy does not keep the original's MIDI link.** On the desktop Save As clears a
+  project's linked MIDI file, so that saving the copy can never write over the original's
+  `.mid`. The browser does the same wherever a save makes a new file — every save that asks
+  for a place, and every download — and says so: "… Its MIDI link was not kept in the
+  copy." A save to a kept place keeps the link text as it is. **The clearing is the
+  save's, and happens when the save does**: what is written is the snapshot with its link
+  cleared; the open project's link is cleared only when that save completes, in the same
+  step that compares the two; a No, a cancel, a failure or an abandoned write leaves the
+  open project's link as it was. This rule is about a link that is a path inherited from the
+  desktop, the only kind W5b-1 can meet; what a link is once the browser can make one is
+  W5b-2's to define.
+  This is the browser's stand-in for the desktop's single instance; a download has no file
+  to check.
+- **Leaving is already warned, and a save in flight now counts.** W-A2 built the listener
+  (`evil-web/src/keyboard.rs`): it asks when the last frame said unsaved **or input has
+  arrived since that frame**. It is kept as it is. What changes is what a frame says: the
+  frame's `unsaved` is true while a save is in flight or a kept-question is unanswered.
+
+### The numbers this section states
+
+- **The largest project opened is set by measurement, not chosen.** The first run parses the
+  gate's 150,000-note project and a project of each of 8, 16, 32 and 64 MiB **written
+  compactly**, which packs the most notes into a byte, in both browsers. The limit is the
+  largest of those whose adopting frame is at most **250 ms** in Firefox on
+  bob-ross **and through whose Open and Save the application's wasm memory stays under
+  512 MiB**, and is recorded here. Until measured it is written `OPEN_LIMIT` below. If the
+  150,000-note project is over it the batch stops and reports, since a parse off the page's
+  thread, or a save written in pieces, would then be this batch's and not a later one's.
+  The memory figure is taken over a visit, not one Open: the limit-sized project opened
+  five times in turn and then saved, since wasm memory never shrinks. These are bob-ross's
+  figures; a smaller machine is not measured, as W4's were not.
+- **The limit is held on the bytes read, not on the size reported.** A file whose reported
+  size is over the limit is refused before it is read; one within it is read as a slice of
+  at most the limit and one byte, and refused if that slice is full **or is not the length
+  that was reported** — a picked file is live in Firefox and can change after it was
+  measured (finding 20): "Could not open NAME: it changed while it was being opened." A
+  rewrite that leaves a whole project in exactly the old length cannot be told from the
+  file itself and is not looked for.
+- **Bytes must bound the loader's work, so `#31` is this batch's first commit.** Validating
+  a project walks a pattern's notes once for each part that uses it
+  (`evil-project/src/lib.rs:773-801`), so a small file of one long pattern used many times
+  can hold the page for tens of seconds, and no size limit prevents it. The fix is in
+  `evil-project`, and accepts and refuses exactly the projects today's does. Today, for a
+  part whose last occurrence starts at `last_start`: every note's `last_start + start_tick`
+  must not overflow, and for each note with `last_start + start_tick < part_end`, that sum
+  plus `duration_ticks` must not overflow. So, per pattern, once: its notes' greatest
+  `start_tick`, and its notes ordered by `start_tick` — a sorted copy, since a pattern's
+  notes are kept in the order they were entered — with the running greatest
+  `start_tick + duration_ticks`, held wide enough not to overflow itself; per part, the
+  first checked against the greatest start, and the second against the running greatest
+  among the notes with `start_tick < part_end - last_start`, found by a search. A part has
+  no offset into its pattern. The old walk is kept as the tests' oracle: hand-picked
+  boundaries, and a differential test over randomised unsorted patterns with ticks near
+  the greatest value. It is a shared crate: `compat/` on Iroh before the merge, as for the whole batch.
+  The first run then measures 20,000 notes × 20,000 parts and 10,000 × 100,000 at open and
+  at save and records them on `#31`, which this batch closes.
+- **A save is not refused for its size.** A project opened compactly at the limit saves
+  larger, since what is written is the desktop's pretty form; the limit's memory figure
+  above is measured through exactly that save. A project that saves to more than
+  `OPEN_LIMIT` is saved, and the
+  sentence says the browser will not open it again: "Saved NAME. It is larger than the
+  browser opens (N MiB); open it in the desktop application."
+- **A chooser is opened in the frame its command is handled**, never later: activation lasts
+  about five seconds (finding 1) and the application acts one frame after the key. The
+  project's text is made after the save has begun, not before, so a large project cannot
+  spend the gesture. After a question is answered the answering key is the gesture.
+- **Frame time.** From Save to its completion, for `bach` and `one-track-at-the-limit`, no
+  frame of the page is longer than **50 ms**, W4's bound and measured as W4 measures it. For
+  the 150,000-note project the frames that make its text and that adopt it are printed, with
+  the application's wasm memory before and after an Open and a Save, and not bounded.
+- **Names.** A suggested name is the document's own stem and `.evil`, `Untitled.evil` for a
+  new one — a project opened as `song.rmp` is offered as `song.evil`, since what is written
+  is the `.evil` form. A name is made safe before it is offered: each of `/ \ : * ? " < > |`
+  and each control character becomes `_`; leading and trailing dots and spaces are dropped;
+  a stem that is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
+  `LPT1`–`LPT9`, in any case) gains a `_`, **looked for last, after the cut and the second
+  trim**; a stem is cut to 100 characters and to 200 bytes, on a character's boundary, and
+  trimmed of dots and spaces again after the cut; a stem left empty is `Untitled`. If the browser's picker still refuses the name it cannot be
+  asked again, since the refusal spent the gesture: "Could not ask where to save NAME: the
+  browser refused the name. Save again." — and that next Save offers `Untitled.evil`. For a write, the name said is the one the browser's handle
+  reports. For a download it is the name that was offered, and the question says the browser
+  may have changed it. The type is `application/octet-stream`.
+
+### The seam
+
+In `crates/midi-evil/src/files_elsewhere.rs`, with its fake in the test harness:
+
+- `pick(kinds) -> Box<dyn PickHandle>`: begins one pick of one file whose extension is among
+  `kinds`. `PickHandle::answer()` gives nothing yet, then once: `Picked(HeldFile)` — a
+  number the front end keeps the browser's `File` under, its name and its size in bytes —
+  or `Cancelled`. Dropping the handle ends the pick: a file chosen afterwards goes nowhere.
+  Each pick makes an input of its own, so the same file chosen twice is two answers; when
+  a pick is dropped or answered its listeners are taken off, its input removed, and only
+  then its closures freed. When a chooser settles the canvas is given the page's focus
+  again.
+- `read(&HeldFile, at_most) -> Box<dyn ReadHandle>`: at most `at_most` bytes of it, later:
+  `Read(Vec<u8>)` or `Failed(cause)`. The cause is the browser's words alone; the
+  application makes the sentence.
+- `let_go(HeldFile)`: the application holds at most one in W5b-1, the file an Open is
+  deciding about.
+- `save(place, name) -> Box<dyn SaveHandle>`: `place` is `Ask` (Save As, or a first Save) or
+  `Kept(SavePlace)`, a number the front end gave with an earlier answer. The handle then
+  asks: `wants()` gives nothing yet, then `Body { name }` once the place is known — `name`
+  is the file's as the browser reports it, so everything said from then on names the file
+  that was chosen — or `Changed { name }` when a kept place's file is not as the last write
+  left it. The application answers with `give(Bytes(Vec<u8>))`, or for `Changed` with
+  `replace()` or by dropping the handle. `answer()` gives nothing yet, then once: `Written {
+  place, name }` — the write closed; `Downloaded { name }` — handed to the browser, which
+  says no more; `Cancelled`; or `Failed(cause)`. So the picker opens in the command's own
+  frame and the text is made only after it. A handle ends one of three ways. It answers.
+  It is **dropped** before its body was given — the application changed its mind — and the
+  browser's side lets everything go. Or it is **abandoned** after: `abandon()` asks the
+  browser to abort and gives back an `AbandonedWrite`, which the application keeps and asks
+  once a frame, `settled()`: nothing yet, then whether the file was written after all. While
+  any is kept, a save whose file is the same file answers `SameAsAbandoned { name }` in
+  place of wanting a body.
+- `forget(place)`: drops the front end's entry and nothing else — it never aborts or closes a
+  write that is open on it. Asked twice, or of a number it never gave, it does nothing;
+  numbers are not reused. A write to a kept place answers with that same place, and the
+  application forgets an older place only when the new one is another.
+- `saves_by()` -> `Writing` or `Downloading`: asked once, for the words of the help.
+
+The held files are a table of `evil-web`'s own, in a module beside `held.rs` and not
+private to `files.rs`. Sharing it with the page's workers is W5b-2's, which is the first
+batch with a test for it.
+
+`evil-web`'s `files.rs` is the browser's side. Its rules:
+
+- Every promise it starts carries the number of the pick, read or save it belongs to and
+  reaches the front end's table through it, so an `arrayBuffer()` or a `close()` that
+  resolves after its handle was dropped finds no entry and does nothing.
+- A write is `createWritable`, `write`, `close`; a failure at any of them is followed by
+  `abort()`, so no half-written swap file is left holding the name. An `abort()` that
+  itself rejects — the stream is already closing — is caught and ignored.
+- A download is an `<a download>` on a `Blob` URL, revoked after its click, and needs no
+  gesture (finding 9, measured in both browsers).
+- Each settlement asks the context for a repaint.
+
+### W5b-1 — documents
+
+**Builds**
+
+1. `files_elsewhere.rs`: the traits above, `()` for the desktop, and the application's
+   pending states in `app/files_elsewhere.rs` — one file operation (an open: waiting for a save to end, asking, reading; or a save), at
+   most one pick besides, and one question — polled from the frame as `poll_render` is.
+2. **Open, in the browser.** The command begins a pick for `evil` and `rmp`, replacing any
+   open still pending, and says nothing. When a file is picked, and once no save is in flight:
+   - over the limit, by its size: "Could not open NAME: it is larger than the browser opens
+     (N MiB)." and the file is let go;
+   - else, if anything is unsaved, the discard question — asked **before the file is read**,
+     so a No costs the application's memory nothing — and on No "Kept the unsaved changes;
+     nothing opened.";
+   - else, or on Yes, the bounded read. **What was read is judged first, and the person
+     asked again only if there is something to adopt**: a full slice is the too-large
+     sentence; a slice of another length than was reported, the changed-file sentence;
+     then the three refusals below; and only for a project that loaded is the
+     authorisation checked against the work as it now is (the decision above) and the
+     question asked, or asked again, if it no longer holds. `Failed(cause)`: "Could not open NAME: CAUSE." Bytes that are
+     not UTF-8: "Could not open NAME: it is not a MIDI Evil project." Text the loader
+     refuses: today's "Could not open NAME: …" in the loader's words
+     (`Project::from_json`). Else `adopt_project`, as the desktop and the gate's fixtures
+     already use it, with no path and no kept place; the document's name is the file's.
+   - `Cancelled`: "Nothing opened.".
+
+   The order is the desktop's: the file is chosen first and the question asked second. A
+   project that names patch or kit files opens, and plays as W4 left a project whose files
+   nobody gave: the render says which file a sounding track needs. Giving those files is
+   W5b-3's Load files….
+3. **New, in the browser**: the discard question when anything is unsaved, then today's
+   `new_project` body, which also ends an Open wherever it has got to — its pick dropped, its
+   read ignored, its held file let go — as a second Open does: the later command wins. The
+   body is not copied: `new_project` and `open_project_path` are split into "may I" and "do
+   it" so that both builds call the same second half.
+4. **Save and Save As, in the browser.** The snapshot is taken and **validated before any
+   place is asked for** (cheap, after `#31`): a project that will not validate is today's
+   "Could not save NAME: …" and no picker opens, so no empty file is made for it. Then a
+   save is begun with the kept place (Save, when there is one) or `Ask`. When the handle wants its body the text is
+   made **from the snapshot** (`to_json_pretty`, as `Project::save` makes it), its link
+   cleared where the save makes a new file; if that still fails the handle is dropped,
+   "Could not save NAME: …", and where a picker had just made the file the sentence adds
+   that NAME may have been left empty. `SameAsAbandoned`: the refusal above.
+   When the handle says the kept file has changed, the question above; No is "Not saved."
+   and the place is kept. The deadline runs from `give` or `replace`. While a write is pending the status says "Saving NAME…", NAME
+   being the handle's.
+   - `Written`, the same document: its name becomes NAME and its place the save's, an older
+     place forgotten. Unchanged since the snapshot: "Saved NAME." and it is saved. Changed:
+     "Saved NAME as it was when Save was pressed; later changes are unsaved."
+   - `Written`, another document by now: "Saved NAME; it is no longer the open project." and
+     the place is forgotten.
+   - `Downloaded`: the save stays in flight and nothing about the document changes. The
+     kept-question — "NAME was handed to the browser to download. Once it has finished, is
+     it in your downloads? Say Yes only if you can see it there, whole; the browser may
+     have changed its name." Yes is treated exactly as `Written` is, without a place. No
+     ends the save and changes nothing: "NAME was not marked as saved."
+   - `Cancelled`: "Not saved."; and a kept place it was sent to is forgotten, so the next
+     Save asks. `Failed`: "Could not save NAME: CAUSE." and the same.
+   - The 30 s deadline: "Could not confirm that NAME was saved: the write did not finish.
+     Save it again, under another name.", the place forgotten and the write abandoned and
+     kept until it settles.
+   - A Save or Save As while one is in flight: "Still saving NAME; wait for it to finish."
+   - A project with a linked MIDI file: a save that makes a new file clears the link, in
+     the document and in what is written, as the desktop's Save As does, and says so (the
+     decision above). A save to a kept place keeps it, and the sentence adds "Its linked
+     MIDI file is not written in the browser yet." until W5b-2.
+5. **The question window**, `app/question.rs`. One at a time. A title, a sentence, Yes and No.
+   **Focus opens on No for every question**: No keeps the work and keeps it unsaved, and is
+   never the answer that loses anything. Escape is No. If neither button has focus while it
+   is open — a click on its sentence or its background — focus is put back on No. While it is open `command_key` and
+   the pointer's routes behind it answer nothing (the decision above), and the bridge is
+   written the title and the sentence. When it closes focus returns to what had it, or to
+   the view's main surface — the roll or the arranger — when that was a menu since closed.
+   The desktop never opens it: its questions are `Dialogs::confirm`. The three other
+   `confirm` sites (`app/sounds.rs`, `app/drafts.rs`, `beats/bank.rs`) are on surfaces the
+   browser leaves out or are answered no as today; the executor says which under D9 and
+   changes none.
+6. **What a frame says of unsaved work**: the frame the front end is given (`unsaved`, which
+   the page's listener and `data-unsaved` read) is true also while a save is in flight or a
+   kept-question is open. `evil-web`'s listener is not touched.
+7. **The help and the page's notes** say, per browser, what Save does: "Save writes the file
+   you chose" or "Save downloads the file, and asks whether you kept it"; and, in both, that
+   the same file open in two tabs is not noticed and the last save wins.
+8. **The gate's stand-ins**, in the gate's bundle only: `?save-to=private` makes the front
+   end save by writing whatever the browser has — `saves_by()` answers `Writing` — and makes
+   `Ask` answer with a file of the origin private file system instead of the picker, so the
+   same write-then-close code runs under a driver in both browsers (finding 8);
+   each `Ask` names a new file there (`private-1.evil`, `private-2.evil`, …), so a Save As
+   is told from a Save by where the bytes land, unless the gate has said which existing
+   file the next `Ask` is to choose. `?picker=refuses` makes the picker refuse as a framed
+   page's does. `?save-to=download` makes it save by
+   downloading in Chromium; `?download=slow` holds `Downloaded` and `?read=slow` a read for
+   the gate's word; `?write=fails`, `?write=slow` (the close waits for the gate's word) and
+   `?write=never`. W6 asserts a
+   visitor's bundle reads none of them, as it does the fixtures.
+
+**What must not change, and the tests that do**
+
+- The desktop: every sentence, every byte written, when it asks "Discard unsaved changes?"
+  (edit, save, edit, undo, New still asks, as today), the native gate's 455 expectations,
+  and `compat/` on Iroh before the merge.
+- Native tests through the fake seam, in `app/files_elsewhere_tests.rs`:
+  - open, edit, save, reopen gives equal text, for a fixture with no linked MIDI;
+  - a save's completion after a further edit: unsaved, its sentence, **and the name and
+    place are the new ones** — Save As B, edit, B closes, Save writes B;
+  - an edit and its undo before the completion: saved; **an undo in the completion's own
+    frame**: saved, and the frame says so;
+  - an edit between the save's start and the handle wanting its body: the bytes written are
+    the snapshot's;
+  - a download answered No: nothing changed — a dirty document still dirty, a clean one
+    still clean;
+  - a kept file changed since the last write: the question; Yes writes, No does not and
+    keeps the place;
+  - an edit while an Open's file is read, after a clean check and after a Yes: asked again,
+    and No keeps the edit;
+  - New, an adopted Open, or a committed MIDI take before the completion: the live project
+    untouched, nothing marked saved, the place forgotten for the first two;
+  - New during a slow write: the completion's sentence, and the write was not aborted;
+  - a second save refused; the deadline: its sentence and the place forgotten;
+  - a cancelled pick and a cancelled save change nothing, the dirty state included; a
+    cancelled or failed save to a kept place forgets it;
+  - each question by Yes, No and Escape; no command runs while one is open (undo, Space,
+    New, Open, Save each tried); focus opens on No;
+  - **one operation at a time**: Save and Save As during an Open's read and during its
+    question are refused; a file picked during a slow write, during a place being chosen,
+    and while a kept-question is open is neither read nor asked about until the save has
+    ended; a Save begun with a chooser open drops the pick;
+  - a take recording when Yes is answered is ended then; MIDI arriving and a take begun
+    while the file is read: asked again;
+  - a save that makes a new file clears a MIDI link and says so; one to a kept place keeps
+    it;
+  - the deadline does not run while a place is chosen or the changed-file question is open;
+    after it, a save to the same file is refused until the abandoned write settles, to
+    another file is not, and each way the abandoned write can settle is said;
+  - a write that closed but whose time could not be recorded is saved, and the next save
+    there asks;
+  - a linked project through a download answered No, a cancel, a failure and an abandoned
+    write: the open project's link untouched; through a completion with an edit between:
+    cleared, and unsaved only by the edit; unedited: saved;
+  - a read that never answers, and a look at a kept place that never answers;
+  - a question opened by a settlement, with New clicked and Space pressed in that same
+    frame: neither runs;
+  - a second Save to a kept place keeps the place; a project that will not validate opens
+    no picker; a picker that refuses turns the visit to downloads;
+  - New while an Open is picking, and while it is reading: the file is not adopted;
+  - an Open over unsaved work answered No reads nothing; a file over the limit is not read;
+    one that fills its bounded slice, or is not the length reported, is refused; not UTF-8; not a project; a read that
+    fails; a pick replaced by a second Open;
+  - a project that saves to more than the limit: saved, with its sentence.
+- wasm tests (`wasm-tests`): the text the browser saves for the fixture project equals the
+  committed desktop bytes; the name-cleaning table, `. `, `...`, `a?b`, `x.rmp`, `con.evil`,
+  a stem of 300 characters, one of 100 three-byte characters, one whose hundredth
+  character is a dot, and `CON` followed by ninety-seven spaces and an `x` included.
+- `evil-project`: the validation's boundary cases and the randomised differential test, new
+  against old.
+
+**Gate** — `web-app-gate.sh` gains a **files** group, in Chromium and Firefox, on the gate's
+bundle unless a row says otherwise:
+
+- `open-a-project`: Open from the menu and by its chord where the browser leaves one;
+  Playwright's `filechooser` gives `bach.evil`; **the row then sends no input** and waits for
+  the sentence, the track count, and then Play is heard.
+- `open-cancelled`: Chromium, by the CDP cancel — "Nothing opened."; Firefox, the chooser
+  left unanswered — nothing said, the application answers keys, and a second Open works.
+- `open-over-unsaved`: an edit, Open, the file given: the question is the focused, named
+  thing with focus on No; No keeps the edit; again with Yes adopts.
+- `open-then-new`: Open, New before the file is given, then the file: the new project stays.
+- `open-the-same-file-twice`: both adopt.
+- `open-then-edit`: the gate holds the read (`?read=slow`), an edit is made, the read is
+  released: the discard question, and No keeps the edit.
+- `open-a-file-that-grew` (Firefox): a small file is picked over unsaved work, rewritten on
+  disk past the limit while the question is open, then Yes: refused, the document intact.
+- `open-not-a-project`, `open-not-text`, `open-too-large` (a sparse file a byte over the
+  limit).
+- `save-by-download` (Firefox; Chromium by `?save-to=download`): the download's bytes reopen
+  equal; the question, focus on No; Yes clears the unsaved mark. Again answering No: still
+  unsaved and `beforeunload` asks. **Again with the download cancelled by the driver and the
+  answer No**: still unsaved. (A cancelled download answered Yes is saved, by ruling 1; the
+  row records that the page was told nothing.)
+- `save-by-writing` (`?save-to=private`): the file's bytes read back equal; "Saved NAME.";
+  a second Save writes the same place; with no input after the close, the status and
+  `data-unsaved` change. `save-as-then-edit` (`?write=slow`): Save As B, an edit, the close:
+  unsaved, and the next Save writes B. `save-then-new` (`?write=slow`): New, the close: the
+  new document untouched, B's bytes complete. `save-over-a-changed-file`: the gate rewrites
+  the kept file, with a different length, between two Saves: the question; No leaves the
+  gate's bytes; Yes replaces them.
+- `save-refused-while-saving`; `save-fails` (`?write=fails`: the sentence, still unsaved,
+  the old content intact, the next Save asks). The gate shortens the deadline.
+- `save-a-bad-name` (`?save-to=download`): a project opened as `theme?.rmp` downloads as
+  `theme_.evil`; and the name the front end was asked to offer, which the gate's bundle
+  publishes, is that under `?save-to=private` too.
+- `save-a-linked-project`: a fixture with a MIDI link, downloaded: the bytes carry no link,
+  and the sentence says so.
+- `save-abandoned` (`?write=never`, then the gate lets it close): the deadline's sentence; a
+  Save the gate points at the same private file is refused, to another succeeds; the late
+  close is said. `open-never-read` (`?read=never`): the sentence, and Save works after it.
+- `save-when-the-picker-refuses` (Chromium, `?picker=refuses`): a download, said once.
+- `one-at-a-time`: Save during a held read is refused; a file given during a slow write is
+  adopted only after "Saved NAME."; a file given while the kept-question is open
+  (`?download=slow` not needed) is asked about only after the answer.
+- `open-while-recording` (the midi group's stand-in): a take, Open, Yes, notes sent during
+  a held read: asked again.
+- `leaving`: after a real click and an edit, a reload raises a `beforeunload` dialog; after a
+  save completes, it does not; **an edit followed by a reload with no frame between** still
+  asks; during a slow write it asks. The row drives with input events alone and evaluates
+  nothing between the gesture and the reload (finding 3).
+- `question-by-keyboard`: Tab and Shift+Tab stay within the two buttons; Space presses the
+  focused one and plays nothing; undo changes nothing; Escape answers No; focus returns to
+  the roll, and to the roll when the question came from the menu; a click on the question's
+  sentence, then Enter, answers No; **a click on the toolbar's New behind the question does
+  nothing**.
+- Negative controls, each failing as it must: a completion that marks saved without
+  comparing; a snapshot that replaces the live project; a question that does not take focus;
+  a question that lets a command through; a seam that never asks for a repaint; a body made
+  from the live project; an adoption that does not look again; a read that is not bounded.
+- The frame bound on Save for `bach` and `one-track-at-the-limit`; the printed rows above.
+
+What no driver reaches is the sitting's, and Jesse's written waiver is asked for it under D4,
+as W-A1c's was for the desktop's dialogs: Chromium's real save picker — its cancel, a Save
+after a Save As (is the person asked again, and what does denying it do?), where focus
+returns; a real chooser's Escape in
+each browser, and whether headed Firefox then says "Nothing opened."; Open pressed again
+while a real chooser is still up — does a second one open, or nothing?; what Orca says of the two questions, and whether the kept-question's
+sentence is one a person can answer.
+
+**What the first run may find**
+
+- The limit, the reused-pattern figure and the save's memory (above), and with them whether
+  a parse, a validation or a save's text must change before this batch can land.
+- Whether a kept place's modification time can be read without asking the person anything,
+  in Chromium and from the origin private file system in both, and whether the private file
+  system keeps one at all; if it does not, the check there is by size and the row says so.
+- Whether `isSameEntry` tells two handles to one private file apart from two files, in both.
+- Whether egui 0.35 has a modal that blocks the pointer, or the layer is the application's.
+- Which errors a picker gives when it may not open at all, against a person's cancel.
+- Whether headed Firefox sends `cancel`. If it does, Firefox says "Nothing opened." too and
+  the row is tightened; if not, the silence stands and the help says so.
+- Whether Chromium asks permission again on a second write to a kept place within a visit,
+  and what a denial answers with.
+- Whether `showSaveFilePicker` refuses a suggested name the cleaning lets through; the table
+  grows by what it finds.
+- Whether egui gives a window a focus trap by itself or the question must hold Tab; and
+  whether the bridge needs a new kind of line for a question or the About window's suffices.
+
+**Leaves out**
+
+Every file but the project's own: MIDI, WAV, zip, patches, kits (W5b-2, W5b-3). A place kept
+between visits. Opening by dropping a file on the page. Being told while it happens that
+another tab has the same file (it needs `FileSystemObserver`, which Firefox lacks); the
+check before a write is what there is, and a download has none. A baseline kept after a
+save, so that undoing back to what was written would read as saved: the desktop has none.
+Cancelling a write by a command. A save written in pieces. A machine smaller than
+bob-ross. A file rewritten to a whole project of exactly its old length while it is opened. Showing any left-out command. `compat/` itself.
+
+### W5b-2 — MIDI and a WAV — constraints, its section to follow
+
+- Import MIDI is a pick like Open's; Export MIDI is a save like the project's.
+- **A linked save is two files and one statement**, and one save in flight: the `.evil`
+  through one handle, then the `.mid` through another. The document is saved only when both
+  completed — two writes closed, or one question that names both downloads answered Yes —
+  and "Saved NAME, but not its MIDI file …" otherwise, still unsaved. Where places are
+  asked for, the second picker cannot ride the first's gesture, which is spent by the time
+  a person has typed a name: **it is opened from the answer to a question of the
+  application's own** ("Choose where its MIDI file goes?"), whose key is a gesture, and both
+  places are then kept, so it is asked once a visit. **Both places are had before either
+  file is written.** Which is written first, and what each failure leaves on disk — a
+  picker makes an empty file the moment a place is chosen — is its section's to choose and
+  to state, case by case. A linked save is one file operation in the sense above. Two downloads from one gesture arrive in
+  both browsers headless (finding 10); what a headed Chromium asks is the sitting's. Relink
+  in the browser names a file to write, not a path.
+- **Render WAV makes its bytes in the render worker and hands back a `Blob`** (findings 12,
+  15, 16), saved through the seam as a held file: the WAV never enters the application's
+  memory or the page's as an array. The wire gains one request kind; the limit is W4's
+  estimate unchanged, since the worker's memory is the same. Its bytes are held to the
+  desktop's within one least significant bit. The held files' table is shared with the
+  page's workers here. A large download's question is asked as W5b-1's is, "once it has
+  finished"; whether a large file wants more than that is its sitting's to say.
+- Removes `ImportMidi`, `RelinkMidi`, `ExportMidi`, `WavRenders` and `ExportRow` from
+  `LEFT_OUT_OF_THE_BROWSER`, each with its keyboard rows, per D12.
+
+### W5b-3 — stems, sound files, recovery — constraints, its section to follow
+
+- **The zip is stored, and is a `Blob` of `Blob`s** made by the page from parts each worker
+  made, with each entry's CRC-32 computed in the worker's wasm (findings 12, 13); no `zip`
+  crate. **Whether an archive fits is decided in bytes** — each entry's WAV from its frames,
+  channels and the project's own sample rate, its headers, and the central directory, against
+  4 GiB less one, and the entries against 65,535 — before anything is rendered; one that
+  does not fit is refused in a sentence. Finding 14's stem-minutes describe 48 kHz only.
+- **A loaded sound file is kept by the page as the `File` it was picked as and posted to
+  each render's worker**, never copied per Play (finding 6); the application reads into its
+  own memory only what its interface must show. This answers W4's carried question, and
+  W5a's: the application's set of files is emptied when a document is adopted, and filled
+  only by Load files…. The seam gains a pick of several. A picked file is live in Firefox
+  (finding 20): one that has gone or changed is the worker's failure in a sentence that
+  says to load it again, with a row.
+- **Entry names in the zip are the application's, not the project's**: an index and a
+  cleaned stem, never a separator, a `..` or a leading dot, made unique; a project with
+  hostile track names is a row.
+- The interface says a loaded sound lasts for the visit (ruling 3), **and the sound
+  library's own entries follow the rule**: in the browser a user's sounds are neither
+  written to nor restored from eframe's storage, so a reload never lists a sound whose file
+  the page no longer holds. eframe's storage keeps no file bytes; that its save on close never runs (finding 18) is reported upstream or
+  filed, not worked around here.
+- Recover rhythm from WAV runs `draft_from_bytes` in the worker, as W4's gate already does,
+  from a picked `File` posted as it is.
+
 ## The later batches — constraints, not yet sections
 
 Each is the record's step plus what follows. Each gets its files and gates in a reviewed revision of
@@ -2912,6 +3491,15 @@ piano key" leaves the gate with the views D12 holds back; and until W4 a render 
 runs on the page's own thread under a limit, which the record did not foresee because it put
 the render before the sound. `coordination/web/w3-spike-result.md` is the measurement.
 
+W5b, corrected with its section (2026-12-01): picking is the page's own file input, not
+`rfd::AsyncFileDialog`, whose web overlay is unnamed and untrapped, whose write answers `Ok` to
+a cancel and whose pick can hang in Firefox; a download's Yes clears the unsaved state (ruled);
+W5b is three batches, and every command the record lists comes in with them (ruled); a loaded
+sound lasts for the visit and is not restored (ruled), where the record left W5 to decide; the
+stem zip is the effort's own stored archive of `Blob`s, not a crate's; and a save that makes a
+new file clears a MIDI link inherited from the desktop, as the desktop's Save As does.
+`coordination/web/w5b-spike-result.md` is the measurement.
+
 ## What is asked of Jesse
 
 1. Settle this plan. **D2** (the order), **D4** (two kinds of evidence), **D10** (a worker, not
@@ -2926,3 +3514,8 @@ the render before the sound. `coordination/web/w3-spike-result.md` is the measur
    through the desktop's file dialog, which the probe cannot drive; those two steps are judged at
    the sitting alone. **Granted by Jesse, 2026-11-24: "settled, yes on the waiver".**
 4. The ruling if a half of W0 ends anything but passed.
+6. **A written waiver for W5b-1 (D4), granted by Jesse in settling the section, 2026-12-01:** Chromium's real save picker — its cancel, a Save after
+   a Save As, where focus returns — and a real file chooser's Escape in each browser are
+   reached by no driver; the gate exercises the same write through the origin private file
+   system and the same pick through Playwright's chooser, and the real ones are judged at the
+   sitting alone.
