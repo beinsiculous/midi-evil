@@ -2984,7 +2984,7 @@ and W3b did.
 - **The largest project opened is set by measurement, not chosen.** The first run parses the
   gate's 150,000-note project and a project of each of 8, 16, 32 and 64 MiB **written
   compactly**, which packs the most notes into a byte, in both browsers. The limit is the
-  largest of those whose adopting frame is at most **250 ms** in Firefox on
+  largest of those whose adopting frame is at most **500 ms** in Firefox on
   bob-ross **and through whose Open and Save the application's wasm memory stays under
   512 MiB**, and is recorded here. Until measured it is written `OPEN_LIMIT` below. If the
   150,000-note project is over it the batch stops and reports, since a parse off the page's
@@ -2992,6 +2992,15 @@ and W3b did.
   The memory figure is taken over a visit, not one Open: the limit-sized project opened
   five times in turn and then saved, since wasm memory never shrinks. These are bob-ross's
   figures; a smaller machine is not measured, as W4's were not.
+  **The bound was 250 ms as settled, and Jesse restated it on 2026-12-01 after the first
+  run stopped the batch**: the 150,000-note project's adopting frame was 406–481 ms in
+  Firefox (61–68 ms in Chromium), and no size measured met 250 ms there — 8 MiB written
+  compactly took 288–311 ms. Nearly all of the frame was `Project::from_json`, which built
+  a document tree of the whole file and then the project from it, each about 250 ms. The
+  ruling: loading parses the text once, a change to `evil-project` that lands with the
+  validation repair ahead of the batch, and the one frame of an Open, which is announced,
+  may take up to 500 ms. A parse off the page's thread is not built. The table is measured
+  again on the single parse before the limit is written.
 - **The limit is held on the bytes read, not on the size reported.** A file whose reported
   size is over the limit is refused before it is read; one within it is read as a slice of
   at most the limit and one byte, and refused if that slice is full **or is not the length
