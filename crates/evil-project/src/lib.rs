@@ -398,19 +398,18 @@ impl Project {
     }
 
     pub fn from_json(json: &str) -> Result<Self, Error> {
-        let value: serde_json::Value = serde_json::from_str(json)?;
-        let version = value
-            .get("version")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(1);
+        // The version is read by a pass that builds nothing, and the text is then parsed once
+        // into the project itself: building a whole document tree first doubled the time a
+        // large project takes to open.
+        let DeclaredVersion(version) = serde_json::from_str(json)?;
         let mut project = if version == 1 {
-            let legacy: legacy::ProjectV1 = serde_json::from_value(value)?;
+            let legacy: legacy::ProjectV1 = serde_json::from_str(json)?;
             if legacy.format != FORMAT_NAME && legacy.format != LEGACY_FORMAT_NAME {
                 return Err(Error::InvalidFormat);
             }
             legacy.into_current()
         } else {
-            serde_json::from_value::<Self>(value)?
+            serde_json::from_str::<Self>(json)?
         };
         if project.format == LEGACY_FORMAT_NAME {
             project.format = FORMAT_NAME.to_owned();
@@ -758,19 +757,37 @@ impl Project {
         for pattern in &self.patterns {
             pattern.validate()?;
         }
+        // A pattern used by many parts is gathered once, so the cost of validating is bounded
+        // by the file's size rather than by its notes times its parts.
+        let mut reaches: Vec<Option<PatternReach>> = Vec::new();
+        reaches.resize_with(self.patterns.len(), || None);
         for track in &self.tracks {
             validate_track(track)?;
             if track.instrument >= self.instruments.len() {
                 return Err(invalid("track instrument does not exist"));
             }
             for part in &track.parts {
-                self.validate_part(*part)?;
+                let (last_start, part_end) = self.part_bounds(*part)?;
+                let pattern = &self.patterns[part.pattern];
+                let reach = reaches[part.pattern].get_or_insert_with(|| PatternReach::of(pattern));
+                if reach.may_overflow(last_start, part_end) {
+                    // The walk is only reached for a part that is refused, so it runs at most
+                    // once, and the refusal is in exactly the words it has always had.
+                    check_expanded_notes(pattern, last_start, part_end)?;
+                }
             }
         }
         Ok(())
     }
 
     fn validate_part(&self, part: Part) -> Result<(), Error> {
+        let (last_start, part_end) = self.part_bounds(part)?;
+        check_expanded_notes(&self.patterns[part.pattern], last_start, part_end)
+    }
+
+    /// The start of the part's last occurrence of its pattern and the tick the part ends at,
+    /// once the part is known to name a pattern and to fit the tick range.
+    fn part_bounds(&self, part: Part) -> Result<(u64, u64), Error> {
         if part.pattern >= self.patterns.len() {
             return Err(invalid("part pattern does not exist"));
         }
@@ -787,17 +804,109 @@ impl Project {
             .start_tick
             .checked_add(last_occurrence * pattern.length_ticks)
             .ok_or_else(|| invalid("part occurrence exceeds the supported range"))?;
-        for note in &pattern.notes {
-            let start = last_start
-                .checked_add(note.start_tick)
-                .ok_or_else(|| invalid("expanded note start exceeds the supported range"))?;
-            if start < part_end {
-                start
-                    .checked_add(note.duration_ticks)
-                    .ok_or_else(|| invalid("expanded note end exceeds the supported range"))?;
+        Ok((last_start, part_end))
+    }
+}
+
+/// The version a project file's top level declares, read without keeping anything else of it.
+/// A file that declares none, or one that is not a whole number, is the first format's; of a
+/// version written twice the last counts.
+struct DeclaredVersion(u64);
+
+impl<'de> Deserialize<'de> for DeclaredVersion {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TopLevel;
+
+        impl<'de> serde::de::Visitor<'de> for TopLevel {
+            type Value = DeclaredVersion;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a project")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut fields: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut version = None;
+                while let Some(name) = fields.next_key::<String>()? {
+                    if name == "version" {
+                        version = fields.next_value::<serde_json::Value>()?.as_u64();
+                    } else {
+                        fields.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(DeclaredVersion(version.unwrap_or(1)))
             }
         }
-        Ok(())
+
+        deserializer.deserialize_map(TopLevel)
+    }
+}
+
+/// Every note of the pattern's occurrence at `last_start` must start within the tick range, and
+/// one that starts before `part_end` must also end within it. The last occurrence is the one
+/// that reaches furthest, so it stands for all of them.
+fn check_expanded_notes(pattern: &Pattern, last_start: u64, part_end: u64) -> Result<(), Error> {
+    for note in &pattern.notes {
+        let start = last_start
+            .checked_add(note.start_tick)
+            .ok_or_else(|| invalid("expanded note start exceeds the supported range"))?;
+        if start < part_end {
+            start
+                .checked_add(note.duration_ticks)
+                .ok_or_else(|| invalid("expanded note end exceeds the supported range"))?;
+        }
+    }
+    Ok(())
+}
+
+/// How far a pattern's notes reach, gathered once per pattern so that each part using it asks
+/// with a search instead of a walk. Answers exactly what `check_expanded_notes` would refuse.
+struct PatternReach {
+    greatest_start: Option<u64>,
+    /// The notes' starts in ascending order: a pattern keeps its notes in the order entered.
+    ascending_starts: Vec<u64>,
+    /// For each position in `ascending_starts`, the greatest start plus duration among the notes
+    /// up to it; wider than a tick so that the sum itself cannot overflow.
+    running_greatest_end: Vec<u128>,
+}
+
+impl PatternReach {
+    fn of(pattern: &Pattern) -> Self {
+        let mut notes: Vec<(u64, u64)> = pattern
+            .notes
+            .iter()
+            .map(|note| (note.start_tick, note.duration_ticks))
+            .collect();
+        notes.sort_unstable();
+        let mut greatest_end = 0_u128;
+        let running_greatest_end = notes
+            .iter()
+            .map(|&(start, duration)| {
+                greatest_end = greatest_end.max(u128::from(start) + u128::from(duration));
+                greatest_end
+            })
+            .collect();
+        Self {
+            greatest_start: notes.last().map(|&(start, _)| start),
+            ascending_starts: notes.into_iter().map(|(start, _)| start).collect(),
+            running_greatest_end,
+        }
+    }
+
+    fn may_overflow(&self, last_start: u64, part_end: u64) -> bool {
+        let room = u64::MAX - last_start;
+        if self.greatest_start.is_some_and(|start| start > room) {
+            return true;
+        }
+        // `last_start < part_end` always, so only notes starting before this many ticks into the
+        // occurrence sound inside the part and must also end in range.
+        let sounding_before = part_end - last_start;
+        let sounding = self
+            .ascending_starts
+            .partition_point(|&start| start < sounding_before);
+        sounding > 0 && self.running_greatest_end[sounding - 1] > u128::from(room)
     }
 }
 
@@ -1008,6 +1117,9 @@ fn convert_performance_track(
         },
     ))
 }
+
+#[cfg(test)]
+mod validation_tests;
 
 #[cfg(test)]
 mod tests {
