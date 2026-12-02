@@ -139,6 +139,8 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 58 | W5b draft 4 (plan) | codex | 5 | 5 | 0 | 0 | "Clearing the live link when preparing the bytes violates the explicit guarantee that No changes nothing" — two of the planner's round-3 rules contradicted each other | 3:00 |
 | 58 | W5b draft 4 (plan) | gemini | 8 | 7 | 1 | 0 | "survives the initial trim (ends in `x`), misses the device-name check, is cut … and is trimmed to `"CON"`" — refuted: that a part can start partway into its pattern | 4:00 |
 | 58 | W5b draft 4 (plan) | deepseek | 15 | 15 | 0 | 0 | "The modal question is installed after the frame's input has already been handled" — a click on New in the frame a question opened would have run behind it | 11:00 |
+| 59 | validation repair and single parse (code) | gemini | 0 | 0 | 0 | 0 | No findings; verified the validation's equivalence from the diff alone, and said plainly that it could not read outside it | 2:00 |
+| 59 | validation repair and single parse (code) | deepseek | 3 | 2 | 0 | 1 | "`IgnoredAny` skips values `serde_json::Value` validated" — a second behaviour difference the planner had not stated; rebutted: that one `Option` per pattern and a sort of already-ordered notes is a cost | 5:00 |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
