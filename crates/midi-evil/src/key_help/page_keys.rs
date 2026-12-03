@@ -101,6 +101,19 @@ impl KeyTable {
         Self { chords }
     }
 
+    /// The keys of the application's question, which are all it takes while one is open: Tab and
+    /// Shift+Tab between its buttons, Enter and Space on the focused one, and Escape for No.
+    pub fn question() -> Self {
+        use egui::Key;
+        let plain = Held::of(ChordModifier::None);
+        let mut chords: Vec<_> = [Key::Tab, Key::Enter, Key::Space, Key::Escape]
+            .into_iter()
+            .map(|key| (plain, key))
+            .collect();
+        chords.push((Held::of(ChordModifier::Shift), Key::Tab));
+        Self { chords }
+    }
+
     /// Whether a key pressed with exactly these modifiers is one of the application's chords.
     /// `command` is the command key as the page reads it; Control or the logo key held without
     /// counting as it is a modifier no chord here holds.

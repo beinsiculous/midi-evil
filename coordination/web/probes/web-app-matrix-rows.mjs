@@ -61,6 +61,14 @@ async function pressByTab(probe, name, writes = null) {
   return pressed;
 }
 
+// pressByTab for a control whose answer comes from the browser after the press: every write from
+// the press until the browser has had time to answer.
+async function pressedAndAnswered(probe, name) {
+  const pressed = await pressByTab(probe, name);
+  await probe.settle(300);
+  return { writes: [...pressed.writes, ...(await probe.read()).writes] };
+}
+
 // A held key: pressed, repeated, then released. Nothing is written while it repeats; returns
 // every write from the first press to the release, and the state at rest.
 async function hold(probe, key, repeats) {
@@ -640,21 +648,37 @@ export const MATRIX_ROWS = {
     group: "surfaces",
     title: "the windows and the Project menu without a file: Keyboard notes, Open and Save as saying what they did, About's Open project and Start composing",
     fixture: "clean",
+    asksHowThePageSaves: true,
     async run(probe) {
       await expectFixture(probe, "clean", 1);
       await probe.pressUntil("Shift+Tab", "Project, button");
       await probe.press("Enter");
       await pressByTab(probe, "Keyboard notes…", ["The Keyboard notes window is open; Tab reaches it."]);
-      // A page cannot yet pick a file: Open and Save as say so, until the browser has dialogs.
-      for (const [item, said] of [["Open…", "Nothing opened."], ["Save as…", "Not saved."]]) {
+      // Open and Save as hand the choice to the browser, whose answer comes after the menu has
+      // closed. Headless Chromium answers its chooser as a person's cancel does; headless Firefox
+      // leaves it unanswered, so Open says nothing more. A headless save picker answers as a
+      // cancel does; with none, Save as downloads the project and asks whether it was kept,
+      // which Escape answers No.
+      const chromium = probe.browserName === "chromium";
+      const writes = probe.savesBy === "writing";
+      const answers = [
+        ["Open…", chromium ? ["Nothing opened."] : []],
+        ["Save as…", writes ? ["Not saved."] : ["Saving clean.evil…", "Was the file kept?"]],
+      ];
+      for (const [item, said] of answers) {
         await probe.pressUntil("Shift+Tab", "Project, button");
         await probe.press("Enter");
-        await pressByTab(probe, item, [said]);
+        probe.expectWrites(await pressedAndAnswered(probe, item), ["Nothing in the editor has focus", ...said], item);
+      }
+      if (!writes) {
+        await probe.expectFocus("No, button");
+        probe.expectWrites(await probe.press("Escape"), ["clean.evil was not marked as saved."], "Escape on the question");
       }
       await probe.pressUntil("Shift+Tab", "About MIDI Evil, button");
       await step(probe, "Enter", null, ["The About window is open; Tab reaches it."]);
       // The window closes with the button that had the focus: one write says both.
-      await pressByTab(probe, "Open project…", ["Nothing opened. Nothing in the editor has focus"]);
+      const openProject = await pressedAndAnswered(probe, "Open project…");
+      probe.expectWrites(openProject, [chromium ? "Nothing opened. Nothing in the editor has focus" : "Nothing in the editor has focus"], "Open project…");
       await probe.pressUntil("Shift+Tab", "About MIDI Evil, button");
       await step(probe, "Enter", null, ["The About window is open; Tab reaches it."]);
       // The window closes with the button that had the focus: one write says both.

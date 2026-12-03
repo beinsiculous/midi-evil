@@ -505,17 +505,23 @@ fn in_the_browser_a_sound_not_among_the_files_given_is_named_and_nothing_plays()
     assert_eq!(output.plays(), 0);
 }
 
+/// Save and Open in the browser go through its files, never its dialogs; files that choose
+/// nothing answer at the next frame, which says so.
 #[test]
 fn in_the_browser_save_and_open_choose_nothing_and_say_so() {
     let mut harness = browser(three_notes());
-    harness.dialogs.answer(Answer::Nothing);
-    let saved = spoken(&mut harness, vec![press(egui::Key::S, CONTROL)]);
+    spoken(&mut harness, vec![press(egui::Key::S, CONTROL)]);
+    let saved = spoken(&mut harness, vec![]);
     assert_eq!(saved.happened.outcome.as_deref(), Some("Not saved."));
     harness.click("Project");
     spoken(&mut harness, vec![]);
-    harness.dialogs.answer(Answer::Nothing);
-    let opened = spoken_click(&mut harness, "Open…");
+    spoken_click(&mut harness, "Open…");
+    let opened = spoken(&mut harness, vec![]);
     assert_eq!(opened.happened.outcome.as_deref(), Some("Nothing opened."));
+    assert!(
+        harness.dialogs.take_asked().is_empty(),
+        "no dialog was asked"
+    );
 }
 
 #[test]

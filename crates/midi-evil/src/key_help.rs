@@ -14,6 +14,8 @@ use crate::speech;
 mod page_keys;
 #[cfg(test)]
 mod page_notes_tests;
+#[cfg(test)]
+mod page_saving_tests;
 pub use page_keys::KeyTable;
 
 /// The modifier half of a chord. `Command` is Control, or Command on macOS.
@@ -404,6 +406,29 @@ pub fn keyboard_notes(
         })
         .chain((!desktop_only.lines.is_empty()).then_some(desktop_only))
         .collect()
+}
+
+/// The title of the notes on saving, where the platform keeps its files elsewhere.
+pub const SAVING_TITLE: &str = "Saving";
+
+/// What Save does where the platform keeps its files elsewhere, by how it saves, and in every
+/// browser what it does not notice. Where that is not known yet — the page's own text, there
+/// before the application — both ways are said, each with where it applies.
+pub fn saving_notes(saves_by: Option<crate::files_elsewhere::SavesBy>) -> Vec<String> {
+    use crate::files_elsewhere::SavesBy;
+    use crate::speech::files::{TWO_TABS, save_does};
+    let mut lines = match saves_by {
+        Some(saves_by) => vec![save_does(saves_by).to_owned()],
+        None => vec![
+            format!(
+                "Where the browser lets you choose a file to write: {}",
+                save_does(SavesBy::Writing)
+            ),
+            format!("Where it does not: {}", save_does(SavesBy::Downloading)),
+        ],
+    };
+    lines.push(format!("In every browser, {TWO_TABS}"));
+    lines
 }
 
 /// The help window's text on this platform: each surface's title, then one chord a line.

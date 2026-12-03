@@ -345,7 +345,10 @@ impl StudioApp {
         let mut start = false;
         let mut open = false;
         let mut import = false;
+        // Behind the application's question, nothing in a window takes a click or the focus.
+        let behind_the_question = self.question_holds_the_application();
         egui::Window::new("Dr. Maxwell's studio")
+            .enabled(!behind_the_question)
             .id(egui::Id::new("about"))
             .collapsible(false)
             .resizable(false)
@@ -406,12 +409,21 @@ impl StudioApp {
         if !self.show_key_help {
             return;
         }
-        let notes = key_help::help_text_on(
-            crate::speech::platform_command_key(),
-            crate::platform::of(context),
-            |_| true,
-        );
+        let platform = crate::platform::of(context);
+        let mut notes =
+            key_help::help_text_on(crate::speech::platform_command_key(), platform, |_| true);
+        if platform.keeps_files_elsewhere() {
+            let saving = key_help::saving_notes(Some(self.files.saves_by()));
+            notes = format!(
+                "{notes}\n\n{}\n{}",
+                key_help::SAVING_TITLE,
+                saving.join("\n")
+            );
+        }
+        // Behind the application's question, nothing in a window takes a click or the focus.
+        let behind_the_question = self.question_holds_the_application();
         egui::Window::new("Keyboard notes")
+            .enabled(!behind_the_question)
             .id(egui::Id::new("keyboard-notes"))
             .movable(platform::shows(context, Shown::MovingWindows))
             .open(&mut self.show_key_help)

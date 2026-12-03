@@ -6,11 +6,14 @@
 
 mod audio;
 mod bridge;
+mod files;
 #[cfg(feature = "gate")]
 mod gate;
 mod held;
+mod held_files;
 mod keyboard;
 mod midi;
+mod settle;
 mod shell;
 mod worker;
 
@@ -19,7 +22,7 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, prelude::*};
 
 /// The id of the canvas the page gives the workstation to draw on.
-const CANVAS_ID: &str = "midi-evil-canvas";
+pub(crate) const CANVAS_ID: &str = "midi-evil-canvas";
 
 /// What the bundle was built from, so the browser gate can refuse a pair built from different
 /// trees and a worker of another release is told apart; one constant for the page and its worker.
@@ -124,7 +127,11 @@ async fn start_on_canvas() -> Result<(), JsValue> {
                     Box::new(audio::PageOutput(creation.egui_ctx.clone())),
                     Box::new(midi::PageMidi::new()),
                     Box::new(worker::PageWorkers(creation.egui_ctx.clone())),
-                );
+                )
+                .keeping_files_elsewhere(Box::new(files::PageFiles::new(
+                    creation.egui_ctx.clone(),
+                    files::StandIns::default(),
+                )));
                 #[cfg(feature = "gate")]
                 let app = gate::application(creation, &gate_canvas)
                     .map_err(|error| format!("{error:?}"))?;

@@ -9,6 +9,11 @@ mod command_outcome_tests;
 mod dialog_tests;
 mod drafts;
 mod files;
+mod files_elsewhere;
+#[cfg(feature = "gate")]
+pub use files_elsewhere::Broken as FilesBroken;
+#[cfg(test)]
+mod files_elsewhere_tests;
 #[cfg(test)]
 mod fixture_tests;
 mod front_end;
@@ -32,6 +37,8 @@ mod notes_view;
 #[cfg(test)]
 mod one_action_tests;
 mod patch_toolbar;
+mod question;
+pub(crate) use question::question_layer;
 mod recording;
 #[cfg(test)]
 mod render_elsewhere_tests;
@@ -157,6 +164,13 @@ pub struct StudioApp {
     track_name_before_edit: Option<(usize, String)>,
     show_key_help: bool,
     dialogs: Box<dyn Dialogs>,
+    /// The document's files where the platform keeps them elsewhere, and the work under way on
+    /// them.
+    files: files_elsewhere::FilesKeptElsewhere,
+    /// The application's own question, while one is open.
+    question: Option<question::Question>,
+    /// Where focus goes once a question has closed: what had it, if anything did.
+    focus_after_question: Option<Option<egui::Id>>,
     /// The files given for the open document, which its references resolve against where there
     /// is no directory to read them from.
     document_sources: MemorySources,
@@ -318,6 +332,9 @@ impl StudioApp {
             track_name_before_edit: None,
             show_key_help: false,
             dialogs,
+            files: files_elsewhere::FilesKeptElsewhere::new(Box::new(())),
+            question: None,
+            focus_after_question: None,
             document_sources: MemorySources::default(),
             #[cfg(feature = "gate")]
             gate: gate::Settings::default(),
@@ -1595,12 +1612,20 @@ impl eframe::App for StudioApp {
             .request_repaint_after(std::time::Duration::from_millis(100));
 
         self.poll_render();
+        // Before the frame's keys and clicks, so a question a settlement opens is already the
+        // whole application for the input that arrived with it.
+        self.poll_files();
         self.poll_preview_start();
         self.begin_a_take_that_waits_for_its_song();
         self.poll_instance(root.ctx());
         self.poll_midi_input();
         self.sync_sound_drafts();
         self.dispatch_keys(root.ctx());
+        if self.question_holds_the_application() {
+            // egui's modal keeps the pointer from what is behind it from the frame after it is
+            // first drawn; in the frame a question opens, nothing behind it takes a click either.
+            root.disable();
+        }
         crate::controls::begin_frame(root.ctx(), self.document);
         if self
             .preview
@@ -1644,6 +1669,7 @@ impl eframe::App for StudioApp {
         self.about_window(root.ctx());
         self.sound_browser(root.ctx());
         self.key_help_window(root.ctx());
+        self.question_window(root.ctx());
         if let Some(path) = self.recovery.show(root.ctx(), self.dialogs.as_mut()) {
             self.open_project_path(&path);
         }
@@ -1666,6 +1692,7 @@ impl eframe::App for StudioApp {
         if let Some(start) = self.frame_start.take() {
             self.finish_project_frame(start, &previous_base);
         }
+        self.say_the_completed_save();
     }
 }
 

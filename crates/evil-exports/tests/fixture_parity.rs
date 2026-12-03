@@ -1,5 +1,6 @@
 //! The desktop's side of the fixtures `wasm-tests/` runs in wasm: the same project, recording and
-//! MIDI file, through the same byte forms, give what is recorded in `wasm-tests/fixtures/expected/`,
+//! MIDI file, through the same byte forms, give what is recorded in `wasm-tests/fixtures/expected/`
+//! — the project's saved text included, which the browser writes for a save,
 //! so the two targets are compared through those files. The render is held by the same rule the
 //! wasm tests use, compiled in from their crate.
 
@@ -35,6 +36,18 @@ fn the_fixture_renders_alike_from_its_directory_and_from_memory_to_the_recorded_
     assert_eq!(from_directory.sound.right, from_memory.sound.right);
     let wav = from_memory.sound.to_wav_bytes().unwrap();
     recorded_render::assert_matches_the_recorded_render(&wav, &fixture("expected/song-render.wav"));
+}
+
+#[test]
+fn the_fixture_project_saves_to_the_recorded_bytes() {
+    let project = Project::from_json(&String::from_utf8(fixture("song.evil")).unwrap()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("song.evil");
+    project.save(&path).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        fixture("expected/song-saved.evil")
+    );
 }
 
 #[test]

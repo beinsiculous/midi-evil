@@ -22,17 +22,29 @@ impl StudioApp {
             .focused
             .as_ref()
             .is_some_and(|control| control.is_text_entry || control.holds_selectable_text);
+        // While a question is open it is the whole application: Tab stays within it, and the page
+        // hands it its own keys alone.
+        let asking = self.question_holds_the_application();
+        let keys = if asking {
+            KeyTable::question()
+        } else {
+            KeyTable::of(crate::platform::of(context), editing_text, context.os())
+        };
         SpokenFrame {
             focused: words.focused,
             current: words.current,
             happened: words.happened,
             announcement: words.announcement,
-            at_first_stop: focus.is_some() && focus == first_stop,
-            at_last_stop: focus.is_some() && focus == last_stop,
+            at_first_stop: !asking && focus.is_some() && focus == first_stop,
+            at_last_stop: !asking && focus.is_some() && focus == last_stop,
             first_stop,
             last_stop,
-            unsaved: self.dirty || self.recorder.is_some() || self.has_sound_drafts(),
-            keys: KeyTable::of(crate::platform::of(context), editing_text, context.os()),
+            // A save not yet ended, its question included, is work the page must not let go.
+            unsaved: self.dirty
+                || self.recorder.is_some()
+                || self.has_sound_drafts()
+                || self.saving_elsewhere(),
+            keys,
         }
     }
 }

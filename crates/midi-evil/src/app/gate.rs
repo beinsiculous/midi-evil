@@ -15,6 +15,8 @@ pub(super) struct Settings {
     begins_takes_at_the_press: bool,
     /// The device watch looks while a sound is still being handed over.
     watches_the_device_while_handing_over: bool,
+    /// One way the browser's file commands are broken on purpose.
+    files_broken: Option<super::files_elsewhere::Broken>,
 }
 
 impl StudioApp {
@@ -61,6 +63,21 @@ impl StudioApp {
     /// Has the device watch look while a sound is still being handed over.
     pub fn watch_the_device_while_handing_over_for_the_gate(&mut self) {
         self.gate.watches_the_device_while_handing_over = true;
+    }
+
+    /// Has the browser's file commands go wrong in one way, for a negative control.
+    pub fn break_files_for_the_gate(&mut self, broken: super::files_elsewhere::Broken) {
+        self.gate.files_broken = Some(broken);
+    }
+
+    /// Gives every wait of the browser's file commands on the machine `deadline` in place of
+    /// thirty seconds, so a row reaches it.
+    pub fn shorten_file_deadlines_for_the_gate(&mut self, deadline: std::time::Duration) {
+        self.files.deadline = deadline;
+    }
+
+    pub(super) fn files_broken(&self, broken: super::files_elsewhere::Broken) -> bool {
+        self.gate.files_broken == Some(broken)
     }
 
     pub(super) fn begins_takes_at_the_press(&self) -> bool {

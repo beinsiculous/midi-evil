@@ -4,8 +4,9 @@
 //! The fixtures were made on the desktop by the same crates: `song.evil` names a patch file
 //! (`lead.json`, the factory "lead" saved as a file) and a kit file (`drums.evilkit`, two short
 //! pads); `pulse.wav` is a click every half second at 120 BPM, each landing well inside its
-//! sixteenth-note step; `expected/` holds what the desktop gives for the render, the draft and the
-//! MIDI export, and the workspace's own tests hold the desktop to those files.
+//! sixteenth-note step; `expected/` holds what the desktop gives for the render, the draft, the
+//! MIDI export and the project's save, and the workspace's own tests hold the desktop to those
+//! files.
 
 use evil_project::Project;
 use evil_render::{MemorySources, SourceKind};
@@ -21,6 +22,7 @@ const BACH: &[u8] =
     include_bytes!("../../examples/public-domain/bach-invention-02/bach-invention-02.mid");
 const BACH_EXPORT: &[u8] = include_bytes!("../fixtures/expected/bach-export.mid");
 const SONG_RENDER: &[u8] = include_bytes!("../fixtures/expected/song-render.wav");
+const SONG_SAVED: &str = include_str!("../fixtures/expected/song-saved.evil");
 
 /// The SHA-256 of the fixture's render on this target, and the compiler that recorded it.
 const RECORDED_RUSTC: &str = "rustc 1.94.0 (4a4ef493e 2026-03-02)";
@@ -58,6 +60,12 @@ fn the_fixture_renders_from_memory_within_a_step_of_the_desktop_and_to_this_targ
             "render hash not checked: {RECORDED_RUSTC} recorded {RECORDED_RENDER_SHA256}; {RUSTC} gives {hash}"
         );
     }
+}
+
+#[wasm_bindgen_test]
+fn the_fixture_saves_to_the_text_the_desktop_writes() {
+    let project = Project::from_json(SONG).unwrap();
+    assert_eq!(project.to_json_pretty().unwrap(), SONG_SAVED);
 }
 
 #[wasm_bindgen_test]
