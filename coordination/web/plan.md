@@ -3675,6 +3675,16 @@ MIDI file, export one, and render a WAV of the mix or of a section. One executor
   three have an adopting frame of at most 500 ms in Firefox on bob-ross, with wasm memory
   under 512 MiB over five imports **and a Save of the fifth**. If none is, the batch stops
   and reports.
+  *(First run, 2026-12-03: dense notes and tempo changes pass at 4 MiB — 236 and 140 ms,
+  301 MiB — and fail at 16 MiB. The tracks shape fails at every size: 10,922 tracks in
+  256 KiB took 2.1 to 4.4 s, 2,730 took 953 ms, 682 took 267 ms. What bounds it is the
+  count of tracks, so the import has two limits: `IMPORT_LIMIT` is 4 MiB, and a file whose
+  header counts more than `IMPORT_TRACK_LIMIT` tracks — 512, or the largest of 256 and 128
+  that is under the bound with margin — is refused before it is imported: "Could not
+  import NAME: it has N tracks, more than the browser imports (512)." The desktop's import
+  has neither limit. The Save of the fifth 4 MiB file held a frame 639 ms, which is
+  printed and not bounded. A made file's Replace question says "chosen", not "saved
+  here".)*
 - **Frame time.** From Import to its adoption for `bach.mid`; from Export MIDI to its end
   for `bach`, and for the reused-pattern projects below until they fail or are stopped;
   from Render WAV to its end for `bach` and `one-track-at-the-limit`: no frame over 50 ms,
