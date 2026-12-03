@@ -542,6 +542,9 @@ impl StudioApp {
             }
             None => {}
         }
+        // The snapshot is everything played so far: a take still recording is not in the
+        // project until it ends.
+        self.finish_recording();
         let offered = if self.files.offer_untitled_next {
             project_file_name("Untitled")
         } else {

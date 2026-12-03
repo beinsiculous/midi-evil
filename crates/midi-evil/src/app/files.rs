@@ -206,6 +206,9 @@ impl StudioApp {
             self.save_project_elsewhere(false);
             return;
         }
+        // What is saved is everything played so far: a take still recording is not in the
+        // project until it ends, and a file that said Saved without it would lose it.
+        self.finish_recording();
         let Some(path) = self.project_path.clone() else {
             self.save_project_as();
             return;
@@ -221,6 +224,7 @@ impl StudioApp {
             self.save_project_elsewhere(true);
             return;
         }
+        self.finish_recording();
         let Some(path) = self
             .file_dialog()
             .add_filter("MIDI Evil Projects", &["evil", "rmp"])

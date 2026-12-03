@@ -469,6 +469,39 @@ fn a_new_or_an_adopted_document_before_the_completion_is_untouched_and_its_place
 }
 
 #[test]
+fn save_during_a_take_ends_the_take_and_writes_it() {
+    let midi = crate::midi_input::scripted::ScriptedMidi::new(
+        crate::midi_ports::MidiStanding::Granted,
+        crate::midi_ports::MidiStanding::Granted,
+    );
+    midi.set_ports(vec![crate::midi_input::scripted::port("a", "Keys")]);
+    let mut harness = browser(project_with(&[&[]]));
+    harness.read_midi_from(&midi);
+    let files = ScriptedFiles::default();
+    files.script().writes = true;
+    harness.app.keep_files_elsewhere(Box::new(files.clone()));
+    harness.play_on_a_scripted_output();
+    harness.run(vec![]);
+    super::midi_input_tests::choose_by_keys(&mut harness, "Keys");
+    harness.click("Record");
+    super::front_end_browser_tests::frames_until_rendered(&mut harness);
+    super::midi_input_tests::send_note(&midi, "a", 60);
+    harness.run(vec![]);
+    super::midi_input_tests::release_note(&midi, "a", 60);
+    harness.run(vec![]);
+    assert!(harness.app.recorder.is_some());
+    save(&mut harness);
+    assert!(harness.app.recorder.is_none(), "Save ends the take");
+    assert_eq!(harness.notes(0).len(), 1, "the take is in the project");
+    files.want(SaveWants::Body {
+        name: "a.evil".to_owned(),
+    });
+    harness.run(vec![]);
+    let written = Project::from_json(&files.script().bodies[0]).unwrap();
+    assert_eq!(written.tracks[0].notes.len(), 1, "and in what is written");
+}
+
+#[test]
 fn a_take_committed_before_the_completion_leaves_the_document_unsaved() {
     let midi = crate::midi_input::scripted::ScriptedMidi::new(
         crate::midi_ports::MidiStanding::Granted,

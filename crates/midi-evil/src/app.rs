@@ -1868,6 +1868,30 @@ mod tests {
     }
 
     #[test]
+    fn save_during_a_take_ends_the_take_and_writes_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let context = egui::Context::default();
+        let mut app = StudioApp::create(&context, None, LaunchOptions::default(), None);
+        let path = directory.path().join("song.evil");
+        app.project_path = Some(path.clone());
+        let mut recorder = crate::recording::Recorder::new(
+            crate::recording::RecordingTarget::Track(0),
+            0,
+            1_920,
+            None,
+        );
+        recorder.hit(64, 100, 0, &app.project);
+        app.recorder = Some(recorder);
+        app.recording_started_at = Some(std::time::Instant::now());
+        let before = app.project.tracks[0].notes.len();
+        app.save_project();
+        assert!(app.recorder.is_none(), "Save ends the take");
+        assert!(app.status.starts_with("Saved"), "{}", app.status);
+        let written = Project::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written.tracks[0].notes.len(), before + 1);
+    }
+
+    #[test]
     fn edits_in_the_save_frame_remain_undoable_and_post_save_edits_stay_dirty() {
         let directory = tempfile::tempdir().unwrap();
         let context = egui::Context::default();
