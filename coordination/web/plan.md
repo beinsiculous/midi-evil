@@ -3108,7 +3108,7 @@ batch with a test for it.
   gesture (finding 9, measured in both browsers).
 - Each settlement asks the context for a repaint.
 
-### W5b-1 — documents — BUILT 2026-12-03
+### W5b-1 — documents — DONE 2026-12-03
 
 **Builds**
 
@@ -3364,8 +3364,10 @@ bob-ross. A file rewritten to a whole project of exactly its old length while it
 
 **Landed**
 
-W5b-1 landed on `jesse` at `711f447` on 2026-12-03 (the batch is `aa3cbd8`). The sitting is
-owed; its questions are the "not found out" lines below.
+W5b-1 landed on `jesse` at `711f447` on 2026-12-03 (the batch is `aa3cbd8`). **The sitting
+passed on 2026-12-03** (`review/web-w5b1/w5b1-sitting.md`; Jesse: "sitting passed with flying
+colors", unitemised, so no step is recorded singly, the sentences stand as built, and the "not
+found out" lines below stay as they are: nothing a headed browser did was reported as wrong).
 
 The gates. The whole web-app gate ran once on the batch with the arranger's marks merged
 (`f168e5c`): every group held in both browsers and all thirty-eight negative controls failed
