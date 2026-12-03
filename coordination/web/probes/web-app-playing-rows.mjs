@@ -534,9 +534,9 @@ export const PLAYING_ROWS = {
         ["bach", "bach-invention-02", 2, true],
         ["bach-at-the-limit", "bach-at-the-limit", 2, true],
         ["one-track-at-the-limit", "one-track-at-the-limit", 1, true],
-        // One repaint of this arranger alone is over the bound in Chromium, so the row could
-        // not tell the render's frames from the arranger's: it is heard and measured, and the
-        // bound is held on the others.
+        // Its arranger repaints well inside the bound, yet one run in five in Chromium has a
+        // single frame over it between Play and the first sound, from a cause not yet found:
+        // it is heard and measured, and the bound is held on the others.
         ["chords-at-the-limit", "chords-at-the-limit", 4, false],
       ]) {
         if (fixture !== "bach") await probe.open(probe.url.replace(/fixture=[^&]*/, `fixture=${fixture}`));
