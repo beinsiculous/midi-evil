@@ -173,9 +173,34 @@ pub fn draw_track(
             Stroke::new(1.0, theme::BORDER),
         );
     }
-    for (part_index, part) in track.parts.iter().enumerate() {
+    let mut note_marks = NoteMarks::new(painter.clip_rect(), painter.pixels_per_point(), color);
+    let selected_part = cursor
+        .filter(|_| on_track)
+        .and_then(|cursor| cursor.part)
+        .filter(|part| *part < track.parts.len());
+    let drawn = parts_to_draw(
+        track
+            .parts
+            .iter()
+            .map(|part| layout.part_rect(track_index, *part)),
+        painter.clip_rect(),
+        selected_part,
+    );
+    // The selected part's notes are looked at first, so that it is the last to go unmarked
+    // in a lane with more notes than the lane may look at.
+    let mut marks_of_selected = selected_part.map(|part_index| {
+        let part = track.parts[part_index];
+        note_marks.of_part(
+            layout.part_rect(track_index, part),
+            &project.patterns[part.pattern],
+            part,
+            layout.pixels_per_tick,
+        )
+    });
+    for part_index in drawn {
+        let part = &track.parts[part_index];
         let pattern = &project.patterns[part.pattern];
-        let selected = on_track && cursor.is_some_and(|cursor| cursor.part == Some(part_index));
+        let selected = selected_part == Some(part_index);
         let part_rect = layout.part_rect(track_index, *part);
         painter.rect_filled(
             part_rect,
@@ -191,18 +216,17 @@ pub fn draw_track(
         painter.text(
             part_rect.left_top() + vec2(6.0, 5.0),
             Align2::LEFT_TOP,
-            format!("{}  ·  P{:03}", pattern.name, part.pattern + 1),
+            part_label(&pattern.name, part.pattern),
             FontId::monospace(10.0),
             theme::IVORY,
         );
-        draw_pattern_notes(
-            painter,
-            part_rect,
-            pattern,
-            *part,
-            layout.pixels_per_tick,
-            color,
-        );
+        let marks = match marks_of_selected.take_if(|_| selected) {
+            Some(marks) => marks,
+            None => note_marks.of_part(part_rect, pattern, *part, layout.pixels_per_tick),
+        };
+        if !marks.is_empty() {
+            painter.add(marks);
+        }
     }
     if track.parts.is_empty() && track.notes.is_empty() {
         painter.text(
@@ -229,45 +253,469 @@ fn draw_playhead(
     );
 }
 
-fn draw_pattern_notes(
-    painter: &egui::Painter,
-    rect: Rect,
-    pattern: &Pattern,
-    part: Part,
-    pixels_per_tick: f32,
+/// The side of a note's mark, in points.
+const NOTE_MARK: f32 = 2.0;
+
+/// How many notes one lane looks at in a frame to mark them. A lane of any song a person
+/// writes is far inside it — two hundred bars of sixteen notes are 3,232 — and past it the
+/// rest of the lane's notes are not marked, so that a file of one long pattern used by
+/// thousands of parts, or of one short pattern repeated a billion times, costs a frame no more
+/// than this.
+const NOTES_LOOKED_AT_IN_A_LANE: usize = 200_000;
+
+/// How many parts of one lane are drawn in a frame, besides the selected one: far more than
+/// can be told apart across a lane, and a bound on the shapes a file of a hundred thousand
+/// parts makes in a frame.
+const PARTS_DRAWN_IN_A_LANE: usize = 2_000;
+
+/// How much of a pattern's name a part shows: a name is as long as its file made it.
+const PATTERN_NAME_SHOWN: usize = 64;
+
+/// What a part says of its pattern: the name, as far as it is shown, and the number.
+fn part_label(pattern_name: &str, pattern: usize) -> String {
+    let name: String = pattern_name.chars().take(PATTERN_NAME_SHOWN).collect();
+    format!("{name}  ·  P{:03}", pattern + 1)
+}
+
+/// Which of a lane's parts are drawn in one frame, in the order they are drawn: those that
+/// reach into the clip, the last [`PARTS_DRAWN_IN_A_LANE`] of them — the last are drawn on top
+/// and are what a pointer finds first — and the selected one whatever their number.
+fn parts_to_draw(
+    parts: impl DoubleEndedIterator<Item = Rect> + ExactSizeIterator,
+    clip: Rect,
+    selected: Option<usize>,
+) -> Vec<usize> {
+    let mut left = PARTS_DRAWN_IN_A_LANE;
+    let mut drawn: Vec<usize> = parts
+        .enumerate()
+        .rev()
+        .filter(|(_, part)| reach_of(*part).intersects(clip))
+        .filter(|(index, _)| {
+            let counted = left > 0;
+            left = left.saturating_sub(1);
+            counted || selected == Some(*index)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    drawn.reverse();
+    drawn
+}
+
+/// A part's rectangle and the mark of a note at its very end. A short part far along a long
+/// song can have a rectangle of no width at all, its two edges being one number, and its
+/// notes are marked all the same.
+fn reach_of(part: Rect) -> Rect {
+    Rect::from_min_max(part.min, Pos2::new(part.right() + NOTE_MARK, part.bottom()))
+}
+
+/// A pattern as its marks need it: its notes in the order they start, and its range of pitch.
+struct MarkedPattern {
+    /// Each note's start within the pattern and its pitch.
+    notes: Vec<(u64, u8)>,
+    low: u8,
+    high: u8,
+}
+
+/// The marks of one lane's notes in one frame: a small square for each note of each repeat of
+/// each part's pattern, a part's marks in one mesh. A mark sits on the screen's own pixels and
+/// is made once for each place it lands on within its part, however many notes land there: a
+/// long part of a short pattern puts most of its notes on top of one another, and painting
+/// each of them as a shape of its own was the cost of a whole frame.
+struct NoteMarks {
+    clip: Rect,
+    pixels_per_point: f32,
     color: Color32,
-) {
-    if pattern.notes.is_empty() {
-        return;
+    /// The lane's patterns already looked at, by their place in the project.
+    /// `None` for one with more notes than the lane had left to look at.
+    patterns: std::collections::HashMap<usize, Option<MarkedPattern>>,
+    /// The screen pixels the part being marked already has a mark at.
+    marked: std::collections::HashSet<(i32, i32)>,
+    notes_left: usize,
+}
+
+impl NoteMarks {
+    fn new(clip: Rect, pixels_per_point: f32, color: Color32) -> Self {
+        Self {
+            clip,
+            pixels_per_point,
+            color,
+            patterns: std::collections::HashMap::new(),
+            marked: std::collections::HashSet::new(),
+            notes_left: NOTES_LOOKED_AT_IN_A_LANE,
+        }
     }
-    let low = pattern
-        .notes
-        .iter()
-        .map(|note| note.pitch)
-        .min()
-        .unwrap_or(48);
-    let high = pattern
-        .notes
-        .iter()
-        .map(|note| note.pitch)
-        .max()
-        .unwrap_or(72);
-    for occurrence in 0..part.length_ticks.div_ceil(pattern.length_ticks) {
-        for note in &pattern.notes {
-            let tick = part.start_tick + occurrence * pattern.length_ticks + note.start_tick;
-            if tick >= part.start_tick + part.length_ticks {
-                continue;
+
+    /// The marks of one part, whose rectangle is `rect`: none for what is outside the clip,
+    /// none for a pattern of more notes than the lane has left to look at, and none past the
+    /// note at which the lane has looked at as many as it may. A pattern
+    /// costs a look at each of its notes the first time the lane meets it, and a part a look
+    /// at each note it marks, so a long pattern cut short costs only what is left of it.
+    fn of_part(
+        &mut self,
+        rect: Rect,
+        pattern: &Pattern,
+        part: Part,
+        pixels_per_tick: f32,
+    ) -> egui::Mesh {
+        let mut marks = egui::Mesh::default();
+        let Self {
+            clip,
+            pixels_per_point,
+            color,
+            patterns,
+            marked,
+            notes_left,
+        } = self;
+        let repeat_width = pattern.length_ticks as f32 * pixels_per_tick;
+        if *notes_left == 0
+            || pattern.notes.is_empty()
+            || part.length_ticks == 0
+            || !reach_of(rect).intersects(*clip)
+            || repeat_width.is_nan()
+            || repeat_width <= 0.0
+        {
+            return marks;
+        }
+        let pattern_marked = match patterns.entry(part.pattern) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                if pattern.notes.len() > *notes_left {
+                    // Not marked in this lane, and the lane's other patterns still are.
+                    entry.insert(None);
+                    return marks;
+                }
+                *notes_left -= pattern.notes.len();
+                let mut notes: Vec<(u64, u8)> = pattern
+                    .notes
+                    .iter()
+                    .map(|note| (note.start_tick, note.pitch))
+                    .collect();
+                notes.sort_unstable();
+                let (low, high) = notes
+                    .iter()
+                    .fold((u8::MAX, u8::MIN), |(low, high), (_, pitch)| {
+                        (low.min(*pitch), high.max(*pitch))
+                    });
+                entry.insert(Some(MarkedPattern { notes, low, high }))
             }
-            let x = rect.left() + (tick - part.start_tick) as f32 * pixels_per_tick;
-            let y = rect.bottom()
-                - 5.0
-                - f32::from(note.pitch - low) / f32::from((high - low).max(1))
-                    * (rect.height() - 25.0);
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(x, y), vec2(2.0, 2.0)),
-                0.5,
-                color,
+        };
+        let Some(MarkedPattern { notes, low, high }) = &*pattern_marked else {
+            return marks;
+        };
+        // The repeats that can reach into the clip, and one more each side for what the
+        // arithmetic of a very long part rounds away.
+        let repeats = part.length_ticks.div_ceil(pattern.length_ticks);
+        let first_repeat = (((clip.left() - NOTE_MARK - rect.left()) / repeat_width).max(0.0)
+            as u64)
+            .saturating_sub(1);
+        let last_repeat = (((clip.right() - rect.left()) / repeat_width).max(0.0) as u64)
+            .saturating_add(1)
+            .min(repeats - 1);
+        marked.clear();
+        let side = (NOTE_MARK * *pixels_per_point).round().max(1.0);
+        'part: for repeat in first_repeat..=last_repeat {
+            let repeat_start = repeat.saturating_mul(pattern.length_ticks);
+            let in_the_part = notes.partition_point(|(start, _)| {
+                repeat_start.saturating_add(*start) < part.length_ticks
+            });
+            for (start, pitch) in &notes[..in_the_part] {
+                if *notes_left == 0 {
+                    break 'part;
+                }
+                *notes_left -= 1;
+                let x = rect.left() + (repeat_start + start) as f32 * pixels_per_tick;
+                let y = rect.bottom()
+                    - 5.0
+                    - f32::from(pitch - low) / f32::from((high - low).max(1))
+                        * (rect.height() - 25.0);
+                if x + NOTE_MARK < clip.left() || x > clip.right() {
+                    continue;
+                }
+                let pixel = (
+                    (x * *pixels_per_point).round() as i32,
+                    (y * *pixels_per_point).round() as i32,
+                );
+                if marked.insert(pixel) {
+                    let corner = Pos2::new(pixel.0 as f32, pixel.1 as f32) / *pixels_per_point;
+                    marks.add_colored_rect(
+                        Rect::from_min_size(corner, vec2(side, side) / *pixels_per_point),
+                        *color,
+                    );
+                }
+            }
+        }
+        marks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evil_project::Note;
+
+    fn pattern_of(notes: &[(u64, u8)], length_ticks: u64) -> Pattern {
+        let notes = notes
+            .iter()
+            .map(|&(start_tick, pitch)| Note {
+                start_tick,
+                duration_ticks: 120,
+                pitch,
+                velocity: 100,
+            })
+            .collect();
+        Pattern {
+            length_ticks,
+            notes,
+            ..Pattern::default()
+        }
+    }
+
+    fn part_of(length_ticks: u64) -> Part {
+        Part {
+            pattern: 0,
+            start_tick: 0,
+            length_ticks,
+        }
+    }
+
+    fn part_at(start_tick: u64, length_ticks: u64) -> Part {
+        Part {
+            pattern: 0,
+            start_tick,
+            length_ticks,
+        }
+    }
+
+    /// The top-left corners of the marks made for a part that fills `rect`.
+    fn corners(marks: &mut NoteMarks, rect: Rect, pattern: &Pattern, part: Part) -> Vec<Pos2> {
+        let pixels_per_tick = rect.width() / part.length_ticks as f32;
+        let mesh = marks.of_part(rect, pattern, part, pixels_per_tick);
+        mesh.vertices.chunks(4).map(|quad| quad[0].pos).collect()
+    }
+
+    fn lane(clip: Rect) -> NoteMarks {
+        NoteMarks::new(clip, 1.0, Color32::WHITE)
+    }
+
+    #[test]
+    fn a_part_with_room_marks_every_note_of_every_repeat_where_it_is() {
+        let pattern = pattern_of(&[(0, 60), (480, 64), (960, 67)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(768.0, 78.0));
+        let made = corners(&mut lane(rect), rect, &pattern, part_of(1_920 * 4));
+        // A tenth of a pixel to a tick: a repeat every 192 pixels, a note every 48.
+        let expected: Vec<Pos2> = (0..4)
+            .flat_map(|repeat| {
+                [(0.0, 83.0), (48.0, 53.0), (96.0, 30.0)]
+                    .map(|(x, y)| Pos2::new(100.0 + repeat as f32 * 192.0 + x, y))
+            })
+            .collect();
+        assert_eq!(made, expected);
+    }
+
+    #[test]
+    fn a_part_that_starts_later_is_marked_from_its_own_rectangle() {
+        let pattern = pattern_of(&[(0, 60), (960, 67)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(500.0, 10.0), vec2(192.0, 78.0));
+        let made = corners(&mut lane(rect), rect, &pattern, part_at(7_680, 1_920));
+        assert_eq!(made, vec![Pos2::new(500.0, 83.0), Pos2::new(596.0, 30.0)]);
+    }
+
+    #[test]
+    fn notes_that_land_on_one_pixel_are_marked_once_and_neighbours_each() {
+        // Marks come in the order their notes start. Ticks 0 and 4 land within one pixel at a tenth of a pixel to a tick; tick 10 on the
+        // next.
+        let pattern = pattern_of(&[(0, 60), (4, 60), (10, 60), (0, 72)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(192.0, 78.0));
+        let made = corners(&mut lane(rect), rect, &pattern, part_of(1_920));
+        assert_eq!(
+            made,
+            vec![
+                Pos2::new(100.0, 83.0),
+                Pos2::new(100.0, 30.0),
+                Pos2::new(101.0, 83.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mark_sits_on_the_screens_pixels_at_any_scale() {
+        let pattern = pattern_of(&[(3, 60)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(192.0, 78.0));
+        let mut marks = NoteMarks::new(rect, 2.0, Color32::WHITE);
+        let mesh = marks.of_part(rect, &pattern, part_of(1_920), 0.1);
+        // 100.3 points is 200.6 pixels: the mark starts on pixel 201 and is four pixels wide.
+        assert_eq!(mesh.vertices[0].pos, Pos2::new(100.5, 83.0));
+        assert_eq!(mesh.vertices[3].pos, Pos2::new(102.5, 85.0));
+    }
+
+    #[test]
+    fn only_what_is_in_view_is_marked() {
+        let pattern = pattern_of(&[(0, 60), (960, 64)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(0.0, 10.0), vec2(4_000.0, 78.0));
+        let part = part_of(1_920 * 100);
+        assert_eq!(corners(&mut lane(rect), rect, &pattern, part).len(), 200);
+        let clip = Rect::from_min_size(Pos2::new(2_000.0, 0.0), vec2(400.0, 100.0));
+        let in_view = corners(&mut lane(clip), rect, &pattern, part);
+        assert!(
+            (20..=22).contains(&in_view.len()),
+            "{} marks",
+            in_view.len()
+        );
+        assert!(
+            in_view
+                .iter()
+                .all(|corner| (1_998.0..=2_400.0).contains(&corner.x))
+        );
+        let elsewhere = Rect::from_min_size(Pos2::new(5_000.0, 0.0), vec2(400.0, 100.0));
+        assert!(corners(&mut lane(elsewhere), rect, &pattern, part).is_empty());
+    }
+
+    #[test]
+    fn a_lane_looks_at_no_more_notes_than_it_may_however_many_parts_use_them() {
+        let long: Vec<(u64, u8)> = (0..20_000).map(|step| (step * 3, 60)).collect();
+        let pattern = pattern_of(&long, 60_000);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(800.0, 78.0));
+        let mut marks = lane(rect);
+        let mut made = 0;
+        for _ in 0..20_000 {
+            made += corners(&mut marks, rect, &pattern, part_of(60_000)).len();
+        }
+        // The pattern costs a look at each note once, and each part another: nine parts are
+        // marked, a mark for each pixel from the part's left edge to its right, both included.
+        assert_eq!(made, 9 * 801);
+        assert_eq!(marks.notes_left, 0);
+    }
+
+    #[test]
+    fn a_part_past_what_the_lane_may_look_at_is_marked_as_far_as_that() {
+        // A note a pixel, a hundred to a repeat, and three thousand repeats: the lane looks at
+        // the pattern's hundred notes and then at 199,900 of the part's.
+        let notes: Vec<(u64, u8)> = (0..100).map(|step| (step, 60)).collect();
+        let pattern = pattern_of(&notes, 100);
+        let rect = Rect::from_min_size(Pos2::new(0.0, 10.0), vec2(300_000.0, 78.0));
+        let mut marks = lane(rect);
+        let made = marks.of_part(rect, &pattern, part_of(300_000), 1.0);
+        assert_eq!(made.vertices.len() / 4, 199_900);
+        assert_eq!(marks.notes_left, 0);
+    }
+
+    #[test]
+    fn a_short_pattern_repeated_past_counting_costs_no_more_than_the_lane_may_look_at() {
+        let pattern = pattern_of(&[(0, 60)], 1);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(800.0, 78.0));
+        let mut marks = lane(rect);
+        let made = corners(&mut marks, rect, &pattern, part_of(1_000_000_000_000_000));
+        // Every repeat it looked at is in the part's first pixel.
+        assert_eq!(made, vec![Pos2::new(100.0, 83.0)]);
+        assert_eq!(marks.notes_left, 0);
+        assert!(corners(&mut marks, rect, &pattern, part_of(1_920)).is_empty());
+    }
+
+    #[test]
+    fn a_long_pattern_cut_to_a_bar_costs_the_bar_in_each_part_that_uses_it() {
+        // Sixty-four bars of sixteen notes, given in no order, each part its first bar.
+        let notes: Vec<(u64, u8)> = (0..1_024)
+            .rev()
+            .map(|step| (step * 120, 60 + (step % 12) as u8))
+            .collect();
+        let pattern = pattern_of(&notes, 1_024 * 120);
+        let mut marks = lane(Rect::from_min_size(Pos2::ZERO, vec2(30_000.0, 100.0)));
+        for bar in 0..256 {
+            let rect = Rect::from_min_size(Pos2::new(bar as f32 * 100.0, 10.0), vec2(96.0, 78.0));
+            let made = marks.of_part(rect, &pattern, part_at(bar * 1_920, 1_920), 0.05);
+            assert_eq!(made.vertices.len() / 4, 16, "bar {bar}");
+        }
+        assert_eq!(
+            marks.notes_left,
+            NOTES_LOOKED_AT_IN_A_LANE - 1_024 - 256 * 16
+        );
+    }
+
+    #[test]
+    fn a_part_without_time_to_draw_in_or_without_notes_marks_nothing() {
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(0.0, 78.0));
+        let pattern = pattern_of(&[(0, 60)], 1_920);
+        let mut marks = lane(rect.expand(50.0));
+        assert!(
+            marks
+                .of_part(rect, &pattern, part_of(1_920), 0.0)
+                .is_empty()
+        );
+        assert!(marks.of_part(rect, &pattern, part_of(0), 0.1).is_empty());
+        let wide = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(192.0, 78.0));
+        let empty = pattern_of(&[], 1_920);
+        assert!(corners(&mut lane(wide), wide, &empty, part_of(1_920)).is_empty());
+    }
+
+    #[test]
+    fn a_part_whose_rectangle_has_no_width_still_has_its_note_marked() {
+        // A part of one tick far along a long song: its two edges are one number.
+        let rect = Rect::from_min_size(Pos2::new(947.5, 10.0), vec2(0.0, 78.0));
+        let pattern = pattern_of(&[(0, 60)], 1_920);
+        let mut marks = lane(Rect::from_min_size(Pos2::ZERO, vec2(1_000.0, 100.0)));
+        let made = marks.of_part(rect, &pattern, part_at(16_777_216, 1), 0.000_05);
+        assert_eq!(made.vertices.len() / 4, 1);
+        assert_eq!(made.vertices[0].pos, Pos2::new(948.0, 83.0));
+    }
+
+    #[test]
+    fn a_pattern_of_more_notes_than_the_lane_may_look_at_is_not_marked_and_the_rest_are() {
+        let long: Vec<(u64, u8)> = (0..250_000).map(|step| (step, 60)).collect();
+        let too_long = pattern_of(&long, 250_000);
+        let short = pattern_of(&[(0, 60), (960, 67)], 1_920);
+        let rect = Rect::from_min_size(Pos2::new(100.0, 10.0), vec2(192.0, 78.0));
+        let mut marks = lane(rect);
+        let other = Part {
+            pattern: 1,
+            start_tick: 0,
+            length_ticks: 1_920,
+        };
+        for _ in 0..2 {
+            assert!(
+                marks
+                    .of_part(rect, &too_long, part_of(250_000), 0.000_768)
+                    .is_empty()
+            );
+            assert_eq!(
+                marks.of_part(rect, &short, other, 0.1).vertices.len() / 4,
+                2
             );
         }
+        assert_eq!(marks.notes_left, NOTES_LOOKED_AT_IN_A_LANE - 2 - 2 * 2);
+    }
+
+    #[test]
+    fn a_lane_draws_the_last_of_the_parts_in_view_up_to_its_number_and_the_selected_one() {
+        let clip = Rect::from_min_size(Pos2::new(100.0, 0.0), vec2(800.0, 100.0));
+        let within = Rect::from_min_size(Pos2::new(300.0, 10.0), vec2(50.0, 78.0));
+        let before = Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(50.0, 78.0));
+        let after = Rect::from_min_size(Pos2::new(950.0, 10.0), vec2(50.0, 78.0));
+        let below = Rect::from_min_size(Pos2::new(300.0, 200.0), vec2(50.0, 78.0));
+        // The mark of its last note reaches into view.
+        let ends_at_the_edge = Rect::from_min_size(Pos2::new(48.5, 10.0), vec2(50.0, 78.0));
+        let few = [before, within, after, ends_at_the_edge, below];
+        assert_eq!(parts_to_draw(few.into_iter(), clip, None), vec![1, 3]);
+        // One out of view is not drawn for being selected.
+        assert_eq!(parts_to_draw(few.into_iter(), clip, Some(0)), vec![1, 3]);
+
+        let many = vec![within; PARTS_DRAWN_IN_A_LANE + 5];
+        let last: Vec<usize> = (5..PARTS_DRAWN_IN_A_LANE + 5).collect();
+        assert_eq!(parts_to_draw(many.iter().copied(), clip, None), last);
+        let mut with_the_selected = vec![2];
+        with_the_selected.extend(&last);
+        assert_eq!(
+            parts_to_draw(many.iter().copied(), clip, Some(2)),
+            with_the_selected
+        );
+    }
+
+    #[test]
+    fn a_part_shows_as_much_of_its_patterns_name_as_a_label_holds() {
+        assert_eq!(part_label("Verse", 6), "Verse  ·  P007");
+        let long = "é".repeat(1_000_000);
+        assert_eq!(
+            part_label(&long, 0),
+            format!("{}  ·  P001", "é".repeat(PATTERN_NAME_SHOWN))
+        );
     }
 }
