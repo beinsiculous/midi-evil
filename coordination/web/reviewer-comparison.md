@@ -153,6 +153,25 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 64 | arranger marks round 3 (code) | deepseek | 7 | 2 | 0 | 5 | the selected part can be the one that goes unmarked | — |
 | 65 | W5b-1 round 3 (product code, what loses work) | codex | 1 | 1 | 0 | 0 | "A kept-place timeout bypasses protection against abandoned writes" — the one path that lost work | — |
 | 65 | W5b-1 round 3 (product code, what loses work) | deepseek | 5 | 3 | 0 | 2 | the same path, and Save during a take, which is older than the batch and filed | — |
+| 66 | W5b-2 draft 1 (plan) | codex | 4 | 4 | 0 | 0 | "The unchanged save seam cannot support relinking or destination comparison" | — |
+| 66 | W5b-2 draft 1 (plan) | gemini | 9 | 9 | 0 | 0 | Relink left out of the one-at-a-time operations | — |
+| 66 | W5b-2 draft 1 (plan) | deepseek | 10 | 9 | 0 | 1 | a save reads its places from a document that New can replace under it | — |
+| 67 | W5b-2 draft 2 (plan) | codex | 3 | 3 | 0 | 0 | "Export limits are enforced after unbounded work on the application thread" | — |
+| 67 | W5b-2 draft 2 (plan) | gemini | 8 | 8 | 0 | 0 | the never-written shortcut skipped the abandoned-write comparison too | — |
+| 67 | W5b-2 draft 2 (plan) | deepseek | 14 | 14 | 0 | 0 | `worker.js` transfers every buffer, and a `Blob` has none | — |
+| 68 | W5b-2 draft 3 (plan) | codex | 4 | 4 | 0 | 0 | "Browser-created links can overwrite an unrelated MIDI file on desktop" | — |
+| 68 | W5b-2 draft 3 (plan) | gemini | 8 | 7 | 1 | 0 | refuted: New cannot run while a question is open | — |
+| 68 | W5b-2 draft 3 (plan) | deepseek | 0 | 0 | 0 | 0 | the run wrote an empty file | — |
+| 69 | W5b-2 draft 4 (plan) | codex | 4 | 4 | 0 | 0 | the count refuses exports that succeed today (native-only automation) | — |
+| 69 | W5b-2 draft 4 (plan) | gemini | 9 | 8 | 1 | 0 | a CANCEL button that refuses to cancel | — |
+| 69 | W5b-2 draft 4 (plan) | deepseek | 12 | 12 | 0 | 0 | the first linked Save writes over the file that was imported | — |
+| 70 | W5b-2 draft 5 (plan) | codex | 4 | 4 | 0 | 0 | leaving the page while a file is made is not warned | — |
+| 70 | W5b-2 draft 5 (plan) | gemini | 7 | 7 | 0 | 0 | an answer stored and never read leaves its `Blob` | — |
+| 70 | W5b-2 draft 5 (plan) | deepseek | 16 | 16 | 0 | 0 | `pattern.length_ticks as usize` is a step of nothing on wasm32 | — |
+| 71 | W5b-2 draft 6 (plan) | codex | 2 | 2 | 0 | 0 | "Worker isolation does not protect unsaved work from memory exhaustion" | — |
+| 71 | W5b-2 draft 6 (plan) | gemini | 8 | 7 | 1 | 0 | refuted by the tree: a stopped render's worker is terminated | — |
+| 71 | W5b-2 draft 6 (plan) | deepseek | 12 | 12 | 0 | 0 | the render's gathering leaves out a muted track's patch, which the export loads | — |
+| 72 | W5b-2 draft 7 (plan) | codex | 3 | 2 | 0 | 1 | a place absent when chosen is never compared again | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

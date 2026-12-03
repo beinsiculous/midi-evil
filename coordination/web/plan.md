@@ -2846,6 +2846,8 @@ answered in `review/web-w5b/rebuttal-1.md` to `rebuttal-4.md`.
    Save, Save As and the two questions. W5b-2: Import MIDI, Export MIDI, Relink MIDI with the
    linked `.mid` saved beside the `.evil`, and Render WAV of the mix and of a section. W5b-3:
    the stems and the arrangement parts as one zip, Load files…, and Recover rhythm from WAV.
+   *(Amended 2026-12-03: Relink MIDI and the linked `.mid` saved beside the `.evil` are not
+   built in the browser; W5b-2's section says why.)*
 3. **A loaded sound file lasts for the visit**, and the interface says it must be loaded
    again next time. No bytes are stored between visits.
 
@@ -3453,31 +3455,378 @@ failed for the arranger's repaint hold since `f168e5c`.
 Carried to W5b-2's section: the sitting's answers above, where they change a sentence or a
 row; and whether a download's abandoned write should settle by itself (it guards no file).
 
-### W5b-2 — MIDI and a WAV — constraints, its section to follow
+### W5b-2 — MIDI in and out, and a WAV — settled 2026-12-03
 
-- Import MIDI is a pick like Open's; Export MIDI is a save like the project's.
-- **A linked save is two files and one statement**, and one save in flight: the `.evil`
-  through one handle, then the `.mid` through another. The document is saved only when both
-  completed — two writes closed, or one question that names both downloads answered Yes —
-  and "Saved NAME, but not its MIDI file …" otherwise, still unsaved. Where places are
-  asked for, the second picker cannot ride the first's gesture, which is spent by the time
-  a person has typed a name: **it is opened from the answer to a question of the
-  application's own** ("Choose where its MIDI file goes?"), whose key is a gesture, and both
-  places are then kept, so it is asked once a visit. **Both places are had before either
-  file is written.** Which is written first, and what each failure leaves on disk — a
-  picker makes an empty file the moment a place is chosen — is its section's to choose and
-  to state, case by case. A linked save is one file operation in the sense above. Two downloads from one gesture arrive in
-  both browsers headless (finding 10); what a headed Chromium asks is the sitting's. Relink
-  in the browser names a file to write, not a path.
-- **Render WAV makes its bytes in the render worker and hands back a `Blob`** (findings 12,
-  15, 16), saved through the seam as a held file: the WAV never enters the application's
-  memory or the page's as an array. The wire gains one request kind; the limit is W4's
-  estimate unchanged, since the worker's memory is the same. Its bytes are held to the
-  desktop's within one least significant bit. The held files' table is shared with the
-  page's workers here. A large download's question is asked as W5b-1's is, "once it has
-  finished"; whether a large file wants more than that is its sitting's to say.
-- Removes `ImportMidi`, `RelinkMidi`, `ExportMidi`, `WavRenders` and `ExportRow` from
-  `LEFT_OUT_OF_THE_BROWSER`, each with its keyboard rows, per D12.
+Everything above it in W5b's section stands, and W5b-1's Landed. Written against `jesse` at
+`94083ed`; file and line references are to that tree. Reviewed in plan mode by codex, gemini
+and deepseek over seven rounds, about a hundred and sixty findings, answered in
+`review/web-w5b2/rebuttal-1.md` to `rebuttal-6.md`, where the six drafts before this are too.
+
+**Narrower than drafts 1 to 4, and simpler than draft 5.** Saving a project together with
+its linked MIDI file, and Relink, are not built in the browser, by a ruling at the end.
+And a MIDI file is now made where a WAV is, in the render worker: three rounds failed to
+bound, by counting, what the export does on the page's thread. In a worker a file that
+takes too long is stopped, and one that fails ends its worker and not the page — within a
+maximum the worker's memory is now given, since a worker shares its process with the page.
+
+On the desktop nothing changes, by a byte or a sentence. In the browser a person can import a
+MIDI file, export one, and render a WAV of the mix or of a section. One executor, one sitting.
+
+**What this section decides**
+
+*Operations*
+
+- **Two more file operations, and still one at a time.** `Operation`
+  (`app/files_elsewhere.rs:81`) gains `Import` and `MakeFile` — an Export MIDI, a Render WAV
+  or a Render section WAV. While one is under way no other starts, and the refusal names
+  what is under way: W5b-1's two sentences, "Importing NAME; wait for it to finish.", and
+  for a file being made the sentence of its stage, below. **The file commands** such a
+  refusal is for are Save, Save As, Export MIDI and the two renders. Open and Import may
+  begin a pick at any time, and New is no file command: it is allowed throughout, as in
+  W5b-1, and a document replaced by any means drops a pick that waits (`end_any_open`).
+- **Import follows Open's life until it adopts**: an operation from the moment its file is
+  picked; ended by New or by another adoption; its allowance looked at again. **Its
+  adoption is its own**, not Open's `adopt_project`: the project made from the bytes, the
+  document unsaved, the imported tracks marked as the desktop marks them
+  (`imported_track_indices`), the link set, the desktop's "Imported …" sentence.
+- **A chooser is not an operation**, as in W5b-1: Firefox may never say it closed. There is
+  one pending pick, to open or to import; a new Open or Import replaces it, and a Save or a
+  file to be made that *begins* drops it — a file chosen in it afterwards goes nowhere, and
+  nothing is said of its cancel. Open and Import may be begun while an operation runs; a
+  file then picked waits in the one slot W5b-1 has, which keeps whether it was picked to
+  open or to import, and a later pick replaces an earlier, which is let go.
+- **A file being made keeps its own copy of what it was started with** — the request, its
+  place — reads nothing of the document again and changes nothing of it. A document
+  replaced meanwhile ends it not at all, and its sentences are the same.
+- **One question at a time.** An operation that has something to ask while another question
+  is open waits until that one is answered (`poll_files` asks nothing while a question is
+  open, `app/files_elsewhere.rs:296`).
+- **Leaving is warned while a file is being made**, as while a save is in flight: the
+  frame's word to the page's leave-listener is true from the command until the operation
+  ends. It does not make the document unsaved.
+
+*Import*
+
+- **Import is Open with another parser, and its own words.** Import MIDI picks one file. A
+  cancel, where the browser says so: the desktop's "Nothing imported." A file whose name
+  does not end `.mid` or `.midi`, in any case, is refused unread — the browser's filter is
+  advice — "Could not import NAME: it is not a .mid or .midi file." A file over
+  `IMPORT_LIMIT` is refused by its picked size before it is read: "Could not import NAME:
+  it is larger than the browser imports (N MiB)." Then Open's steps in Open's order with
+  Open's two looks: the discard question if anything is unsaved — No says the desktop's
+  "Kept the unsaved changes; nothing imported." — the read (the limit and one byte), the
+  look again, the adoption. A read that is full or not the reported length, that fails, or
+  that never answers says Open's sentences with "import" for "open" and the import's limit
+  for the open's. What is adopted is what the desktop's `import_midi_path` makes
+  (`app/files.rs:374`) from `evil_imports::import_midi(&[u8])`: a project named from the
+  file's stem, unsaved, with the desktop's own "Imported …" and "Could not import …"
+  sentences. The document's number changes; its kept place is none.
+- **The imported project is linked as the desktop's is**, its `source_midi` the picked
+  file's name. That link does what W5b-1 says a link does: a Save that makes a
+  new file drops it — "… Its MIDI link was not kept in the copy." — and Export MIDI is how a
+  MIDI file is written.
+
+*A file made in the worker*
+
+- **A MIDI file and a WAV are made in the render worker and handed to the page as a `Blob`.**
+  Neither enters the application's memory, nor the page's as an array. The wire gains two
+  requests with a render's fields: `RenderWav`, answered with a render's form without the
+  channels and a `Blob` of the WAV's bytes (`to_wav_bytes_with_cancellation`); and
+  `ExportMidi`, answered with the export's counts — notes, tracks, and the native-only
+  automation events the desktop's sentence reports — and a `Blob` of
+  `export_native_project`'s bytes, made over the files the request carries. A failure is
+  W4's `Failed`, its message the export's own error. `worker.js` posts the `Blob` in the
+  message and transfers only the typed arrays' buffers. A render's request is W4's. **An
+  export's carries the files of every instrument** (`evil_render::required_sources`), not
+  of the tracks that sound alone, since the export loads a muted track's patch too
+  (`evil-exports/src/native.rs:58`). The place is asked for before the request is gathered,
+  in the same frame, so a long gathering cannot spend the gesture; the gathering frame is
+  bounded as W4 bounds it.
+- **Each file is made in a worker of its own, and stopping it ends the worker**, as W4's
+  renders are (`evil-web/src/worker.rs:305`): nothing in the export need be asked to stop,
+  and a worker that panics or traps is W4's `Stopped`, already a sentence. The next Play
+  has a new worker.
+- **The worker's memory has a maximum.** A dedicated worker lives in the page's process, so
+  a worker that may grow to wasm's four gibibytes can take the page with it. The worker's
+  wasm is linked with a maximum of `WORKER_MAXIMUM_MEBIBYTES` — 2048 until measured — over
+  which an allocation fails, the worker ends, and W4's sentence is said. This holds for
+  Play's renders too, which W4's estimate keeps under half of it. **So nothing about a
+  project's size is asked before an export**: a project whose parts expand without end is
+  stopped by the person or fails at the maximum.
+- **The route into the application is its own.** `RenderElsewhere` gains
+  `begin_file(request, FileMade::Midi | FileMade::Wav) -> Box<dyn FileHandle>`, whose
+  `answer()` gives, once, `Ok(Made { file: HeldFile, .. })` — the file with its size, and
+  the figures its sentence needs — or a `RenderError`; `cancel()` as a render's.
+  `PreviewSound` and the held sounds are not touched. **The `Blob` stays with the handle
+  until `answer()` gives it**: only then is it entered in the held files' table, and a
+  handle cancelled or dropped with an answer unread lets it go; one so waiting is counted
+  with the table's for the gate.
+- **The held files' table becomes a table of `Blob`s** (a picked `File` is one) in a module
+  both `files.rs` and `worker.rs` reach. It is not the table of held sounds, and
+  `held::let_go_any` does not touch it. `SaveBody` gains `Held(HeldFile)`: a write is
+  `write(blob)`, a download an object URL of the `Blob` itself. No `to_vec` and no
+  `arrayBuffer()` on the path. The application lets a made file go through
+  `FilesElsewhere::let_go` when its operation ends, however it ends. Two things outlive
+  that, each holding its own reference and each counted with the table's for the gate:
+  - **a write**, from the moment its body is given until it settles, so that one abandoned
+    and still running has what it writes;
+  - **the last download**: Firefox copies a `Blob` to download it (finding 16) and says
+    nothing when it has, so the page keeps one — the last handed over — and its object URL,
+    until the next held body is handed over to download, or the page is left. So a second
+    large file is made while the first is still kept, and the row that measures memory
+    makes two in turn.
+- **An abandoned write of a made file keeps its body until it settles**, and refuses that
+  file to a later one, as W5b-1's does; it refuses nothing else. A write that never
+  settles keeps its body for the visit: that is not bounded, and it is rare enough to say
+  so here and not to build against.
+- **A made file's place is never the document's.** Its ending is its own, never
+  `complete_the_save`: when its write settles or is abandoned the place is forgotten, and
+  the document's name, place and unsaved state are as they were.
+- **Three stages, and what each allows.**
+  1. *Asked.* Refused while a render, a hand-over or a take is under way: "Rendering; stop
+     it first." / "Recording; stop the take first." For a WAV, refused when too much, below.
+     Playback of a sound already rendered is stopped, as Stop stops it. Where the page
+     writes, the place is asked for in the command's frame — `Untitled.mid`, `Untitled.wav`
+     or `Section.wav`, as the desktop offers, with the kind's type — and then the request is
+     gathered. The stage lasts until the place has been chosen and looked at, which the
+     machine's deadline bounds once it is chosen. Throughout it Play, Record and the file
+     commands start nothing: "Choosing where NAME goes; finish that first."
+  2. *Made.* "Exporting in the background…" or W4's "Rendering in the background…". Play's
+     button reads CANCEL, and it and Space stop the work: "Export stopped." or W4's
+     "Render stopped." Record and the file commands start nothing: "Exporting NAME; stop it
+     or wait for it to finish." / "Rendering NAME; stop it or wait for it to finish." This
+     is the page's one render, whatever document is open by then.
+  3. *Written or downloaded*, from the moment the worker's answer is read: the comparison,
+     its question if there is one, the write. Play and Record are the document's again; the
+     file commands: "Writing NAME; wait for it to finish."
+- **The place.** It answers as W5b-1's does — chosen, cancelled ("Nothing exported." /
+  "Nothing rendered."), its name refused, the picker refused — and:
+  - **A name that ends `.evil` or `.rmp`, in any case, is refused**: "NAME is a project's
+    name; choose another." The page that opened a project holds no handle to compare with,
+    so the name is what can be known.
+  - It is not a file an abandoned write may still land on (W5b-1's look and sentence).
+  - A look that fails or never answers: "Could not look at NAME: CAUSE." / "…: the browser
+    did not answer."
+  - **The page records the file's time and size when it is chosen and compares them when
+    the body is given**, however long the making took: if they differ, W5b-1's Replace
+    question, naming the file; No: "Nothing exported." / "Nothing rendered." A place whose
+    file is not there to be read when it is chosen is recorded as absent, and a file there
+    when the body is given is a change like any other.
+  - **A refused picker turns the page to downloads only where the page is framed**, which
+    the page asks of itself (`window.top` is not `window.self`) and not of the error's
+    name: the sources disagree on which name means which. There, W5b-1's sentence, said
+    before the stage's own, and the operation goes on as a download. Anywhere else a
+    refusal — whatever its name, a picker already open among them — ends the operation and
+    no more: "The browser would not ask where NAME goes; try again." This corrects W5b-1,
+    which turned the visit on any refusal (`evil-web/src/files.rs:508`); its Save follows
+    the same rule from this batch on.
+  An operation that ends without writing says "NAME may have been left empty." only where a
+  picker gave this place, its name was not refused, it was not an abandoned write's file,
+  no write to it was abandoned, and no Replace question was answered No: those files were
+  there before, or may yet be written.
+- **Sentences.** Written: the desktop's "Exported N notes from T tracks to NAME." and
+  "Rendered N notes from T tracks to NAME", each with the desktop's suffixes — the
+  native-only automation notice for an export (`automation::midi_export_status`, built for
+  the browser too), the render's for a WAV. Downloaded: "Downloading NAME: N notes from T
+  tracks", with the same suffixes and no question, as ruled — handed to the browser is all
+  the page knows. Failed in the worker: the
+  desktop's "Could not export MIDI: CAUSE." / W4's sentence. A write that fails: "Could not
+  write NAME: CAUSE." and the may-be-empty sentence. A write that outlives its deadline is
+  abandoned as W5b-1's is: "Could not confirm that NAME was written: the write did not
+  finish. Export it again, under another name." / "… Render it again, under another name."
+  When it settles, W5b-1's two sentences with "write" for "save". `dirty`, the document's
+  name, its place and its link are untouched throughout.
+- **When a WAV may be rendered.** A function of its own, beside `renders_too_much`, which
+  Play goes on asking unchanged: W4's estimate and, added to it, what the encoding holds
+  beside the render — `WAV_BYTES_MEBIBYTES_A_MINUTE` × the range's minutes at 48 kHz, scaled
+  by the sample rate as W4's terms are. The figure is 11 — sixteen bits, two channels —
+  until the first run measures it. Over the worker's limit: "Too much to render in the
+  browser build yet." A section is the transport's range as the desktop reads it
+  (`transport.rs:17`).
+- **A held body's deadline grows with its size**: 30 s, and one second more for each
+  `WRITE_MEBIBYTES_A_SECOND` mebibytes of the body, rounded up.
+
+*What is shown*
+
+- `Shown::WavRenders` is split: `WavRenders` — Render WAV and Render section WAV, in the
+  Project menu and the export row — and `StemsAndParts`, which stays left out with W5b-3's
+  `LoadSoundFiles` and `RecoverRhythmFromWav`. `ImportMidi`, `ExportMidi`, `WavRenders` and
+  `ExportRow` leave `LEFT_OUT_OF_THE_BROWSER`; the export row is shown without its two stems
+  items. `RelinkMidi` stays left out. The help's "Desktop-only for now", the page's static
+  copy (`evil-web/index.html:103`) and the probe's lists follow, held by the tests that hold
+  them today.
+
+**The seam**
+
+- `pick` and `save` take a **kind** — project, MIDI, WAV — which gives the extensions a pick
+  filters by and the picker's type and extension for a place.
+- **For a place its own picker gave, the page records the file's time and size when it is
+  chosen and compares them when the body is given**, wanting `Changed { name }` then if they
+  differ; `replace()` writes. A kept place is looked at as W5b-1 looks at it.
+- `SaveAnswer` tells a refusal on a framed page, which downloads, from any other, which
+  ends the operation.
+- `SaveBody::Held(HeldFile)`. `RenderElsewhere::begin_file`.
+
+**The numbers this section states**
+
+- **`IMPORT_LIMIT` is measured, as `OPEN_LIMIT` was**, over three shapes: MIDI files of
+  256 KiB, 1 MiB, 4 MiB and 16 MiB of dense notes; of as many tracks as the size holds, a
+  note each; and of a tempo change at every tick. The limit is the largest size at which all
+  three have an adopting frame of at most 500 ms in Firefox on bob-ross, with wasm memory
+  under 512 MiB over five imports **and a Save of the fifth**. If none is, the batch stops
+  and reports.
+- **Frame time.** From Import to its adoption for `bach.mid`; from Export MIDI to its end
+  for `bach`, and for the reused-pattern projects below until they fail or are stopped;
+  from Render WAV to its end for `bach` and `one-track-at-the-limit`: no frame over 50 ms,
+  measured as W4 measures it, but for the one adopting frame of an import, which the limit
+  bounds and the row prints, and the frame that gathers a request, which is W4's.
+- **The WAV's memory.** Through Render WAV, each to its end — `one-track-at-the-limit` cut
+  to what the WAV's term admits; the longest muted section admitted; and the four tracks of
+  chords as long as admitted: the application's wasm memory after it is where it was before,
+  within the request it built and 1 MiB, and the worker's peak is within the limit, in both
+  browsers. If a peak is not, `WAV_BYTES_MEBIBYTES_A_MINUTE` is raised to what was measured
+  and a tenth, and the rows run again. **The browser's resident memory**, read as W4's rows
+  read it, is printed through each, through the `Blob`'s making and posting, and through a
+  second render at the limit begun while the first download is kept; if any of them ends
+  the page on bob-ross, the WAV's term or the kept download is what changes, and the batch
+  reports before it does.
+- **`WORKER_MAXIMUM_MEBIBYTES`**: 2048 unless the first run finds that a worker filling it
+  ends the page on bob-ross; then the largest of 1536 and 1280 that does not. What fills it
+  is the gate's own request, made to allocate a mebibyte at a time and write every page of
+  each until an allocation fails, and to say how far it got — W4's reserves and does not
+  write — run with the application at its largest project and a download at the limit kept.
+  The 20,000 × 20,000 export is a row about recovering, not this measurement. It is never under W4's limit and a quarter.
+- **The bytes.** A WAV's `Blob` equals, byte for byte, the bytes `to_wav_bytes` makes from
+  the same project rendered in place in the same browser; a MIDI's equals a file the native
+  export made of the same fixture, kept beside it and held to it by a native test. W5a
+  holds wasm to the desktop within one least significant bit for sound, and that is not
+  measured again.
+- **`WRITE_MEBIBYTES_A_SECOND`**: half the slower browser's measured rate of writing and
+  closing the largest WAV the estimate allows.
+- **The bundles.** `build_wasm.sh`'s budgets for the application's and the worker's wasm
+  hold; the first run prints both sizes, and one over its budget is reported before
+  anything is raised.
+
+**Builds**
+
+1. `files_elsewhere.rs`, `render_elsewhere.rs`: the seams above, and their fakes.
+2. `app/files_elsewhere.rs` and neighbours: the two operations; the pending pick's kind; the
+   leave-listener's word. The desktop's `import_midi_path` is split so that what it makes
+   from bytes is one function both platforms call, and nothing the desktop says moves.
+3. `platform.rs`: the WAV's estimate; what is shown.
+4. `speech/files.rs`: every sentence above, each with a test.
+5. `evil-render-worker`: `RenderWav`, `ExportMidi` and their answers in the wire, version 2,
+   each with the gate's with-memory answer; `evil-exports` among its dependencies; its
+   memory's maximum, in `build_wasm.sh`. `render_elsewhere.rs`'s gathering for an export.
+6. `evil-web`: `worker.js`; the `Blob` table and the two things that outlive it; `files.rs`
+   taking a kind and a held body, comparing when the body is given, and asking whether the
+   page is framed; `worker.rs` reading a file's answer; the gate's stand-ins, an unframed
+   refusal among them.
+7. `chrome.rs`, `key_help.rs`, `speech.rs`, `index.html`: what is shown.
+
+**What must not change**
+
+- The desktop: `cargo test --workspace`, the native gate, and no diff in any sentence it says.
+- W5b-1's rows, but for the lists of what is shown and `save-when-the-picker-refuses`, which
+  gains the refusal that does not turn the visit.
+- `evil-exports`, `evil-imports`, `evil-synth`, `evil-render`, `evil-project`: no code change.
+  If one is needed it is reported before it is made, and `compat/` then runs on Iroh.
+
+**Gate**
+
+Native tests for every state, ending and sentence, with the fake seams.
+
+The files group grows by these rows, each in both browsers unless it says otherwise. Where a
+real picker cannot be driven the private file system stands in, as in W5b-1; a private file
+exists, empty, from the moment it is chosen, as a picked one may, and **a row that says a
+file was not written reads it and finds it empty**.
+
+| row | holds |
+|---|---|
+| `import-a-midi-file` | `bach.mid` imported; the sentence; two tracks; plays; unsaved, and the page asks before it is left |
+| `import-over-unsaved`, `import-then-edit`, `import-then-new` | Open's two looks; No's sentence; New ends it |
+| `import-too-large`, `import-not-a-midi-name`, `import-not-midi`, `import-a-file-that-grew` | refused unread, twice; the desktop's sentence; the import's own words and limit |
+| `import-then-save` | `bach.mid`, and a file at the limit: the first Save writes the project and says its link was not kept; the frame and memory at the limit printed |
+| `open-then-import` | a chooser to open left pending, then Import: one pick, the later; then Export begun: a file chosen in the chooser goes nowhere and nothing is said |
+| `export-midi` | by writing and by download, `bach`: the bytes equal the native export's; the name offered is `Untitled.mid`; `dirty`, name and place untouched, on a clean and on an unsaved document; a cancel; a project's name refused |
+| `export-midi-says-what-stays` | a project with native-only automation: the notice, written and downloaded |
+| `export-midi-of-what-cannot-be` | 20,000 notes × 20,000 parts: fails at the worker's maximum in W4's sentence, the page alive and its unsaved edit still there; sixteen melodic tracks: fails in the export's sentence; 20,000 notes in 100,000 parts too short to keep one: Space stops it if it has not ended in five seconds. The page's frames stay ordinary through each; Play works after each |
+| `export-midi-large` | the most notes the export admits: written; its counts; frames and both memories printed |
+| `export-midi-with-a-muted-patch` | a muted track whose instrument is a patch file the application holds: exported, equal to the native export's bytes |
+| `export-then-save` | after an export and after a WAV, written: Save writes the project to the document's own place, or asks where if it has none; the made file is as it was made |
+| `make-a-file-when-the-picker-refuses` | unframed: the sentence, nothing made, the next Save still asks for a place; framed: downloads, the refusal's sentence written before the stage's |
+| `a-file-abandoned` | an export's and a WAV's write past the deadline: the sentence; that file refused for a later one and another made meanwhile; released, it lands whole and its body is let go |
+| `render-wav` | by writing and by download, `bach`: the bytes equal the in-place bytes; the sentence; the page answers keys while it renders; Play works during the write (`write=slow`); a project's name refused |
+| `render-section-wav` | the range's frames only |
+| `render-wav-stopped` | Space, and the CANCEL button, during the render, and in the frame its answer arrives: W4's sentence, the file empty, the sentence; no `Blob` held after |
+| `render-wav-then-play` | Play and Record while the place is asked for, and Record while it renders, start nothing; a Save during the write is refused in the write's sentence; New during the render and during the write lets it finish, its sentence unchanged |
+| `render-wav-over-a-changed-file` | the file changed elsewhere while it rendered: the Replace question; No leaves it as the other left it and says nothing of empty |
+| `render-wav-while-rendering`, `-while-playing`, `-during-a-take` | the refusals; playback stopped |
+| `render-wav-too-much` | refused before a place is asked for, for a sounding project and for a long muted section; Play of `one-track-at-the-limit` still plays |
+| `render-wav-at-the-limit` | the three renders above, to their ends, by download, and one again while the last is kept: the memories; one `Blob` held after each |
+| `export-a-new-name` | a place whose file is not there when chosen: written, no question; and one made by another while the file was being made: the Replace question |
+| `a-look-fails` | a chosen place whose look fails, and one whose look never answers: the sentence, the may-be-empty sentence, the operation over |
+| `leaving-while-a-file-is-made` | a clean document, during a render and during a slow write: the page asks before it is left; after, it does not |
+| `one-at-a-time-more` | each new operation against each other and against Open and Save, at each stage |
+| `shown` | each newly shown command reached by Tab, named, and absent from the desktop-only list; Relink absent (D12's rows, in the matrix group) |
+
+The bundle publishes the count of `Blob`s held: the table's, an unread answer's, the
+writes' and the last download's.
+
+Negative controls, each failing the row named: `export-marks-saved` fails `export-midi`;
+`export-on-the-page` (the bytes are made in the command's frame) fails
+`export-midi-of-what-cannot-be`; `wav-through-memory` (the worker answers with channels and
+the application makes the WAV) fails `render-wav-at-the-limit`;
+`import-adopts-without-looking-again` fails `import-then-edit`; `blob-kept` fails
+`render-wav-stopped`; `written-without-comparing` fails `render-wav-over-a-changed-file`;
+`leaves-without-asking` fails `leaving-while-a-file-is-made`.
+
+The files group's deadline is raised to twice what its rows measure. The whole gate runs
+once before the merge, the group while a row is worked on.
+
+**What the first run may find**
+
+- `IMPORT_LIMIT`; `WRITE_MEBIBYTES_A_SECOND`; `WAV_BYTES_MEBIBYTES_A_MINUTE`;
+  `WORKER_MAXIMUM_MEBIBYTES`; the bundles' sizes.
+- Whether a `Blob` posted from a worker arrives without a copy in each browser; the page's
+  memory when Firefox downloads the largest, and how long that download takes.
+- Which error a save picker gives while a chooser left open by Open or Import is still on
+  the screen, and that it is one that does not turn the visit.
+- For the sitting, since no driver reaches a picker or a headed download, **and before the
+  batch lands**:
+  - whether a file downloaded after more than five seconds of making arrives (finding 9
+    measured a download with its activation expired, headless). If it does not, a made
+    file that is to be downloaded is first offered in the question window — "NAME is
+    ready. Download it?", focus on Yes — whose key is the gesture, and the batch builds
+    that before it lands;
+  - whether choosing an existing file in a picker empties it before anything is written;
+    if it does, the refusals above come after the harm and the batch reports;
+  - whether a picker's handle for a new name can be read before it is written.
+
+**Leaves out**
+
+Saving a project with its MIDI file, and Relink, by the ruling below. Stems and arrangement parts, Load
+files…, Recover rhythm (W5b-3). A place kept between visits. A file's progress, beyond W4's
+status. Removing the empty file a picker made when what was to fill it failed: the sentence
+says it may be there. Knowing that a chosen file is the open project's own, beyond its name.
+A bound on the bodies of abandoned writes that never settle.
+`compat/` itself.
+
+**What Jesse ruled (2026-12-03)**
+
+1. **The browser does not save a project together with its MIDI file, and has no Relink.**
+   This amends ruling 2 of 2026-12-01, which listed both for this batch. Export MIDI writes
+   the MIDI file. Two places cannot be known to be in one directory, so a link the browser
+   wrote would mean, to the desktop, a file that may be another; and the first such Save
+   after an import would write over the file that was imported. `RelinkMidi` stays in
+   `LEFT_OUT_OF_THE_BROWSER` with no batch to remove it, and W5b-1's two sentences about a
+   link stand as they are.
+2. An export or a WAV that is downloaded asks no kept-question, and says "Downloading
+   NAME: …": the page cannot know that it arrived.
+3. A refused picker turns the visit to downloads only where the page is framed, for Save
+   too.
+4. The render worker's memory has a maximum, 2 GiB unless measured lower, for Play's renders
+   too.
 
 ### W5b-3 — stems, sound files, recovery — constraints, its section to follow
 
