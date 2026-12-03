@@ -141,6 +141,18 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 58 | W5b draft 4 (plan) | deepseek | 15 | 15 | 0 | 0 | "The modal question is installed after the frame's input has already been handled" — a click on New in the frame a question opened would have run behind it | 11:00 |
 | 59 | validation repair and single parse (code) | gemini | 0 | 0 | 0 | 0 | No findings; verified the validation's equivalence from the diff alone, and said plainly that it could not read outside it | 2:00 |
 | 59 | validation repair and single parse (code) | deepseek | 3 | 2 | 0 | 1 | "`IgnoredAny` skips values `serde_json::Value` validated" — a second behaviour difference the planner had not stated; rebutted: that one `Option` per pattern and a sort of already-ordered notes is a cost | 5:00 |
+| 60 | W5b-1 round 1 (code, three parts) | deepseek | 27 | 25 | 0 | 2 | the six controls against the plan's eight, twice; recorded and waived | — |
+| 60 | W5b-1 round 1 (code, three parts) | gemini | 17 | 15 | 1 | 1 | refuted by the gate: `binds-not-bound` fails as it must in Firefox | — |
+| 60 | W5b-1 round 1 (code, part 1) | codex | 2 | 2 | 0 | 0 | — | — |
+| 61 | W5b-1 round 2 (code, two parts) | deepseek | 12 | 11 | 0 | 1 | every wait has a deadline; an abandoned write is still never let go | — |
+| 61 | W5b-1 round 2 (code, two parts) | gemini | 8 | 8 | 0 | 0 | — | — |
+| 62 | arranger marks round 1 (code) | codex | 2 | 2 | 0 | 0 | overlapping parts still cost notes × parts | — |
+| 63 | arranger marks round 2 (code) | codex | 4 | 4 | 0 | 0 | a long pattern cut to a bar is charged whole in every part | — |
+| 63 | arranger marks round 2 (code) | deepseek | 4 | 4 | 0 | 0 | the chords fixture put under the frame bound with no measurement — five runs then gave 63 ms once | — |
+| 64 | arranger marks round 3 (code) | codex | 3 | 2 | 0 | 1 | a pattern name of a million characters is formatted for each part | — |
+| 64 | arranger marks round 3 (code) | deepseek | 7 | 2 | 0 | 5 | the selected part can be the one that goes unmarked | — |
+| 65 | W5b-1 round 3 (product code, what loses work) | codex | 1 | 1 | 0 | 0 | "A kept-place timeout bypasses protection against abandoned writes" — the one path that lost work | — |
+| 65 | W5b-1 round 3 (product code, what loses work) | deepseek | 5 | 3 | 0 | 2 | the same path, and Save during a take, which is older than the batch and filed | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
