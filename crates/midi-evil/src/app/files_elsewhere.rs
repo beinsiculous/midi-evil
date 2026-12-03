@@ -1,0 +1,954 @@
+//! The file commands' road where the platform keeps its files elsewhere: New, Open, Save and Save
+//! As through the application's question and the `FilesElsewhere` seam, with everything the seam
+//! does answered later and asked once a frame, at the frame's start, before that frame's keys and
+//! clicks. The desktop's road through `Dialogs` and paths is `files.rs`'s, and a command chooses
+//! between the two by asking the platform, never the compiler, so this road runs natively under
+//! the tests.
+//!
+//! One file operation is under way at a time — an Open from the moment its file is picked until it
+//! is adopted or refused, a Save from its command until it ends, its question included — with at
+//! most one pick besides, since a chooser left open is not an operation: a browser may never say it
+//! closed. A save is a statement about one revision of one document: it takes a snapshot, writes
+//! the snapshot's text and never the live project's, and when it completes for the same document
+//! the frame's end decides whether the document is saved, by comparing the live project with what
+//! was written, where the desktop's save already decides it.
+//!
+//! Every wait on the machine has a deadline, counted here by the clock a render's deadlines use;
+//! no wait on a person has one.
+
+use std::time::Duration;
+
+use web_time::Instant;
+
+use super::files::{Discard, NOT_SAVED, NOTHING_OPENED};
+use super::question::{Asking, Reply};
+use super::*;
+use crate::files_elsewhere::{
+    AbandonedWrite, FilesElsewhere, HeldFile, OPEN_LIMIT_BYTES, PROJECT_KINDS, PickHandle, Picked,
+    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
+    SavesBy, project_file_name,
+};
+use crate::speech::files::{self as said, SaveEnding};
+
+/// Each way a negative control of the gate breaks the file commands, to see its row fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Broken {
+    /// A completion marks the document saved without comparing it with what was written.
+    MarksSavedWithoutComparing,
+    /// A completion puts what was written in place of the live project.
+    SnapshotReplacesTheLiveProject,
+    /// The question leaves focus where it was.
+    QuestionTakesNoFocus,
+    /// The question lets the application's keys and clicks through.
+    QuestionLetsCommandsThrough,
+    /// The body is made from the live project, not the snapshot.
+    BodyFromTheLiveProject,
+    /// A read project is adopted without looking at the work again.
+    AdoptsWithoutLookingAgain,
+}
+
+/// How long the machine has to give a picked file, to say what a kept place's file is now, to say
+/// whether a chosen file is one an abandoned write is still writing, and to close a write once its
+/// body is given.
+pub(super) const MACHINE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The document's files as the platform keeps them elsewhere, and the work under way on them.
+pub(super) struct FilesKeptElsewhere {
+    seam: Box<dyn FilesElsewhere>,
+    /// A chooser still open, whose file, once picked, is what an Open decides about.
+    pick: Option<Box<dyn PickHandle>>,
+    operation: Option<Operation>,
+    /// A file picked while a save was in flight, read or asked about once the save has ended.
+    picked_during_a_save: Option<HeldFile>,
+    /// Writes given up on, kept until each says whether it landed after all. None is let go after
+    /// a time: one that may still land must keep a save from writing its file meanwhile.
+    abandoned: Vec<Abandoned>,
+    /// The document's name as its file was called: none for a new one, which is Untitled.
+    name: Option<String>,
+    /// Where the document's last write went, for the next Save to write again.
+    kept_place: Option<SavePlace>,
+    /// The picker refused the last name offered; the next Save offers `Untitled.evil`.
+    offer_untitled_next: bool,
+    /// The save that completed for the open document this frame, and that document, said at the
+    /// frame's end with what the frame's end decides.
+    completed: Option<(u64, said::Saved)>,
+    /// New was asked for in the frame a save completed, before the frame's end decided whether
+    /// the work is saved: it runs once the save has been said.
+    new_after_the_completion: bool,
+    pub(super) deadline: Duration,
+}
+
+enum Operation {
+    Open(Opening),
+    Save(Saving),
+}
+
+enum Opening {
+    /// The discard question is open, before anything is read.
+    AskingBeforeReading { file: HeldFile },
+    Reading {
+        file: HeldFile,
+        handle: Box<dyn ReadHandle>,
+        since: Instant,
+        allowed: Allowance,
+    },
+    /// Read, loaded and the file let go, and the discard question asked again.
+    AskingAgain { name: String, project: Box<Project> },
+}
+
+impl Opening {
+    /// The name of the file being opened.
+    fn name(&self) -> &str {
+        match self {
+            Self::AskingBeforeReading { file } | Self::Reading { file, .. } => &file.name,
+            Self::AskingAgain { name, .. } => name,
+        }
+    }
+
+    /// The file the front end still holds for it, which is let go when the Open ends.
+    fn into_held_file(self) -> Option<HeldFile> {
+        match self {
+            Self::AskingBeforeReading { file } | Self::Reading { file, .. } => Some(file),
+            Self::AskingAgain { .. } => None,
+        }
+    }
+}
+
+/// What an Open was allowed to replace: the work as it was when nothing was unsaved, or when the
+/// discard question was answered Yes. The file is adopted only if the work is still that.
+struct Allowance {
+    project: Box<Project>,
+    unsaved: UnsavedWork,
+    discard: Discard,
+}
+
+/// Each kind of unsaved work, so that something newly unsaved can be told from what was. Sound
+/// drafts are a flag and not a fingerprint: they are made only on the views the browser leaves
+/// out, so none can be begun or changed while a file is read there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UnsavedWork {
+    edited: bool,
+    recording: bool,
+    drafts: bool,
+}
+
+impl UnsavedWork {
+    fn includes(self, other: Self) -> bool {
+        (self.edited || !other.edited)
+            && (self.recording || !other.recording)
+            && (self.drafts || !other.drafts)
+    }
+}
+
+struct Saving {
+    /// The document the snapshot was taken of.
+    document: u64,
+    /// What is written, as written: the project when Save was pressed, its MIDI link cleared
+    /// where the save makes a new file.
+    snapshot: Box<Project>,
+    to: SaveTo,
+    /// The name offered, until the handle reports the file's own.
+    name: String,
+    link_not_kept: bool,
+    linked_file_not_written: bool,
+    handle: Option<Box<dyn SaveHandle>>,
+    stage: SaveStage,
+    /// The bytes written, once the body is made.
+    written_bytes: usize,
+}
+
+enum SaveStage {
+    /// Waiting for a place to be chosen, or for a kept place to be looked at.
+    Placing {
+        since: Instant,
+    },
+    /// A place was chosen, and the front end is making sure no abandoned write is still writing
+    /// the file `name`: a wait on the machine.
+    Comparing {
+        since: Instant,
+        name: String,
+    },
+    AskingReplace,
+    Writing {
+        since: Instant,
+    },
+    AskingKept,
+}
+
+struct Abandoned {
+    write: Box<dyn AbandonedWrite>,
+    name: String,
+}
+
+impl FilesKeptElsewhere {
+    pub(super) fn new(seam: Box<dyn FilesElsewhere>) -> Self {
+        Self {
+            seam,
+            pick: None,
+            operation: None,
+            picked_during_a_save: None,
+            abandoned: Vec::new(),
+            name: None,
+            kept_place: None,
+            offer_untitled_next: false,
+            completed: None,
+            new_after_the_completion: false,
+            deadline: MACHINE_DEADLINE,
+        }
+    }
+
+    /// How this platform saves now, for the help and the sentences: asked each time, since a
+    /// picker that refused to open turns the rest of the visit to downloads.
+    pub(super) fn saves_by(&self) -> SavesBy {
+        self.seam.saves_by()
+    }
+
+    /// Whether a save is in flight: from its command until it ends, its question included.
+    pub(super) fn saving(&self) -> bool {
+        matches!(self.operation, Some(Operation::Save(_)))
+    }
+
+    /// Names the document as a file of it was called, as an Open does.
+    #[cfg(test)]
+    pub(super) fn document_name_for_tests(&mut self, name: &str) {
+        self.name = Some(name.to_owned());
+    }
+
+    /// The document's name, as a file of it is offered.
+    fn offered_name(&self) -> String {
+        project_file_name(self.name.as_deref().unwrap_or("Untitled"))
+    }
+
+    /// Lets go of the place the document was last written to: it belongs to the document.
+    fn forget_kept_place(&mut self) {
+        if let Some(place) = self.kept_place.take() {
+            self.seam.forget(place);
+        }
+    }
+
+    /// Ends an Open wherever it has got to, and drops a chooser still open: its pick dropped, its
+    /// read ignored, its file let go.
+    fn end_any_open(&mut self) {
+        self.pick = None;
+        if let Some(file) = self.picked_during_a_save.take() {
+            self.seam.let_go(file);
+        }
+        if matches!(self.operation, Some(Operation::Open(_)))
+            && let Some(Operation::Open(opening)) = self.operation.take()
+            && let Some(file) = opening.into_held_file()
+        {
+            self.seam.let_go(file);
+        }
+    }
+}
+
+impl StudioApp {
+    /// Whether the gate has broken the file commands this way; never, outside its bundle.
+    #[cfg(not(feature = "gate"))]
+    pub(super) fn files_broken(&self, _broken: Broken) -> bool {
+        false
+    }
+
+    /// The application, handed where its files are kept when that is elsewhere than on a file
+    /// system of its own: the browser's front end hands its page's. Every other build keeps the
+    /// `()` it was made with, which is never asked.
+    /// The open document keeps its name: a project the application was made with is offered
+    /// under the name it was given.
+    pub fn keeping_files_elsewhere(mut self, files: Box<dyn FilesElsewhere>) -> Self {
+        self.keep_files_elsewhere(files);
+        self
+    }
+
+    pub(super) fn keep_files_elsewhere(&mut self, files: Box<dyn FilesElsewhere>) {
+        let name = self.files.name.take();
+        self.files = FilesKeptElsewhere::new(files);
+        self.files.name = name;
+    }
+
+    fn unsaved_work(&mut self) -> UnsavedWork {
+        self.record_pending_edit();
+        UnsavedWork {
+            edited: self.dirty,
+            recording: self.recorder.is_some(),
+            drafts: self.has_sound_drafts(),
+        }
+    }
+
+    /// Whether the work a front end must not let be lost includes a save that has not ended: the
+    /// page asks before it is left while one is in flight or its question is open.
+    pub(super) fn saving_elsewhere(&self) -> bool {
+        self.files.saving()
+    }
+
+    /// The document's new name, and no kept place: a document opened or made anew. A save still
+    /// in flight goes on, for a document no longer open.
+    pub(super) fn document_replaced(&mut self, name: Option<&str>) {
+        self.files.name = name.map(str::to_owned);
+        self.files.offer_untitled_next = false;
+        self.files.forget_kept_place();
+        self.files.end_any_open();
+    }
+
+    /// Asks the seam how everything begun has got on: at the start of a frame, before its keys
+    /// and clicks, so a question a settlement opens is already the whole application for the
+    /// input that arrived with it. Nothing is asked while a question is open: each answer waits
+    /// for the question's, so the question's sentence is the last thing said while it is open.
+    pub(super) fn poll_files(&mut self) {
+        if self.question_is_open() {
+            return;
+        }
+        self.poll_abandoned_writes();
+        self.poll_save();
+        if self.question_is_open() {
+            return;
+        }
+        self.poll_open();
+        if self.question_is_open() {
+            return;
+        }
+        self.poll_pick();
+    }
+
+    fn poll_abandoned_writes(&mut self) {
+        let mut sentences = Vec::new();
+        self.files.abandoned.retain_mut(|abandoned| {
+            match abandoned.write.settled() {
+                None => return true,
+                Some(true) => sentences.push(said::abandoned_save_landed(&abandoned.name)),
+                Some(false) => sentences.push(said::abandoned_save_did_not_land(&abandoned.name)),
+            }
+            false
+        });
+        for sentence in sentences {
+            self.report(sentence);
+        }
+    }
+
+    fn poll_pick(&mut self) {
+        let Some(answer) = self.files.pick.as_mut().and_then(|pick| pick.answer()) else {
+            return;
+        };
+        self.files.pick = None;
+        match answer {
+            Picked::Cancelled => self.report(NOTHING_OPENED),
+            // A save that completed this frame has not yet been judged saved or not: the file
+            // waits for the frame's end, as one picked during the save does.
+            Picked::Picked(file) if self.files.saving() || self.files.completed.is_some() => {
+                self.files.picked_during_a_save = Some(file);
+            }
+            Picked::Picked(file) => self.decide_about(file),
+        }
+    }
+
+    /// New, where files are kept elsewhere: the discard question when anything is unsaved, then
+    /// the same new project the desktop makes. In the frame a save completed, whether anything
+    /// is unsaved is known only at the frame's end, so New waits for it.
+    pub(super) fn new_project_elsewhere(&mut self) {
+        if self.files.completed.is_some() {
+            self.files.new_after_the_completion = true;
+            return;
+        }
+        if self.unsaved_changes() {
+            self.stop_keyboard();
+            self.beats.stop();
+            self.ask(
+                Asking::DiscardForNew,
+                said::DISCARD_TITLE,
+                said::DISCARD_QUESTION.to_owned(),
+            );
+            return;
+        }
+        self.make_new_project(Discard::NothingUnsaved);
+    }
+
+    pub(super) fn new_project_answered(&mut self, reply: Reply) {
+        match reply {
+            Reply::Yes => {
+                // What is discarded is all in the project: a take still recording ends first.
+                self.finish_recording();
+                self.make_new_project(Discard::Discarded);
+            }
+            Reply::No => self.report(super::files::KEPT_NO_NEW_PROJECT),
+        }
+        self.after_an_operation();
+    }
+
+    /// Open, where files are kept elsewhere: a pick, replacing any Open still pending, which says
+    /// nothing until a file is chosen.
+    pub(super) fn open_project_elsewhere(&mut self) {
+        self.files.end_any_open();
+        self.files.pick = Some(self.files.seam.pick(&PROJECT_KINDS));
+    }
+
+    /// A picked file, once no save is in flight: refused by its size, asked about over unsaved
+    /// work before anything is read, or read.
+    fn decide_about(&mut self, file: HeldFile) {
+        if file.size > OPEN_LIMIT_BYTES {
+            self.report(said::too_large_to_open(&file.name, OPEN_LIMIT_BYTES));
+            self.files.seam.let_go(file);
+            return;
+        }
+        if self.unsaved_changes() {
+            self.stop_keyboard();
+            self.beats.stop();
+            self.files.operation = Some(Operation::Open(Opening::AskingBeforeReading { file }));
+            self.ask(
+                Asking::DiscardForOpen,
+                said::DISCARD_TITLE,
+                said::DISCARD_QUESTION.to_owned(),
+            );
+            return;
+        }
+        self.read_picked(file, Discard::NothingUnsaved);
+    }
+
+    pub(super) fn open_answered_before_reading(&mut self, reply: Reply) {
+        let Some(Operation::Open(Opening::AskingBeforeReading { file })) =
+            self.files.operation.take()
+        else {
+            return;
+        };
+        match reply {
+            Reply::Yes => {
+                self.finish_recording();
+                self.read_picked(file, Discard::Discarded);
+            }
+            Reply::No => {
+                self.files.seam.let_go(file);
+                self.report(super::files::KEPT_NOTHING_OPENED);
+                self.after_an_operation();
+            }
+        }
+    }
+
+    /// Reads at most the limit and one byte of `file`, remembering what the Open is allowed to
+    /// replace: the work as it is now.
+    fn read_picked(&mut self, file: HeldFile, discard: Discard) {
+        let allowed = Allowance {
+            unsaved: self.unsaved_work(),
+            project: Box::new(self.project.clone()),
+            discard,
+        };
+        let handle = self.files.seam.read(&file, OPEN_LIMIT_BYTES + 1);
+        self.report(said::opening(&file.name));
+        self.files.operation = Some(Operation::Open(Opening::Reading {
+            file,
+            handle,
+            since: Instant::now(),
+            allowed,
+        }));
+    }
+
+    fn poll_open(&mut self) {
+        let Some(Operation::Open(Opening::Reading {
+            file,
+            handle,
+            since,
+            ..
+        })) = &mut self.files.operation
+        else {
+            return;
+        };
+        let answer = handle.answer();
+        let sentence = match &answer {
+            Some(_) => None,
+            None if since.elapsed() >= self.files.deadline => Some(said::not_given(&file.name)),
+            None => return,
+        };
+        let Some(Operation::Open(Opening::Reading { file, allowed, .. })) =
+            self.files.operation.take()
+        else {
+            unreachable!("matched above");
+        };
+        let name = file.name.clone();
+        let size = file.size;
+        self.files.seam.let_go(file);
+        if let Some(sentence) = sentence {
+            self.report(sentence);
+            self.after_an_operation();
+            return;
+        }
+        match answer.map(|answer| judge_read(answer, &name, size)) {
+            Some(Ok(project)) => self.adopt_if_allowed(project, name, allowed),
+            Some(Err(sentence)) => {
+                self.report(sentence);
+                self.after_an_operation();
+            }
+            None => unreachable!("an answer or the deadline"),
+        }
+    }
+
+    /// Adopts a project read for an Open if the work is still what the Open was allowed to
+    /// replace; otherwise asks again.
+    fn adopt_if_allowed(&mut self, project: Project, name: String, allowed: Allowance) {
+        let now = self.unsaved_work();
+        let still_allowed = self.files_broken(Broken::AdoptsWithoutLookingAgain)
+            || (self.recorder.is_none()
+                && allowed.unsaved.includes(now)
+                && *allowed.project == self.project);
+        if still_allowed {
+            self.adopt_opened(project, &name, allowed.discard);
+            return;
+        }
+        self.stop_keyboard();
+        self.beats.stop();
+        self.files.operation = Some(Operation::Open(Opening::AskingAgain {
+            name,
+            project: Box::new(project),
+        }));
+        self.ask(
+            Asking::DiscardForOpenAgain,
+            said::DISCARD_TITLE,
+            said::DISCARD_QUESTION.to_owned(),
+        );
+    }
+
+    pub(super) fn open_answered_after_reading(&mut self, reply: Reply) {
+        let Some(Operation::Open(Opening::AskingAgain { name, project })) =
+            self.files.operation.take()
+        else {
+            return;
+        };
+        match reply {
+            Reply::Yes => {
+                self.finish_recording();
+                self.adopt_opened(*project, &name, Discard::Discarded);
+            }
+            Reply::No => {
+                self.report(super::files::KEPT_NOTHING_OPENED);
+                self.after_an_operation();
+            }
+        }
+    }
+
+    fn adopt_opened(&mut self, project: Project, name: &str, discard: Discard) {
+        self.adopt_project(project, None, name, discard);
+        self.after_an_operation();
+    }
+
+    /// Save or Save As, where files are kept elsewhere. The snapshot is validated before any
+    /// place is asked for, so no empty file is made for a project that cannot be written.
+    pub(super) fn save_project_elsewhere(&mut self, save_as: bool) {
+        match &self.files.operation {
+            Some(Operation::Save(saving)) => {
+                let sentence = said::still_saving(&saving.name);
+                self.report(sentence);
+                return;
+            }
+            Some(Operation::Open(opening)) => {
+                let sentence = said::still_opening(opening.name());
+                self.report(sentence);
+                return;
+            }
+            None => {}
+        }
+        let offered = if self.files.offer_untitled_next {
+            project_file_name("Untitled")
+        } else {
+            self.files.offered_name()
+        };
+        let mut snapshot = Box::new(self.project.clone());
+        // A save that never begins drops no chooser and keeps the name it would have offered.
+        if let Err(error) = snapshot.validate() {
+            self.report(said::could_not_save(&offered, &error.to_string()));
+            return;
+        }
+        self.files.pick = None;
+        let to = match self.files.kept_place {
+            Some(place) if !save_as => SaveTo::Kept(place),
+            _ => SaveTo::Ask,
+        };
+        let linked = snapshot.source_midi.is_some();
+        let makes_a_new_file = to == SaveTo::Ask;
+        if makes_a_new_file {
+            snapshot.source_midi = None;
+        }
+        let handle = self.files.seam.save(to, &offered);
+        self.files.operation = Some(Operation::Save(Saving {
+            document: self.document,
+            snapshot,
+            to,
+            name: offered,
+            link_not_kept: linked && makes_a_new_file,
+            linked_file_not_written: linked && !makes_a_new_file,
+            handle: Some(handle),
+            stage: SaveStage::Placing {
+                since: Instant::now(),
+            },
+            written_bytes: 0,
+        }));
+    }
+
+    fn poll_save(&mut self) {
+        let deadline = self.files.deadline;
+        let an_earlier_write_is_out = !self.files.abandoned.is_empty();
+        let Some(Operation::Save(saving)) = &mut self.files.operation else {
+            return;
+        };
+        let Some(handle) = saving.handle.as_mut() else {
+            return;
+        };
+        match saving.stage {
+            SaveStage::Placing { since } => {
+                if let Some(wants) = handle.wants() {
+                    self.save_wants(wants);
+                } else if let Some(answer) = handle.answer() {
+                    self.save_answered(answer);
+                } else if matches!(saving.to, SaveTo::Kept(_)) && since.elapsed() >= deadline {
+                    if an_earlier_write_is_out {
+                        // The look may be waiting to learn whether an abandoned write is still
+                        // writing this file, and a Yes to replacing it would write under that
+                        // one: not known to be free of it is not free of it.
+                        self.end_the_save_unwritten(SaveEnding::StillWrittenByAnEarlierSave);
+                    } else {
+                        // A look at a kept place that never answers is a file that cannot be
+                        // read.
+                        let name = saving.name.clone();
+                        self.save_wants(SaveWants::Changed { name });
+                    }
+                } else if let Some(name) = handle.chosen() {
+                    saving.stage = SaveStage::Comparing {
+                        since: Instant::now(),
+                        name,
+                    };
+                }
+            }
+            SaveStage::Comparing { since, ref name } => {
+                if let Some(wants) = handle.wants() {
+                    self.save_wants(wants);
+                } else if let Some(answer) = handle.answer() {
+                    self.save_answered(answer);
+                } else if since.elapsed() >= deadline {
+                    // Not known to be free of an abandoned write is not free of it: the person
+                    // chooses another name.
+                    saving.name = name.clone();
+                    self.end_the_save_unwritten(SaveEnding::StillWrittenByAnEarlierSave);
+                }
+            }
+            SaveStage::Writing { since } => {
+                if let Some(answer) = handle.answer() {
+                    self.save_answered(answer);
+                } else if since.elapsed() >= deadline {
+                    self.abandon_the_write();
+                }
+            }
+            SaveStage::AskingReplace | SaveStage::AskingKept => {}
+        }
+    }
+
+    fn saving_mut(&mut self) -> Option<&mut Saving> {
+        match &mut self.files.operation {
+            Some(Operation::Save(saving)) => Some(saving),
+            _ => None,
+        }
+    }
+
+    /// Whether the save in flight is of a document no longer open: New or an Open replaced it.
+    /// Such a save asks nothing and changes nothing of the open document.
+    fn saving_another_document(&self) -> bool {
+        matches!(&self.files.operation, Some(Operation::Save(saving)) if saving.document != self.document)
+    }
+
+    fn save_wants(&mut self, wants: SaveWants) {
+        match wants {
+            SaveWants::Body { name } => {
+                if let Some(saving) = self.saving_mut() {
+                    saving.name = name;
+                }
+                self.give_the_body();
+            }
+            SaveWants::Changed { name } if self.saving_another_document() => {
+                self.end_the_save(said::changed_and_no_longer_open(&name));
+            }
+            SaveWants::Changed { name } => {
+                let Some(saving) = self.saving_mut() else {
+                    return;
+                };
+                saving.name = name.clone();
+                saving.stage = SaveStage::AskingReplace;
+                self.ask(
+                    Asking::ReplaceChangedFile,
+                    said::CHANGED_TITLE,
+                    said::replace_changed(&name),
+                );
+            }
+            SaveWants::SameAsAbandoned { name } => {
+                if let Some(saving) = self.saving_mut() {
+                    saving.name = name;
+                }
+                self.end_the_save_unwritten(SaveEnding::StillWrittenByAnEarlierSave);
+            }
+        }
+    }
+
+    /// Makes the text from the snapshot, now that the place is known, and gives it.
+    fn give_the_body(&mut self) {
+        let picker_made_the_file = self.files.saves_by() == SavesBy::Writing;
+        let live = self
+            .files_broken(Broken::BodyFromTheLiveProject)
+            .then(|| self.project.clone());
+        let Some(saving) = self.saving_mut() else {
+            return;
+        };
+        match live.as_ref().unwrap_or(&saving.snapshot).to_json_pretty() {
+            Ok(text) => {
+                saving.written_bytes = text.len();
+                if let Some(handle) = saving.handle.as_mut() {
+                    handle.give(SaveBody::Bytes(text.into_bytes()));
+                }
+                saving.stage = SaveStage::Writing {
+                    since: Instant::now(),
+                };
+                let sentence = said::saving(&saving.name);
+                self.report(sentence);
+            }
+            Err(error) => {
+                let cause = error.to_string();
+                let ending = if picker_made_the_file && saving.to == SaveTo::Ask {
+                    SaveEnding::FailedAfterThePicker(&cause)
+                } else {
+                    SaveEnding::Failed(&cause)
+                };
+                self.end_the_save_unwritten(ending);
+            }
+        }
+    }
+
+    pub(super) fn replace_answered(&mut self, reply: Reply) {
+        match reply {
+            Reply::Yes => {
+                if let Some(handle) = self.saving_mut().and_then(|saving| saving.handle.as_mut()) {
+                    handle.replace();
+                }
+                self.give_the_body();
+            }
+            // The place is kept: the file there is someone else's to keep.
+            Reply::No => self.end_the_save_unwritten(SaveEnding::NotSaved),
+        }
+    }
+
+    fn save_answered(&mut self, answer: SaveAnswer) {
+        match answer {
+            SaveAnswer::Written { place, name } => self.complete_the_save(Some(place), name),
+            SaveAnswer::Downloaded {
+                name,
+                picker_refused,
+            } => {
+                if picker_refused {
+                    self.report(said::PICKER_REFUSED);
+                }
+                if self.saving_another_document() {
+                    self.end_the_save(said::downloaded_but_no_longer_open(&name));
+                    return;
+                }
+                let Some(saving) = self.saving_mut() else {
+                    return;
+                };
+                saving.name = name.clone();
+                saving.stage = SaveStage::AskingKept;
+                self.ask(
+                    Asking::WasTheDownloadKept,
+                    said::KEPT_TITLE,
+                    said::was_it_kept(&name),
+                );
+            }
+            SaveAnswer::Cancelled => self.save_failed(SaveEnding::NotSaved),
+            SaveAnswer::NameRefused => {
+                if !self.saving_another_document() {
+                    self.files.offer_untitled_next = true;
+                }
+                self.end_the_save_unwritten(SaveEnding::NameRefused);
+            }
+            SaveAnswer::Failed(cause) => self.save_failed(SaveEnding::Failed(&cause)),
+        }
+    }
+
+    /// The name of the save in flight, as the front end last reported it.
+    fn saving_name(&self) -> String {
+        match &self.files.operation {
+            Some(Operation::Save(saving)) => saving.name.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// A save cancelled or failed: said, and a kept place it was sent to forgotten, so the next
+    /// Save asks.
+    fn save_failed(&mut self, ending: SaveEnding) {
+        if let Some(Operation::Save(saving)) = &self.files.operation
+            && let SaveTo::Kept(place) = saving.to
+            && self.files.kept_place == Some(place)
+        {
+            self.files.forget_kept_place();
+        }
+        self.end_the_save_unwritten(ending);
+    }
+
+    /// Ends the save in flight with nothing written that can be vouched for. A save of a document
+    /// no longer open says so and advises nothing, since the work it was saving is gone.
+    fn end_the_save_unwritten(&mut self, ending: SaveEnding) {
+        let name = self.saving_name();
+        let sentence = if self.saving_another_document() {
+            ending.no_longer_open(&name)
+        } else {
+            match ending {
+                SaveEnding::NotSaved => NOT_SAVED.to_owned(),
+                SaveEnding::Failed(cause) => said::could_not_save(&name, cause),
+                SaveEnding::FailedAfterThePicker(cause) => {
+                    said::could_not_save_after_the_picker(&name, cause)
+                }
+                SaveEnding::NameRefused => said::name_refused(&name),
+                SaveEnding::NotConfirmed => said::could_not_confirm(&name),
+                SaveEnding::StillWrittenByAnEarlierSave => {
+                    said::still_written_by_an_abandoned_save(&name)
+                }
+            }
+        };
+        self.end_the_save(sentence);
+    }
+
+    pub(super) fn kept_answered(&mut self, reply: Reply) {
+        let name = self.saving_name();
+        match reply {
+            Reply::Yes => self.complete_the_save(None, name),
+            Reply::No => self.end_the_save(said::not_marked_saved(&name)),
+        }
+    }
+
+    /// The write closed, or its download was said to be kept. For the same document: its name
+    /// and place become the save's whether or not it has changed since, and the frame's end
+    /// decides whether it is saved, by what was written. For another, nothing but what is said.
+    fn complete_the_save(&mut self, place: Option<SavePlace>, name: String) {
+        let Some(Operation::Save(saving)) = self.files.operation.take() else {
+            return;
+        };
+        if saving.document != self.document {
+            if let Some(place) = place {
+                self.files.seam.forget(place);
+            }
+            self.report(said::saved_but_no_longer_open(&name));
+            self.after_an_operation();
+            return;
+        }
+        // The offer of Untitled after a refused name lasts until a save is written: a chooser
+        // cancelled in between leaves the refused name the one that would be offered.
+        self.files.offer_untitled_next = false;
+        self.files.name = Some(name.clone());
+        match place {
+            Some(place) => {
+                if self.files.kept_place != Some(place) {
+                    self.files.forget_kept_place();
+                }
+                self.files.kept_place = Some(place);
+            }
+            // A download said to be kept is the document's file now, and has no place: the next
+            // Save asks, rather than write the file the document was before.
+            None => self.files.forget_kept_place(),
+        }
+        if saving.link_not_kept {
+            self.source_midi = None;
+            self.project.source_midi = None;
+        }
+        self.files.completed = Some((
+            self.document,
+            said::Saved {
+                name,
+                changed_since: false,
+                larger_than_limit: (saving.written_bytes as u64 > OPEN_LIMIT_BYTES)
+                    .then_some(OPEN_LIMIT_BYTES),
+                link_not_kept: saving.link_not_kept,
+                linked_file_not_written: saving.linked_file_not_written,
+            },
+        ));
+        if self.files_broken(Broken::SnapshotReplacesTheLiveProject) {
+            self.project = (*saving.snapshot).clone();
+        }
+        self.saved_this_frame = Some(if self.files_broken(Broken::MarksSavedWithoutComparing) {
+            self.project.clone()
+        } else {
+            *saving.snapshot
+        });
+        // A file picked during the save, and a New asked for before the frame's end, wait for it
+        // to decide whether the document is saved, so they ask only if the work is still unsaved.
+    }
+
+    /// A write that did not close in time: asked to abort, its place forgotten, and kept until it
+    /// says whether it landed after all, since a close already begun cannot be recalled.
+    fn abandon_the_write(&mut self) {
+        let Some(Operation::Save(saving)) = &mut self.files.operation else {
+            return;
+        };
+        let to = saving.to;
+        let handle = saving.handle.take();
+        let name = saving.name.clone();
+        if let SaveTo::Kept(place) = to
+            && self.files.kept_place == Some(place)
+        {
+            self.files.forget_kept_place();
+        }
+        if let Some(handle) = handle {
+            self.files.abandoned.push(Abandoned {
+                write: handle.abandon(),
+                name,
+            });
+        }
+        self.end_the_save_unwritten(SaveEnding::NotConfirmed);
+    }
+
+    /// Says how the save in flight ended, then ends it wherever it has got to, its handle dropped:
+    /// the ending is said before anything it lets begin.
+    fn end_the_save(&mut self, sentence: impl Into<String>) {
+        self.report(sentence.into());
+        if matches!(self.files.operation, Some(Operation::Save(_))) {
+            self.files.operation = None;
+        }
+        self.after_an_operation();
+    }
+
+    /// Once an operation has ended, a file picked during a save is decided about.
+    fn after_an_operation(&mut self) {
+        if self.files.operation.is_none()
+            && !self.question_is_open()
+            && let Some(file) = self.files.picked_during_a_save.take()
+        {
+            self.decide_about(file);
+        }
+    }
+
+    /// The sentence of a save that completed this frame, said once the frame's end has decided
+    /// whether the document is saved: after it, so it is said in the next frame. Then what waited
+    /// for that decision: a New asked for in the frame, and a file picked during the save.
+    pub(super) fn say_the_completed_save(&mut self) {
+        let Some((document, mut saved)) = self.files.completed.take() else {
+            return;
+        };
+        if document != self.document {
+            self.report(said::saved_but_no_longer_open(&saved.name));
+        } else {
+            saved.changed_since = self.dirty;
+            self.report(saved.sentence());
+        }
+        if std::mem::take(&mut self.files.new_after_the_completion) {
+            self.new_project_elsewhere();
+        }
+        self.after_an_operation();
+        self.request_frame();
+    }
+}
+
+/// What was read for an Open, judged before anything is adopted: a full slice is too large, a
+/// slice of another length than was reported is a file that changed, and then the bytes must be
+/// text and the text a project.
+fn judge_read(answer: ReadAnswer, name: &str, reported_size: u64) -> Result<Project, String> {
+    let bytes = match answer {
+        ReadAnswer::Read(bytes) => bytes,
+        ReadAnswer::Failed(cause) => return Err(said::could_not_open(name, &cause)),
+    };
+    if bytes.len() as u64 > OPEN_LIMIT_BYTES {
+        return Err(said::too_large_to_open(name, OPEN_LIMIT_BYTES));
+    }
+    if bytes.len() as u64 != reported_size {
+        return Err(said::changed_while_opening(name));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| said::not_a_project(name))?;
+    Project::from_json(&text).map_err(|error| said::could_not_open(name, &error.to_string()))
+}

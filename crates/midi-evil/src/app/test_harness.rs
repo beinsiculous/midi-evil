@@ -761,3 +761,355 @@ impl Harness {
         started
     }
 }
+
+/// What the scripted files were asked, and what they answer next. Each pick, read, save and
+/// abandoned write is a handle of its own, numbered as it is begun: an answer goes to the one
+/// handle the test means and to no other, and at most one pick, one read and one save may be held
+/// at once, so a handle the application forgot to drop, or polled after replacing it, fails.
+#[derive(Default)]
+pub(super) struct FilesScript {
+    pub(super) writes: bool,
+    /// A picker refused to open: a new file is downloaded, one already chosen still written.
+    pub(super) picker_refused: bool,
+    /// Each pick begun: the extensions it was for.
+    pub(super) picks: Vec<Vec<String>>,
+    next_handle: usize,
+    live_pick: Option<usize>,
+    pick_answer: Option<(usize, crate::files_elsewhere::Picked)>,
+    /// Picks and reads dropped before they answered.
+    pub(super) dropped_picks: usize,
+    pub(super) dropped_reads: usize,
+    /// Each read begun: the file and the most it was to read.
+    pub(super) reads: Vec<(crate::files_elsewhere::HeldFile, u64)>,
+    live_read: Option<usize>,
+    read_answer: Option<(usize, crate::files_elsewhere::ReadAnswer)>,
+    pub(super) let_go: Vec<crate::files_elsewhere::HeldFile>,
+    /// Each save begun: where, and the name offered.
+    pub(super) saves: Vec<(crate::files_elsewhere::SaveTo, String)>,
+    live_save: Option<usize>,
+    save_wants: Option<(usize, crate::files_elsewhere::SaveWants)>,
+    save_chosen: Option<(usize, String)>,
+    save_answer: Option<(usize, crate::files_elsewhere::SaveAnswer)>,
+    /// Each body given, as text.
+    pub(super) bodies: Vec<String>,
+    pub(super) replaced: usize,
+    /// Saves dropped before they answered, and those abandoned after their body was given.
+    pub(super) dropped_saves: usize,
+    pub(super) abandoned: usize,
+    /// Abandoned writes not yet settled, oldest first.
+    live_abandoned: Vec<usize>,
+    abandoned_settles: Option<(usize, bool)>,
+    pub(super) forgotten: Vec<crate::files_elsewhere::SavePlace>,
+}
+
+impl FilesScript {
+    fn number_a_handle(&mut self) -> usize {
+        self.next_handle += 1;
+        self.next_handle
+    }
+}
+
+/// Files a test chooses, reads and writes for the application, as a page would, answering when
+/// the test says.
+#[derive(Clone, Default)]
+pub(super) struct ScriptedFiles(pub(super) Rc<RefCell<FilesScript>>);
+
+impl ScriptedFiles {
+    pub(super) fn script(&self) -> std::cell::RefMut<'_, FilesScript> {
+        self.0.borrow_mut()
+    }
+
+    /// Answers the pick that is held.
+    pub(super) fn answer_pick(&self, answer: crate::files_elsewhere::Picked) {
+        let held = self.0.borrow().live_pick.expect("no pick is held");
+        self.script().pick_answer = Some((held, answer));
+    }
+
+    /// Picks a file of `text`, held as number `number`, its size the text's.
+    pub(super) fn pick_text(&self, number: u64, name: &str, text: &str) {
+        self.answer_pick(crate::files_elsewhere::Picked::Picked(
+            crate::files_elsewhere::HeldFile {
+                number,
+                name: name.to_owned(),
+                size: text.len() as u64,
+            },
+        ));
+    }
+
+    /// Answers the read that is held.
+    pub(super) fn answer_read(&self, answer: crate::files_elsewhere::ReadAnswer) {
+        let held = self.0.borrow().live_read.expect("no read is held");
+        self.script().read_answer = Some((held, answer));
+    }
+
+    /// Says what the save that is held wants.
+    pub(super) fn want(&self, wants: crate::files_elsewhere::SaveWants) {
+        let held = self.0.borrow().live_save.expect("no save is held");
+        self.script().save_wants = Some((held, wants));
+    }
+
+    /// Says the held save's place was chosen, as the file `name`.
+    pub(super) fn choose(&self, name: &str) {
+        let held = self.0.borrow().live_save.expect("no save is held");
+        self.script().save_chosen = Some((held, name.to_owned()));
+    }
+
+    /// Answers the save that is held.
+    pub(super) fn answer_save(&self, answer: crate::files_elsewhere::SaveAnswer) {
+        let held = self.0.borrow().live_save.expect("no save is held");
+        self.script().save_answer = Some((held, answer));
+    }
+
+    /// Settles the oldest abandoned write that has not settled.
+    pub(super) fn settle_abandoned(&self, landed: bool) {
+        let oldest = *self
+            .0
+            .borrow()
+            .live_abandoned
+            .first()
+            .expect("no abandoned write is unsettled");
+        self.script().abandoned_settles = Some((oldest, landed));
+    }
+
+    pub(super) fn pick_held(&self) -> bool {
+        self.0.borrow().live_pick.is_some()
+    }
+
+    pub(super) fn read_held(&self) -> bool {
+        self.0.borrow().live_read.is_some()
+    }
+
+    pub(super) fn save_held(&self) -> bool {
+        self.0.borrow().live_save.is_some()
+    }
+
+    /// Abandoned writes that have not settled.
+    pub(super) fn abandoned_unsettled(&self) -> usize {
+        self.0.borrow().live_abandoned.len()
+    }
+}
+
+/// An answer for handle `number`, taken only by that handle.
+fn take_for<Answer>(slot: &mut Option<(usize, Answer)>, number: usize) -> Option<Answer> {
+    match slot.take() {
+        Some((meant, answer)) if meant == number => Some(answer),
+        other => {
+            *slot = other;
+            None
+        }
+    }
+}
+
+impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
+    fn pick(&mut self, kinds: &[&str]) -> Box<dyn crate::files_elsewhere::PickHandle> {
+        let mut script = self.script();
+        assert!(
+            script.live_pick.is_none(),
+            "a pick was begun while another was held"
+        );
+        script
+            .picks
+            .push(kinds.iter().map(|kind| (*kind).to_owned()).collect());
+        let number = script.number_a_handle();
+        script.live_pick = Some(number);
+        Box::new(ScriptedPick {
+            files: self.clone(),
+            number,
+            answered: false,
+        })
+    }
+
+    fn read(
+        &mut self,
+        file: &crate::files_elsewhere::HeldFile,
+        at_most: u64,
+    ) -> Box<dyn crate::files_elsewhere::ReadHandle> {
+        let mut script = self.script();
+        assert!(
+            script.live_read.is_none(),
+            "a read was begun while another was held"
+        );
+        script.reads.push((file.clone(), at_most));
+        let number = script.number_a_handle();
+        script.live_read = Some(number);
+        Box::new(ScriptedRead {
+            files: self.clone(),
+            number,
+            answered: false,
+        })
+    }
+
+    fn let_go(&mut self, file: crate::files_elsewhere::HeldFile) {
+        self.script().let_go.push(file);
+    }
+
+    fn save(
+        &mut self,
+        to: crate::files_elsewhere::SaveTo,
+        name: &str,
+    ) -> Box<dyn crate::files_elsewhere::SaveHandle> {
+        let mut script = self.script();
+        assert!(
+            script.live_save.is_none(),
+            "a save was begun while another was held"
+        );
+        script.saves.push((to, name.to_owned()));
+        let number = script.number_a_handle();
+        script.live_save = Some(number);
+        Box::new(ScriptedSave {
+            files: self.clone(),
+            number,
+            answered: false,
+            abandoned: false,
+        })
+    }
+
+    fn forget(&mut self, place: crate::files_elsewhere::SavePlace) {
+        self.script().forgotten.push(place);
+    }
+
+    fn saves_by(&self) -> crate::files_elsewhere::SavesBy {
+        let script = self.0.borrow();
+        if script.picker_refused {
+            crate::files_elsewhere::SavesBy::DownloadingNewFiles
+        } else if script.writes {
+            crate::files_elsewhere::SavesBy::Writing
+        } else {
+            crate::files_elsewhere::SavesBy::Downloading
+        }
+    }
+}
+
+struct ScriptedPick {
+    files: ScriptedFiles,
+    number: usize,
+    answered: bool,
+}
+
+impl crate::files_elsewhere::PickHandle for ScriptedPick {
+    fn answer(&mut self) -> Option<crate::files_elsewhere::Picked> {
+        let answer = take_for(&mut self.files.script().pick_answer, self.number);
+        self.answered |= answer.is_some();
+        answer
+    }
+}
+
+impl Drop for ScriptedPick {
+    fn drop(&mut self) {
+        let mut script = self.files.script();
+        if script.live_pick == Some(self.number) {
+            script.live_pick = None;
+        }
+        take_for(&mut script.pick_answer, self.number);
+        if !self.answered {
+            script.dropped_picks += 1;
+        }
+    }
+}
+
+struct ScriptedRead {
+    files: ScriptedFiles,
+    number: usize,
+    answered: bool,
+}
+
+impl crate::files_elsewhere::ReadHandle for ScriptedRead {
+    fn answer(&mut self) -> Option<crate::files_elsewhere::ReadAnswer> {
+        let answer = take_for(&mut self.files.script().read_answer, self.number);
+        self.answered |= answer.is_some();
+        answer
+    }
+}
+
+impl Drop for ScriptedRead {
+    fn drop(&mut self) {
+        let mut script = self.files.script();
+        if script.live_read == Some(self.number) {
+            script.live_read = None;
+        }
+        take_for(&mut script.read_answer, self.number);
+        if !self.answered {
+            script.dropped_reads += 1;
+        }
+    }
+}
+
+struct ScriptedSave {
+    files: ScriptedFiles,
+    number: usize,
+    answered: bool,
+    abandoned: bool,
+}
+
+impl crate::files_elsewhere::SaveHandle for ScriptedSave {
+    fn wants(&mut self) -> Option<crate::files_elsewhere::SaveWants> {
+        take_for(&mut self.files.script().save_wants, self.number)
+    }
+
+    fn chosen(&mut self) -> Option<String> {
+        take_for(&mut self.files.script().save_chosen, self.number)
+    }
+
+    fn give(&mut self, body: crate::files_elsewhere::SaveBody) {
+        let crate::files_elsewhere::SaveBody::Bytes(bytes) = body;
+        self.files
+            .script()
+            .bodies
+            .push(String::from_utf8(bytes).expect("a project is text"));
+    }
+
+    fn replace(&mut self) {
+        self.files.script().replaced += 1;
+    }
+
+    fn answer(&mut self) -> Option<crate::files_elsewhere::SaveAnswer> {
+        let answer = take_for(&mut self.files.script().save_answer, self.number);
+        self.answered |= answer.is_some();
+        answer
+    }
+
+    fn abandon(mut self: Box<Self>) -> Box<dyn crate::files_elsewhere::AbandonedWrite> {
+        self.abandoned = true;
+        let mut script = self.files.script();
+        script.abandoned += 1;
+        script.live_abandoned.push(self.number);
+        drop(script);
+        Box::new(ScriptedAbandoned {
+            files: self.files.clone(),
+            number: self.number,
+        })
+    }
+}
+
+impl Drop for ScriptedSave {
+    fn drop(&mut self) {
+        let mut script = self.files.script();
+        if script.live_save == Some(self.number) {
+            script.live_save = None;
+        }
+        if !self.abandoned && !self.answered {
+            script.dropped_saves += 1;
+        }
+        take_for(&mut script.save_wants, self.number);
+        take_for(&mut script.save_chosen, self.number);
+        take_for(&mut script.save_answer, self.number);
+    }
+}
+
+struct ScriptedAbandoned {
+    files: ScriptedFiles,
+    number: usize,
+}
+
+impl crate::files_elsewhere::AbandonedWrite for ScriptedAbandoned {
+    fn settled(&mut self) -> Option<bool> {
+        let mut script = self.files.script();
+        let landed = take_for(&mut script.abandoned_settles, self.number);
+        if landed.is_some() {
+            script
+                .live_abandoned
+                .retain(|number| *number != self.number);
+        }
+        landed
+    }
+}

@@ -17,6 +17,8 @@ mod custom_editors;
 mod desktop_midi;
 mod dialogs;
 mod effect_ui;
+mod file_names;
+mod files_elsewhere;
 mod history;
 mod instance;
 mod instruments;
@@ -51,9 +53,16 @@ mod transport;
 mod worker_conversation;
 mod workspace;
 
+#[cfg(feature = "gate")]
+pub use app::FilesBroken;
 pub use app::StudioApp;
 pub use dialogs::Dialogs;
 pub use evil_synth::{ChannelMeter, StereoSound};
+pub use files_elsewhere::{
+    AbandonedWrite, FileStamp, FilesElsewhere, HeldFile, OPEN_LIMIT_BYTES, PickHandle, Picked,
+    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
+    SavesBy, project_file_name, unchanged_since_written,
+};
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
 pub use midi_ports::{

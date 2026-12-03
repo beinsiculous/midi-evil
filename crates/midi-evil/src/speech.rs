@@ -13,6 +13,7 @@ use crate::platform::{Platform, Shown};
 use crate::workspace::View;
 
 mod controls;
+pub(crate) mod files;
 pub use controls::*;
 
 const PITCH_CLASS_NAMES: [&str; 12] = [

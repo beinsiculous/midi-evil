@@ -42,6 +42,7 @@ import { MIDI_ROWS, midiThroughIsClear } from "./web-app-midi-rows.mjs";
 import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
+import { FILES_ROWS } from "./web-app-files-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
 import { WORKER_ROWS } from "./web-app-worker-rows.mjs";
 
@@ -54,6 +55,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(PLAYING_ROWS).map(([name, row]) => [name, { group: "playing", bundle: "gate", ...row }]),
     ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
     ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
+    ...Object.entries(FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
   ],
 );
 
@@ -69,12 +71,12 @@ const VIEWPORT = { width: 1440, height: 900 };
 class ToolingFailure extends Error {}
 
 function parseArguments(argv) {
-  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, marker: null, groupSeconds: null, gateQuery: null };
+  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, howThePageSaves: false, marker: null, groupSeconds: null, gateQuery: null, savesBy: null };
+  const switches = { "--shows-desktop": "showsDesktop", "--midi-sends-nothing": "midiSendsNothing", "--how-the-page-saves": "howThePageSaves" };
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
-    if (flag === "--shows-desktop" || flag === "--midi-sends-nothing") {
-      if (flag === "--shows-desktop") settings.showsDesktop = true;
-      else settings.midiSendsNothing = true;
+    if (switches[flag]) {
+      settings[switches[flag]] = true;
       index -= 1;
       continue;
     }
@@ -91,7 +93,7 @@ function parseArguments(argv) {
     else throw new ToolingFailure(`unknown argument ${flag}`);
   }
   if (!settings.url || !["chromium", "firefox"].includes(settings.browser)) {
-    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--marker TEXT]");
+    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--how-the-page-saves] [--marker TEXT]");
   }
   for (const row of settings.rows ?? []) {
     if (!ROWS[row]) throw new ToolingFailure(`no row named ${row}`);
@@ -101,7 +103,7 @@ function parseArguments(argv) {
   }
   // A row that may take most of its group's time would leave the group's own deadline nothing to
   // stand for. Only the rows this run will run are held to the deadline it runs under.
-  for (const name of selectedRows(settings)) {
+  for (const name of settings.howThePageSaves ? [] : selectedRows(settings)) {
     const seconds = ROWS[name].deadlineSeconds ?? ROW_DEADLINE_MILLISECONDS / 1000;
     if (settings.groupSeconds && seconds > settings.groupSeconds / 2) {
       throw new ToolingFailure(`the row ${name} may take ${seconds} s, more than half its group's ${settings.groupSeconds} s`);
@@ -116,8 +118,10 @@ function selectedRows(settings) {
 }
 
 // The page a row starts on: its bundle's, with its fixture and the gate's settings it asks for,
-// and, for a negative control, the desktop's set of controls or the control's own setting.
+// and, for a negative control, the desktop's set of controls or the control's own setting. A
+// row's query may differ by how the page saves, given as a function of it.
 export function rowUrl(settings, row, query = row.query) {
+  if (typeof query === "function") query = query({ savesBy: settings.savesBy });
   if (row.bundle !== "gate" && !settings.showsDesktop) return settings.url;
   if (!settings.gateUrl) throw new ToolingFailure("a row on the gate's bundle needs --gate-url");
   const parts = [
@@ -228,6 +232,11 @@ class Probe {
       await context.grantPermissions(this.permissions, { origin: new URL(url).origin });
     }
     this.page = await context.newPage();
+    // Playwright takes a file chooser only while something listens for one, and turns that on
+    // and off as listeners come and go: a chooser opened in between is the browser's own,
+    // which a headless browser cancels at once. One listener for the page's life keeps it on.
+    this.takesChoosers = () => {};
+    this.page.on("filechooser", this.takesChoosers);
     await this.page.addInitScript(installAudioTap, { reportThroughConsole: untouched });
     if (this.midiStandIn) await this.page.addInitScript(installMidiStandIn, this.midiStandIn);
     await this.page.addInitScript(instrumentPage);
@@ -429,24 +438,50 @@ class Probe {
   }
 }
 
-async function runRow(engine, settings, name, log) {
-  const definition = ROWS[name];
-  const browser = await engine
+// How the gate's bundle, with none of its stand-ins, says the page saves: by writing where the
+// browser has a save picker, by downloading where it has none. The visitor's bundle finds it the
+// same way.
+async function howThePageSaves(engine, settings) {
+  if (!settings.gateUrl) throw new ToolingFailure("how the page saves is asked of the gate's bundle, which needs --gate-url");
+  const browser = await launch(engine, settings, {});
+  try {
+    const page = await (await browser.newContext({ viewport: VIEWPORT })).newPage();
+    await page.goto(settings.gateUrl, { waitUntil: "load", timeout: LOAD_DEADLINE_MILLISECONDS });
+    const handle = await page
+      .waitForFunction(() => document.getElementById("midi-evil-canvas")?.dataset.savesBy, null, { timeout: LOAD_DEADLINE_MILLISECONDS })
+      .catch(() => {
+        throw new ToolingFailure("the gate's bundle never said how the page saves");
+      });
+    return await handle.jsonValue();
+  } finally {
+    await browser.close();
+  }
+}
+
+function launch(engine, settings, firefoxUserPrefs) {
+  return engine
     .launch(
       settings.browser === "firefox"
-        ? { headless: true, firefoxUserPrefs: { "webgl.force-enabled": true, ...definition.firefoxUserPrefs } }
+        ? { headless: true, firefoxUserPrefs: { "webgl.force-enabled": true, ...firefoxUserPrefs } }
         : { headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
     )
     .catch((error) => {
       throw new ToolingFailure(`${settings.browser} did not launch: ${error.message.split("\n")[0]}`);
     });
+}
+
+async function runRow(engine, settings, name, log) {
+  const definition = ROWS[name];
+  const browser = await launch(engine, settings, definition.firefoxUserPrefs);
   try {
     const probe = new Probe(browser, settings.browser, ROWS[name].userAgent, log);
     probe.settings = settings;
+    probe.savesBy = settings.savesBy;
     // A row of the midi group plays the browser's MIDI with the stand-in, unless it names the
-    // real ports; `permissions` are Chromium's, granted to the page's origin.
-    probe.midiStandIn =
-      definition.group === "midi" && definition.standIn !== false ? { ...definition.standIn, sendsNothing: settings.midiSendsNothing } : null;
+    // real ports, as does a row of another group that names the stand-in; `permissions` are
+    // Chromium's, granted to the page's origin.
+    const standIn = definition.group === "midi" ? definition.standIn !== false : Boolean(definition.standIn);
+    probe.midiStandIn = standIn ? { ...definition.standIn, sendsNothing: settings.midiSendsNothing } : null;
     probe.permissions = definition.permissions ?? null;
     probe.ToolingFailure = ToolingFailure;
     let timer;
@@ -482,11 +517,25 @@ async function main() {
   const settings = parseArguments(process.argv.slice(2));
   const playwright = loadPlaywright();
   const engine = settings.browser === "firefox" ? playwright.firefox : playwright.chromium;
+  if (settings.howThePageSaves) {
+    console.log(`the page saves by ${await howThePageSaves(engine, settings)}`);
+    return 0;
+  }
   let names = selectedRows(settings);
+  // How the page saves is the page's to say, not the browser's name's: asked of the gate's bundle
+  // once, before any row that runs by it.
+  if (names.some((name) => ROWS[name].savesBy || ROWS[name].asksHowThePageSaves)) {
+    settings.savesBy = await howThePageSaves(engine, settings);
+    console.log(`## ${settings.browser}: the page saves by ${settings.savesBy}`);
+    for (const name of names.filter((name) => ROWS[name].savesBy && !ROWS[name].savesBy.includes(settings.savesBy))) {
+      console.log(`\n################ NOT RUN in ${settings.browser}: ${name}: ${ROWS[name].title} — only where the page saves by ${ROWS[name].savesBy.join(" or ")}`);
+    }
+    names = names.filter((name) => !ROWS[name].savesBy || ROWS[name].savesBy.includes(settings.savesBy));
+  }
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi", "worker"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["playing", "midi", "worker", "files"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,
@@ -499,6 +548,11 @@ async function main() {
     }
     names = names.filter((name) => !ROWS[name].realPort);
   }
+  // A row that only one browser has the means for is not run in the other, and says so.
+  for (const name of names.filter((name) => ROWS[name].browsers && !ROWS[name].browsers.includes(settings.browser))) {
+    console.log(`\n################ NOT RUN in ${settings.browser}: ${name}: ${ROWS[name].title} — ${ROWS[name].browsers.join(" and ")} only`);
+  }
+  names = names.filter((name) => !ROWS[name].browsers || ROWS[name].browsers.includes(settings.browser));
   let failed = 0;
   for (const name of names) {
     console.log(`\n## ${settings.browser}: ${name} — ${ROWS[name].title}`);

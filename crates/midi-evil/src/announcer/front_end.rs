@@ -361,7 +361,9 @@ fn in_a_closed_menu(context: &egui::Context, widget: egui::Id) -> bool {
             .map(|rect| rect.layer_id)
     });
     layer.is_some_and(|layer| {
-        layer.order == egui::Order::Foreground && !egui::Popup::is_id_open(context, layer.id)
+        layer.order == egui::Order::Foreground
+            && layer != crate::app::question_layer()
+            && !egui::Popup::is_id_open(context, layer.id)
     })
 }
 

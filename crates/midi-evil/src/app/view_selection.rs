@@ -30,6 +30,11 @@ impl StudioApp {
         platform::of(&self.view.context)
     }
 
+    /// The context the application draws in.
+    pub(super) fn context(&self) -> &egui::Context {
+        &self.view.context
+    }
+
     /// Asks for the next frame at once rather than when the idle repaint comes round.
     pub(super) fn request_frame(&self) {
         self.view.context.request_repaint();

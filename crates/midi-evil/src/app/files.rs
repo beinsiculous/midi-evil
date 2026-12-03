@@ -4,14 +4,17 @@
 //! one `Dialogs`, the desktop's own when it runs.
 //!
 //! What a command does with the file it was given is the desktop's alone. The browser has no file
-//! system and its dialogs choose nothing, so each command there ends as one whose dialog chose
-//! nothing ends; where a command's second half must still exist in the browser, it says that.
+//! system and its dialogs choose nothing: New, Open, Save and Save As take the road through
+//! `files_elsewhere.rs` there, chosen by asking the platform, and share each command's second
+//! half with the desktop; every other command ends there as one whose dialog chose nothing ends.
 
 use super::*;
 use crate::dialogs::FileDialog;
 
-const NOTHING_OPENED: &str = "Nothing opened.";
-const NOT_SAVED: &str = "Not saved.";
+pub(super) const NOTHING_OPENED: &str = "Nothing opened.";
+pub(super) const NOT_SAVED: &str = "Not saved.";
+pub(super) const KEPT_NO_NEW_PROJECT: &str = "Kept the unsaved changes; no new project.";
+pub(super) const KEPT_NOTHING_OPENED: &str = "Kept the unsaved changes; nothing opened.";
 const NOTHING_EXPORTED: &str = "Nothing exported.";
 const NOTHING_IMPORTED: &str = "Nothing imported.";
 const NOTHING_RENDERED: &str = "Nothing rendered.";
@@ -74,13 +77,28 @@ impl StudioApp {
     }
 
     pub(super) fn new_project(&mut self) {
-        self.recording_commit_status = None;
-        self.completed_cancelled_status = None;
-        let discard = self.discard_changes();
-        if discard == Discard::Kept {
-            self.report("Kept the unsaved changes; no new project.");
+        if self.question_holds_the_application() {
             return;
         }
+        self.recording_commit_status = None;
+        self.completed_cancelled_status = None;
+        if self.platform().keeps_files_elsewhere() {
+            self.new_project_elsewhere();
+            return;
+        }
+        let discard = self.discard_changes();
+        if discard == Discard::Kept {
+            self.report(KEPT_NO_NEW_PROJECT);
+            return;
+        }
+        self.make_new_project(discard);
+    }
+
+    /// New's second half, once replacing the document is allowed: the same on every platform.
+    pub(super) fn make_new_project(&mut self, discard: Discard) {
+        // A take ended by the answer that allowed this says nothing of a project no longer open.
+        self.recording_commit_status = None;
+        self.completed_cancelled_status = None;
         self.withdraw_queued_render();
         self.stop_preview();
         self.clear_all_sound_drafts();
@@ -95,6 +113,7 @@ impl StudioApp {
         self.invalidate_beats_link();
         let added = self.add_track_quietly();
         self.reset_history();
+        self.document_replaced(None);
         self.dirty = false;
         self.report(match added {
             Ok(_) => format!(
@@ -110,6 +129,13 @@ impl StudioApp {
     }
 
     pub(super) fn open_project(&mut self) {
+        if self.question_holds_the_application() {
+            return;
+        }
+        if self.platform().keeps_files_elsewhere() {
+            self.open_project_elsewhere();
+            return;
+        }
         let Some(path) = self
             .file_dialog()
             .add_filter("MIDI Evil Projects", &["evil", "rmp"])
@@ -130,7 +156,7 @@ impl StudioApp {
     pub(super) fn open_project_path(&mut self, path: &Path) {
         let discard = self.discard_changes();
         if discard == Discard::Kept {
-            self.report("Kept the unsaved changes; nothing opened.");
+            self.report(KEPT_NOTHING_OPENED);
             return;
         }
         match Project::load(path) {
@@ -139,15 +165,8 @@ impl StudioApp {
         }
     }
 
-    /// Makes an opened project the document, saved to the file at `path` when it came from one,
-    /// and says so by `name`.
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "gate")),
-        allow(
-            dead_code,
-            reason = "a visitor's browser opens no document until it can be given one"
-        )
-    )]
+    /// Open's second half, once replacing the document is allowed: makes an opened project the
+    /// document, saved to the file at `path` when it came from one, and says so by `name`.
     pub(super) fn adopt_project(
         &mut self,
         project: Project,
@@ -170,6 +189,7 @@ impl StudioApp {
         self.invalidate_beats_link();
         self.project_path = path.map(Path::to_path_buf);
         self.reset_history();
+        self.document_replaced(Some(name));
         self.dirty = false;
         self.report(format!(
             "{}Opened {name}, {}.",
@@ -179,6 +199,13 @@ impl StudioApp {
     }
 
     pub(super) fn save_project(&mut self) {
+        if self.question_holds_the_application() {
+            return;
+        }
+        if self.platform().keeps_files_elsewhere() {
+            self.save_project_elsewhere(false);
+            return;
+        }
         let Some(path) = self.project_path.clone() else {
             self.save_project_as();
             return;
@@ -187,6 +214,13 @@ impl StudioApp {
     }
 
     pub(super) fn save_project_as(&mut self) {
+        if self.question_holds_the_application() {
+            return;
+        }
+        if self.platform().keeps_files_elsewhere() {
+            self.save_project_elsewhere(true);
+            return;
+        }
         let Some(path) = self
             .file_dialog()
             .add_filter("MIDI Evil Projects", &["evil", "rmp"])

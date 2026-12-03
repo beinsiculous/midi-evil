@@ -15,9 +15,23 @@
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
 //!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` send a recording
 //!   to a worker for its recovery draft;
+//! - the files' stand-ins, for the rows of the files group: `save-to=private` writes into the
+//!   origin's private file system in place of the picker, `save-to=download` downloads,
+//!   `picker=refuses` refuses as a framed page's picker does; `place=slow`, `read=slow`,
+//!   `write=slow` and `download=slow` hold a private file's choice, a read, a write's close and a
+//!   download for the gate's word, `write=never` a close until then too, `read=never` a read for
+//!   good, `look=never` the look at a kept place's file for good, `stamp=unreadable-once` leaves
+//!   the first closed write's time and size unrecorded, and `write=fails` fails a write;
+//!   `files-deadline-ms` shortens the file deadlines. The
+//!   bundle publishes the files held, the places kept, the writes abandoned, the name last
+//!   offered and how the page saves, which the gate takes from it rather than from the browser's
+//!   name;
 //! - the negative controls, each the application doing what it must not: `render=in-place`,
 //!   `hand-over=one-copy`, `hand-over=through-memory`, `hand-over=ignores-stop`,
-//!   `take-clock=press` and `device-watch=during-hand-over`.
+//!   `take-clock=press` and `device-watch=during-hand-over`; and the files' `files-control=`
+//!   `marks-saved-without-comparing`, `snapshot-replaces-the-live-project`,
+//!   `question-takes-no-focus`, `question-lets-commands-through`, `body-from-the-live-project`
+//!   and `adopts-without-looking-again`.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -26,7 +40,7 @@ use eframe::egui;
 use evil_render_worker::wire;
 use midi_evil::{HeldSound, PlayingState, RenderError, RenderHandle, RenderRequest, RenderSuccess};
 use wasm_bindgen::prelude::*;
-use web_sys::js_sys::Float32Array;
+use web_sys::js_sys::{Float32Array, Reflect};
 
 use crate::bridge::Bridge;
 use crate::held::{self, Channels};
@@ -291,6 +305,19 @@ pub fn application(
         canvas.set_attribute("data-gate-given-bytes", &bytes.to_string())?;
         app.give_files_for_the_gate(sources);
     }
+    let mut app = app.keeping_files_elsewhere(Box::new(crate::files::PageFiles::new(
+        creation.egui_ctx.clone(),
+        files_stand_ins(&search),
+    )));
+    if let Some(milliseconds) =
+        query(&search, "files-deadline-ms").and_then(|value| value.parse().ok())
+    {
+        app.shorten_file_deadlines_for_the_gate(std::time::Duration::from_millis(milliseconds));
+    }
+    if let Some(broken) = query(&search, "files-control").and_then(|name| files_broken(&name)) {
+        app.break_files_for_the_gate(broken);
+    }
+    give_the_gate_its_words(&creation.egui_ctx)?;
     if query(&search, "take-clock").as_deref() == Some("press") {
         app.begin_takes_at_the_press_for_the_gate();
     }
@@ -306,6 +333,61 @@ pub fn application(
         ROUTE.with(|current| *current.borrow_mut() = Some(route));
     }
     Ok(app)
+}
+
+/// What the query asks the page's files to do in place of the browser's own.
+fn files_stand_ins(search: &str) -> crate::files::StandIns {
+    let asks = |name: &str, value: &str| query(search, name).as_deref() == Some(value);
+    crate::files::StandIns {
+        save_to_private: asks("save-to", "private"),
+        save_by_download: asks("save-to", "download"),
+        picker_refuses: asks("picker", "refuses"),
+        hold_place: asks("place", "slow"),
+        look_never: asks("look", "never"),
+        stamp_unreadable_once: asks("stamp", "unreadable-once"),
+        hold_download: asks("download", "slow"),
+        hold_read: asks("read", "slow"),
+        hold_write: asks("write", "slow") || asks("write", "never"),
+        read_never: asks("read", "never"),
+        write_fails: asks("write", "fails"),
+    }
+}
+
+/// The application's own negative controls of the file commands, by the query's name.
+fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
+    use midi_evil::FilesBroken;
+    Some(match name {
+        "marks-saved-without-comparing" => FilesBroken::MarksSavedWithoutComparing,
+        "snapshot-replaces-the-live-project" => FilesBroken::SnapshotReplacesTheLiveProject,
+        "question-takes-no-focus" => FilesBroken::QuestionTakesNoFocus,
+        "question-lets-commands-through" => FilesBroken::QuestionLetsCommandsThrough,
+        "body-from-the-live-project" => FilesBroken::BodyFromTheLiveProject,
+        "adopts-without-looking-again" => FilesBroken::AdoptsWithoutLookingAgain,
+        _ => return None,
+    })
+}
+
+/// The page's two functions a row speaks to the files with: `midiEvilGateWord(what)` lets a
+/// held read, write or download go on, and `midiEvilGateNextFile(name)` names the private file
+/// the next place asked for is to be. Each asks for a frame.
+fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
+    let window = web_sys::window().ok_or("the page has no window")?;
+    let woken = context.clone();
+    let word = Closure::<dyn FnMut(String)>::new(move |what: String| {
+        crate::files::give_word(&what);
+        woken.request_repaint();
+    });
+    let woken = context.clone();
+    let next_file = Closure::<dyn FnMut(String)>::new(move |name: String| {
+        crate::files::name_the_next_private_file(name);
+        woken.request_repaint();
+    });
+    Reflect::set(&window, &"midiEvilGateWord".into(), word.as_ref())?;
+    Reflect::set(&window, &"midiEvilGateNextFile".into(), next_file.as_ref())?;
+    // The page's own functions, for the page's life.
+    word.forget();
+    next_file.forget();
+    Ok(())
 }
 
 /// Begins the route `name`, on `fixture_text` when it renders one.
@@ -373,6 +455,17 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
         crate::worker::live_workers().to_string(),
     );
     bridge.set_attribute("data-held-sounds", held::count().to_string());
+    bridge.set_attribute("data-held-files", crate::held_files::count().to_string());
+    let (kept_places, abandoned_writes) = crate::files::kept_and_abandoned();
+    bridge.set_attribute("data-kept-places", kept_places.to_string());
+    bridge.set_attribute("data-abandoned-writes", abandoned_writes.to_string());
+    bridge.set_attribute(
+        "data-saves-by",
+        crate::files::how_the_page_saves().to_owned(),
+    );
+    if let Some(offered) = crate::files::last_offered() {
+        bridge.set_attribute("data-offered-name", offered);
+    }
     if let Some(bytes) = LAST_WORKER_MEMORY.with(Cell::get) {
         bridge.set_attribute("data-worker-memory", bytes.to_string());
     }

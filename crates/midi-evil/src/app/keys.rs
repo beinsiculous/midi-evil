@@ -17,6 +17,11 @@ use crate::speech;
 impl StudioApp {
     pub(super) fn dispatch_keys(&mut self, context: &egui::Context) {
         let events = context.input(|input| input.events.clone());
+        if self.question_holds_the_application() {
+            let taken = self.question_keys(context, &events);
+            take_from_the_frame(context, &taken);
+            return;
+        }
         // A menu, a combo box's list or a window owns Escape and the arrows while it is up.
         let behind_a_popup = self.popup_or_window_open(context);
         let mut roll = self.roll.widget_id.filter(|_| {
@@ -82,6 +87,13 @@ impl StudioApp {
         let mut handled = vec![false; events.len()];
         let mut last_focus_move_was_an_editors = false;
         for (position, event) in events.iter().enumerate() {
+            if self.question_holds_the_application() {
+                // A command earlier in this frame asked a question: the rest of the frame's keys
+                // are the question's, and nothing behind it hears them.
+                let taken = self.question_keys(context, &events[position..]);
+                handled[position..].copy_from_slice(&taken);
+                break;
+            }
             let egui::Event::Key {
                 key,
                 pressed,
@@ -193,14 +205,7 @@ impl StudioApp {
                 }
             }
         }
-        context.input_mut(|input| {
-            let mut position = 0;
-            input.events.retain(|_| {
-                let keep = !handled.get(position).copied().unwrap_or(false);
-                position += 1;
-                keep
-            });
-        });
+        take_from_the_frame(context, &handled);
         if last_focus_move_was_an_editors {
             // egui chose a direction to move focus from this frame's keys before the editor
             // could claim them; on the frame focus arrives its focus-lock filter is not in force.
@@ -301,6 +306,18 @@ impl StudioApp {
         }
         true
     }
+}
+
+/// Takes from the frame's input each event whose place in `taken` is true, so no widget sees it.
+fn take_from_the_frame(context: &egui::Context, taken: &[bool]) {
+    context.input_mut(|input| {
+        let mut position = 0;
+        input.events.retain(|_| {
+            let keep = !taken.get(position).copied().unwrap_or(false);
+            position += 1;
+            keep
+        });
+    });
 }
 
 /// The keys egui itself moves focus with, when no focus-lock filter holds them.

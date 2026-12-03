@@ -24,7 +24,10 @@ impl StudioApp {
         let mut forgotten = None;
         let mut load = false;
         let mut refusal = None;
+        // Behind the application's question, nothing in a window takes a click or the focus.
+        let behind_the_question = self.question_holds_the_application();
         egui::Window::new(format!("Sound library / {}", current.kind.label()))
+            .enabled(!behind_the_question)
             .id(egui::Id::new("sound-library"))
             .movable(crate::platform::shows(context, crate::platform::Shown::MovingWindows))
             .open(&mut open)

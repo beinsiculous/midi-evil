@@ -113,6 +113,13 @@ impl Platform {
         self == Self::Browser
     }
 
+    /// Whether a document's files are chosen, read and written elsewhere than on a file system of
+    /// the application's own: the browser's page holds them, and New, Open, Save and Save As go
+    /// through the application's own questions and the files seam.
+    pub fn keeps_files_elsewhere(self) -> bool {
+        self == Self::Browser
+    }
+
     /// Whether an unavailable control keeps its place in the Tab order. A desktop screen reader
     /// finds a disabled control by reviewing the window; a canvas in a page offers no review, so
     /// in the browser an unavailable control can still be reached, and says why.

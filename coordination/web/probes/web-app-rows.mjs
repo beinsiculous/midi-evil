@@ -120,6 +120,7 @@ export const ROWS = {
 
   "nine-steps": {
     title: "the nine steps as far as the browser build goes",
+    asksHowThePageSaves: true,
     async run(probe) {
       await newProjectFromTheMenu(probe);
       await probe.pressUntil("Tab", "Add a synth track");
@@ -139,7 +140,19 @@ export const ROWS = {
       await probe.expectFocus("Piano roll, C sharp 4");
       probe.expectWrites(await probe.press("Delete"), ["Removed. Piano roll, empty"], "delete it");
       probe.expectWrites(await probe.press("i"), ["Transport, stopped"], "read the transport");
-      probe.expectWrites(await probe.press("Control+s"), ["Not saved."], "save");
+      const saved = await probe.press("Control+s");
+      if (probe.savesBy === "writing") {
+        // A headless browser's save picker answers as a person's cancel does.
+        probe.expectWrites(saved, ["Not saved."], "save");
+      } else {
+        // With no save picker the project is downloaded, and the page asks whether it was kept,
+        // with the focus on No; Escape answers No.
+        await probe.settle(300);
+        const asked = [...saved.writes, ...(await probe.read()).writes];
+        probe.expectWrites({ writes: asked }, ["Saving Untitled.evil…", "Was the file kept?"], "save");
+        await probe.expectFocus("No, button");
+        probe.expectWrites(await probe.press("Escape"), ["Untitled.evil was not marked as saved."], "Escape on the question");
+      }
       await probe.expectFocus("Piano roll, empty");
     },
   },

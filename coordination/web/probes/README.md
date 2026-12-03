@@ -389,29 +389,45 @@ visitor's, the gate's and the tree's are one, so neither bundle can be left from
 
 `web-app-gate.sh` serves copies of both on `127.0.0.1` and runs every row through
 `web-app-probe.mjs` in headless Chromium and then headless Firefox — each row in a fresh page — in
-seven groups, each under a deadline of its own (`WEB_APP_GROUP_TIMEOUT_SECONDS`, default 300, in
-each browser, `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 600, for the playing group, and
-`WEB_APP_MIDI_TIMEOUT_SECONDS`, default 900, for the midi group; the
-probe refuses to start a row whose own deadline is more than half the deadline it runs under): **keys-and-bridge**
+nine groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
+default 300; `WEB_APP_MATRIX_TIMEOUT_SECONDS`, default 420, for the matrix group;
+`WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 900, for the playing group;
+`WEB_APP_MIDI_TIMEOUT_SECONDS`, default 1200, for the midi group;
+`WEB_APP_WORKER_TIMEOUT_SECONDS`, default 2400, for the worker group; and
+`WEB_APP_FILES_TIMEOUT_SECONDS`, default 900, for the files group; the probe refuses to start a
+row whose own deadline is more than half the deadline it runs under): **keys-and-bridge**
 (`web-app-rows.mjs`, and the owed click row in `web-app-page-rows.mjs`: the keys, the bridge, the
 focus boundary and the text entry, from the default project, on the visitor's bundle), **matrix**
 (`web-app-matrix-rows.mjs`: the native gate's W0 and R rows, each from the fixture its native row
 opens and first asserting it by name and track count, on the gate's bundle), **surfaces** (the
 same file's sequences for the instrument list, the Song view, the roll's toolbar, the track panel
-and the windows, the same way), **absence** and **page**
-(`web-app-page-rows.mjs`, on the visitor's bundle), **playing** (`web-app-playing-rows.mjs`,
-Play heard, on the gate's bundle; below) and **midi** (`web-app-midi-rows.mjs`, the MIDI input
-and a take, on the gate's bundle; below). Then six negative controls in each browser,
-each run on the row that shows it and each of which must fail for its own reason:
-`live-never-written` (the live region ignores every write), `current-stale` (the current element
-keeps its first text), `binds-not-bound` (the page turns Control+O into the application's Save) —
-each a copy of the visitor's bundle with one line put into its page — and `shows-desktop` (the
-gate's bundle drawing what the desktop draws, on which the absence walk must reach the Mixer's
-tab), and `play-never-pressed` (a copy of the gate's bundle whose page keeps Space from the
-application, on which `play-by-space` must hear nothing), and `midi-sends-nothing` (the gate's
-bundle with the MIDI stand-in's inputs sending nothing, on which `a-take` must find its take
-empty). It exits 0 only if every row held in both browsers and all twelve controls failed as they
-must; it stops the server however it ends.
+and the windows, the same way), **absence** and **page** (`web-app-page-rows.mjs`, on the
+visitor's bundle), **playing** (`web-app-playing-rows.mjs`, Play heard, on the gate's bundle;
+below), **midi** (`web-app-midi-rows.mjs`, the MIDI input and a take, on the gate's bundle;
+below), **worker** (`web-app-worker-rows.mjs`, the render in its worker; below) and **files**
+(`web-app-files-rows.mjs`: New, Open, Save and Save As through the gate's files stand-ins, each
+question by keyboard, and leaving the page; a row only one browser has the means for says "NOT
+RUN" in the other). Then nineteen negative controls in each browser, each run on the row that
+shows it and each of which must fail for its own reason; the script's header names every one and
+why it fails. Three are copies of the visitor's bundle with one line put into its page
+(`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed` a copy of the
+gate's bundle with one line put into its page, `worker-swallows-its-trap` a copy of the gate's
+bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
+the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
+files' six each by `files-control=` and its name). Each control runs under the deadline of the group its row is in. A control filed under a group
+the gate does not have is the tooling's failure, and so is a whole run that ran any number of
+controls but thirty-eight. How the page saves — by writing where the browser has a save picker,
+by downloading where it has none — is never guessed from the browser's name: the gate's bundle
+publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
+(`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all thirty-eight controls
+failed as they must; it stops the server however it ends.
+
+While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names
+the groups (`WEB_APP_ONLY_GROUPS="files worker"`) and `WEB_APP_ONLY_BROWSERS` the browsers, and
+each control then runs only with the group its row is in. A part that holds ends "PART ONLY, and
+so not the gate" with the number of controls it ran, never with the gate's own last line: every
+row leans on what the other groups hold, so only the whole run judges a change.
 
 ```sh
 coordination/web/probes/web-app-gate.sh > web-app-gate-transcript.txt

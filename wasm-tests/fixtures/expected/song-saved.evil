@@ -1,0 +1,133 @@
+{
+  "format": "midi-evil-project",
+  "version": 2,
+  "name": "Fixture",
+  "tempo_bpm": 120.0,
+  "tempo_changes": [],
+  "beats_per_bar": 4,
+  "beat_unit": 4,
+  "ticks_per_quarter": 480,
+  "sample_rate": 48000,
+  "master_gain": 0.8,
+  "send_buses": [
+    {
+      "effect": null,
+      "gain": 0.0
+    },
+    {
+      "effect": null,
+      "gain": 0.0
+    }
+  ],
+  "source_midi": null,
+  "instruments": [
+    {
+      "name": "Lead",
+      "source": {
+        "type": "synth",
+        "patch": "lead.json"
+      },
+      "midi_program": null,
+      "gain": 0.8,
+      "pan": 0.0,
+      "pitch_bend_range_semitones": 2.0,
+      "inserts": [],
+      "send_gains": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Drums",
+      "source": {
+        "type": "drum_kit",
+        "kit": "drums.evilkit",
+        "base_note": 36
+      },
+      "midi_program": null,
+      "gain": 0.8,
+      "pan": -0.25,
+      "pitch_bend_range_semitones": 2.0,
+      "inserts": [],
+      "send_gains": [
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "patterns": [],
+  "tracks": [
+    {
+      "name": "Lead",
+      "instrument": 0,
+      "muted": false,
+      "notes": [
+        {
+          "pitch": 60,
+          "velocity": 100,
+          "start_tick": 0,
+          "duration_ticks": 200
+        },
+        {
+          "pitch": 64,
+          "velocity": 100,
+          "start_tick": 240,
+          "duration_ticks": 200
+        },
+        {
+          "pitch": 67,
+          "velocity": 100,
+          "start_tick": 480,
+          "duration_ticks": 200
+        },
+        {
+          "pitch": 72,
+          "velocity": 100,
+          "start_tick": 720,
+          "duration_ticks": 200
+        }
+      ],
+      "pitch_bends": [],
+      "aftertouch": [],
+      "controllers": [],
+      "mixer_automation": [],
+      "parts": []
+    },
+    {
+      "name": "Drums",
+      "instrument": 1,
+      "muted": false,
+      "notes": [
+        {
+          "pitch": 36,
+          "velocity": 110,
+          "start_tick": 0,
+          "duration_ticks": 120
+        },
+        {
+          "pitch": 37,
+          "velocity": 110,
+          "start_tick": 240,
+          "duration_ticks": 120
+        },
+        {
+          "pitch": 36,
+          "velocity": 110,
+          "start_tick": 480,
+          "duration_ticks": 120
+        },
+        {
+          "pitch": 37,
+          "velocity": 110,
+          "start_tick": 720,
+          "duration_ticks": 120
+        }
+      ],
+      "pitch_bends": [],
+      "aftertouch": [],
+      "controllers": [],
+      "mixer_automation": [],
+      "parts": []
+    }
+  ]
+}

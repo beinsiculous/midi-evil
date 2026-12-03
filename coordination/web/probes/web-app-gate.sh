@@ -2,14 +2,14 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in eight groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in nine groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's sixty synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
-# browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400), and a group that runs out says
-# its name:
+# browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
+# WEB_APP_FILES_TIMEOUT_SECONDS, default 900), and a group that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -36,8 +36,20 @@
 #                    worker fails — its files refused or of another release by the gate's server
 #                    below, a panic, a worker that never starts, memory exhausted — a missing
 #                    source, a large file and a large project, the recovery draft, and twenty
-#                    renders that leave nothing behind.
-# Then thirteen negative controls, in both browsers, each run on the row that shows it and each
+#                    renders that leave nothing behind;
+#   files            New, Open, Save and Save As: files given through Playwright's chooser, saves
+#                    read back from downloads and from the origin's private file system, where
+#                    the gate's bundle writes in place of the save picker no driver reaches, each
+#                    question by keyboard, leaving the page, and the frames of a save. A row only
+#                    one browser has the means for says "NOT RUN" in the other. It plays and
+#                    records through the tap and the MIDI stand-in, so a browser with no audio
+#                    server refuses it too.
+# A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
+# groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
+# each control then runs only with the group whose row it is run on. A part that holds says
+# "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
+# the other groups hold, so only the whole run judges a change.
+# Then nineteen negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -68,12 +80,31 @@
 #                       late;
 #   device-watch-during-hand-over
 #                       the device watch looking while a sound is handed over, so a hand-over
-#                       longer than its patience is given up before it sounds.
+#                       longer than its patience is given up before it sounds;
+#   marks-saved-without-comparing
+#                       a completed save marks the document saved whatever was edited since, so
+#                       Save As with an edit during its write leaves no unsaved work;
+#   snapshot-replaces-the-live-project
+#                       a completed save puts back the project as it was saved, so that edit is
+#                       lost;
+#   question-takes-no-focus
+#                       a question that does not take the focus, so No is not where Open over an
+#                       edit leaves it;
+#   question-lets-commands-through
+#                       a question that lets the application's commands run behind it, so undo
+#                       changes the project;
+#   body-from-the-live-project
+#                       a save that writes the project as it is when its place is chosen, so an
+#                       edit made meanwhile is written;
+#   adopts-without-looking-again
+#                       an Open that adopts what it read without looking at the work again, so
+#                       an edit made during the read is discarded unasked.
 # The first three are copies of the visitor's bundle with one line put into the page,
 # play-never-pressed a copy of the gate's bundle with one line put into its page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
-# and the rest the gate's bundle with a setting of its query. The gate
+# and the rest the gate's bundle with a setting of its query, the files' controls each by
+# `files-control=` and its name. The gate
 # refuses to start, as a tooling failure, without a gate bundle whose wasm carries the marker
 # only the gate's build compiles in, carries the digest of the fixture set it was built from and
 # that digest is the tracked files' own, and whose page is the page in the source tree; without
@@ -83,7 +114,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all twenty-six controls failed as they must.
+# and all thirty-eight controls (nineteen in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -96,10 +127,7 @@
 # It builds nothing. The bundle is served from a copy, on 127.0.0.1 with python3's http.server, on
 # a port the server binds itself, with .wasm served as application/wasm, and the server is
 # stopped however the script ends. Each group, in each browser, runs under its own watchdog of
-# WEB_APP_GROUP_TIMEOUT_SECONDS (default 300) or, for the matrix group,
-# WEB_APP_MATRIX_TIMEOUT_SECONDS (default 420) or, for the playing group,
-# WEB_APP_PLAYING_TIMEOUT_SECONDS (default 600) or, for the midi group,
-# WEB_APP_MIDI_TIMEOUT_SECONDS (default 900); no row's own deadline may be more than half of
+# the deadline its group has above; no row's own deadline may be more than half of
 # the deadline it runs under, which the probe checks before it starts. A browser with no audio server to play
 # to refuses the playing group, which is the tooling's failure, not the application's. Playwright comes from the working set's
 # insiculous_web/node_modules beside the repository's main checkout (PLAYWRIGHT_FROM names
@@ -348,6 +376,7 @@ matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
+files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-900}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -355,6 +384,7 @@ seconds_for() {
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
         worker) echo "$worker_timeout" ;;
+        files) echo "$files_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -376,9 +406,35 @@ stop_for_tooling() {
     exit 2
 }
 
+every_group="keys-and-bridge matrix surfaces absence page playing midi worker files"
+groups=${WEB_APP_ONLY_GROUPS:-$every_group}
+browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
+for group in $groups; do
+    case " $every_group " in
+        *" $group "*) ;;
+        *) echo "web-app-gate: WEB_APP_ONLY_GROUPS names no group called '$group' ($every_group)" >&2; exit 2 ;;
+    esac
+done
+for browser in $browsers; do
+    case $browser in
+        chromium|firefox) ;;
+        *) echo "web-app-gate: WEB_APP_ONLY_BROWSERS names no browser called '$browser' (chromium firefox)" >&2; exit 2 ;;
+    esac
+done
+whole=1
+if [ "$groups" != "$every_group" ] || [ "$browsers" != "chromium firefox" ]; then
+    whole=0
+fi
+runs_group() {
+    case " $groups " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 failed=0
-for browser in chromium firefox; do
-    for group in keys-and-bridge matrix surfaces absence page playing midi worker; do
+for browser in $browsers; do
+    for group in $groups; do
         started=$SECONDS
         echo
         echo "################ $browser: the $group group"
@@ -401,7 +457,18 @@ done
 # playing group's time; midi-sends-nothing is the gate's bundle with the stand-in told to send
 # nothing, and its row runs in the midi group's time.
 must_fail() {
-    local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds=$group_timeout
+    local group=$1
+    shift
+    # A control filed under a group the gate does not have would never run, and pass unseen.
+    case " $every_group " in
+        *" $group "*) ;;
+        *) stop_for_tooling "the control $2 is filed under '$group', which is not a group" ;;
+    esac
+    runs_group "$group" || return 0
+    controls_run=$((controls_run + 1))
+    local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds
+    # A control runs under the deadline of the group its row is in.
+    seconds=$(seconds_for "$group")
     shift 3
     if [ "$control" = shows-desktop ]; then
         page=bundle
@@ -409,19 +476,15 @@ must_fail() {
     elif [ "$control" = play-never-pressed ]; then
         page=bundle
         flags=(--gate-url "$base/$control/index.html")
-        seconds=$playing_timeout
     elif [ "$control" = midi-sends-nothing ]; then
         page=bundle
         flags=(--midi-sends-nothing)
-        seconds=$midi_timeout
     elif [ "$control" = worker-swallows-its-trap ]; then
         page=bundle
         flags=(--gate-url "$base/$control/index.html")
-        seconds=$worker_timeout
     elif [ -n "${gate_query[$control]:-}" ]; then
         page=bundle
         flags=(--gate-query "${gate_query[$control]}")
-        seconds=$worker_timeout
     fi
     echo
     echo "################ $browser: negative control: $control, on $rows"
@@ -449,46 +512,89 @@ declare -A gate_query=(
     [hand-over-ignores-stop]=hand-over=ignores-stop
     [take-clock-at-the-press]=take-clock=press
     [device-watch-during-hand-over]=device-watch=during-hand-over
+    [marks-saved-without-comparing]=files-control=marks-saved-without-comparing
+    [snapshot-replaces-the-live-project]=files-control=snapshot-replaces-the-live-project
+    [question-takes-no-focus]=files-control=question-takes-no-focus
+    [question-lets-commands-through]=files-control=question-lets-commands-through
+    [body-from-the-live-project]=files-control=body-from-the-live-project
+    [adopts-without-looking-again]=files-control=adopts-without-looking-again
 )
 
-for browser in chromium firefox; do
+# The controls the gate claims, in each browser; a whole run that ran another number is no gate.
+controls_in_each_browser=19
+controls_run=0
+for browser in $browsers; do
     case $browser in
         chromium) judge="Chromium's tree over CDP" ;;
         firefox) judge="Playwright's computation" ;;
     esac
-    must_fail "$browser" live-never-written delete-and-undo \
+    # The control's Save, by how the page says it saves: a headless save picker answers as a
+    # cancel does, in one write; with none, the page downloads and asks whether the file was
+    # kept, in two.
+    saved_writes=
+    if runs_group keys-and-bridge; then
+        saves_by=$(probe "$browser" bundle "$group_timeout" --how-the-page-saves) ||
+            stop_for_tooling "$browser: how the page saves"
+        case $saves_by in
+            "the page saves by writing") saved_writes=1 ;;
+            "the page saves by downloading") saved_writes=2 ;;
+            *) stop_for_tooling "$browser: the page said '$saves_by' of how it saves" ;;
+        esac
+        echo "################ $browser: $saves_by"
+    fi
+    must_fail keys-and-bridge "$browser" live-never-written delete-and-undo \
         "FAILED: Delete: 0 writes, not 1" "FAILED: Undo: 0 writes, not 1"
-    must_fail "$browser" current-stale enter-from-the-page \
+    must_fail keys-and-bridge "$browser" current-stale enter-from-the-page \
         "FAILED: the focused element's description \"Nothing in the editor has focus" \
         "does not hold \"About MIDI Evil, button\" ($judge)"
-    must_fail "$browser" binds-not-bound browser-chords \
-        "FAILED: Control+o was cancelled" "FAILED: Control+o, which is the browser's: 1 writes, not 0"
-    must_fail "$browser" shows-desktop absence-walk \
+    must_fail keys-and-bridge "$browser" binds-not-bound browser-chords \
+        "FAILED: Control+o was cancelled" "FAILED: Control+o, which is the browser's: $saved_writes writes, not 0"
+    must_fail absence "$browser" shows-desktop absence-walk \
         "FAILED: the walk reached MIXER, which the browser leaves out"
-    must_fail "$browser" play-never-pressed play-by-space \
+    must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
-    must_fail "$browser" midi-sends-nothing a-take \
+    must_fail midi "$browser" midi-sends-nothing a-take \
         "not that the take is two notes and two controller events"
-    must_fail "$browser" render-in-place long-at-the-limit \
+    must_fail worker "$browser" render-in-place long-at-the-limit \
         "FAILED: a frame from Play to the first sound took"
-    must_fail "$browser" hand-over-in-one-copy long-at-the-limit \
+    must_fail worker "$browser" hand-over-in-one-copy long-at-the-limit \
         "FAILED: a frame from Play to the first sound took"
-    must_fail "$browser" sound-in-application-memory twenty-renders \
+    must_fail worker "$browser" sound-in-application-memory twenty-renders \
         "FAILED: the application's wasm memory grew"
-    must_fail "$browser" worker-swallows-its-trap forced-abort \
+    must_fail worker "$browser" worker-swallows-its-trap forced-abort \
         "the render stopped unexpectedly: the gate asked for a panic\" was written within"
-    must_fail "$browser" hand-over-ignores-stop cancel-during-the-hand-over \
+    must_fail worker "$browser" hand-over-ignores-stop cancel-during-the-hand-over \
         "FAILED: the hand-over stopped by the STOP button: the tap heard"
-    must_fail "$browser" take-clock-at-the-press a-take-over-a-long-render \
+    must_fail worker "$browser" take-clock-at-the-press a-take-over-a-long-render \
         "FAILED: the note is written"
-    must_fail "$browser" device-watch-during-hand-over hand-over-past-the-device-watch \
+    must_fail worker "$browser" device-watch-during-hand-over hand-over-past-the-device-watch \
         "FAILED: four seconds into the hand-over the phase is"
+    must_fail files "$browser" marks-saved-without-comparing save-as-then-edit \
+        "FAILED: after the close with an edit between, the page does not say unsaved"
+    must_fail files "$browser" snapshot-replaces-the-live-project save-as-then-edit \
+        "FAILED: the edit made during the first write was lost"
+    must_fail files "$browser" question-takes-no-focus open-over-unsaved \
+        "FAILED: Open over an edit: the question's No does not have focus"
+    must_fail files "$browser" question-lets-commands-through question-by-keyboard \
+        "FAILED: undo behind the question changed the project"
+    must_fail files "$browser" body-from-the-live-project save-while-the-place-is-chosen \
+        "FAILED: what was written is not the project when Save was pressed"
+    must_fail files "$browser" adopts-without-looking-again open-then-edit \
+        "FAILED: the read released after an edit: nothing holding \"Unsaved changes. Discard unsaved changes?\""
 done
 
 echo
 echo "web-app gate: $SECONDS s in all"
 if [ "$failed" -ne 0 ]; then
+    [ "$whole" -eq 0 ] && echo "web-app gate: PART ONLY: the $(echo $groups) groups in $(echo $browsers)"
     echo "web-app gate: FAILED"
     exit 1
 fi
-echo "web-app gate: passed in Chromium and Firefox; all twenty-six negative controls failed as they must"
+if [ "$whole" -eq 0 ]; then
+    echo "web-app gate: PART ONLY, and so not the gate: the $(echo $groups) groups in $(echo $browsers) held, and their $controls_run negative controls failed as they must"
+    exit 0
+fi
+if [ "$controls_run" -ne $((controls_in_each_browser * 2)) ]; then
+    stop_for_tooling "$controls_run negative controls ran, not $controls_in_each_browser in each browser"
+fi
+echo "web-app gate: passed in Chromium and Firefox; all $controls_run negative controls failed as they must"
