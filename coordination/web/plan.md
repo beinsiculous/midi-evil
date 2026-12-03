@@ -3108,7 +3108,7 @@ batch with a test for it.
   gesture (finding 9, measured in both browsers).
 - Each settlement asks the context for a repaint.
 
-### W5b-1 — documents
+### W5b-1 — documents — BUILT 2026-12-03
 
 **Builds**
 
@@ -3361,6 +3361,95 @@ check before a write is what there is, and a download has none. A baseline kept 
 save, so that undoing back to what was written would read as saved: the desktop has none.
 Cancelling a write by a command. A save written in pieces. A machine smaller than
 bob-ross. A file rewritten to a whole project of exactly its old length while it is opened. Showing any left-out command. `compat/` itself.
+
+**Landed**
+
+W5b-1 landed on `jesse` at `711f447` on 2026-12-03 (the batch is `aa3cbd8`). The sitting is
+owed; its questions are the "not found out" lines below.
+
+The gates. The whole web-app gate ran once on the batch with the arranger's marks merged
+(`f168e5c`): every group held in both browsers and all thirty-eight negative controls failed
+as they must, but for one Chromium row, `save-by-download`, whose chooser the probe had not
+begun to take when it opened. Playwright takes a file chooser only while something listens for
+one, and headless Chromium cancels a chooser nobody takes; the probe now listens for the page's
+life, and `open-cancelled`, which needs the chooser left alone, stops listening for its step.
+After that the files group held three runs in Chromium (32 of 32) and one in Firefox (31 of
+31). The whole gate was not run again after the probe's change and the last review's two
+library fixes: the files group and the native tests cover what they touch. Natively: 891
+tests, clippy, the audit, the wasm check and the wasm tests, and the native gate on the debug
+build, every sequence. No shared crate's code changed, so `compat/` was not run. The code
+review is `review/web-w5b1/rebuttal.md`: three rounds, seventy-two findings.
+
+What the first run found (bob-ross, headless):
+
+- **The limit is 19 MiB** (19,922,944 bytes): the largest measured size whose adopting frame
+  stays under 500 ms in Firefox, the slower browser, with wasm memory under 512 MiB over five
+  Opens and a Save. Longest frame per Open: at 19 MiB, 58–74 ms in Chromium and 419–436 ms in
+  Firefox; at 32 MiB, 94–119 and 683–700; the 150,000 notes, 40–77 and 317–335. A Save at the
+  limit is 111 ms and 362 ms. Memory peaks at 163.8 MiB at the limit. No parse, validation or
+  save text had to change beyond the single parse.
+- **Reused patterns** load and save in tens of milliseconds (20,000 × 20,000: 11–17 ms and
+  52–54 ms to load), measured at load and save only, since adopting one panicked while
+  painting (`#32`); the arranger's marks have since bounded that painting, and `#32` is to be
+  checked by opening one.
+- **The private file system keeps a modification time and a size** in both browsers, readable
+  after a close without asking; `save-over-a-changed-file` compares them in both. A real picked
+  file in Chromium: not found out — the headless save picker answers as a cancel.
+- **`isSameEntry` tells one file from two** in the private file system in both browsers. No
+  browser exercised its failure; an unknown answer counts as the same file only when the names
+  match, which errs to refusing.
+- **`egui::Modal` blocks the pointer** from the frame after it is first drawn; on the opening
+  frame the windows behind the question are drawn disabled. It keeps Tab between Yes and No by
+  itself; the question's own hold on Tab is kept as a guard. The bridge needed no new kind of
+  line: it says the title and the sentence, and the current reads "No, button".
+- **A picker that may not open**: Chromium gives `NotAllowedError` without a gesture,
+  `SecurityError` in a cross-origin frame, and `AbortError` headless, the same as a cancel.
+  `AbortError` is a cancel, `TypeError` a refused name, the other two a refused picker. The
+  rows reach the refusal only through a stand-in; a real framed page: not found out.
+- **Headless Firefox sends no `cancel`** for an unanswered chooser, so Firefox stays silent.
+  Headed Firefox: not found out.
+- **A second write to a kept place and permission; a suggested name the picker refuses**: not
+  found out, for the same headless reason. A download keeps the cleaned name.
+- **A file that grew after it was picked** is refused by each browser itself — Chromium with
+  `NotReadableError`, Firefox by reading the picked length of the new contents, which fails to
+  parse — so the application's own "changed while it was being opened" is held natively only.
+- **How the page saves**: writing in Chromium, downloading in Firefox, which has no
+  `showSaveFilePicker`. The gate asks the page (`data-saves-by`) rather than assuming it.
+
+Where the built batch differs from this section's words:
+
+- **Six of the eight files controls exist.** `never-wakes` cannot fail a row, because the
+  application repaints every 100 ms while idle; the wake is held by `settle::deliver` and its
+  wasm test. `read-unbounded` cannot fail a row, because a file over the limit is refused by
+  its picked size and a grown file by the browser; the native test that the read asks for one
+  byte over the limit holds it. Both are waived.
+- **The seam says when a place has been chosen** (`SaveHandle::chosen()`), and a stage,
+  `Comparing`, holds a machine deadline between the choice and the write; no deadline runs
+  while a person chooses.
+- **A third way of saving**, `DownloadingNewFiles`: after a picker is refused a kept place is
+  still written where it is and a new file is downloaded, for the rest of the visit.
+- **An abandoned write is never let go after a time**, since letting go is what it guards
+  against. A look at a kept place that outlives its deadline while an abandoned write is out
+  ends the save and asks nothing, so that a Yes to "Replace it?" cannot be written under the
+  earlier write landing late.
+- **The offer of Untitled after a refused name lasts until a save is written**, not until the
+  next chooser opens.
+- **New, or a pick, in the frame a save completes waits for that save's verdict**, so the
+  verdict is not said of another document. A save whose document is no longer open asks
+  nothing and advises nothing; its sentences end "it is no longer the open project."
+- **Two tests hold with their fix reverted**, because nothing in a browser reaches the path
+  today: focus on No when Tab is in the frame a question opens, and Escape taking every key of
+  its frame. Kept as guards.
+- **The gate runs a group at a time** (`WEB_APP_ONLY_GROUPS`, `WEB_APP_ONLY_BROWSERS`), saying
+  that a part is not the gate, and asserts the count of controls and that each group exists.
+
+Filed or standing: Save during a take writes a file without the take and says Saved, on the
+desktop too (`#34`, Jesse's to rule). One frame between Play and the first sound is
+occasionally long in Chromium, from a cause not found (`#33`, `#29`); the three rows that
+failed for the arranger's repaint hold since `f168e5c`.
+
+Carried to W5b-2's section: the sitting's answers above, where they change a sentence or a
+row; and whether a download's abandoned write should settle by itself (it guards no file).
 
 ### W5b-2 — MIDI and a WAV — constraints, its section to follow
 
