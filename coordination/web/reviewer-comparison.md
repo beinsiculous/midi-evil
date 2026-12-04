@@ -176,6 +176,13 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 73 | W5b-2 (code) | deepseek | 7 | 4 | 3 | 0 | a write abandoned during its comparison never settles | refuted: the gate half and untracked files it was not shown |
 | 73 | W5b-2, the gate (code) | gemini | 4 | 4 | 0 | 0 | the rows switch skips negative controls on comma-separated input | — |
 | 74 | W5b-2 round 2 (code) | codex | 3 | 1 | 2 | 0 | "Export can overwrite the saved project while leaving it marked saved" | the same two refuted again |
+| 75 | W5b-3a draft 1 (plan) | codex | 2 | 2 | 0 | 0 | the analyzer drafts a rhythm from silence (filed; the desktop's too) | — |
+| 75 | W5b-3a draft 1 (plan) | gemini | 9 | 7 | 2 | 0 | choosing again during a draft shows one file and drafts another | refuted by the tree: a worker a render; `another-release` |
+| 75 | W5b-3a draft 1 (plan) | deepseek | 12 | 12 | 0 | 0 | the window given a seam could overwrite a Save in flight | — |
+| 76 | W5b-3a draft 2 (plan) | codex | 3 | 3 | 0 | 0 | a read's deadline at the write's rate fails a slow disk | — |
+| 76 | W5b-3a draft 2 (plan) | gemini | 8 | 6 | 2 | 0 | Open and Import against the one operation | refuted by the tree: W4's start deadline; the wire is bytes |
+| 76 | W5b-3a draft 2 (plan) | deepseek | 12 | 11 | 0 | 1 | adopting during a take leaves the recorder on the replaced project | — |
+| 77 | W5b-3a draft 3 (plan) | codex | 2 | 2 | 0 | 0 | a slice of the picked size cannot see a file that grew | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

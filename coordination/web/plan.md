@@ -3878,7 +3878,226 @@ What the building changed in this section:
 Left with an issue each: Play's silence estimate; the margin of `export-midi-large`'s frame
 bound in Chromium on a loaded machine.
 
-### W5b-3 — stems, sound files, recovery — constraints, its section to follow
+### W5b-3a — Recover rhythm from WAV — settled 2026-12-04
+
+W5b-3 is three batches of their own, each small enough to settle alone: **W5b-3a, this one —
+Recover rhythm from WAV; W5b-3b — track stems and arrangement parts as one zip; W5b-3c — Load
+files… and the sound library.** The constraints under "W5b-3" below stand for b and c.
+Written against `jesse` at `a29c53b`; file and line references are to that tree. Reviewed in
+plan mode by codex, gemini and deepseek over two rounds and a last look by codex, answered in
+`review/web-w5b3a/rebuttal-1.md` and `rebuttal-2.md`.
+
+**What the desktop does, which does not change**
+
+`recovery.rs`'s window: Choose WAV… (a path), a tempo that is detected or given, a grid, and
+Create .evil draft…, which asks where the draft goes, runs `evil_imports::create_draft` on a
+thread, and writes the project there. The window then shows the report and "Open recovered
+draft", which is `open_project_path` with its discard question. No sentence of it changes.
+**No shared crate changes**: `evil-imports` is used as it is, and the worker counts a
+recording's frames with `hound`, the reader `evil-imports` itself decodes with and already in
+the worker's tree.
+
+**Who owns what**
+
+- **The draft is an operation, and `FilesKeptElsewhere` owns it** — the picked recording, the
+  handle of the draft being made, the draft made and parsed — as it owns an Open's and a made
+  file's. The window owns only what it shows and edits: whether it is open, the tempo, the
+  grid. Each frame the window is handed a view of the operation's state to draw, and returns
+  at most one command — Choose, Create, Cancel, Open the draft, Closed — which the application
+  carries out against its operations, its renders and its transport, where every refusal
+  already lives. The window never touches a seam.
+- So nothing of a draft is polled, said or changed while a question is open: it is polled
+  where an Open is, in `poll_files`, which returns while a question is open.
+- **The pick is the files' one pick**, of a kind of its own (`Reading::Recording`): begun again
+  it replaces the one waiting; a Save, a file to be made or a draft that begins drops it; and
+  a chooser that answers after the window has closed is let go unread. **A recording picked
+  is never a document's**: it is judged before the look at what is unsaved
+  (`files_elsewhere.rs`'s `decide_about`), asks no question and replaces nothing.
+
+**What this section decides**
+
+- **The recording never enters the application's memory.** Choose WAV… is a pick of
+  `FileKind::Wav`; the operation keeps the `HeldFile` — its name and size — and nothing else.
+  The draft is made in a render worker of its own, as every render is, which is handed the
+  picked `File` itself (finding 6) and reads it there. The worker is ended when its answer is
+  read, when it is cancelled, and when it stops by itself, which is W4's `Stopped` and its
+  sentence; a later Play has a new worker.
+- **The read is the worker's, bounded as an Open's is.** `worker.js` says `started`, then
+  reads `file.slice(0, size + 1)` where `size` is what the page was told when the file was
+  picked, and says `read` or `could-not-read`; `worker_conversation.rs` learns both words. A
+  read that fails or is not `size` bytes long ends the draft: "Could not create the draft:
+  NAME has changed or cannot be read; choose it again." One that has not answered within the
+  machine's deadline and the size at `READ_MEBIBYTES_A_SECOND` — 5, a slow disk's, and not
+  the write's rate — ends it: "Could not create the draft: NAME was not read in time." The
+  wait for `started` is W4's, with W4's deadline and wake. So a file that has gone or become shorter is caught, and the read never takes
+  more than the picked size and a byte, whatever the file has become. **Under Firefox, where
+  a picked file is live (finding 20) and keeps the size it was picked with, a file grown or
+  replaced by one at least as long is read to that size and drafted as whatever those bytes
+  are** — a draft of another recording, or the decoder's own error. That is a waiver of
+  W5b-3's "gone or changed" for this batch, stated for Jesse below. A `HeldFile` the page no longer holds
+  answers the same sentence.
+- **The wire** (version 3). `Request::Draft` names the file, the tempo, the grid and the
+  limits, and its recording is handed to the worker's wasm beside it by `worker.js`; the
+  gate's two draft routes make a `Blob` of their fixtures' bytes and go the same way.
+  `Answer::Drafted` carries the project's text and the report's figures apart
+  (`bpm`, `grid`, `note_count`, the quantization origin, the tempo candidates), split in the
+  worker from the `RecoveryDraft` that `draft_from_bytes` returns, so the page parses a
+  project and nothing else. The text travels as bytes, as everything on the wire does, and is
+  dropped by the application once the project is parsed.
+- **Three limits, each refused before the work it bounds.**
+  - `RECOVER_LIMIT_BYTES`, on the picked size, by the application before anything is posted:
+    "Could not recover a rhythm from NAME: it is larger than the browser recovers from
+    (N MiB)."
+  - `RECOVER_LIMIT_FRAMES`, by the worker from what `hound` reads of the header, before a
+    sample is decoded — the decoding makes one `f32` a frame whatever the file's width and
+    channels (`evil-imports/src/wav.rs:209`), so bytes do not bound it: "Could not create the
+    draft: NAME is longer than the browser recovers from (N minutes at its rate)." A header
+    `hound` cannot read is the decoder's own "invalid WAV: …".
+  - `OPEN_LIMIT_BYTES`, by the worker on the project's text before it is answered: "Could not
+    create the draft: it is larger than the browser opens (19 MiB)." The worker's check is
+    the guard; the page makes none of its own, since a message is the page's before it can be
+    measured.
+  The two the worker holds are named in the request, so a row can shrink them.
+  A name that does not end `.wav`, whatever its letters' case, is refused unread: "Could not
+  recover a rhythm from NAME: it is not a .wav file." **A pick refused by its name or its size
+  is let go, and the recording chosen before, its report and its draft stay as they were. A
+  recording accepted replaces them, and a draft of it that fails leaves none.**
+- **The seam.** `RenderElsewhere` gains
+  `begin_draft(&mut self, recording: &HeldFile, beats_per_minute: Option<f64>, grid: u8) ->
+  Box<dyn DraftHandle>`, whose `answer()` gives `Option<Result<Drafted, RenderError>>` and which
+  has `cancel()`, which takes its listeners off as a render's does. `Drafted` holds the
+  project's text and the figures. `()` answers a failure; the fake in the test harness, and
+  the gate's renderer in place, make the draft in this process with `draft_from_bytes`.
+  Beginning a draft does not let the recording go.
+- **The window's second road**, where `Platform::keeps_files_elsewhere()`:
+  - Choose WAV… begins the pick: "Chose NAME." when it is given; a cancelled chooser says
+    "Nothing chosen." where the browser tells of it. A recording accepted lets go of the one
+    before and clears its report and its draft.
+  - The button reads **Create draft**, and begins the draft: "Analyzing the audio and creating
+    the draft…". Beginning one clears the report and draft before it. **While it is made the
+    button reads Cancel, and Choose WAV…, the checkbox, the tempo and the grid are
+    disabled**, so what is shown is what is being drafted. Cancel: "Draft cancelled."
+    Create draft is refused during a take — "Recording; stop the take first." — and stops a
+    sound that is playing and lets go of it, as a file to be made does.
+  - Made: the desktop's "Draft created: N notes at B beats per minute; Open recovered draft
+    opens it." and its report line. Failed: the desktop's "Could not create the draft: CAUSE"
+    with `evil_imports`' own causes, whatever they are for the recording — this section
+    promises none of them for silence, where the analyzer's answer is filed as wrong.
+  - **Open recovered draft adopts the draft as a document that has never been saved**: the
+    discard question first if anything is unsaved (No: "Kept the unsaved changes; nothing
+    opened."), then the project under the draft's own name ("NAME recovery"), no kept place,
+    **unsaved** — on the desktop the draft is a file and opens saved; here nothing holds it but
+    the page, so leaving asks. "Opened NAME recovery, 1 track." The project was parsed in the
+    frame that read the answer. Adopting is refused during a take, in the take's sentence. The window stays open with its report; a second press adopts
+    it again, through the same question.
+  - Closing the window cancels a draft being made and lets go of the recording, the report
+    and the draft.
+- **One at a time, by W5b-2's rules for a file being made in a worker.** While a draft is made
+  (`Operation::Draft`), Record, Save, Save As, Export and the renders start nothing —
+  "Creating the draft; cancel it or wait for it to finish." **Play's button reads CANCEL and
+  cancels it, and Space cancels it where Space is the transport's** (`keys.rs`'s
+  `space_is_free`); with focus on a control in the window, Space is that control's, and the
+  window's Cancel is the one to press. A draft is not begun while another operation is under
+  way or a render is being made, in that one's sentence. **New is allowed**: the draft
+  belongs to no document, and New's question only delays its answer's being read. **Open and
+  Import may begin their pick, and a file picked waits for the draft to end or be cancelled**,
+  as one picked while a file is made waits in W5b-2. **Adopting is not an operation**: it is refused while one is under way, in that one's
+  sentence.
+- **Leaving the page** while a draft is made, or with one made and not adopted, asks nothing.
+- **The window is a surface like the others in the browser**: not movable where windows are
+  not (`Shown::MovingWindows`), disabled behind the question window, its controls named and in
+  the frame's tree, each state announced once. Today it is neither (`recovery.rs:39`).
+- **What is shown.** `Shown::RecoverRhythmFromWav` leaves `LEFT_OUT_OF_THE_BROWSER`; the help,
+  `index.html` and the probe's lists follow.
+
+**The numbers**
+
+- **The two limits are measured together, over the shapes that meet each.**
+  `RECOVER_LIMIT_BYTES` is the largest of 64, 128 and 256 MiB and `RECOVER_LIMIT_FRAMES` the
+  most of 30, 60 and 120 minutes at 48 kHz such that each of these is drafted with the
+  browser's resident memory growing by under 1024 MiB at its peak, in both browsers on
+  bob-ross — read as W5b-2's rows read it, so the script's buffer, the copy the worker's wasm
+  takes of it (`entry.rs:49`) and the decoded frames are all in it: noise as 8-bit mono at the
+  frames' limit or the bytes', whichever it meets first; noise as 16-bit stereo and as 32-bit
+  stereo at the bytes' limit. **And** with each one's project text within `OPEN_LIMIT_BYTES`,
+  **and** the frame that reads its answer within 500 ms. If 64 MiB and 30 minutes do not, the
+  batch stops and reports.
+- **Frames.** From Create draft to its answer for `pulse.wav` and for those three shapes: no
+  frame over 50 ms beside the one that reads the answer.
+- **The application's memory does not grow by the recording**: for clicks as 16-bit stereo at
+  the bytes' limit, whose project is small, the application's wasm memory after the draft is
+  read is within 1 MiB of what it was before the recording was chosen.
+- **How long a draft may take** is not bounded: it is cancelled by the person. The time at the
+  limit is printed.
+
+**Builds**
+
+1. `render_elsewhere.rs`: `begin_draft`, `DraftHandle`, `Drafted`; `()`; the fake.
+2. `app/files_elsewhere.rs` and a module beside `making.rs`: `Operation::Draft`, the pick's
+   kind, the commands, the refusals, the adoption (`Adoption::Drafted`); `speech/files.rs`.
+3. `recovery.rs`: the second road's drawing from a view, the command it returns, its
+   movability and its disabling; the desktop's road as it is.
+4. `evil-render-worker`: the wire's version 3 and its tests; the frames' and the text's
+   limits in `work.rs`, with `hound` named among its dependencies; `worker.js`'s read and its
+   words; `worker_conversation.rs`: the two words and the read's deadline, with native tests;
+   `evil-web/src/worker.rs`: `begin_draft`; `gate.rs`: the two draft routes through a `Blob`,
+   `RendersInPlace`'s `begin_draft`, a stand-in that makes the worker's read fail, one that
+   makes it short and one that holds it, and the limits a row may shrink.
+5. `platform.rs`, `chrome.rs`, the help, `index.html`, the lists.
+6. The gate's rows and controls.
+
+**Gate**
+
+Rows, in a group of their own (`recover`), each in both browsers:
+
+| row | what it shows |
+|---|---|
+| `recover-pulse` | `pulse.wav` chosen, drafted at 120 and 1/16: the project equals the expected draft's; the sentences; Open recovered draft adopts it, unsaved, the page asks before it is left, it plays |
+| `recover-detects-tempo` | the same with the tempo detected: the report's figures |
+| `recover-asks-before-adopting` | with an unsaved document: the question; No keeps it; Yes adopts; a draft's answer arriving while the question is open is said after it closes |
+| `recover-refused-when-picked` | a file over the bytes; `take.mp3`: each its sentence, the recording and draft from before still there and still opened by the button; `TAKE.WAV` accepted; a recording chosen with the document unsaved asks nothing |
+| `recover-refused-by-the-worker` | with the limits shrunk: a WAV over the frames, as 8-bit mono and as extensible-format stereo; a draft whose text is over its limit; bytes that are no WAV; a header that claims more than the file holds — each its sentence, no draft to open |
+| `recover-cancelled` | the window's Cancel, Play's button, Space with focus on the roll, and closing the window each end the draft and its worker; Play works after; the held count |
+| `recover-file-gone` | the worker's read made to fail, to come up short, and to be held past the deadline: the sentence each time; and a pick whose file is larger than the size it was picked with: `read` says how many bytes were read, the picked size and no more |
+| `recover-one-at-a-time` | Record, Save and Export during a draft, each refused in the sentence; Choose WAV… and the checkbox disabled; a draft during a Save, a render and a take, refused in theirs; a draft begun while a sound plays stops it; New during a draft lets it finish; a project picked by Open during a draft opens when it ends; adopting during a Save and during a take refused |
+| `recover-again` | a second recording chosen after a draft: the first's report and draft are gone; a draft that fails leaves no draft to open |
+| `recover-at-the-limit` | the three shapes and the clicks, each made by the row's script as a `Blob` and given through the pick's stand-in, never by the application: frames, the resident peak, the application's memory, the time, the adopting frame |
+| `recover-by-keyboard` | the window walked by Tab alone, every control named, the question keeping focus from it |
+
+Negative controls, each with the row it must fail: `draft-through-memory` (the recording read
+into the application) — `recover-at-the-limit`; `draft-adopts-saved` — `recover-pulse`;
+`draft-adopts-without-asking` — `recover-asks-before-adopting`; `draft-not-cancelled` (Cancel
+leaves the worker running) — `recover-cancelled`; `draft-read-unbounded` (the worker reads the
+file whole whatever its size) — `recover-file-gone`; `draft-limits-unheld` (the worker ignores
+the frames' and the text's limits) — `recover-refused-by-the-worker`.
+The page rows' lists change with what is shown. Native tests through the fakes hold every
+sentence, refusal and command above.
+
+**What the first run may find**
+
+- The two limits, and how long the recording at the limit takes.
+- Whether a posted `File`'s `slice` read in a module worker holds anything of the page's.
+
+**Leaves out**
+
+Stems, parts and the zip (W5b-3b). Load files… and the sound library (W5b-3c). Writing the
+draft anywhere: it is a document, saved by Save. Any format but WAV. Telling a recording
+grown or replaced by one as long under Firefox. The analyzer's answer for silence, which
+is the desktop's too and is filed.
+
+**What Jesse ruled (2026-12-04)**
+
+- The browser's draft opens **unsaved** and is never written by Recover itself; Save writes it.
+- While a draft is made, the file commands and Record are refused and Play's button cancels
+  it, as while a WAV is rendered.
+- In Firefox, a recording that grows or is swapped for one at least as long between choosing
+  and drafting is not noticed: the draft is of whatever is there. One that has gone or
+  shrunk is refused. Chromium refuses any change.
+- A draft made and not yet opened is lost when the page is left, and the page does not ask:
+  the recording is still on the disk, and the question's words are about the document.
+- W5b-3 becomes three batches: a, b, c as named at the top.
+
+### W5b-3b and W5b-3c — the zip and the sound files — constraints, their sections to follow
 
 - **The zip is stored, and is a `Blob` of `Blob`s** made by the page from parts each worker
   made, with each entry's CRC-32 computed in the worker's wasm (findings 12, 13); no `zip`
