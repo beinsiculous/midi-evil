@@ -8,20 +8,20 @@ import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./w
 // a pointer could drag. A current element beginning with any of these is a removed thing reached.
 const LEFT_OUT = [
   "MIXER", "SYNTH", "KEYBOARD", "PADS", "Add a Maxwell drum-kit track", "Open Evil Synth",
-  "Open Pads", "Samples", "Modulation", "Mixer & FX", "Automation", "Import MIDI…",
-  "Recover rhythm from WAV…", "Relink MIDI…",
-  "Export MIDI…", "Render WAV…", "Render section WAV…", "Track stems…", "Arrangement parts…",
-  "Export", "Standard MIDI…", "Stereo WAV…", "Section WAV…", "Load files…",
+  "Open Pads", "Samples", "Modulation", "Mixer & FX", "Automation",
+  "Recover rhythm from WAV…", "Relink MIDI…", "Track stems…", "Arrangement parts…", "Load files…",
 ];
 const DRAGGED_ONLY = ["title bar", "Side panel width"];
 
 // What the page's desktop-only list must name: one line for each thing the browser leaves out.
 const DESKTOP_ONLY = [
   "The Mixer", "The Synth view", "The Keyboard view", "The Pads view", "automation lanes",
-  "Importing a MIDI file", "Recovering a rhythm from a WAV file",
-  "Relinking the MIDI file", "Exporting MIDI", "Rendering WAV files, track stems and arrangement parts",
-  "The export row", "Loading sound files", "Moving a window by its title bar", "Resizing the side panel",
+  "Recovering a rhythm from a WAV file", "Relinking the MIDI file",
+  "Rendering track stems and arrangement parts", "Loading sound files", "Moving a window by its title bar",
+  "Resizing the side panel",
 ];
+// What the desktop-only list named before the browser showed it.
+const NOW_SHOWN = ["Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row"];
 // Every chord of the browser's table. None is refused: Space and B play in the browser too.
 const BROWSER_CHORDS = [
   "Control+S: ", "Control+Z: ", "Control+Shift+Z: ", "Control+Y: ", "Space: ", "Alt+Page Down: ", "Alt+Page Up: ",
@@ -188,6 +188,7 @@ export const PAGE_ROWS = {
       for (const kept of KEPT_BY_A_BROWSER) probe.check(!page.text.includes(kept), `the notes name ${kept}, which a browser keeps`);
       for (const thing of DESKTOP_ONLY) probe.check(page.text.includes(thing), `the desktop-only list lacks ${JSON.stringify(thing)}`);
       probe.check(!page.text.includes("MIDI input from a device"), "the desktop-only list still names the MIDI input, which the browser shows");
+      for (const shown of NOW_SHOWN) probe.check(!page.text.includes(shown), `the desktop-only list still names ${JSON.stringify(shown)}, which the browser shows`);
       probe.check(page.text.includes("Chromium and Firefox"), "the notes do not say which browsers the page was tested in");
       probe.check(page.text.includes("a Mac's own shortcuts are not designed yet"), "the notes do not say a Mac's shortcuts are not designed");
     },

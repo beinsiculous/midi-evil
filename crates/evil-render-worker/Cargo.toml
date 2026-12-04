@@ -20,13 +20,14 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["entry"]
-entry = ["dep:wasm-bindgen", "dep:js-sys"]
+entry = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 # The requests only the browser gate makes — a panic, memory exhausted, a worker that never says
 # it has started — and an answer that says how large the worker's memory is. The visitor's
 # bundle is built without it.
 gate = []
 
 [dependencies]
+evil-exports = { path = "../evil-exports" }
 evil-imports = { path = "../evil-imports" }
 evil-project = { path = "../evil-project" }
 evil-render = { path = "../evil-render" }
@@ -38,3 +39,5 @@ serde_json = "1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3.106", optional = true }
 wasm-bindgen = { version = "=0.2.129", optional = true }
+# A made file leaves the worker as one Blob, made straight from the module's memory.
+web-sys = { version = "0.3.106", optional = true, features = ["Blob", "BlobPropertyBag"] }

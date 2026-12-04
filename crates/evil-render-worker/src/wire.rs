@@ -4,35 +4,47 @@
 //! meters' blocks on the way out — travel beside the form, each a buffer of its own, so that a
 //! browser can transfer them rather than copy them. The form is little-endian and holds every
 //! length it speaks of, and a decoder checks each against the bytes and the buffers it was
-//! actually handed before it allocates anything on its word.
+//! actually handed before it allocates anything on its word. A file made in the worker — a WAV,
+//! a Standard MIDI File — goes out as its bytes beside the form; the worker's entry hands them to
+//! its script as one `Blob`, and the form names their length so the page can check what arrived.
 
 use evil_render::{RenderOutput, SourceKind};
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
 /// The form's version. A form of another version is refused whole.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 // Every kind of request and of answer has a number of its own. The gate's are from a range the
 // others never use, so a visitor's build and the gate's never read one number two ways.
 const RENDER_REQUEST: u32 = 1;
 const DRAFT_REQUEST: u32 = 2;
+const RENDER_WAV_REQUEST: u32 = 3;
+const EXPORT_MIDI_REQUEST: u32 = 4;
 #[cfg(feature = "gate")]
 const PANIC_REQUEST: u32 = 1001;
 #[cfg(feature = "gate")]
 const EXHAUST_MEMORY_REQUEST: u32 = 1002;
 #[cfg(feature = "gate")]
 const NEVER_START_REQUEST: u32 = 1003;
+#[cfg(feature = "gate")]
+const FILL_MEMORY_REQUEST: u32 = 1004;
 
 const RENDERED_ANSWER: u32 = 1;
 const DRAFTED_ANSWER: u32 = 2;
 const FAILED_ANSWER: u32 = 3;
-/// The gate's answers are the three above, each followed by the size of the worker's memory.
+const MADE_ANSWER: u32 = 4;
+/// The gate's answers are the four above, each followed by the size of the worker's memory.
 #[cfg(feature = "gate")]
 const RENDERED_WITH_MEMORY_ANSWER: u32 = 1001;
 #[cfg(feature = "gate")]
 const DRAFTED_WITH_MEMORY_ANSWER: u32 = 1002;
 #[cfg(feature = "gate")]
 const FAILED_WITH_MEMORY_ANSWER: u32 = 1003;
+#[cfg(feature = "gate")]
+const MADE_WITH_MEMORY_ANSWER: u32 = 1004;
+
+const WAV_FILE: u8 = 1;
+const MIDI_FILE: u8 = 2;
 
 const PATCH_FILE: u8 = 1;
 const KIT_FILE: u8 = 2;
@@ -44,6 +56,22 @@ const RENDER_STAGE: u8 = 2;
 pub enum Request {
     /// A ranged render of the project, with the files it names that the page holds.
     Render {
+        project_text: String,
+        start_tick: u64,
+        end_tick: Option<u64>,
+        files: Vec<GivenFile>,
+    },
+    /// The same render's mix, as the bytes of a WAV.
+    RenderWav {
+        project_text: String,
+        start_tick: u64,
+        end_tick: Option<u64>,
+        files: Vec<GivenFile>,
+    },
+    /// The project's Standard MIDI File, made over the files of every instrument it names. The
+    /// range is a render's field and the export reads none of it: a file is always the whole
+    /// project.
+    ExportMidi {
         project_text: String,
         start_tick: u64,
         end_tick: Option<u64>,
@@ -78,6 +106,9 @@ pub enum GateRequest {
     ExhaustMemory,
     /// A worker that never says it has started, so the page's deadline is what ends it.
     NeverStart,
+    /// Memory taken a mebibyte at a time, every page of it written, until an allocation is
+    /// refused: answered with how far it got, and the worker's memory then.
+    FillMemory,
 }
 
 /// What a worker answers.
@@ -87,7 +118,31 @@ pub enum Answer {
     Drafted {
         json: String,
     },
+    /// A file made: what its sentence needs, and its bytes.
+    Made {
+        figures: MadeFigures,
+        bytes: Vec<u8>,
+    },
     Failed(Failure),
+}
+
+/// The kind of file a worker made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeKind {
+    Wav,
+    Midi,
+}
+
+/// What a made file's sentence needs: for a WAV a render's figures, for a MIDI file the export's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MadeFigures {
+    pub kind: MadeKind,
+    pub note_count: usize,
+    pub track_count: usize,
+    pub native_only_automation_events: usize,
+    pub unsupported_controller_events: usize,
+    pub unsupported_mixer_automation_events: usize,
+    pub skipped_drum_notes: usize,
 }
 
 /// A failure the work itself returned, in the words its error gives.
@@ -128,13 +183,15 @@ pub struct EncodedRequest<'request> {
 }
 
 /// An answer's form and the buffers that travel beside it. A render's channels and its meters'
-/// blocks are planar `f32`; every other answer's are empty.
+/// blocks are planar `f32`; every other answer's are empty. A made file's bytes travel apart from
+/// the buffers, as the one file they are.
 pub struct EncodedAnswer {
     pub form: Vec<u8>,
     pub left: Vec<f32>,
     pub right: Vec<f32>,
     /// Every channel meter's blocks one after another, each block its left and right peak.
     pub meter_blocks: Vec<f32>,
+    pub file: Vec<u8>,
 }
 
 /// The lengths, in elements, of the buffers that came beside an answer's form.
@@ -149,7 +206,14 @@ pub struct AnswerBuffers {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnswerForm {
     Rendered(RenderedForm),
-    Drafted { json: String },
+    Drafted {
+        json: String,
+    },
+    /// A made file's figures and the length of the file that came beside the form.
+    Made {
+        figures: MadeFigures,
+        size: usize,
+    },
     Failed(Failure),
 }
 
@@ -243,22 +307,40 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
             start_tick,
             end_tick,
             files,
-        } => {
-            form.u32(RENDER_REQUEST);
-            form.text(project_text);
-            form.u64(*start_tick);
-            form.optional_u64(*end_tick);
-            form.count(files.len());
-            for file in files {
-                form.u8(match file.kind {
-                    SourceKind::Patch => PATCH_FILE,
-                    SourceKind::Kit => KIT_FILE,
-                });
-                form.text(&file.reference);
-                form.count(file.bytes.len());
-                buffers.push(file.bytes.as_slice());
-            }
-        }
+        } => write_render_fields(
+            &mut form,
+            &mut buffers,
+            RENDER_REQUEST,
+            project_text,
+            (*start_tick, *end_tick),
+            files,
+        ),
+        Request::RenderWav {
+            project_text,
+            start_tick,
+            end_tick,
+            files,
+        } => write_render_fields(
+            &mut form,
+            &mut buffers,
+            RENDER_WAV_REQUEST,
+            project_text,
+            (*start_tick, *end_tick),
+            files,
+        ),
+        Request::ExportMidi {
+            project_text,
+            start_tick,
+            end_tick,
+            files,
+        } => write_render_fields(
+            &mut form,
+            &mut buffers,
+            EXPORT_MIDI_REQUEST,
+            project_text,
+            (*start_tick, *end_tick),
+            files,
+        ),
         Request::Draft {
             file_name,
             recording,
@@ -281,10 +363,38 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
         Request::Gate(GateRequest::ExhaustMemory) => form.u32(EXHAUST_MEMORY_REQUEST),
         #[cfg(feature = "gate")]
         Request::Gate(GateRequest::NeverStart) => form.u32(NEVER_START_REQUEST),
+        #[cfg(feature = "gate")]
+        Request::Gate(GateRequest::FillMemory) => form.u32(FILL_MEMORY_REQUEST),
     }
     EncodedRequest {
         form: form.finish(),
         buffers,
+    }
+}
+
+/// A render's fields, which a WAV's and an export's requests share: its kind, the project, the
+/// range, and each file's kind and reference, its bytes a buffer beside the form.
+fn write_render_fields<'request>(
+    form: &mut Writer,
+    buffers: &mut Vec<&'request [u8]>,
+    kind: u32,
+    project_text: &str,
+    (start_tick, end_tick): (u64, Option<u64>),
+    files: &'request [GivenFile],
+) {
+    form.u32(kind);
+    form.text(project_text);
+    form.u64(start_tick);
+    form.optional_u64(end_tick);
+    form.count(files.len());
+    for file in files {
+        form.u8(match file.kind {
+            SourceKind::Patch => PATCH_FILE,
+            SourceKind::Kit => KIT_FILE,
+        });
+        form.text(&file.reference);
+        form.count(file.bytes.len());
+        buffers.push(file.bytes.as_slice());
     }
 }
 
@@ -306,7 +416,7 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
         Ok(buffer)
     };
     let request = match reader.u32()? {
-        RENDER_REQUEST => {
+        kind @ (RENDER_REQUEST | RENDER_WAV_REQUEST | EXPORT_MIDI_REQUEST) => {
             let project_text = reader.text()?;
             let start_tick = reader.u64()?;
             let end_tick = reader.optional_u64()?;
@@ -326,11 +436,25 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
                     bytes,
                 });
             }
-            Request::Render {
-                project_text,
-                start_tick,
-                end_tick,
-                files,
+            match kind {
+                RENDER_REQUEST => Request::Render {
+                    project_text,
+                    start_tick,
+                    end_tick,
+                    files,
+                },
+                RENDER_WAV_REQUEST => Request::RenderWav {
+                    project_text,
+                    start_tick,
+                    end_tick,
+                    files,
+                },
+                _ => Request::ExportMidi {
+                    project_text,
+                    start_tick,
+                    end_tick,
+                    files,
+                },
             }
         }
         DRAFT_REQUEST => {
@@ -353,6 +477,8 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
         EXHAUST_MEMORY_REQUEST => Request::Gate(GateRequest::ExhaustMemory),
         #[cfg(feature = "gate")]
         NEVER_START_REQUEST => Request::Gate(GateRequest::NeverStart),
+        #[cfg(feature = "gate")]
+        FILL_MEMORY_REQUEST => Request::Gate(GateRequest::FillMemory),
         other => return Err(refused(format!("no request is of kind {other}"))),
     };
     reader.finish()?;
@@ -389,10 +515,12 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
         left: Vec::new(),
         right: Vec::new(),
         meter_blocks: Vec::new(),
+        file: Vec::new(),
     };
     let kind = match &answer {
         Answer::Rendered(_) => RENDERED_ANSWER,
         Answer::Drafted { .. } => DRAFTED_ANSWER,
+        Answer::Made { .. } => MADE_ANSWER,
         Answer::Failed(_) => FAILED_ANSWER,
     };
     form.u32(with_memory(kind, worker_memory_bytes.is_some()));
@@ -453,6 +581,34 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             encoded.right = right;
         }
         Answer::Drafted { json } => form.text(&json),
+        Answer::Made { figures, bytes } => {
+            // Exhaustive, as a render's output is above.
+            let MadeFigures {
+                kind,
+                note_count,
+                track_count,
+                native_only_automation_events,
+                unsupported_controller_events,
+                unsupported_mixer_automation_events,
+                skipped_drum_notes,
+            } = figures;
+            form.u8(match kind {
+                MadeKind::Wav => WAV_FILE,
+                MadeKind::Midi => MIDI_FILE,
+            });
+            form.count(bytes.len());
+            for count in [
+                note_count,
+                track_count,
+                native_only_automation_events,
+                unsupported_controller_events,
+                unsupported_mixer_automation_events,
+                skipped_drum_notes,
+            ] {
+                form.count(count);
+            }
+            encoded.file = bytes;
+        }
         Answer::Failed(Failure {
             stage,
             message,
@@ -479,6 +635,7 @@ fn with_memory(kind: u32, carries_memory: bool) -> u32 {
         (_, false) => kind,
         (RENDERED_ANSWER, true) => RENDERED_WITH_MEMORY_ANSWER,
         (DRAFTED_ANSWER, true) => DRAFTED_WITH_MEMORY_ANSWER,
+        (MADE_ANSWER, true) => MADE_WITH_MEMORY_ANSWER,
         (_, true) => FAILED_WITH_MEMORY_ANSWER,
     }
 }
@@ -492,13 +649,15 @@ fn with_memory(kind: u32, _carries_memory: bool) -> u32 {
 pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswer, WireError> {
     let mut reader = Reader::open(form)?;
     let (kind, carries_memory) = match reader.u32()? {
-        kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | FAILED_ANSWER) => (kind, false),
+        kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | MADE_ANSWER | FAILED_ANSWER) => (kind, false),
         #[cfg(feature = "gate")]
         RENDERED_WITH_MEMORY_ANSWER => (RENDERED_ANSWER, true),
         #[cfg(feature = "gate")]
         DRAFTED_WITH_MEMORY_ANSWER => (DRAFTED_ANSWER, true),
         #[cfg(feature = "gate")]
         FAILED_WITH_MEMORY_ANSWER => (FAILED_ANSWER, true),
+        #[cfg(feature = "gate")]
+        MADE_WITH_MEMORY_ANSWER => (MADE_ANSWER, true),
         other => return Err(refused(format!("no answer is of kind {other}"))),
     };
     let answer = match kind {
@@ -537,6 +696,26 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
         DRAFTED_ANSWER => AnswerForm::Drafted {
             json: reader.text()?,
         },
+        MADE_ANSWER => {
+            let kind = match reader.u8()? {
+                WAV_FILE => MadeKind::Wav,
+                MIDI_FILE => MadeKind::Midi,
+                other => return Err(refused(format!("no file made is of kind {other}"))),
+            };
+            let size = reader.count()?;
+            AnswerForm::Made {
+                figures: MadeFigures {
+                    kind,
+                    note_count: reader.count()?,
+                    track_count: reader.count()?,
+                    native_only_automation_events: reader.count()?,
+                    unsupported_controller_events: reader.count()?,
+                    unsupported_mixer_automation_events: reader.count()?,
+                    skipped_drum_notes: reader.count()?,
+                },
+                size,
+            }
+        }
         _ => {
             let stage = match reader.u8()? {
                 RESOLUTION_STAGE => FailureStage::Resolution,

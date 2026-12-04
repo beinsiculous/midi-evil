@@ -229,7 +229,6 @@ pub fn render_status(
     status
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_export_status(mut status: String, native_only_events: usize) -> String {
     if native_only_events > 0 {
         status = format!(

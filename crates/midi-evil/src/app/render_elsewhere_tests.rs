@@ -98,6 +98,14 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedWorkers {
     fn let_go(&mut self, sound: HeldSound) {
         self.0.borrow_mut().let_go.push(sound);
     }
+
+    fn begin_file(
+        &mut self,
+        _request: RenderRequest,
+        _made: crate::render_elsewhere::FileMade,
+    ) -> Box<dyn crate::render_elsewhere::FileHandle> {
+        panic!("these workers render; none is asked to make a file")
+    }
 }
 
 struct ScriptedHandle {

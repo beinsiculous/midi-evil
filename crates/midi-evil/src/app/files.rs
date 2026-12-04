@@ -15,9 +15,10 @@ pub(super) const NOTHING_OPENED: &str = "Nothing opened.";
 pub(super) const NOT_SAVED: &str = "Not saved.";
 pub(super) const KEPT_NO_NEW_PROJECT: &str = "Kept the unsaved changes; no new project.";
 pub(super) const KEPT_NOTHING_OPENED: &str = "Kept the unsaved changes; nothing opened.";
-const NOTHING_EXPORTED: &str = "Nothing exported.";
-const NOTHING_IMPORTED: &str = "Nothing imported.";
-const NOTHING_RENDERED: &str = "Nothing rendered.";
+pub(super) const KEPT_NOTHING_IMPORTED: &str = "Kept the unsaved changes; nothing imported.";
+pub(super) const NOTHING_EXPORTED: &str = "Nothing exported.";
+pub(super) const NOTHING_IMPORTED: &str = "Nothing imported.";
+pub(super) const NOTHING_RENDERED: &str = "Nothing rendered.";
 
 /// "song.evil": a file as it is spoken, without the folder it is in.
 fn file_name(path: &Path) -> String {
@@ -323,6 +324,10 @@ impl StudioApp {
     }
 
     pub(super) fn export_midi(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.make_a_file_elsewhere(super::files_elsewhere::FileToMake::Midi);
+            return;
+        }
         let Some(output) = self
             .file_dialog()
             .add_filter("Standard MIDI File", &["mid"])
@@ -358,6 +363,10 @@ impl StudioApp {
     }
 
     pub(super) fn import_midi(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.import_midi_elsewhere();
+            return;
+        }
         let Some(path) = self
             .file_dialog()
             .add_filter("Standard MIDI File", &["mid", "midi"])
@@ -379,7 +388,7 @@ impl StudioApp {
         self.recording_commit_status = None;
         let discard = self.discard_changes();
         if discard == Discard::Kept {
-            self.report("Kept the unsaved changes; nothing imported.");
+            self.report(KEPT_NOTHING_IMPORTED);
             return;
         }
         let name = path
@@ -387,65 +396,78 @@ impl StudioApp {
             .and_then(|stem| stem.to_str())
             .unwrap_or("Imported MIDI")
             .to_owned();
-        let result = evil_imports::import_midi_file(path)
-            .map_err(|error| error.to_string())
-            .and_then(|performance| {
-                let skipped = performance.skipped_controller_events();
-                let bends = performance.pitch_bend_count();
-                let pressure = performance.aftertouch_count();
-                let controllers = performance.controller_count();
-                let file_indices: Vec<usize> = performance
-                    .tracks
-                    .iter()
-                    .map(|track| track.track_index)
-                    .collect();
-                Project::from_performance(name, &performance)
-                    .map(|project| (project, file_indices, skipped, bends, pressure, controllers))
-                    .map_err(|error| error.to_string())
-            });
-        match result {
-            Ok((project, file_indices, skipped, bends, pressure, controllers)) => {
-                self.completed_cancelled_status = None;
-                self.withdraw_queued_render();
-                self.stop_preview();
-                self.clear_all_sound_drafts();
-                self.project = project;
-                self.imported_track_indices = Some(file_indices);
-                self.show_about = false;
-                self.source_midi = Some(path.to_path_buf());
-                self.project.source_midi = Some(path.to_string_lossy().into_owned());
-                self.project_path = Some(path.with_extension("evil"));
-                self.roll = RollState::default();
-                self.transport = Transport::new(piano_roll::bar_ticks(&self.project));
-                self.automation = AutomationState::default();
-                self.invalidate_beats_link();
-                self.reset_history();
-                self.dirty = true;
-                let preserved = |count: usize, what: &str| {
-                    if count > 0 {
-                        format!("; {count} {what}")
-                    } else {
-                        String::new()
-                    }
-                };
-                self.report(format!(
-                    "{}Imported {}, {}, {} notes{}{}{}{}.",
-                    discard.prefix(),
-                    file_name(path),
-                    track_count(&self.project),
-                    self.project
-                        .tracks
-                        .iter()
-                        .map(|track| track.notes.len())
-                        .sum::<usize>(),
-                    preserved(bends, "pitch-bend events preserved"),
-                    preserved(pressure, "aftertouch events preserved"),
-                    preserved(controllers, "controller events preserved"),
-                    preserved(skipped, "controller or automation events not rendered"),
-                ));
-            }
+        match Imported::make(name, evil_imports::import_midi_file(path)) {
+            Ok(imported) => self.adopt_imported(
+                imported,
+                file_name(path),
+                path.to_path_buf(),
+                Some(path.with_extension("evil")),
+                discard,
+            ),
             Err(error) => self.report(format!("Could not import {}: {error}.", file_name(path))),
         }
+    }
+
+    /// An import's second half, once replacing the document is allowed: the same on every
+    /// platform. `file_name` is said; `source` is the file the import links, kept whole because a
+    /// path need not be text: the path the desktop read, or the name the browser picked. `path` is
+    /// where a Save writes, none where a place is asked for.
+    pub(super) fn adopt_imported(
+        &mut self,
+        imported: Imported,
+        file_name: String,
+        source: PathBuf,
+        path: Option<PathBuf>,
+        discard: Discard,
+    ) {
+        let Imported {
+            project,
+            file_indices,
+            skipped,
+            bends,
+            pressure,
+            controllers,
+        } = imported;
+        self.completed_cancelled_status = None;
+        self.withdraw_queued_render();
+        self.stop_preview();
+        self.clear_all_sound_drafts();
+        self.project = project;
+        self.imported_track_indices = Some(file_indices);
+        self.show_about = false;
+        self.project.source_midi = Some(source.to_string_lossy().into_owned());
+        self.source_midi = Some(source);
+        self.project_path = path;
+        self.roll = RollState::default();
+        self.transport = Transport::new(piano_roll::bar_ticks(&self.project));
+        self.automation = AutomationState::default();
+        self.invalidate_beats_link();
+        self.reset_history();
+        let stem = self.project.name.clone();
+        self.document_replaced(Some(&stem));
+        self.dirty = true;
+        let preserved = |count: usize, what: &str| {
+            if count > 0 {
+                format!("; {count} {what}")
+            } else {
+                String::new()
+            }
+        };
+        self.report(format!(
+            "{}Imported {}, {}, {} notes{}{}{}{}.",
+            discard.prefix(),
+            file_name,
+            track_count(&self.project),
+            self.project
+                .tracks
+                .iter()
+                .map(|track| track.notes.len())
+                .sum::<usize>(),
+            preserved(bends, "pitch-bend events preserved"),
+            preserved(pressure, "aftertouch events preserved"),
+            preserved(controllers, "controller events preserved"),
+            preserved(skipped, "controller or automation events not rendered"),
+        ));
     }
 
     pub(super) fn file_dialog(&mut self) -> FileDialog<'_> {
@@ -472,6 +494,10 @@ impl StudioApp {
     }
 
     pub(super) fn render_audio(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.make_a_file_elsewhere(super::files_elsewhere::FileToMake::Wav);
+            return;
+        }
         if self.batch_export_refused() {
             return;
         }
@@ -491,6 +517,10 @@ impl StudioApp {
     }
 
     pub(super) fn render_section_audio(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.make_a_file_elsewhere(super::files_elsewhere::FileToMake::SectionWav);
+            return;
+        }
         if self.batch_export_refused() {
             return;
         }
@@ -621,5 +651,43 @@ impl StudioApp {
             return;
         };
         self.start_render(PendingRender::WavExport { current, queue });
+    }
+}
+
+/// What an import makes of a Standard MIDI File, before anything of the open document is touched:
+/// the project, named from the file's stem, and what the import's sentence reports.
+pub(super) struct Imported {
+    project: Project,
+    /// Each imported track's index in the file, as the desktop marks them.
+    file_indices: Vec<usize>,
+    skipped: usize,
+    bends: usize,
+    pressure: usize,
+    controllers: usize,
+}
+
+impl Imported {
+    /// The project `performance` makes, named `name`, or why it could not be made, in the words
+    /// the desktop's sentence gives.
+    pub(super) fn make(
+        name: String,
+        performance: Result<evil_imports::Performance, evil_imports::Error>,
+    ) -> Result<Self, String> {
+        let performance = performance.map_err(|error| error.to_string())?;
+        let file_indices = performance
+            .tracks
+            .iter()
+            .map(|track| track.track_index)
+            .collect();
+        let project =
+            Project::from_performance(name, &performance).map_err(|error| error.to_string())?;
+        Ok(Self {
+            project,
+            file_indices,
+            skipped: performance.skipped_controller_events(),
+            bends: performance.pitch_bend_count(),
+            pressure: performance.aftertouch_count(),
+            controllers: performance.controller_count(),
+        })
     }
 }

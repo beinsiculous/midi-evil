@@ -655,11 +655,16 @@ export const MATRIX_ROWS = {
       await probe.press("Enter");
       await pressByTab(probe, "Keyboard notes…", ["The Keyboard notes window is open; Tab reaches it."]);
       // Open and Save as hand the choice to the browser, whose answer comes after the menu has
-      // closed. Headless Chromium answers its chooser as a person's cancel does; headless Firefox
-      // leaves it unanswered, so Open says nothing more. A headless save picker answers as a
-      // cancel does; with none, Save as downloads the project and asks whether it was kept,
-      // which Escape answers No.
+      // closed. The probe takes every chooser for the page's life, and a chooser it takes is
+      // never answered, so Chromium's is handed back to the browser here and cancelled over CDP,
+      // as a person's cancel is; headless Firefox leaves its chooser unanswered, so Open says
+      // nothing more. A headless save picker answers as a cancel does; with none, Save as
+      // downloads the project and asks whether it was kept, which Escape answers No.
       const chromium = probe.browserName === "chromium";
+      if (chromium) {
+        probe.page.off("filechooser", probe.takesChoosers);
+        await probe.cdp.send("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
+      }
       const writes = probe.savesBy === "writing";
       const answers = [
         ["Open…", chromium ? ["Nothing opened."] : []],
@@ -683,6 +688,10 @@ export const MATRIX_ROWS = {
       await step(probe, "Enter", null, ["The About window is open; Tab reaches it."]);
       // The window closes with the button that had the focus: one write says both.
       await pressByTab(probe, "Start composing", ["The piano roll is open. Alt+Page Down moves between the toolbar, the side panel and the editor. Nothing in the editor has focus"]);
+      if (chromium) {
+        await probe.cdp.send("Page.setInterceptFileChooserDialog", { enabled: false });
+        probe.page.on("filechooser", probe.takesChoosers);
+      }
     },
   },
 };

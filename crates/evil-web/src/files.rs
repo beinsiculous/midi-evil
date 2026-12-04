@@ -1,10 +1,12 @@
 //! The page's side of the application's files: a pick is an input of its own, a read is a slice of
 //! a held file, a write goes to a file a person chose through the browser's save picker and is
-//! kept for the visit, and where the browser has no such picker — or it refuses to open — a save
-//! is a download. Every promise begun here belongs to one pick, read or save, and settles into
-//! that one's own state, so an answer that arrives after its handle was dropped finds nothing to
-//! do. Each settlement is delivered by `settle::deliver`, which asks the application's context for
-//! a repaint: a quiet page would otherwise never ask after it.
+//! kept for the visit, and where the browser has no such picker — or it refuses to open on a framed
+//! page, or twice in a row — a save is a download. A file the render worker made is written or downloaded as the
+//! `Blob` it is, never as bytes, after its place is compared with what it held when it was chosen.
+//! Every promise begun here belongs to one pick, read or save, and settles into that one's own
+//! state, so an answer that arrives after its handle was dropped finds nothing to do. Each
+//! settlement is delivered by `settle::deliver`, which asks the application's context for a
+//! repaint: a quiet page would otherwise never ask after it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -12,16 +14,16 @@ use std::rc::Rc;
 
 use eframe::egui;
 use midi_evil::{
-    AbandonedWrite, FileStamp, FilesElsewhere, HeldFile, PickHandle, Picked, ReadAnswer,
+    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, PickHandle, Picked, ReadAnswer,
     ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy,
-    unchanged_since_written,
+    unchanged_since_chosen, unchanged_since_written,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
-use web_sys::{FileSystemFileHandle, FileSystemWritableFileStream, HtmlInputElement};
+use web_sys::{Blob, FileSystemFileHandle, FileSystemWritableFileStream, HtmlInputElement};
 
-use crate::held_files;
+use crate::held_files::{self, Outliving};
 use crate::settle::deliver;
 
 /// What the gate's bundle has the files do in place of the browser's own, each for a row that no
@@ -33,8 +35,22 @@ pub struct StandIns {
     pub save_to_private: bool,
     /// Saves by downloading, whatever the browser has.
     pub save_by_download: bool,
-    /// The picker refuses to open, as a framed page's does.
+    /// The picker refuses to open.
     pub picker_refuses: bool,
+    /// The picker refuses to open unless the gate has named the next private file, which then
+    /// stands in for the place a picker chose.
+    pub picker_refuses_unless_named: bool,
+    /// The page takes itself to be framed, as a refused picker asks.
+    pub framed: bool,
+    /// A private file chosen is not there until it is written, as a picker's new name may not
+    /// be: its entry is removed once it is chosen, and made again by the write.
+    pub place_absent: bool,
+    /// The look at a made file's place when it is chosen fails, or never answers.
+    pub look_at_choice_fails: bool,
+    pub look_at_choice_never: bool,
+    /// The look again at a made file's chosen place, once its body is given, waits for the gate's
+    /// word.
+    pub hold_comparison: bool,
     /// A private file chosen, a download, a read and a write's close each wait for the gate's
     /// word.
     pub hold_place: bool,
@@ -64,9 +80,11 @@ thread_local! {
     /// is let go after a time: a write that may still land must keep a save from its file.
     static ABANDONED: RefCell<Vec<(u64, FileSystemFileHandle)>> = const { RefCell::new(Vec::new()) };
     static NEXT_ABANDONED: Cell<u64> = const { Cell::new(1) };
-    /// The picker refused to open once; every save of the rest of the visit that would ask for a
-    /// place downloads.
+    /// The picker refused to open on a framed page, or twice in a row; every save of the rest of
+    /// the visit that would ask for a place downloads.
     static PICKER_REFUSED: Cell<bool> = const { Cell::new(false) };
+    /// The last picker asked for refused to open, and none has been chosen in or cancelled since.
+    static PICKER_REFUSED_LAST: Cell<bool> = const { Cell::new(false) };
     /// The gate's unreadable stamp has been given.
     static STAMP_LEFT_UNREAD: Cell<bool> = const { Cell::new(false) };
     /// Waits for the gate's word, by what each waits for.
@@ -165,9 +183,9 @@ fn cause(error: &JsValue) -> String {
 }
 
 impl FilesElsewhere for PageFiles {
-    fn pick(&mut self, kinds: &[&str]) -> Box<dyn PickHandle> {
+    fn pick(&mut self, kind: FileKind) -> Box<dyn PickHandle> {
         let state = Rc::new(RefCell::new(PickState::default()));
-        if let Err(error) = begin_pick(&state, kinds, self.wake()) {
+        if let Err(error) = begin_pick(&state, kind.extensions(), self.wake()) {
             log::warn!("a pick could not begin: {}", cause(&error));
             state.borrow_mut().answer = Some(Picked::Cancelled);
         }
@@ -198,10 +216,16 @@ impl FilesElsewhere for PageFiles {
         held_files::let_go(file.number);
     }
 
-    fn save(&mut self, to: SaveTo, name: &str) -> Box<dyn SaveHandle> {
+    fn save(&mut self, to: SaveTo, name: &str, kind: FileKind) -> Box<dyn SaveHandle> {
         LAST_OFFERED.with(|offered| *offered.borrow_mut() = Some(name.to_owned()));
+        let apart_from = match to {
+            SaveTo::AskApartFrom(place) => Some(place.0),
+            SaveTo::Ask | SaveTo::Kept(_) => None,
+        };
         let state = Rc::new(RefCell::new(SaveState {
             offered: name.to_owned(),
+            kind: Some(kind),
+            apart_from,
             ..SaveState::default()
         }));
         // A kept place needs no picker: it is written in place even once the visit has turned to
@@ -213,12 +237,14 @@ impl FilesElsewhere for PageFiles {
                 Rc::clone(&self.stand_ins),
                 self.wake(),
             )),
-            SaveTo::Ask if self.saves_by() != SavesBy::Writing => {
+            SaveTo::Ask | SaveTo::AskApartFrom(_) if self.saves_by() != SavesBy::Writing => {
                 // Wanted at once, with no promise to settle and ask for a frame.
                 state.borrow_mut().become_a_download(false);
                 self.wake().now();
             }
-            SaveTo::Ask => ask_for_a_place(&state, name, &self.stand_ins, self.wake()),
+            SaveTo::Ask | SaveTo::AskApartFrom(_) => {
+                ask_for_a_place(&state, name, kind, &self.stand_ins, self.wake());
+            }
         }
         Box::new(PageSave {
             state,
@@ -316,7 +342,7 @@ fn settle_pick(state: &Rc<RefCell<PickState>>, file: Option<web_sys::File>, wake
         Some(file) => Picked::Picked(HeldFile {
             name: file.name(),
             size: file.size() as u64,
-            number: held_files::hold(file),
+            number: held_files::hold(file.into()),
         }),
         None => Picked::Cancelled,
     };
@@ -365,7 +391,7 @@ struct ReadState {
 
 async fn read_slice(
     state: Rc<RefCell<ReadState>>,
-    file: web_sys::File,
+    file: Blob,
     at_most: f64,
     stand_ins: Rc<StandIns>,
     wake: Wake,
@@ -405,6 +431,19 @@ impl Drop for PageRead {
 #[derive(Default)]
 struct SaveState {
     offered: String,
+    /// What is saved: a project's body is bytes; a made file's is a held `Blob`, compared when
+    /// it is given with what its place held when it was chosen.
+    kind: Option<FileKind>,
+    /// The kept place a made file's chosen place must not be the same file as.
+    apart_from: Option<u64>,
+    /// A made file's place as it was looked at when it was chosen: the file's stamp, or none for
+    /// a file not there.
+    at_choice: Option<Option<FileStamp>>,
+    /// A made file's body, given and found changed since its place was chosen, until it is
+    /// written over or the save dropped.
+    waiting_body: Option<Outliving>,
+    /// Asked to write whatever is there, before or after the body is given.
+    replace_asked: bool,
     wants: Option<SaveWants>,
     answer: Option<SaveAnswer>,
     /// The name of the file a person chose, until the application asks for it.
@@ -450,67 +489,116 @@ impl SaveState {
     }
 }
 
-fn ask_for_a_place(state: &Rc<RefCell<SaveState>>, name: &str, stand_ins: &StandIns, wake: Wake) {
+fn ask_for_a_place(
+    state: &Rc<RefCell<SaveState>>,
+    name: &str,
+    kind: FileKind,
+    stand_ins: &Rc<StandIns>,
+    wake: Wake,
+) {
+    let framed = stand_ins.framed || page_is_framed();
+    let unnamed = || NEXT_PRIVATE_NAME.with(|next| next.borrow().is_none());
+    if stand_ins.picker_refuses || (stand_ins.picker_refuses_unless_named && unnamed()) {
+        refused_picker(state, framed, &wake);
+        return;
+    }
     if stand_ins.save_to_private {
         spawn_local(choose_a_private_file(
             Rc::clone(state),
-            stand_ins.hold_place,
+            Rc::clone(stand_ins),
             wake,
         ));
         return;
     }
-    if stand_ins.picker_refuses {
-        refused_picker(state, &wake);
-        return;
-    }
     // In the command's own frame, while the gesture that asked for it still counts.
-    match show_save_picker(name) {
-        Ok(chosen) => spawn_local(place_chosen(Rc::clone(state), chosen, wake)),
-        Err(error) => picker_failed(state, &error, &wake),
+    match show_save_picker(name, kind) {
+        Ok(chosen) => spawn_local(place_chosen(
+            Rc::clone(state),
+            chosen,
+            framed,
+            Rc::clone(stand_ins),
+            wake,
+        )),
+        Err(error) => picker_failed(state, &error, framed, &wake),
     }
 }
 
-fn show_save_picker(name: &str) -> Result<Promise, JsValue> {
+/// Whether the page is inside another's frame, asked of the page itself: a picker refused there
+/// turns the visit to downloads, and refused anywhere else does so only the second time in a row.
+fn page_is_framed() -> bool {
+    web_sys::window().is_some_and(|window| {
+        let top = window.top().ok().flatten();
+        top.is_none_or(|top| !Object::is(&top, &window))
+    })
+}
+
+fn show_save_picker(name: &str, kind: FileKind) -> Result<Promise, JsValue> {
     let window = web_sys::window().ok_or("the page has no window")?;
     let picker: Function = Reflect::get(&window, &"showSaveFilePicker".into())?.dyn_into()?;
     let accept = Object::new();
+    let extension = format!(".{}", kind.extensions()[0]);
     Reflect::set(
         &accept,
-        &"application/octet-stream".into(),
-        &Array::of1(&".evil".into()),
+        &kind.media_type().into(),
+        &Array::of1(&extension.into()),
     )?;
-    let kind = Object::new();
-    Reflect::set(&kind, &"description".into(), &"MIDI Evil project".into())?;
-    Reflect::set(&kind, &"accept".into(), &accept)?;
+    let kind = {
+        let described = Object::new();
+        Reflect::set(
+            &described,
+            &"description".into(),
+            &kind.description().into(),
+        )?;
+        Reflect::set(&described, &"accept".into(), &accept)?;
+        described
+    };
     let options = Object::new();
     Reflect::set(&options, &"suggestedName".into(), &name.into())?;
     Reflect::set(&options, &"types".into(), &Array::of1(&kind))?;
     picker.call1(&window, &options)?.dyn_into()
 }
 
-async fn place_chosen(state: Rc<RefCell<SaveState>>, chosen: Promise, wake: Wake) {
+async fn place_chosen(
+    state: Rc<RefCell<SaveState>>,
+    chosen: Promise,
+    framed: bool,
+    stand_ins: Rc<StandIns>,
+    wake: Wake,
+) {
     match JsFuture::from(chosen).await {
         Ok(file) => match file.dyn_into::<FileSystemFileHandle>() {
-            Ok(file) => offer_the_file(state, file, wake).await,
+            Ok(file) => offer_the_file(state, file, stand_ins, wake).await,
             Err(_) => fail(&state, "the browser gave no file".to_owned(), &wake),
         },
-        Err(error) => picker_failed(&state, &error, &wake),
+        Err(error) => picker_failed(&state, &error, framed, &wake),
     }
 }
 
 /// A person's cancel is `AbortError`; a name the picker will not offer, `TypeError`; a picker
-/// that may not open at all — a framed page, a browser that forbids it — `SecurityError`, which
-/// turns this save and the rest of the visit to downloads.
-fn picker_failed(state: &Rc<RefCell<SaveState>>, error: &JsValue, wake: &Wake) {
+/// that may not open at all — a browser that forbids it, a picker already open — `SecurityError`
+/// or `NotAllowedError`, which the sources do not agree on, so the page asks whether it is framed
+/// instead of reading the name.
+fn picker_failed(state: &Rc<RefCell<SaveState>>, error: &JsValue, framed: bool, wake: &Wake) {
     match error_name(error).as_str() {
-        "AbortError" => answer(state, SaveAnswer::Cancelled, wake),
+        "AbortError" => {
+            PICKER_REFUSED_LAST.with(|refused| refused.set(false));
+            answer(state, SaveAnswer::Cancelled, wake);
+        }
         "TypeError" => answer(state, SaveAnswer::NameRefused, wake),
-        "SecurityError" | "NotAllowedError" => refused_picker(state, wake),
+        "SecurityError" | "NotAllowedError" => refused_picker(state, framed, wake),
         _ => fail(state, cause(error), wake),
     }
 }
 
-fn refused_picker(state: &Rc<RefCell<SaveState>>, wake: &Wake) {
+/// On a framed page the refusal turns this save and the rest of the visit to downloads; anywhere
+/// else it ends this save and no more, unless the picker refused the last time too with nothing
+/// chosen or cancelled since: a page whose picker always refuses must still be able to save.
+fn refused_picker(state: &Rc<RefCell<SaveState>>, framed: bool, wake: &Wake) {
+    let refused_before = PICKER_REFUSED_LAST.with(|refused| refused.replace(true));
+    if !framed && !refused_before {
+        answer(state, SaveAnswer::PickerRefused, wake);
+        return;
+    }
     PICKER_REFUSED.with(|refused| refused.set(true));
     let mut save = state.borrow_mut();
     if save.heard() {
@@ -532,21 +620,39 @@ fn fail(state: &Rc<RefCell<SaveState>>, cause: String, wake: &Wake) {
 
 /// The gate's stand-in for the picker: a file of the origin's private file system, named by the
 /// gate or made anew.
-async fn choose_a_private_file(state: Rc<RefCell<SaveState>>, held: bool, wake: Wake) {
-    if held {
+async fn choose_a_private_file(state: Rc<RefCell<SaveState>>, stand_ins: Rc<StandIns>, wake: Wake) {
+    if stand_ins.hold_place {
         word("place").await;
     }
+    let extension = state
+        .borrow()
+        .kind
+        .map_or("evil", |kind| kind.extensions()[0]);
     let name = NEXT_PRIVATE_NAME
         .with(|next| next.borrow_mut().take())
         .unwrap_or_else(|| {
             let made = PRIVATE_FILES_MADE.with(|made| made.get() + 1);
             PRIVATE_FILES_MADE.with(|count| count.set(made));
-            format!("private-{made}.evil")
+            format!("private-{made}.{extension}")
         });
-    match private_file(&name).await {
-        Ok(file) => offer_the_file(state, file, wake).await,
+    let chosen = match private_file(&name).await {
+        Ok(file) if stand_ins.place_absent => remove_private_file(&name).await.map(|()| file),
+        chosen => chosen,
+    };
+    match chosen {
+        Ok(file) => offer_the_file(state, file, stand_ins, wake).await,
         Err(error) => fail(&state, cause(&error), &wake),
     }
+}
+
+async fn remove_private_file(name: &str) -> Result<(), JsValue> {
+    let storage = web_sys::window()
+        .ok_or("the page has no window")?
+        .navigator()
+        .storage();
+    let directory: web_sys::FileSystemDirectoryHandle =
+        JsFuture::from(storage.get_directory()).await?.dyn_into()?;
+    JsFuture::from(directory.remove_entry(name)).await.map(drop)
 }
 
 /// The private file system's file `name`, made if it is not there.
@@ -564,8 +670,16 @@ pub async fn private_file(name: &str) -> Result<FileSystemFileHandle, JsValue> {
         .dyn_into()
 }
 
-/// A chosen file, wanted for its body unless an abandoned write is still writing it.
-async fn offer_the_file(state: Rc<RefCell<SaveState>>, file: FileSystemFileHandle, wake: Wake) {
+/// A chosen file, wanted for its body unless an abandoned write is still writing it. A made
+/// file's place is looked at first, and what it held recorded, to be compared when the body is
+/// given, however long the making takes.
+async fn offer_the_file(
+    state: Rc<RefCell<SaveState>>,
+    file: FileSystemFileHandle,
+    stand_ins: Rc<StandIns>,
+    wake: Wake,
+) {
+    PICKER_REFUSED_LAST.with(|refused| refused.set(false));
     let name = file.name();
     {
         let mut save = state.borrow_mut();
@@ -577,6 +691,35 @@ async fn offer_the_file(state: Rc<RefCell<SaveState>>, file: FileSystemFileHandl
             .borrow_mut()
             .want(SaveWants::SameAsAbandoned { name }, &wake);
         return;
+    }
+    let made_file = state
+        .borrow()
+        .kind
+        .is_some_and(|kind| kind != FileKind::Project);
+    if made_file {
+        if stand_ins.look_at_choice_never {
+            word("never").await;
+        }
+        let apart_from = state.borrow().apart_from;
+        let looked = if stand_ins.look_at_choice_fails {
+            Err("the gate failed the look".to_owned())
+        } else {
+            match is_a_kept_place(&file, apart_from).await {
+                Ok(true) => {
+                    answer(&state, SaveAnswer::OpenProjectsFile, &wake);
+                    return;
+                }
+                Ok(false) => look_at(&file).await,
+                Err(cause) => Err(cause),
+            }
+        };
+        match looked {
+            Ok(seen) => state.borrow_mut().at_choice = Some(seen),
+            Err(cause) => {
+                answer(&state, SaveAnswer::LookFailed(Some(cause)), &wake);
+                return;
+            }
+        }
     }
     let mut save = state.borrow_mut();
     if save.heard() {
@@ -606,18 +749,38 @@ async fn being_written_by_an_abandoned_save(file: &FileSystemFileHandle) -> bool
 /// the same name, since the answer guards an abandoned write from landing on a newer one, and no
 /// for any other, so another name can always be written.
 async fn same_file(file: &FileSystemFileHandle, other: &FileSystemFileHandle) -> bool {
-    let asked = Reflect::get(file, &"isSameEntry".into())
+    same_entry(file, other)
+        .await
+        .unwrap_or_else(|_| file.name() == other.name())
+}
+
+/// Whether `file` is the file of the kept place `place`, when there is one still kept: a browser
+/// that cannot say is a look that failed, in its own words.
+async fn is_a_kept_place(file: &FileSystemFileHandle, place: Option<u64>) -> Result<bool, String> {
+    let kept = place.and_then(|place| {
+        PLACES.with(|places| places.borrow().get(&place).map(|kept| kept.handle.clone()))
+    });
+    match kept {
+        Some(kept) => same_entry(file, &kept).await,
+        None => Ok(false),
+    }
+}
+
+/// The browser's `isSameEntry`: whether two handles are one file, or why it could not say.
+async fn same_entry(
+    file: &FileSystemFileHandle,
+    other: &FileSystemFileHandle,
+) -> Result<bool, String> {
+    let promise: Promise = Reflect::get(file, &"isSameEntry".into())
         .and_then(|method| method.dyn_into::<Function>())
         .and_then(|method| method.call1(file, other))
-        .and_then(|promise| promise.dyn_into::<Promise>());
-    let said = match asked {
-        Ok(promise) => JsFuture::from(promise)
-            .await
-            .ok()
-            .and_then(|same| same.as_bool()),
-        Err(_) => None,
-    };
-    said.unwrap_or_else(|| file.name() == other.name())
+        .and_then(|promise| promise.dyn_into::<Promise>())
+        .map_err(|error| cause(&error))?;
+    let same = JsFuture::from(promise)
+        .await
+        .map_err(|error| cause(&error))?;
+    same.as_bool()
+        .ok_or_else(|| "the browser did not say whether the files are one".to_owned())
 }
 
 /// A kept place is looked at before it is written again: its file's time and size against what
@@ -664,6 +827,45 @@ async fn look_at_kept_place(
     state.borrow_mut().want(wants, &wake);
 }
 
+/// A look at whatever private file now holds `name`: Firefox's handle to a removed entry does not
+/// see a file another makes under its name, as Chromium's does.
+async fn look_at_the_private_name(name: &str) -> Result<Option<FileStamp>, String> {
+    let directory = async {
+        let storage = web_sys::window()
+            .ok_or("the page has no window")?
+            .navigator()
+            .storage();
+        JsFuture::from(storage.get_directory())
+            .await?
+            .dyn_into::<web_sys::FileSystemDirectoryHandle>()
+    }
+    .await
+    .map_err(|error: JsValue| cause(&error))?;
+    match JsFuture::from(directory.get_file_handle(name)).await {
+        Ok(found) => look_at(&found.unchecked_into()).await,
+        Err(error) if error_name(&error) == "NotFoundError" => Ok(None),
+        Err(error) => Err(cause(&error)),
+    }
+}
+
+/// What a place's file is now: its stamp, none when it is not there, or why it could not be
+/// looked at.
+async fn look_at(file: &FileSystemFileHandle) -> Result<Option<FileStamp>, String> {
+    match JsFuture::from(file.get_file()).await {
+        Ok(found) => {
+            let found: web_sys::File = found
+                .dyn_into()
+                .map_err(|_| "the browser gave no file".to_owned())?;
+            Ok(Some(FileStamp {
+                modified_milliseconds: found.last_modified(),
+                size: found.size() as u64,
+            }))
+        }
+        Err(error) if error_name(&error) == "NotFoundError" => Ok(None),
+        Err(error) => Err(cause(&error)),
+    }
+}
+
 async fn stamp_of(file: &FileSystemFileHandle) -> Option<FileStamp> {
     let file: web_sys::File = JsFuture::from(file.get_file())
         .await
@@ -692,30 +894,56 @@ impl SaveHandle for PageSave {
     }
 
     fn give(&mut self, body: SaveBody) {
-        let SaveBody::Bytes(bytes) = body;
-        let download = {
+        let body = match body {
+            SaveBody::Bytes(bytes) => Body::Bytes(bytes),
+            SaveBody::Held(file) => match held_files::get(file.number) {
+                Some(blob) => Body::Blob(Outliving::new(blob)),
+                None => {
+                    fail(
+                        &self.state,
+                        "the file is no longer held".to_owned(),
+                        &self.wake,
+                    );
+                    settle_abandoned(&self.state, false, &self.wake);
+                    return;
+                }
+            },
+        };
+        let (download, compare) = {
             let mut save = self.state.borrow_mut();
             save.body_given = true;
-            save.download
+            let compare = matches!(body, Body::Blob(_)) && !save.replace_asked;
+            (save.download, compare)
         };
+        let state = Rc::clone(&self.state);
+        let stand_ins = Rc::clone(&self.stand_ins);
+        let wake = self.wake.clone();
         if download {
-            spawn_local(download_it(
-                Rc::clone(&self.state),
-                bytes,
-                Rc::clone(&self.stand_ins),
-                self.wake.clone(),
-            ));
+            spawn_local(download_it(state, body, stand_ins, wake));
+        } else if compare {
+            spawn_local(compare_then_write(state, body, stand_ins, wake));
         } else {
+            spawn_local(write_it(state, body, stand_ins, wake));
+        }
+    }
+
+    /// Writes over a changed file: a kept place's before its body is given, or a made file's
+    /// found changed when its body was.
+    fn replace(&mut self) {
+        let waiting = {
+            let mut save = self.state.borrow_mut();
+            save.replace_asked = true;
+            save.waiting_body.take()
+        };
+        if let Some(body) = waiting {
             spawn_local(write_it(
                 Rc::clone(&self.state),
-                bytes,
+                Body::Blob(body),
                 Rc::clone(&self.stand_ins),
                 self.wake.clone(),
             ));
         }
     }
-
-    fn replace(&mut self) {}
 
     fn answer(&mut self) -> Option<SaveAnswer> {
         self.state.borrow_mut().answer.take()
@@ -725,9 +953,10 @@ impl SaveHandle for PageSave {
         let number = NEXT_ABANDONED.with(|next| next.replace(next.get() + 1));
         let mut save = self.state.borrow_mut();
         save.abandoned = Some(number);
-        // Nothing is left running to settle a save never begun or already over: its truth is
-        // known now, and it holds no file another save must wait for.
-        if !save.body_given || save.answer.is_some() {
+        // Nothing is left running to settle a save never begun, already over, or whose body waits
+        // for a Replace: its truth is known now, and it holds no file another save must wait for.
+        let waiting_for_a_replace = save.waiting_body.take().is_some();
+        if !save.body_given || save.answer.is_some() || waiting_for_a_replace {
             let landed = matches!(
                 save.answer,
                 Some(SaveAnswer::Written { .. } | SaveAnswer::Downloaded { .. })
@@ -803,19 +1032,80 @@ fn settle_abandoned(state: &Rc<RefCell<SaveState>>, landed: bool, wake: &Wake) {
     settle_into(true, &mut save.settled, landed, wake);
 }
 
-/// `createWritable`, `write` and `close`; a failure at any of them is followed by `abort`, so no
-/// half-written swap file is left holding the name.
-async fn write_it(
+/// What is written or downloaded: a project's bytes, or a made file's `Blob`, which this write
+/// holds a reference of its own to until it settles.
+enum Body {
+    Bytes(Vec<u8>),
+    Blob(Outliving),
+}
+
+/// A made file's place looked at again now its body is given: written if it is as it was when it
+/// was chosen, otherwise the application asked whether to write over it, the body kept for a Yes.
+async fn compare_then_write(
     state: Rc<RefCell<SaveState>>,
-    bytes: Vec<u8>,
+    body: Body,
     stand_ins: Rc<StandIns>,
     wake: Wake,
 ) {
-    let Some(file) = state.borrow().file.clone() else {
+    let (file, at_choice) = {
+        let save = state.borrow();
+        (save.file.clone(), save.at_choice)
+    };
+    if let (Some(file), Some(at_choice)) = (file, at_choice) {
+        if stand_ins.hold_comparison {
+            word("look").await;
+        }
+        let now = if stand_ins.place_absent {
+            look_at_the_private_name(&file.name()).await
+        } else {
+            look_at(&file).await
+        }
+        .ok();
+        let (heard, replace_asked) = {
+            let save = state.borrow();
+            (save.heard(), save.replace_asked)
+        };
+        if !heard {
+            // Given up on, or dropped, while the place was looked at: nothing was written.
+            settle_abandoned(&state, false, &wake);
+            return;
+        }
+        // A Replace answered while the look was under way writes over the change.
+        if !unchanged_since_chosen(at_choice, now) && !replace_asked {
+            let Body::Blob(blob) = body else {
+                // Only a made file's Blob is compared; a project's bytes never reach here.
+                settle_abandoned(&state, false, &wake);
+                return;
+            };
+            let mut save = state.borrow_mut();
+            save.waiting_body = Some(blob);
+            let name = file.name();
+            settle_into(true, &mut save.wants, SaveWants::Changed { name }, &wake);
+            return;
+        }
+    }
+    write_it(state, body, stand_ins, wake).await;
+}
+
+/// `createWritable`, `write` and `close`; a failure at any of them is followed by `abort`, so no
+/// half-written swap file is left holding the name.
+async fn write_it(state: Rc<RefCell<SaveState>>, body: Body, stand_ins: Rc<StandIns>, wake: Wake) {
+    let Some(mut file) = state.borrow().file.clone() else {
         fail(&state, "no file was chosen".to_owned(), &wake);
         settle_abandoned(&state, false, &wake);
         return;
     };
+    // Firefox will not write through a handle whose entry was removed; Chromium makes it again.
+    if stand_ins.place_absent {
+        match private_file(&file.name()).await {
+            Ok(made) => file = made,
+            Err(error) => {
+                fail(&state, cause(&error), &wake);
+                settle_abandoned(&state, false, &wake);
+                return;
+            }
+        }
+    }
     let writable: FileSystemWritableFileStream = match JsFuture::from(file.create_writable()).await
     {
         Ok(writable) => writable.unchecked_into(),
@@ -831,7 +1121,11 @@ async fn write_it(
         return;
     }
     state.borrow_mut().writable = Some(writable.clone());
-    let written = match writable.write_with_u8_array(&bytes) {
+    let writing = match &body {
+        Body::Bytes(bytes) => writable.write_with_u8_array(bytes),
+        Body::Blob(blob) => writable.write_with_blob(blob.blob()),
+    };
+    let written = match writing {
         Ok(promise) if !stand_ins.write_fails => JsFuture::from(promise).await.map(drop),
         Ok(_) => Err(JsValue::from_str("the gate failed the write")),
         Err(error) => Err(error),
@@ -920,15 +1214,23 @@ fn closed(
     );
 }
 
-/// An `<a download>` on a `Blob` URL, revoked after its click. The browser says no more.
+/// An `<a download>` on a `Blob` URL: a project's made from its bytes and revoked after its click,
+/// a made file's of its own `Blob` and kept as the last download. The browser says no more.
 async fn download_it(
     state: Rc<RefCell<SaveState>>,
-    bytes: Vec<u8>,
+    body: Body,
     stand_ins: Rc<StandIns>,
     wake: Wake,
 ) {
     let name = state.borrow().offered.clone();
-    if let Err(error) = hand_to_the_browser(&bytes, &name) {
+    let handed = match &body {
+        Body::Bytes(bytes) => hand_to_the_browser(bytes, &name),
+        Body::Blob(blob) => {
+            held_files::keep_for_download(blob.blob()).and_then(|url| click_a_download(&url, &name))
+        }
+    };
+    drop(body);
+    if let Err(error) = handed {
         fail(&state, cause(&error), &wake);
         settle_abandoned(&state, false, &wake);
         return;
@@ -953,21 +1255,25 @@ async fn download_it(
 }
 
 fn hand_to_the_browser(bytes: &[u8], name: &str) -> Result<(), JsValue> {
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or("the page has no document")?;
     let options = web_sys::BlobPropertyBag::new();
     options.set_type("application/octet-stream");
     let parts = Array::of1(&Uint8Array::from(bytes));
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
     let url = web_sys::Url::create_object_url_with_blob(&blob)?;
-    let link = document
+    click_a_download(&url, name)?;
+    web_sys::Url::revoke_object_url(&url)
+}
+
+fn click_a_download(url: &str, name: &str) -> Result<(), JsValue> {
+    let link = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or("the page has no document")?
         .create_element("a")?
         .dyn_into::<web_sys::HtmlAnchorElement>()?;
-    link.set_href(&url);
+    link.set_href(url);
     link.set_download(name);
     link.click();
-    web_sys::Url::revoke_object_url(&url)
+    Ok(())
 }
 
 /// Resolves once the gate's bundle is given `what` as its word; a visitor's bundle never waits.

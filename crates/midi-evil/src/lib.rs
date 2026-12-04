@@ -59,9 +59,10 @@ pub use app::StudioApp;
 pub use dialogs::Dialogs;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use files_elsewhere::{
-    AbandonedWrite, FileStamp, FilesElsewhere, HeldFile, OPEN_LIMIT_BYTES, PickHandle, Picked,
-    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
-    SavesBy, project_file_name, unchanged_since_written,
+    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES,
+    IMPORT_TRACK_LIMIT, OPEN_LIMIT_BYTES, PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer,
+    SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy, project_file_name,
+    unchanged_since_chosen, unchanged_since_written,
 };
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
@@ -71,7 +72,9 @@ pub use midi_ports::{
 pub use preview_output::{
     HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
 };
-pub use render_elsewhere::{RenderElsewhere, RenderHandle, RenderRequest, SentFile};
+pub use render_elsewhere::{
+    FileHandle, FileMade, Made, RenderElsewhere, RenderHandle, RenderRequest, SentFile,
+};
 pub use render_job::{RenderError, RenderStage, RenderSuccess};
 pub use speech::{PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};

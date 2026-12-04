@@ -15,6 +15,8 @@ pub use files_elsewhere::Broken as FilesBroken;
 #[cfg(test)]
 mod files_elsewhere_tests;
 #[cfg(test)]
+mod files_made_elsewhere_tests;
+#[cfg(test)]
 mod fixture_tests;
 mod front_end;
 #[cfg(test)]
@@ -649,7 +651,9 @@ impl StudioApp {
     /// this platform renders. A render elsewhere says it has begun, since the page goes on
     /// answering meanwhile.
     fn play(&mut self, platform: crate::platform::Platform) {
-        if !self.preview_unless_too_much(platform) {
+        if let Some(sentence) = self.transport_refused_for_a_made_file(false) {
+            self.report(sentence);
+        } else if !self.preview_unless_too_much(platform) {
             self.report(crate::speech::TOO_MUCH_TO_PLAY);
         } else if platform.renders_elsewhere()
             && self.render_job.is_some()

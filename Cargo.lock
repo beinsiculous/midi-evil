@@ -1254,6 +1254,7 @@ dependencies = [
 name = "evil-render-worker"
 version = "0.1.0"
 dependencies = [
+ "evil-exports",
  "evil-imports",
  "evil-project",
  "evil-render",
@@ -1261,6 +1262,7 @@ dependencies = [
  "js-sys",
  "serde_json",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

@@ -288,7 +288,9 @@ impl StudioApp {
             AppCommand::NextSound => self.cycle_sound(false),
             AppCommand::PlayOrStop if !space_is_free => return false,
             AppCommand::PlayOrStop => {
-                if self.queued_render.is_some() {
+                if self.making_a_file_in_the_worker() {
+                    self.stop_the_file_being_made();
+                } else if self.queued_render.is_some() {
                     self.stop_transport();
                 } else if self.render_is_cancelling() {
                     self.play(platform);

@@ -12,7 +12,7 @@ use crate::files_elsewhere::{
 };
 
 /// The browser's build with its files kept by `files`, which save by writing when `writes`.
-fn elsewhere(project: Project, writes: bool) -> (Harness, ScriptedFiles) {
+pub(super) fn elsewhere(project: Project, writes: bool) -> (Harness, ScriptedFiles) {
     let mut harness = browser(project);
     let files = ScriptedFiles::default();
     files.script().writes = writes;
@@ -22,12 +22,12 @@ fn elsewhere(project: Project, writes: bool) -> (Harness, ScriptedFiles) {
 }
 
 /// A command run between frames, as a menu item's click runs it inside one, and the frame after.
-fn command(harness: &mut Harness, run: impl FnOnce(&mut StudioApp)) {
+pub(super) fn command(harness: &mut Harness, run: impl FnOnce(&mut StudioApp)) {
     run(&mut harness.app);
     harness.run(vec![]);
 }
 
-fn save(harness: &mut Harness) {
+pub(super) fn save(harness: &mut Harness) {
     harness.key(press(egui::Key::S, CONTROL));
 }
 
@@ -35,16 +35,16 @@ fn save_as(harness: &mut Harness) {
     command(harness, StudioApp::save_project_as);
 }
 
-fn open(harness: &mut Harness) {
+pub(super) fn open(harness: &mut Harness) {
     command(harness, StudioApp::open_project);
 }
 
-fn new(harness: &mut Harness) {
+pub(super) fn new(harness: &mut Harness) {
     command(harness, StudioApp::new_project);
 }
 
 /// A note added in the roll: an edit, as a person makes one.
-fn edit(harness: &mut Harness) {
+pub(super) fn edit(harness: &mut Harness) {
     if !harness.roll_focused() {
         focus_roll_in_the_browser(harness);
     }
@@ -59,13 +59,13 @@ fn undo(harness: &mut Harness) {
 }
 
 /// Answers the open question by clicking a button, and runs the frame after.
-fn answer(harness: &mut Harness, button: &str) {
+pub(super) fn answer(harness: &mut Harness, button: &str) {
     assert!(harness.app.question_is_open(), "a question is open");
     harness.click(button);
     harness.run(vec![]);
 }
 
-fn asking(harness: &Harness) -> Option<super::question::Asking> {
+pub(super) fn asking(harness: &Harness) -> Option<super::question::Asking> {
     harness
         .app
         .question
@@ -83,14 +83,14 @@ fn pick(harness: &mut Harness, files: &ScriptedFiles, name: &str, text: &str) {
     harness.run(vec![]);
 }
 
-fn read(harness: &mut Harness, files: &ScriptedFiles, text: &str) {
+pub(super) fn read(harness: &mut Harness, files: &ScriptedFiles, text: &str) {
     files.answer_read(ReadAnswer::Read(text.as_bytes().to_vec()));
     harness.run(vec![]);
     harness.run(vec![]);
 }
 
 /// A first Save by writing, its place chosen as `name` and its write closed as place `place`.
-fn save_written(harness: &mut Harness, files: &ScriptedFiles, name: &str, place: u64) {
+pub(super) fn save_written(harness: &mut Harness, files: &ScriptedFiles, name: &str, place: u64) {
     save(harness);
     files.want(SaveWants::Body {
         name: name.to_owned(),
@@ -141,7 +141,7 @@ fn save_downloaded(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
 
 /// What is announced over this frame and the next, in order: a sentence said at a frame's end is
 /// written in the frame after.
-fn said_over_two_frames(harness: &mut Harness) -> String {
+pub(super) fn said_over_two_frames(harness: &mut Harness) -> String {
     let first = spoken(harness, vec![]).announcement.unwrap_or_default();
     let second = spoken(harness, vec![]).announcement.unwrap_or_default();
     format!("{first} | {second}")

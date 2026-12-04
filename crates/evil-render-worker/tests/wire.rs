@@ -8,7 +8,8 @@ use std::cell::Cell;
 use evil_project::Project;
 use evil_render::{MemorySources, RenderOutput, SourceKind};
 use evil_render_worker::wire::{
-    self, Answer, AnswerBuffers, AnswerForm, Failure, FailureStage, GivenFile, Request,
+    self, Answer, AnswerBuffers, AnswerForm, Failure, FailureStage, GivenFile, MadeFigures,
+    MadeKind, Request,
 };
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
@@ -51,6 +52,14 @@ const LEAD: &[u8] = include_bytes!("../../../wasm-tests/fixtures/lead.json");
 const DRUMS: &[u8] = include_bytes!("../../../wasm-tests/fixtures/drums.evilkit");
 const PULSE: &[u8] = include_bytes!("../../../wasm-tests/fixtures/pulse.wav");
 const PULSE_DRAFT: &str = include_str!("../../../wasm-tests/fixtures/expected/pulse-draft.json");
+const BACH: &str = include_str!("../../../coordination/web/probes/fixtures/bach.evil");
+const BACH_EXPORT: &[u8] = include_bytes!("../../../wasm-tests/fixtures/expected/bach-export.mid");
+const MISSING_PATCH_MUTED: &str =
+    include_str!("../../../coordination/web/probes/fixtures/missing-patch-muted.evil");
+const MISSING_PATCH_MUTED_EXPORT: &[u8] =
+    include_bytes!("../../../wasm-tests/fixtures/expected/missing-patch-muted-export.mid");
+const NATIVE_ONLY_AUTOMATION: &str =
+    include_str!("../../../coordination/web/probes/fixtures/native-only-automation.evil");
 
 fn files() -> Vec<GivenFile> {
     vec![
@@ -348,7 +357,7 @@ fn a_form_of_another_version_or_with_bytes_past_its_end_is_refused() {
         json: "{}".to_owned(),
     });
     let mut other_version = encoded.form.clone();
-    other_version[0] = 2;
+    other_version[0] += 1;
     assert!(wire::decode_answer(&other_version, lengths(&encoded)).is_err());
     let mut longer = encoded.form.clone();
     longer.push(0);
@@ -412,4 +421,215 @@ fn a_draft_in_the_work_is_the_desktops_draft() {
         panic!("the draft failed");
     };
     assert_eq!(json + "\n", PULSE_DRAFT);
+}
+
+#[test]
+fn a_wav_request_and_an_export_request_round_trip_and_differ_from_a_render() {
+    let wav = Request::RenderWav {
+        project_text: SONG.to_owned(),
+        start_tick: 480,
+        end_tick: Some(1_920),
+        files: files(),
+    };
+    let export = Request::ExportMidi {
+        project_text: SONG.to_owned(),
+        start_tick: 0,
+        end_tick: None,
+        files: files(),
+    };
+    assert_eq!(round_trip(&wav), wav);
+    assert_eq!(round_trip(&export), export);
+    let render = wire::encode_request(&Request::Render {
+        project_text: SONG.to_owned(),
+        start_tick: 480,
+        end_tick: Some(1_920),
+        files: files(),
+    })
+    .form;
+    assert_ne!(wire::encode_request(&wav).form, render);
+}
+
+#[test]
+fn a_made_file_answers_with_its_figures_and_its_bytes_apart_from_the_buffers() {
+    let figures = MadeFigures {
+        kind: MadeKind::Midi,
+        note_count: 1,
+        track_count: 2,
+        native_only_automation_events: 3,
+        unsupported_controller_events: 4,
+        unsupported_mixer_automation_events: 5,
+        skipped_drum_notes: 6,
+    };
+    let encoded = wire::encode_answer(Answer::Made {
+        figures,
+        bytes: vec![7; 9],
+    });
+    assert_eq!(encoded.file, vec![7; 9]);
+    assert_eq!(
+        lengths(&encoded),
+        AnswerBuffers {
+            left: 0,
+            right: 0,
+            meter_blocks: 0
+        }
+    );
+    assert_eq!(
+        wire::decode_answer(&encoded.form, lengths(&encoded))
+            .unwrap()
+            .form,
+        AnswerForm::Made { figures, size: 9 }
+    );
+    let sent_channels = AnswerBuffers {
+        left: 1,
+        right: 1,
+        meter_blocks: 0,
+    };
+    assert!(wire::decode_answer(&encoded.form, sent_channels).is_err());
+}
+
+#[test]
+fn a_wav_in_the_work_is_the_desktops_wav_of_the_same_render() {
+    let project = Project::from_json(SONG).unwrap();
+    let mut sources = MemorySources::default();
+    sources.insert(SourceKind::Patch, "lead.json", LEAD);
+    sources.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
+    let expected = evil_render::render_project_range(&project, &sources, 480, Some(3_840)).unwrap();
+    let answer = evil_render_worker::work::answer(round_trip(&Request::RenderWav {
+        project_text: SONG.to_owned(),
+        start_tick: 480,
+        end_tick: Some(3_840),
+        files: files(),
+    }));
+    let Answer::Made { figures, bytes } = answer else {
+        panic!("the WAV failed");
+    };
+    assert_eq!(bytes, expected.sound.to_wav_bytes().unwrap());
+    assert_eq!(figures.kind, MadeKind::Wav);
+    assert_eq!(
+        (
+            figures.note_count,
+            figures.track_count,
+            figures.skipped_drum_notes
+        ),
+        (
+            expected.note_count,
+            expected.track_count,
+            expected.skipped_drum_notes
+        )
+    );
+}
+
+#[test]
+fn an_export_in_the_work_is_the_desktops_export_and_the_recorded_file() {
+    let project = Project::from_json(SONG).unwrap();
+    let mut sources = MemorySources::default();
+    sources.insert(SourceKind::Patch, "lead.json", LEAD);
+    sources.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
+    let expected = evil_exports::export_native_project(&project, &sources).unwrap();
+    let export = |project_text: &str, files| {
+        evil_render_worker::work::answer(round_trip(&Request::ExportMidi {
+            project_text: project_text.to_owned(),
+            start_tick: 0,
+            end_tick: None,
+            files,
+        }))
+    };
+    let Answer::Made { figures, bytes } = export(SONG, files()) else {
+        panic!("the export failed");
+    };
+    assert_eq!(bytes, expected.data);
+    assert_eq!(
+        figures,
+        MadeFigures {
+            kind: MadeKind::Midi,
+            note_count: expected.note_count,
+            track_count: expected.track_count,
+            native_only_automation_events: expected.native_only_mixer_automation_events,
+            unsupported_controller_events: 0,
+            unsupported_mixer_automation_events: 0,
+            skipped_drum_notes: 0,
+        }
+    );
+    // The file the browser gate's export of `bach` is held to.
+    let Answer::Made { bytes, .. } = export(BACH, Vec::new()) else {
+        panic!("the export of bach failed");
+    };
+    assert_eq!(bytes, BACH_EXPORT);
+}
+
+/// The worker's export of `project_text` given `files`.
+fn exported(project_text: &str, files: Vec<GivenFile>) -> Answer {
+    evil_render_worker::work::answer(round_trip(&Request::ExportMidi {
+        project_text: project_text.to_owned(),
+        start_tick: 0,
+        end_tick: None,
+        files,
+    }))
+}
+
+#[test]
+fn a_muted_track_on_a_patch_file_given_exports_to_the_recorded_native_bytes() {
+    let mut sources = MemorySources::default();
+    sources.insert(SourceKind::Patch, "patches/missing.json", LEAD);
+    let native = evil_exports::export_native_project(
+        &Project::from_json(MISSING_PATCH_MUTED).unwrap(),
+        &sources,
+    )
+    .unwrap();
+    assert_eq!(native.data, MISSING_PATCH_MUTED_EXPORT);
+    // The file the browser gate's export of `missing-patch-muted`, given the patch, is held to.
+    let given = vec![GivenFile {
+        kind: SourceKind::Patch,
+        reference: "patches/missing.json".to_owned(),
+        bytes: LEAD.to_vec(),
+    }];
+    let Answer::Made { bytes, .. } = exported(MISSING_PATCH_MUTED, given) else {
+        panic!("the export of the muted patch's project failed");
+    };
+    assert_eq!(bytes, MISSING_PATCH_MUTED_EXPORT);
+}
+
+#[test]
+fn native_only_automation_is_counted_in_the_exports_figures() {
+    let Answer::Made { figures, .. } = exported(NATIVE_ONLY_AUTOMATION, Vec::new()) else {
+        panic!("the export of native-only automation failed");
+    };
+    assert_eq!(figures.native_only_automation_events, 3);
+    assert_eq!(figures.note_count, 3);
+}
+
+#[test]
+fn an_export_that_cannot_be_made_fails_in_the_exports_own_words() {
+    let mut project = Project::from_json(SONG).unwrap();
+    project.tracks.truncate(1);
+    let template = project.tracks[0].clone();
+    for index in 0..16 {
+        let mut track = template.clone();
+        track.name = format!("Lead {index}");
+        project.tracks.push(track);
+    }
+    let mut instruments = project.instruments.clone();
+    for index in 0..16 {
+        let mut instrument = instruments[project.tracks[0].instrument].clone();
+        instrument.name = format!("Lead {index}");
+        instruments.push(instrument);
+        project.tracks[index + 1].instrument = instruments.len() - 1;
+    }
+    project.instruments = instruments;
+    let mut sources = MemorySources::default();
+    sources.insert(SourceKind::Patch, "lead.json", LEAD);
+    sources.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
+    let expected = evil_exports::export_native_project(&project, &sources)
+        .expect_err("sixteen melodic instruments do not fit the channels");
+    let answer = evil_render_worker::work::answer(Request::ExportMidi {
+        project_text: serde_json::to_string(&project).unwrap(),
+        start_tick: 0,
+        end_tick: None,
+        files: files(),
+    });
+    let Answer::Failed(failure) = answer else {
+        panic!("an export that cannot be made was made");
+    };
+    assert_eq!(failure.stage, FailureStage::Render);
+    assert_eq!(failure.message, expected.to_string());
 }

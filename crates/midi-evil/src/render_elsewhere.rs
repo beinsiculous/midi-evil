@@ -4,13 +4,15 @@
 //! back; the library names no browser API. Here too is the one request gathered at Play for it —
 //! the project's text and the files its sounding tracks need, each read once — so that what is
 //! estimated is exactly what is sent, and a queued render sends the project as it was when Play
-//! was pressed.
+//! was pressed. A file made elsewhere — a WAV of the mix, or the project's Standard MIDI File —
+//! is begun through the same seam and answers with a file the front end holds, never its bytes.
 
 use std::collections::BTreeSet;
 
 use evil_project::Project;
 use evil_render::{InstrumentSources, SourceError, SourceKind};
 
+use crate::files_elsewhere::HeldFile;
 use crate::preview_output::HeldSound;
 use crate::render_job::{RenderError, RenderStage, RenderSuccess};
 
@@ -22,6 +24,45 @@ pub trait RenderElsewhere {
 
     /// Lets go of a held sound that will not be played.
     fn let_go(&mut self, sound: HeldSound);
+
+    /// Begins making a file of `made` from `request`, elsewhere, and gives back what to ask of it.
+    /// The file it answers with is held among the front end's files, and let go through
+    /// `FilesElsewhere::let_go`.
+    fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle>;
+}
+
+/// The kind of file made elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileMade {
+    /// The project's Standard MIDI File, as the desktop exports it.
+    Midi,
+    /// The mix of the request's range, as the desktop renders it to a WAV.
+    Wav,
+}
+
+/// A file made elsewhere: the file, held, and the figures its sentence gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub file: HeldFile,
+    pub note_count: usize,
+    pub track_count: usize,
+    /// For a MIDI file: the mixer automation the file cannot carry.
+    pub native_only_automation_events: usize,
+    /// For a WAV: what the render reported it could not render.
+    pub unsupported_controller_events: usize,
+    pub unsupported_mixer_automation_events: usize,
+    pub skipped_drum_notes: usize,
+}
+
+/// One file begun elsewhere.
+pub trait FileHandle {
+    /// Whether it has answered: nothing yet, then once the file made or why it failed. Asked once
+    /// a frame, and never again once it has answered.
+    fn answer(&mut self) -> Option<Result<Made, RenderError>>;
+
+    /// Stops the making wherever it has got to and lets go of anything it holds, an answer not
+    /// yet read among them.
+    fn cancel(&mut self);
 }
 
 /// One render begun elsewhere.
@@ -79,6 +120,15 @@ impl RenderElsewhere for () {
     }
 
     fn let_go(&mut self, _sound: HeldSound) {}
+
+    fn begin_file(&mut self, _request: RenderRequest, _made: FileMade) -> Box<dyn FileHandle> {
+        FailedFile::boxed(RenderError::new(
+            RenderStage::Render,
+            crate::speech::render_worker_failure(
+                &crate::speech::RenderWorkerFailure::CouldNotLoad(None),
+            ),
+        ))
+    }
 }
 
 /// A render that answered before it was begun.
@@ -87,6 +137,25 @@ pub(crate) struct Answered(pub(crate) Option<Result<RenderSuccess, RenderError>>
 impl RenderHandle for Answered {
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
         self.0.take()
+    }
+
+    fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// A file that failed before it was begun.
+pub(crate) struct FailedFile(pub(crate) Option<RenderError>);
+
+impl FailedFile {
+    pub(crate) fn boxed(error: RenderError) -> Box<dyn FileHandle> {
+        Box::new(Self(Some(error)))
+    }
+}
+
+impl FileHandle for FailedFile {
+    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+        self.0.take().map(Err)
     }
 
     fn cancel(&mut self) {
@@ -115,12 +184,6 @@ pub(crate) fn gather(
     start_tick: u64,
     end_tick: Option<u64>,
 ) -> Result<RenderRequest, RenderError> {
-    let project_text = serde_json::to_string(project).map_err(|error| {
-        RenderError::new(
-            RenderStage::Resolution,
-            format!("could not write the project for its render: {error}"),
-        )
-    })?;
     let sounding: BTreeSet<(SourceKind, &str)> = project
         .tracks
         .iter()
@@ -128,9 +191,37 @@ pub(crate) fn gather(
         .filter_map(|track| project.instruments.get(track.instrument))
         .map(|instrument| evil_render::instrument_reference(&instrument.source))
         .collect();
+    gather_files(project, sources, start_tick, end_tick, |kind, reference| {
+        sounding.contains(&(kind, reference))
+    })
+}
+
+/// The request an export of `project` sends: its text, and the files of every instrument it names,
+/// a muted track's among them, since the export loads each track's patch whether or not it sounds.
+/// A file the sources do not hold, or fail to read, is as `gather` leaves it.
+pub(crate) fn gather_every_instrument(
+    project: &Project,
+    sources: &dyn InstrumentSources,
+) -> Result<RenderRequest, RenderError> {
+    gather_files(project, sources, 0, None, |_, _| true)
+}
+
+fn gather_files(
+    project: &Project,
+    sources: &dyn InstrumentSources,
+    start_tick: u64,
+    end_tick: Option<u64>,
+    wanted: impl Fn(SourceKind, &str) -> bool,
+) -> Result<RenderRequest, RenderError> {
+    let project_text = serde_json::to_string(project).map_err(|error| {
+        RenderError::new(
+            RenderStage::Resolution,
+            format!("could not write the project for its render: {error}"),
+        )
+    })?;
     let mut files = Vec::new();
     for (kind, reference) in evil_render::required_sources(project) {
-        if !sounding.contains(&(kind, reference.as_str())) {
+        if !wanted(kind, reference.as_str()) {
             continue;
         }
         match sources.read(kind, &reference, read_limit(kind)) {

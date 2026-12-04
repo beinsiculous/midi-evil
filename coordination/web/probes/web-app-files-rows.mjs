@@ -56,6 +56,7 @@ const sentence = {
   notAProject: (name) => `Could not open ${name}: it is not a MIDI Evil project.`,
   couldNotOpen: (name) => `Could not open ${name}: `,
   linkNotKept: "Its MIDI link was not kept in the copy.",
+  pickerWouldNotAsk: (name) => `The browser would not ask where ${name} goes; try again.`,
   pickerRefused: "The browser would not ask where to save, so a new file is downloaded, now and for the rest of this visit; a file already chosen is still written where it is.",
 };
 
@@ -159,7 +160,7 @@ function privateNames(probe) {
 // fixture and any control's setting kept.
 function reopenWith(probe, query) {
   const url = new URL(probe.url);
-  for (const name of ["save-to", "picker", "place", "look", "read", "write", "stamp", "download"]) url.searchParams.delete(name);
+  for (const name of ["save-to", "picker", "framed", "place", "look", "look-at-choice", "read", "write", "stamp", "download"]) url.searchParams.delete(name);
   for (const [name, value] of new URLSearchParams(query)) url.searchParams.set(name, value);
   return probe.open(url.toString());
 }
@@ -794,14 +795,41 @@ const ROWS = {
   },
 
   "save-when-the-picker-refuses": {
-    title: "A picker that refuses to open (?picker=refuses) turns the save, and the visit, to downloads, said once",
+    title: "A picker that refuses to open on a page that is not framed ends the save and turns nothing; refused again, none chosen or cancelled between, it turns the save, and the visit, to downloads, said once; one chosen between, the next is asked for again; framed (?framed=yes), the first refusal turns them",
     fixture: "three-notes",
     query: "picker=refuses",
     savesBy: ["writing"],
     async run(probe) {
       await edit(probe);
+      const refused = await save(probe, "Control+S, the picker refusing on a page not framed");
+      const unframed = await untilWritten(probe, sentence.pickerWouldNotAsk("three-notes.evil"), "the unframed refusal", writesOf(refused));
+      probe.check(!saidIn(unframed, sentence.pickerRefused), "the unframed refusal turned the visit to downloads");
+      probe.check((await published(probe)).savesBy === "writing", "the unframed refusal turned the visit to downloads");
+      probe.check((await probe.read()).unsaved, "the unframed refusal marked the document saved");
+      // A picker that always refuses must still let the page save.
+      const again = await saveByDownload(probe, () => save(probe, "Control+S, the picker refusing a second time in a row"));
+      let writes = await untilWritten(probe, sentence.pickerRefused, "the second refusal in a row", writesOf(again.pressed));
+      await untilWritten(probe, sentence.wasItKept("three-notes.evil"), "the second refusal's download", writes);
+      probe.check((await published(probe)).savesBy !== "writing", "the second refusal in a row did not turn the visit to downloads");
+      await answerNo(probe, "the second refusal's kept-question");
+
+      await reopenWith(probe, "picker=refuses-unless-named&save-to=private");
+      await edit(probe);
+      let pressed = await save(probe, "Control+S, the picker refusing");
+      await untilWritten(probe, sentence.pickerWouldNotAsk("three-notes.evil"), "the first refusal", writesOf(pressed));
+      await nameTheNextPrivateFile(probe, "chosen.evil");
+      pressed = await save(probe, "Control+S, a place chosen after a refusal");
+      await untilWritten(probe, sentence.saved("chosen.evil"), "the place chosen", writesOf(pressed));
+      pressed = await saveAs(probe);
+      writes = await untilWritten(probe, sentence.pickerWouldNotAsk("chosen.evil"), "a refusal after a place was chosen", writesOf(pressed));
+      writes.push(...(await writesFor(probe, 500)));
+      probe.check(!saidIn(writes, sentence.pickerRefused), "a refusal after a place was chosen turned the visit to downloads");
+      probe.check((await published(probe)).savesBy === "writing", "a refusal after a place was chosen turned the visit to downloads");
+
+      await reopenWith(probe, "picker=refuses&framed=yes");
+      await edit(probe);
       const first = await saveByDownload(probe);
-      let writes = await untilWritten(probe, sentence.pickerRefused, "the refused picker", writesOf(first.pressed));
+      writes = await untilWritten(probe, sentence.pickerRefused, "the refused picker", writesOf(first.pressed));
       await untilWritten(probe, sentence.wasItKept("three-notes.evil"), "the download", writes);
       await answerNo(probe, "the kept-question");
       const second = await saveByDownload(probe);
@@ -1095,3 +1123,10 @@ async function underTheProjectMenu(probe) {
 const KEYBOARD_NOTES_TEXT_AT = [260, 230];
 
 export const FILES_ROWS = ROWS;
+
+// What the rows of files made in the worker share with these.
+export {
+  ANSWER_MILLISECONDS, answerNo, answerYes, closingAsks, edit, expectQuestion, fixturePath, gateWord, inTheEditor, made,
+  MADE, nameTheNextPrivateFile, newProject, privateNames, privateText, projectMenu, published, reopenWith, save, saidBefore,
+  saidIn, sentence, untilWritten, wait, writePrivate, writesFor, writesOf,
+};
