@@ -3841,9 +3841,10 @@ A bound on the bodies of abandoned writes that never settle.
 **Landed 2026-12-04** as `59e00c6`, merged into `jesse` as `95e8dc2`. Built by an Opus
 executor in a worktree of its own; reviewed in code mode by codex and deepseek (the product)
 and gemini (the gate) over two rounds. The whole web gate ran once; the native gate passed on
-the tree committed. The sitting's answers are not recorded here: the batch was landed by Jesse
-without them being reported, and section 1 of `review/web-w5b2/w5b2-sitting.md` is still owed
-an answer where it has none.
+the tree committed. **The sitting passed** (Jesse, 2026-12-04, unitemised), its three questions that no row
+could answer among them: a new name is written with no false question, choosing an existing
+file does not empty it before anything is written, and a file downloaded long after the key
+that asked for it arrives.
 
 What the building changed in this section:
 
