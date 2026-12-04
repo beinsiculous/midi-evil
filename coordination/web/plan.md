@@ -3455,7 +3455,7 @@ failed for the arranger's repaint hold since `f168e5c`.
 Carried to W5b-2's section: the sitting's answers above, where they change a sentence or a
 row; and whether a download's abandoned write should settle by itself (it guards no file).
 
-### W5b-2 — MIDI in and out, and a WAV — settled 2026-12-03
+### W5b-2 — MIDI in and out, and a WAV — DONE 2026-12-04
 
 Everything above it in W5b's section stands, and W5b-1's Landed. Written against `jesse` at
 `94083ed`; file and line references are to that tree. Reviewed in plan mode by codex, gemini
@@ -3837,6 +3837,45 @@ A bound on the bodies of abandoned writes that never settle.
    too.
 4. The render worker's memory has a maximum, 2 GiB unless measured lower, for Play's renders
    too.
+
+**Landed 2026-12-04** as `59e00c6`, merged into `jesse` as `95e8dc2`. Built by an Opus
+executor in a worktree of its own; reviewed in code mode by codex and deepseek (the product)
+and gemini (the gate) over two rounds. The whole web gate ran once; the native gate passed on
+the tree committed. The sitting's answers are not recorded here: the batch was landed by Jesse
+without them being reported, and section 1 of `review/web-w5b2/w5b2-sitting.md` is still owed
+an answer where it has none.
+
+What the building changed in this section:
+
+- **Import has two limits**: 4 MiB, and 512 tracks counted from the file's `MTrk` chunks —
+  not from its header, which the importer does not hold a file to, and through a RIFF
+  wrapper. The sentence names no count: "Could not import NAME: it has more tracks than the
+  browser imports (512)."
+- **A refused picker on an unframed page turns the visit to downloads at the second refusal
+  in a row**, so a page whose picker always refuses can still save; one chosen or cancelled
+  between starts the count again.
+- **A made file chosen over the open project's own file is refused** by the browser's
+  same-entry question: "NAME is the open project's file; choose another." This was left out
+  above and is built.
+- **`WAV_BYTES_MEBIBYTES_A_MINUTE` is 31.2**, not 11: a quiet section's WAV peaks 352 MiB
+  over Play, and Play's own estimate for silence is about half too low, which is filed and
+  not this batch's. A sounding one-track WAV is admitted to about 9.6 minutes.
+  `WORKER_MAXIMUM_MEBIBYTES` is 2048, filled to 2046 with the page alive in both browsers;
+  `WRITE_MEBIBYTES_A_SECOND` is 300. A `Blob` posted from a worker is not copied; Firefox
+  copies it to download it (1.4 GiB resident for 341 MiB).
+- A made file's Replace question says "since it was chosen"; its abandoned write that lands
+  says "The earlier write of NAME finished after all."
+- The frame in which a worker at its maximum is ended is printed and not bounded: Chromium
+  frees its memory on the page's thread.
+- **The first batch's probe had broken a row.** `takesChoosers`, added after W5b-1's last
+  whole run, kept Chromium's cancel from the page, so `windows-and-the-project-menu` failed
+  on `jesse` from `aa3cbd8` until this batch; only the files group had been run again. A
+  probe changed after a whole run is followed by a whole run.
+- The desktop's import keeps the path it was given, which a first draft of this batch had
+  rebuilt from its lossy text.
+
+Left with an issue each: Play's silence estimate; the margin of `export-midi-large`'s frame
+bound in Chromium on a loaded machine.
 
 ### W5b-3 — stems, sound files, recovery — constraints, its section to follow
 

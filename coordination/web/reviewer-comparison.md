@@ -172,6 +172,10 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 71 | W5b-2 draft 6 (plan) | gemini | 8 | 7 | 1 | 0 | refuted by the tree: a stopped render's worker is terminated | — |
 | 71 | W5b-2 draft 6 (plan) | deepseek | 12 | 12 | 0 | 0 | the render's gathering leaves out a muted track's patch, which the export loads | — |
 | 72 | W5b-2 draft 7 (plan) | codex | 3 | 2 | 0 | 1 | a place absent when chosen is never compared again | — |
+| 73 | W5b-2 (code) | codex | 5 | 3 | 2 | 0 | "Desktop import can redirect a later Save to the wrong MIDI file" | refuted: files left out of the diff it was shown |
+| 73 | W5b-2 (code) | deepseek | 7 | 4 | 3 | 0 | a write abandoned during its comparison never settles | refuted: the gate half and untracked files it was not shown |
+| 73 | W5b-2, the gate (code) | gemini | 4 | 4 | 0 | 0 | the rows switch skips negative controls on comma-separated input | — |
+| 74 | W5b-2 round 2 (code) | codex | 3 | 1 | 2 | 0 | "Export can overwrite the saved project while leaving it marked saved" | the same two refuted again |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
