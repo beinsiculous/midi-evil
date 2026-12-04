@@ -54,7 +54,13 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   charged for its own minutes; `missing-patch` — three notes on a patch file nobody gives;
   `missing-patch-muted` — `long` beside a muted track on such a file; `large-kit` — a drum track
   on `large.evilkit`, which only the gate's `?give=large-kit` gives; `take-over-a-long-render` —
-  an empty track a take records into, and eight minutes of a note a beat beside it.
+  an empty track a take records into, and eight minutes of a note a beat beside it;
+  `one-track-at-the-wav-limit` and `chords-at-the-wav-limit` — `one-track-at-the-limit` cut to
+  1,156 notes and `chords-at-the-limit` to 160 bars, as long as a WAV of each is estimated to fit
+  (`the_wav_fixtures_are_as_long_as_a_wav_admits_and_a_bar_more_is_refused` holds them);
+  `quiet-for-a-section` — `three-notes` at 48 kHz, whose section to bar 576, all but its first
+  bar silent, is the longest section a WAV admits; `native-only-automation` — `three-notes` with
+  three send-gain automation events a MIDI file cannot carry, beside one of gain.
 
 Steps, run in command-line order:
 
@@ -414,18 +420,20 @@ why it fails. Three are copies of the visitor's bundle with one line put into it
 gate's bundle with one line put into its page, `worker-swallows-its-trap` a copy of the gate's
 bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
 the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
-files' six each by `files-control=` and its name). Each control runs under the deadline of the group its row is in. A control filed under a group
+files' fourteen each by `files-control=` and its name). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but thirty-eight. How the page saves — by writing where the browser has a save picker,
+controls but fifty-four. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all thirty-eight controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all fifty-four controls
 failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names
 the groups (`WEB_APP_ONLY_GROUPS="files worker"`) and `WEB_APP_ONLY_BROWSERS` the browsers, and
-each control then runs only with the group its row is in. A part that holds ends "PART ONLY, and
+each control then runs only with the group its row is in. With exactly one group named,
+`WEB_APP_ONLY_ROWS` narrows it to the rows it names, by spaces or commas, and a control then runs
+only when its row is among them; rows named with no group or with several are refused, exit 2. A part that holds ends "PART ONLY, and
 so not the gate" with the number of controls it ran, never with the gate's own last line: every
 row leans on what the other groups hold, so only the whole run judges a change.
 

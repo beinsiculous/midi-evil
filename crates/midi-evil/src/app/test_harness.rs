@@ -296,6 +296,216 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
     }
 
     fn let_go(&mut self, _sound: crate::preview_output::HeldSound) {}
+
+    /// The file made by the worker's own work, through the wire both ways, on a thread; its bytes
+    /// kept by this thread under the held file's number, as the page holds the file.
+    fn begin_file(
+        &mut self,
+        request: crate::render_elsewhere::RenderRequest,
+        made: crate::render_elsewhere::FileMade,
+    ) -> Box<dyn crate::render_elsewhere::FileHandle> {
+        use evil_render_worker::wire;
+        let files = request
+            .files
+            .into_iter()
+            .map(|file| wire::GivenFile {
+                kind: file.kind,
+                reference: file.reference,
+                bytes: file.bytes,
+            })
+            .collect();
+        let request = match made {
+            crate::render_elsewhere::FileMade::Wav => wire::Request::RenderWav {
+                project_text: request.project_text,
+                start_tick: request.start_tick,
+                end_tick: request.end_tick,
+                files,
+            },
+            crate::render_elsewhere::FileMade::Midi => wire::Request::ExportMidi {
+                project_text: request.project_text,
+                start_tick: request.start_tick,
+                end_tick: request.end_tick,
+                files,
+            },
+        };
+        let encoded = wire::encode_request(&request);
+        let form = encoded.form.clone();
+        let buffers: Vec<Vec<u8>> = encoded
+            .buffers
+            .iter()
+            .map(|buffer| buffer.to_vec())
+            .collect();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let request = wire::decode_request(&form, buffers).expect("the request reads back");
+            let _ = sender.send(wire::encode_answer(evil_render_worker::work::answer(
+                request,
+            )));
+        });
+        Box::new(FileInThisProcess {
+            receiver,
+            asked: false,
+        })
+    }
+}
+
+thread_local! {
+    /// The bytes of each file made in this process, by its held number.
+    static MADE_IN_THIS_PROCESS: RefCell<Vec<(u64, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The bytes of the file made in this process that is held as `number`.
+pub(super) fn made_in_this_process(number: u64) -> Option<Vec<u8>> {
+    MADE_IN_THIS_PROCESS.with(|made| {
+        made.borrow()
+            .iter()
+            .find(|(held, _)| *held == number)
+            .map(|(_, bytes)| bytes.clone())
+    })
+}
+
+/// A file being made on its thread; like a worker's, never had in the frame it was begun.
+struct FileInThisProcess {
+    receiver: std::sync::mpsc::Receiver<evil_render_worker::wire::EncodedAnswer>,
+    asked: bool,
+}
+
+impl crate::render_elsewhere::FileHandle for FileInThisProcess {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>> {
+        use evil_render_worker::wire;
+        if !std::mem::replace(&mut self.asked, true) {
+            return None;
+        }
+        let encoded = self.receiver.try_recv().ok()?;
+        let decoded = wire::decode_answer(
+            &encoded.form,
+            wire::AnswerBuffers {
+                left: 0,
+                right: 0,
+                meter_blocks: 0,
+            },
+        )
+        .expect("the answer reads back");
+        Some(match decoded.form {
+            wire::AnswerForm::Made { figures, size } => {
+                assert_eq!(size, encoded.file.len());
+                let number = MADE_IN_THIS_PROCESS.with(|made| {
+                    let mut made = made.borrow_mut();
+                    let number = 1_000 + made.len() as u64;
+                    made.push((number, encoded.file));
+                    number
+                });
+                Ok(crate::render_elsewhere::Made {
+                    file: crate::files_elsewhere::HeldFile {
+                        number,
+                        name: String::new(),
+                        size: size as u64,
+                    },
+                    note_count: figures.note_count,
+                    track_count: figures.track_count,
+                    native_only_automation_events: figures.native_only_automation_events,
+                    unsupported_controller_events: figures.unsupported_controller_events,
+                    unsupported_mixer_automation_events: figures
+                        .unsupported_mixer_automation_events,
+                    skipped_drum_notes: figures.skipped_drum_notes,
+                })
+            }
+            wire::AnswerForm::Failed(failure) => Err(crate::render_job::RenderError {
+                stage: crate::render_job::RenderStage::Render,
+                message: failure.message,
+                cancelled: failure.cancelled,
+            }),
+            other => panic!("a file was answered with {other:?}"),
+        })
+    }
+
+    fn cancel(&mut self) {}
+}
+
+/// Files made elsewhere when a test says: each one begun is recorded with what it was to make,
+/// answered with what the test gives, and its cancellations counted. A render begun through it
+/// never answers.
+#[derive(Clone, Default)]
+pub(super) struct ScriptedMaker(pub(super) Rc<RefCell<MakerScript>>);
+
+#[derive(Default)]
+pub(super) struct MakerScript {
+    pub(super) begun: Vec<(
+        crate::render_elsewhere::RenderRequest,
+        crate::render_elsewhere::FileMade,
+    )>,
+    answer: Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>>,
+    pub(super) cancelled: usize,
+    pub(super) renders: usize,
+}
+
+impl ScriptedMaker {
+    pub(super) fn script(&self) -> std::cell::RefMut<'_, MakerScript> {
+        self.0.borrow_mut()
+    }
+
+    /// The file being made answers with a file held as `number`, of `size` bytes, of `notes`
+    /// notes from `tracks` tracks.
+    pub(super) fn made(&self, number: u64, size: u64, notes: usize, tracks: usize) {
+        self.script().answer = Some(Ok(crate::render_elsewhere::Made {
+            file: crate::files_elsewhere::HeldFile {
+                number,
+                name: String::new(),
+                size,
+            },
+            note_count: notes,
+            track_count: tracks,
+            native_only_automation_events: 0,
+            unsupported_controller_events: 0,
+            unsupported_mixer_automation_events: 0,
+            skipped_drum_notes: 0,
+        }));
+    }
+
+    pub(super) fn fail(&self, message: &str) {
+        self.script().answer = Some(Err(crate::render_job::RenderError {
+            stage: crate::render_job::RenderStage::Render,
+            message: message.to_owned(),
+            cancelled: false,
+        }));
+    }
+}
+
+impl crate::render_elsewhere::RenderElsewhere for ScriptedMaker {
+    fn begin(
+        &mut self,
+        _request: crate::render_elsewhere::RenderRequest,
+    ) -> Box<dyn crate::render_elsewhere::RenderHandle> {
+        self.script().renders += 1;
+        Box::new(crate::render_elsewhere::Answered(None))
+    }
+
+    fn let_go(&mut self, _sound: crate::preview_output::HeldSound) {}
+
+    fn begin_file(
+        &mut self,
+        request: crate::render_elsewhere::RenderRequest,
+        made: crate::render_elsewhere::FileMade,
+    ) -> Box<dyn crate::render_elsewhere::FileHandle> {
+        self.script().begun.push((request, made));
+        Box::new(ScriptedMade(self.clone()))
+    }
+}
+
+struct ScriptedMade(ScriptedMaker);
+
+impl crate::render_elsewhere::FileHandle for ScriptedMade {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>> {
+        self.0.script().answer.take()
+    }
+
+    fn cancel(&mut self) {
+        self.0.script().cancelled += 1;
+    }
 }
 
 /// A render on its thread. Like a worker's, its answer is never had in the frame it was begun:
@@ -346,7 +556,9 @@ impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
                 message: failure.message,
                 cancelled: failure.cancelled,
             }),
-            wire::AnswerForm::Drafted { .. } => panic!("a render answered a draft"),
+            wire::AnswerForm::Drafted { .. } | wire::AnswerForm::Made { .. } => {
+                panic!("a render answered something else")
+            }
         })
     }
 
@@ -784,8 +996,11 @@ pub(super) struct FilesScript {
     live_read: Option<usize>,
     read_answer: Option<(usize, crate::files_elsewhere::ReadAnswer)>,
     pub(super) let_go: Vec<crate::files_elsewhere::HeldFile>,
-    /// Each save begun: where, and the name offered.
+    /// Each save begun: where, and the name offered; and the kind of file each was for.
     pub(super) saves: Vec<(crate::files_elsewhere::SaveTo, String)>,
+    pub(super) save_kinds: Vec<crate::files_elsewhere::FileKind>,
+    /// Each held file given as a body.
+    pub(super) held_bodies: Vec<crate::files_elsewhere::HeldFile>,
     live_save: Option<usize>,
     save_wants: Option<(usize, crate::files_elsewhere::SaveWants)>,
     save_chosen: Option<(usize, String)>,
@@ -901,15 +1116,21 @@ fn take_for<Answer>(slot: &mut Option<(usize, Answer)>, number: usize) -> Option
 }
 
 impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
-    fn pick(&mut self, kinds: &[&str]) -> Box<dyn crate::files_elsewhere::PickHandle> {
+    fn pick(
+        &mut self,
+        kind: crate::files_elsewhere::FileKind,
+    ) -> Box<dyn crate::files_elsewhere::PickHandle> {
         let mut script = self.script();
         assert!(
             script.live_pick.is_none(),
             "a pick was begun while another was held"
         );
-        script
-            .picks
-            .push(kinds.iter().map(|kind| (*kind).to_owned()).collect());
+        script.picks.push(
+            kind.extensions()
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect(),
+        );
         let number = script.number_a_handle();
         script.live_pick = Some(number);
         Box::new(ScriptedPick {
@@ -947,6 +1168,7 @@ impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
         &mut self,
         to: crate::files_elsewhere::SaveTo,
         name: &str,
+        kind: crate::files_elsewhere::FileKind,
     ) -> Box<dyn crate::files_elsewhere::SaveHandle> {
         let mut script = self.script();
         assert!(
@@ -954,6 +1176,7 @@ impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
             "a save was begun while another was held"
         );
         script.saves.push((to, name.to_owned()));
+        script.save_kinds.push(kind);
         let number = script.number_a_handle();
         script.live_save = Some(number);
         Box::new(ScriptedSave {
@@ -1051,11 +1274,13 @@ impl crate::files_elsewhere::SaveHandle for ScriptedSave {
     }
 
     fn give(&mut self, body: crate::files_elsewhere::SaveBody) {
-        let crate::files_elsewhere::SaveBody::Bytes(bytes) = body;
-        self.files
-            .script()
-            .bodies
-            .push(String::from_utf8(bytes).expect("a project is text"));
+        let mut script = self.files.script();
+        match body {
+            crate::files_elsewhere::SaveBody::Bytes(bytes) => script
+                .bodies
+                .push(String::from_utf8(bytes).expect("a project is text")),
+            crate::files_elsewhere::SaveBody::Held(file) => script.held_bodies.push(file),
+        }
     }
 
     fn replace(&mut self) {

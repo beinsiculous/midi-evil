@@ -1,6 +1,8 @@
 //! The worker's entry: what `worker.js` calls once the module is ready. A request comes in as its
 //! form and its buffers and goes out as the answer's, each buffer a fresh array the script can
-//! transfer to the page; nothing is kept between calls but the function a panic is reported to.
+//! transfer to the page; nothing is kept between calls but the function a panic is reported to. A
+//! made file goes out as one `Blob`, made from the module's own memory, which the script posts as
+//! it is: a `Blob` crosses to the page without its bytes being copied again.
 
 use std::cell::RefCell;
 
@@ -41,7 +43,8 @@ pub fn set_panic_reporter(report: Function) {
 }
 
 /// The answer to the request `form` and `buffers` make: `[form, left, right, meter blocks]`, a
-/// byte array and three arrays of `f32`, each made here and owned by nobody else.
+/// byte array and three arrays of `f32`, each made here and owned by nobody else; and for a made
+/// file a fifth, the file as a `Blob`.
 #[wasm_bindgen]
 pub fn answer_request(form: &[u8], buffers: Array) -> Array {
     let buffers = buffers
@@ -62,7 +65,25 @@ pub fn answer_request(form: &[u8], buffers: Array) -> Array {
     for channel in [&encoded.left, &encoded.right, &encoded.meter_blocks] {
         answered.push(&Float32Array::from(channel.as_slice()));
     }
+    if !encoded.file.is_empty() {
+        answered.push(&blob_of(&encoded.file));
+    }
     answered
+}
+
+/// The bytes as a `Blob`, copied once, straight from the module's memory. A `Blob` the browser
+/// will not make is none, which the page reads as an answer it cannot read.
+fn blob_of(bytes: &[u8]) -> JsValue {
+    let options = web_sys::BlobPropertyBag::new();
+    let parts = Array::new();
+    // SAFETY: a view of the module's memory is good until that memory grows, which only an
+    // allocation in this module can make it do. The view is taken last, after everything the
+    // constructor is given but the view itself; it is put in the parts by a call into JavaScript,
+    // which allocates nothing here; and the constructor copies it before it returns.
+    let view = unsafe { Uint8Array::view(bytes) };
+    parts.push(&view);
+    web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        .map_or(JsValue::UNDEFINED, JsValue::from)
 }
 
 #[cfg(not(feature = "gate"))]

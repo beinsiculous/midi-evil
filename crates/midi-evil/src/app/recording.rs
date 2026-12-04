@@ -12,6 +12,10 @@ impl StudioApp {
             self.stop_preview();
             return;
         }
+        if let Some(sentence) = self.transport_refused_for_a_made_file(true) {
+            self.report(sentence);
+            return;
+        }
         if self.project.tracks.is_empty() {
             self.report("Add a track before recording.");
             return;

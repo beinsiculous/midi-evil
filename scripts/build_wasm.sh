@@ -37,6 +37,12 @@ SIZE_BUDGET_MEBIBYTES=7
 # The same for the visitor's render worker, in kibibytes: a mebibyte and a half, half a mebibyte
 # over the first measured worker of the render crates alone, which was 0.99 MiB.
 WORKER_BUDGET_KIBIBYTES=1536
+# The most memory a render worker may grow to, in mebibytes. Without a maximum a worker grows to
+# four gibibytes, and a browser that cannot give that much ends the page rather than refuse the
+# allocation; at this maximum, filled a mebibyte at a time with every page written beside the
+# application at its largest and a download at its limit kept, the page lives in both browsers,
+# and an allocation past it fails inside the worker, which the page hears as its stopping.
+WORKER_MAXIMUM_MEBIBYTES=2048
 
 repository=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=lib/wasm-bindgen-tools.sh
@@ -82,10 +88,13 @@ cargo build --locked -p evil-web "${features[@]}" --profile wasm-release \
     --target wasm32-unknown-unknown --manifest-path "$repository/Cargo.toml" \
     --target-dir "$target_directory"
 wasm=$target_directory/wasm32-unknown-unknown/wasm-release/evil_web.wasm
-echo "==> $bundle worker: cargo build -p evil-render-worker ${worker_features[*]} --profile wasm-release --target wasm32-unknown-unknown"
-cargo build --locked -p evil-render-worker "${worker_features[@]}" --profile wasm-release \
+# The worker's maximum is given to its link alone, through `cargo rustc`, so the application's
+# module and the crates beneath both are built as they always are.
+worker_maximum=(-C "link-arg=--max-memory=$((WORKER_MAXIMUM_MEBIBYTES * 1048576))")
+echo "==> $bundle worker: cargo rustc -p evil-render-worker --lib ${worker_features[*]} --profile wasm-release --target wasm32-unknown-unknown -- ${worker_maximum[*]}"
+cargo rustc --locked -p evil-render-worker --lib "${worker_features[@]}" --profile wasm-release \
     --target wasm32-unknown-unknown --manifest-path "$repository/Cargo.toml" \
-    --target-dir "$target_directory"
+    --target-dir "$target_directory" -- "${worker_maximum[@]}"
 worker_wasm=$target_directory/wasm32-unknown-unknown/wasm-release/evil_render_worker.wasm
 worker_script=$repository/crates/evil-web/worker.js
 unstamped=midi-evil-build-unstamped

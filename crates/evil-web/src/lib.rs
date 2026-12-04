@@ -141,10 +141,14 @@ async fn start_on_canvas() -> Result<(), JsValue> {
         .await
 }
 
-/// Ends every render still running and lets go of a held sound when the page is left: a worker
-/// would end with its page all the same, but a page kept for going back keeps what it holds.
+/// Ends every render still running and lets go of a held sound and the last download when the
+/// page is left: a worker would end with its page all the same, but a page kept for going back
+/// keeps what it holds.
 fn end_every_render_when_the_page_leaves(window: &web_sys::Window) -> Result<(), JsValue> {
-    let leaving = Closure::<dyn FnMut()>::new(worker::end_every_render);
+    let leaving = Closure::<dyn FnMut()>::new(|| {
+        worker::end_every_render();
+        held_files::let_go_of_the_last_download();
+    });
     window.add_event_listener_with_callback("pagehide", leaving.as_ref().unchecked_ref())?;
     // The page's own listener, for the page's life.
     leaving.forget();

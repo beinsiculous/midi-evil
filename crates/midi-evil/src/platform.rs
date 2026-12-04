@@ -31,8 +31,10 @@ pub enum Shown {
     RelinkMidi,
     /// Export MIDI, in the Project menu and in the export row.
     ExportMidi,
-    /// The WAV renders, the track stems and the arrangement parts, wherever they are offered.
+    /// Render WAV and Render section WAV, in the Project menu and in the export row.
     WavRenders,
+    /// The track stems and the arrangement parts, wherever they are offered.
+    StemsAndParts,
     /// The toolbar's Export toggle and the row it shows.
     ExportRow,
     /// Load files…, in the sound bar and in the sound library.
@@ -46,18 +48,15 @@ pub enum Shown {
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
 /// its line: the views that have no keyboard model yet, the controls that need a file, a device
 /// or a renderer a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 14] = [
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 11] = [
     Shown::View(View::Mixer),
     Shown::View(View::Synth),
     Shown::View(View::Keyboard),
     Shown::View(View::Pads),
     Shown::Automation,
-    Shown::ImportMidi,
     Shown::RecoverRhythmFromWav,
     Shown::RelinkMidi,
-    Shown::ExportMidi,
-    Shown::WavRenders,
-    Shown::ExportRow,
+    Shown::StemsAndParts,
     Shown::LoadSoundFiles,
     Shown::MovingWindows,
     Shown::ResizingTheSidePanel,
@@ -96,6 +95,25 @@ impl Platform {
             Self::Desktop => false,
             Self::Browser => {
                 estimated_worker_mebibytes(project, end_tick, request_bytes)
+                    > BROWSER_WORKER_MEBIBYTES
+            }
+        }
+    }
+
+    /// Whether a WAV of `project` from `start_tick` to `end_tick` — to where its sound ends, when
+    /// none — that sends `request_bytes` is more than this platform renders: a render's estimate,
+    /// and beside it the WAV's bytes, which the worker holds as well as the sound they encode.
+    pub fn wav_renders_too_much(
+        self,
+        project: &Project,
+        start_tick: u64,
+        end_tick: Option<u64>,
+        request_bytes: usize,
+    ) -> bool {
+        match self {
+            Self::Desktop => false,
+            Self::Browser => {
+                estimated_wav_mebibytes(project, start_tick, end_tick, request_bytes)
                     > BROWSER_WORKER_MEBIBYTES
             }
         }
@@ -183,6 +201,32 @@ fn estimated_worker_mebibytes(
         + EACH_TRACK_MEBIBYTES_A_MINUTE * all
         + SILENCE_MEBIBYTES_A_MINUTE * (range - longest).max(0.0)
         + REQUEST_TIMES_OVER * request_mebibytes
+}
+
+/// What a WAV costs the worker beside the render's estimate, a minute of the range it keeps. Its
+/// bytes alone are 11 — sixteen bits, two channels — and in Chromium a WAV of a sounding song
+/// peaked no higher than Play of it did. A quiet section is the costly one: Play of it peaked at
+/// 32.9 a minute where the render's estimate is 22, and its WAV 352 MiB above Play at 21.9 and at
+/// 31 minutes alike. This term is a tenth over what keeps that peak within the worker's estimate
+/// at the longest quiet section it admits.
+const WAV_BYTES_MEBIBYTES_A_MINUTE: f64 = 31.2;
+
+/// The estimate of a WAV from `start_tick` to `end_tick`: the render's, and the bytes of the range
+/// it keeps, which is to the longest track's sound when no end is given.
+fn estimated_wav_mebibytes(
+    project: &Project,
+    start_tick: u64,
+    end_tick: Option<u64>,
+    request_bytes: usize,
+) -> f64 {
+    let range_end = end_tick.unwrap_or_else(|| project.end_tick());
+    let longest = sound_ends(project, range_end)
+        .map(|tick| minutes_to(project, tick))
+        .fold(0.0, f64::max);
+    let end = end_tick.map_or(longest, |end_tick| minutes_to(project, end_tick));
+    let kept = (end - minutes_to(project, start_tick)).max(0.0);
+    estimated_worker_mebibytes(project, end_tick, request_bytes)
+        + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
 }
 
 /// What the browser's rule counted while it rendered on the page's own thread: for each track
@@ -383,6 +427,75 @@ mod tests {
     }
 
     /// One track of a note a beat at 120 beats a minute, `minutes` long, at `sample_rate`.
+    #[test]
+    fn a_wav_is_charged_its_bytes_beside_the_render_for_the_range_it_keeps() {
+        let project = one_track_of(4, 48_000);
+        let render = estimated_worker_mebibytes(&project, None, 0);
+        let whole = estimated_wav_mebibytes(&project, 0, None, 0);
+        assert!(
+            (whole - render - 4.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
+            "{whole}"
+        );
+        // A section keeps only its own minutes, though it is rendered from the song's start.
+        let two_minutes = 2 * 60 * 2 * u64::from(project.ticks_per_quarter);
+        let section = estimated_wav_mebibytes(&project, two_minutes, None, 0);
+        assert!(
+            (section - render - 2.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
+            "{section}"
+        );
+        // At twice the rate, twice the bytes.
+        let faster = one_track_of(4, 96_000);
+        let faster_whole = estimated_wav_mebibytes(&faster, 0, None, 0);
+        let faster_render = estimated_worker_mebibytes(&faster, None, 0);
+        assert!((faster_whole - faster_render - 8.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_wav_of_a_fixture_play_admits_may_be_refused_and_the_desktop_refuses_none() {
+        let project = fixture("one-track-at-the-limit");
+        let bytes = request_bytes(&project);
+        assert!(!Platform::Browser.renders_too_much(&project, None, bytes));
+        assert!(Platform::Browser.wav_renders_too_much(&project, 0, None, bytes));
+        assert!(!Platform::Desktop.wav_renders_too_much(&project, 0, None, bytes));
+        let bach = fixture("bach");
+        assert!(!Platform::Browser.wav_renders_too_much(&bach, 0, None, request_bytes(&bach)));
+    }
+
+    /// The end bar of the longest section of `quiet-for-a-section` a WAV admits: the gate's rows
+    /// set it, and the next bar's, as web-app-made-files-rows.mjs's `QUIET_SECTION_END_BAR` does.
+    const QUIET_SECTION_END_BAR: u64 = 576;
+
+    #[test]
+    fn the_wav_fixtures_are_as_long_as_a_wav_admits_and_a_bar_more_is_refused() {
+        for name in ["one-track-at-the-wav-limit", "chords-at-the-wav-limit"] {
+            let project = fixture(name);
+            let bytes = request_bytes(&project);
+            let estimate = estimated_wav_mebibytes(&project, 0, None, bytes);
+            assert!(
+                estimate <= BROWSER_WORKER_MEBIBYTES && estimate > BROWSER_WORKER_MEBIBYTES - 15.0,
+                "{name}: {estimate}"
+            );
+            assert!(!Platform::Browser.wav_renders_too_much(&project, 0, None, bytes));
+        }
+        let quiet = fixture("quiet-for-a-section");
+        let bytes = request_bytes(&quiet);
+        let bar = quiet.bar_ticks();
+        // The range as the transport makes it of its two boxes and Repeat section.
+        let section = |end_bar: u64| {
+            let mut transport = crate::transport::Transport::new(bar);
+            transport.set_bars(1, end_bar, bar);
+            transport.repeat = true;
+            transport.range()
+        };
+        let (start, admitted) = section(QUIET_SECTION_END_BAR);
+        assert!(!Platform::Browser.wav_renders_too_much(&quiet, start, admitted, bytes));
+        let estimate = estimated_wav_mebibytes(&quiet, start, admitted, bytes);
+        assert!(estimate > BROWSER_WORKER_MEBIBYTES - 35.0, "{estimate}");
+        let (start, longer) = section(QUIET_SECTION_END_BAR + 1);
+        assert!(Platform::Browser.wav_renders_too_much(&quiet, start, longer, 0));
+        assert!(!Platform::Browser.renders_too_much(&quiet, longer, bytes));
+    }
+
     fn one_track_of(minutes: u64, sample_rate: u32) -> Project {
         let mut project = two_tracks_of(minutes * 120);
         project.tracks.truncate(1);

@@ -70,6 +70,9 @@ function answer(request) {
     say({ kind: "stopped", panic });
     return;
   }
-  const [form, ...buffers] = answered;
-  say({ kind: "answer", form, buffers }, [form.buffer, ...buffers.map((array) => array.buffer)]);
+  // A made file comes fifth, as a Blob: posted as it is, never transferred, since a Blob is not
+  // transferable and crosses to the page without its bytes being copied.
+  const [form, left, right, meterBlocks, file] = answered;
+  const buffers = [left, right, meterBlocks];
+  say({ kind: "answer", form, buffers, file }, [form.buffer, ...buffers.map((array) => array.buffer)]);
 }

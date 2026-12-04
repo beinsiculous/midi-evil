@@ -4,43 +4,59 @@
 //!
 //! The render worker's rows ask more of it, each by a setting of the page's query, and read what
 //! it publishes beside its other markers: the transport's phase, the application's own wasm
-//! memory, the workers running and the sounds held, and the last worker's memory. The settings:
+//! memory, the workers running and the sounds held, the last worker's memory, and when the page
+//! last ended a worker. The settings:
 //!
 //! - `deadline-ms`: the worker's start deadlines, shortened; `hand-over-every`: animation frames
 //!   between one slice of a hand-over and the next, so a row can act during it;
 //! - `first-request`: the first render's request made the worker's `panic`, `exhaust-memory` or
-//!   `never-start` instead;
+//!   `never-start` instead, or `fill-memory`, which writes every page of a mebibyte at a time
+//!   until an allocation fails and says how far it got;
 //! - `give=large-kit`: the application given a kit of about 32 MiB, named `large.evilkit`;
-//!   `generate=notes-150000`: a project of 150,000 notes in one minute in place of a fixture;
+//!   `generate=`, a project in place of a fixture: `notes-N`, N notes in one minute;
+//!   `parts-20000-of-20000-notes`, a pattern of 20,000 notes in 20,000 parts;
+//!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it; and
+//!   `sixteen-melodic-tracks`, more melodic instruments than MIDI has channels for;
+//!   `give=patch`: the application given a synth patch file, named `patches/missing.json`;
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
 //!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` send a recording
 //!   to a worker for its recovery draft;
 //! - the files' stand-ins, for the rows of the files group: `save-to=private` writes into the
 //!   origin's private file system in place of the picker, `save-to=download` downloads,
-//!   `picker=refuses` refuses as a framed page's picker does; `place=slow`, `read=slow`,
-//!   `write=slow` and `download=slow` hold a private file's choice, a read, a write's close and a
-//!   download for the gate's word, `write=never` a close until then too, `read=never` a read for
-//!   good, `look=never` the look at a kept place's file for good, `stamp=unreadable-once` leaves
-//!   the first closed write's time and size unrecorded, and `write=fails` fails a write;
-//!   `files-deadline-ms` shortens the file deadlines. The
-//!   bundle publishes the files held, the places kept, the writes abandoned, the name last
-//!   offered and how the page saves, which the gate takes from it rather than from the browser's
-//!   name;
+//!   `picker=refuses` refuses as a picker does, on a page `framed=yes` takes to be framed, and
+//!   `picker=refuses-unless-named` refuses unless the gate has named the next private file;
+//!   `look-at-choice=fails` and `=never` fail or hold the look at a made file's chosen place, and
+//!   `=slow` holds the look again when its body is given for the gate's word;
+//!   `place=absent` leaves a chosen private file absent until it is written; `place=slow`,
+//!   `read=slow`, `write=slow` and `download=slow` hold a private file's choice, a read, a write's
+//!   close and a download for the gate's word, `write=never` a close until then too, `read=never`
+//!   a read for good, `look=never` the look at a kept place's file for good,
+//!   `stamp=unreadable-once` leaves the first closed write's time and size unrecorded, and
+//!   `write=fails` fails a write; `files-deadline-ms` shortens the file deadlines. The bundle
+//!   publishes the files held, the places kept, the writes abandoned, the name last offered and
+//!   how the page saves, which the gate takes from it rather than from the browser's name;
 //! - the negative controls, each the application doing what it must not: `render=in-place`,
 //!   `hand-over=one-copy`, `hand-over=through-memory`, `hand-over=ignores-stop`,
 //!   `take-clock=press` and `device-watch=during-hand-over`; and the files' `files-control=`
 //!   `marks-saved-without-comparing`, `snapshot-replaces-the-live-project`,
-//!   `question-takes-no-focus`, `question-lets-commands-through`, `body-from-the-live-project`
-//!   and `adopts-without-looking-again`.
+//!   `question-takes-no-focus`, `question-lets-commands-through`, `body-from-the-live-project`,
+//!   `adopts-without-looking-again`, `import-adopts-without-looking-again`, `export-marks-saved`,
+//!   `written-without-comparing`, `leaves-without-asking`, `blob-kept` and
+//!   `made-over-the-project`; and the made files'
+//!   `export-on-the-page`, whose bytes are made in the command's frame, and `wav-through-memory`,
+//!   whose worker answers with channels the application makes the WAV of.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 
 use eframe::egui;
 use evil_render_worker::wire;
-use midi_evil::{HeldSound, PlayingState, RenderError, RenderHandle, RenderRequest, RenderSuccess};
+use midi_evil::{
+    FileHandle, FileMade, HeldSound, Made, PlayingState, RenderError, RenderHandle, RenderRequest,
+    RenderSuccess,
+};
 use wasm_bindgen::prelude::*;
-use web_sys::js_sys::{Float32Array, Reflect};
+use web_sys::js_sys::{Float32Array, Reflect, Uint8Array};
 
 use crate::bridge::Bridge;
 use crate::held::{self, Channels};
@@ -99,7 +115,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 21] = [
+const FIXTURES: [(&str, &str); 25] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -119,6 +135,10 @@ const FIXTURES: [(&str, &str); 21] = [
     (
         "chords-at-the-limit",
         include_str!("../../../coordination/web/probes/fixtures/chords-at-the-limit.evil"),
+    ),
+    (
+        "chords-at-the-wav-limit",
+        include_str!("../../../coordination/web/probes/fixtures/chords-at-the-wav-limit.evil"),
     ),
     (
         "chords-over-the-limit",
@@ -149,12 +169,24 @@ const FIXTURES: [(&str, &str); 21] = [
         include_str!("../../../coordination/web/probes/fixtures/missing-patch-muted.evil"),
     ),
     (
+        "native-only-automation",
+        include_str!("../../../coordination/web/probes/fixtures/native-only-automation.evil"),
+    ),
+    (
         "one-track-at-the-limit",
         include_str!("../../../coordination/web/probes/fixtures/one-track-at-the-limit.evil"),
     ),
     (
+        "one-track-at-the-wav-limit",
+        include_str!("../../../coordination/web/probes/fixtures/one-track-at-the-wav-limit.evil"),
+    ),
+    (
         "pad-and-ten-parts",
         include_str!("../../../coordination/web/probes/fixtures/pad-and-ten-parts.evil"),
+    ),
+    (
+        "quiet-for-a-section",
+        include_str!("../../../coordination/web/probes/fixtures/quiet-for-a-section.evil"),
     ),
     (
         "same-pitch-overlap",
@@ -229,12 +261,16 @@ thread_local! {
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::default());
     static ROUTE: RefCell<Option<Route>> = const { RefCell::new(None) };
     static LAST_WORKER_MEMORY: Cell<Option<u64>> = const { Cell::new(None) };
+    /// When the page last ended a worker, by the page's clock.
+    static WORKER_ENDED_AT: Cell<Option<f64>> = const { Cell::new(None) };
     /// What a negative control keeps alive past the stop that should have ended it.
     static KEPT_ALIVE: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
 }
 
 const PULSE: &[u8] = include_bytes!("../../../wasm-tests/fixtures/pulse.wav");
 const PULSE_DRAFT: &str = include_str!("../../../wasm-tests/fixtures/expected/pulse-draft.json");
+/// The synth patch `give=patch` gives the application, under the name `missing-patch-muted` asks.
+const HELD_PATCH: &[u8] = include_bytes!("../../../wasm-tests/fixtures/lead.json");
 
 /// The workstation the page's query asks for: its default project, the named fixture, or the
 /// generated project, with the files and the settings the query asks for.
@@ -263,14 +299,23 @@ pub fn application(
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
     } else {
-        Box::new(crate::worker::PageWorkers(creation.egui_ctx.clone()))
+        match query(&search, "files-control").as_deref() {
+            Some("export-on-the-page") => Box::new(FilesMadeOnThePage {
+                workers: crate::worker::PageWorkers(creation.egui_ctx.clone()),
+                through_memory: false,
+            }),
+            Some("wav-through-memory") => Box::new(FilesMadeOnThePage {
+                workers: crate::worker::PageWorkers(creation.egui_ctx.clone()),
+                through_memory: true,
+            }),
+            _ => Box::new(crate::worker::PageWorkers(creation.egui_ctx.clone())),
+        }
     };
     SETTINGS.with(|current| *current.borrow_mut() = settings);
     let fixture = query(&search, "fixture");
-    let generated = query(&search, "generate");
-    let named_text = match (generated.as_deref(), fixture.as_deref()) {
-        (Some("notes-150000"), _) => Some(("notes-150000".to_owned(), many_notes(150_000)?)),
-        (Some(other), _) => return Err(format!("the gate generates no {other}").into()),
+    let generate = query(&search, "generate");
+    let named_text = match (generate.as_deref(), fixture.as_deref()) {
+        (Some(name), _) => Some((name.to_owned(), generated(name)?)),
         (None, Some(name)) => {
             let (_, text) = FIXTURES
                 .iter()
@@ -300,10 +345,22 @@ pub fn application(
             text,
         )?,
     };
-    if query(&search, "give").as_deref() == Some("large-kit") {
-        let (sources, bytes) = large_kit()?;
-        canvas.set_attribute("data-gate-given-bytes", &bytes.to_string())?;
-        app.give_files_for_the_gate(sources);
+    match query(&search, "give").as_deref() {
+        Some("large-kit") => {
+            let (sources, bytes) = large_kit()?;
+            canvas.set_attribute("data-gate-given-bytes", &bytes.to_string())?;
+            app.give_files_for_the_gate(sources);
+        }
+        Some("patch") => {
+            let mut sources = evil_render::MemorySources::default();
+            sources.insert(
+                evil_render::SourceKind::Patch,
+                "patches/missing.json",
+                HELD_PATCH,
+            );
+            app.give_files_for_the_gate(sources);
+        }
+        _ => {}
     }
     let mut app = app.keeping_files_elsewhere(Box::new(crate::files::PageFiles::new(
         creation.egui_ctx.clone(),
@@ -342,7 +399,13 @@ fn files_stand_ins(search: &str) -> crate::files::StandIns {
         save_to_private: asks("save-to", "private"),
         save_by_download: asks("save-to", "download"),
         picker_refuses: asks("picker", "refuses"),
+        picker_refuses_unless_named: asks("picker", "refuses-unless-named"),
+        framed: asks("framed", "yes"),
+        look_at_choice_fails: asks("look-at-choice", "fails"),
+        look_at_choice_never: asks("look-at-choice", "never"),
+        hold_comparison: asks("look-at-choice", "slow"),
         hold_place: asks("place", "slow"),
+        place_absent: asks("place", "absent"),
         look_never: asks("look", "never"),
         stamp_unreadable_once: asks("stamp", "unreadable-once"),
         hold_download: asks("download", "slow"),
@@ -362,7 +425,14 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "question-takes-no-focus" => FilesBroken::QuestionTakesNoFocus,
         "question-lets-commands-through" => FilesBroken::QuestionLetsCommandsThrough,
         "body-from-the-live-project" => FilesBroken::BodyFromTheLiveProject,
-        "adopts-without-looking-again" => FilesBroken::AdoptsWithoutLookingAgain,
+        "adopts-without-looking-again" | "import-adopts-without-looking-again" => {
+            FilesBroken::AdoptsWithoutLookingAgain
+        }
+        "export-marks-saved" => FilesBroken::ExportMarksSaved,
+        "written-without-comparing" => FilesBroken::WrittenWithoutComparing,
+        "leaves-without-asking" => FilesBroken::LeavesWithoutAsking,
+        "blob-kept" => FilesBroken::BlobKept,
+        "made-over-the-project" => FilesBroken::MadeOverTheProject,
         _ => return None,
     })
 }
@@ -469,6 +539,9 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     if let Some(bytes) = LAST_WORKER_MEMORY.with(Cell::get) {
         bridge.set_attribute("data-worker-memory", bytes.to_string());
     }
+    if let Some(ended_at) = WORKER_ENDED_AT.with(Cell::get) {
+        bridge.set_attribute("data-worker-ended-at", ended_at.to_string());
+    }
     let finding = ROUTE.with(|route| {
         let mut route = route.borrow_mut();
         let finding = match route.as_mut()? {
@@ -528,6 +601,7 @@ fn equal_to_in_place(outcome: Result<Answered, RenderError>, request: wire::Requ
     let rendered = match outcome {
         Ok(Answered::Rendered(success)) => success,
         Ok(Answered::Drafted(_)) => return "differ: the worker answered a draft".to_owned(),
+        Ok(Answered::Made(_)) => return "differ: the worker answered a file".to_owned(),
         Err(error) => return format!("differ: the worker failed: {error}"),
     };
     let Some(held) = rendered
@@ -579,6 +653,7 @@ fn drafted(
             format!("drafted {} bytes in {milliseconds:.0} ms", json.len())
         }
         (Ok(Answered::Rendered(_)), _) => "the worker answered a render".to_owned(),
+        (Ok(Answered::Made(_)), _) => "the worker answered a file".to_owned(),
         (Err(error), _) => format!("failed: {error}"),
     }
 }
@@ -589,9 +664,99 @@ fn now() -> f64 {
         .map_or(0.0, |performance| performance.now())
 }
 
+/// The project `generate=` names, as text.
+fn generated(name: &str) -> Result<String, JsValue> {
+    if let Some(notes) = name
+        .strip_prefix("notes-")
+        .and_then(|count| count.parse().ok())
+    {
+        return many_notes(name, notes);
+    }
+    let project = match name {
+        "parts-20000-of-20000-notes" => parts_of_one_pattern(name, 20_000, 20_000, false),
+        "parts-100000-too-short" => parts_of_one_pattern(name, 20_000, 100_000, true),
+        "sixteen-melodic-tracks" => melodic_tracks(name, 16),
+        other => return Err(format!("the gate generates no {other}").into()),
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(project
+        .to_json_pretty()
+        .map_err(|error| error.to_string())?)
+}
+
+/// One track playing a pattern of `notes` sixteenth notes in `parts` parts: each part the whole
+/// pattern, one after another, or, when `too_short`, a tick long and before the pattern's first
+/// note, so that walking every part keeps nothing.
+fn parts_of_one_pattern(
+    name: &str,
+    notes: u64,
+    parts: u64,
+    too_short: bool,
+) -> Result<evil_project::Project, evil_project::Error> {
+    let sixteenth = 120;
+    let mut project = evil_project::Project::new(name);
+    project.sample_rate = 48_000;
+    let instrument = project.add_instrument(evil_project::Instrument::synth("Parts", "lead"))?;
+    let pattern_ticks = notes * sixteenth + 1;
+    let pattern = project.add_pattern(evil_project::Pattern {
+        name: "Many".to_owned(),
+        length_ticks: pattern_ticks,
+        notes: (0..notes)
+            .map(|index| evil_project::Note {
+                pitch: 48 + (index % 36) as u8,
+                velocity: 100,
+                start_tick: 1 + index * sixteenth,
+                duration_ticks: sixteenth / 2,
+            })
+            .collect(),
+        ..evil_project::Pattern::default()
+    })?;
+    let (spacing, length_ticks) = if too_short {
+        (sixteenth, 1)
+    } else {
+        (pattern_ticks, pattern_ticks)
+    };
+    project.add_track(evil_project::Track {
+        name: "Parts".to_owned(),
+        instrument,
+        parts: (0..parts)
+            .map(|index| evil_project::Part {
+                pattern,
+                start_tick: index * spacing,
+                length_ticks,
+            })
+            .collect(),
+        ..evil_project::Track::default()
+    })?;
+    Ok(project)
+}
+
+/// `tracks` tracks of one note each, every one on its own melodic instrument.
+fn melodic_tracks(name: &str, tracks: usize) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = evil_project::Project::new(name);
+    project.sample_rate = 48_000;
+    for index in 0..tracks {
+        let track_name = format!("Melody {}", index + 1);
+        let instrument =
+            project.add_instrument(evil_project::Instrument::synth(&track_name, "lead"))?;
+        project.add_track(evil_project::Track {
+            name: track_name,
+            instrument,
+            notes: vec![evil_project::Note {
+                pitch: 60,
+                velocity: 100,
+                start_tick: 0,
+                duration_ticks: 480,
+            }],
+            ..evil_project::Track::default()
+        })?;
+    }
+    Ok(project)
+}
+
 /// A project of `notes` short notes in one minute on one track, as text.
-fn many_notes(notes: u64) -> Result<String, JsValue> {
-    let mut project = evil_project::Project::new("notes-150000");
+fn many_notes(name: &str, notes: u64) -> Result<String, JsValue> {
+    let mut project = evil_project::Project::new(name);
     project.sample_rate = 48_000;
     let instrument = project
         .add_instrument(evil_project::Instrument::synth("Many", "lead"))
@@ -690,9 +855,15 @@ pub fn request_in_place_of(request: wire::Request) -> wire::Request {
         },
         Some("exhaust-memory") => wire::GateRequest::ExhaustMemory,
         Some("never-start") => wire::GateRequest::NeverStart,
+        Some("fill-memory") => wire::GateRequest::FillMemory,
         _ => return request,
     };
     wire::Request::Gate(gate)
+}
+
+/// A worker is about to be ended: a row finds the frame its ending held by when it was.
+pub fn worker_ending() {
+    WORKER_ENDED_AT.with(|ended_at| ended_at.set(Some(now())));
 }
 
 pub fn heard_worker_memory(bytes: Option<u64>) {
@@ -771,13 +942,130 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
                 }
             }
             wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
-            wire::Answer::Drafted { .. } => Err(in_place_failure("a render answered a draft")),
+            wire::Answer::Drafted { .. } | wire::Answer::Made { .. } => {
+                Err(in_place_failure("a render answered something else"))
+            }
         };
         Box::new(AnsweredInPlace(Some(answer)))
     }
 
     fn let_go(&mut self, sound: HeldSound) {
         held::let_go(sound.number);
+    }
+
+    fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
+        file_made_in_place(request, made)
+    }
+}
+
+/// A file made in the command's own frame, its bytes in the application's memory: what the
+/// worker took out of the page, put back for the negative control that shows a row would see it.
+fn file_made_in_place(request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
+    let answer = match evil_render_worker::work::answer(crate::worker::file_request(request, made))
+    {
+        wire::Answer::Made { figures, bytes } => blob_of(&bytes)
+            .map(|file| crate::worker::held_made(figures, file))
+            .map_err(|_| in_place_failure("the file made in place could not be held")),
+        wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
+        _ => Err(in_place_failure("a file was answered with something else")),
+    };
+    Box::new(MadeInPlace(Some(answer)))
+}
+
+fn blob_of(bytes: &[u8]) -> Result<web_sys::Blob, JsValue> {
+    web_sys::Blob::new_with_u8_array_sequence(&web_sys::js_sys::Array::of1(&Uint8Array::from(
+        bytes,
+    )))
+}
+
+/// Renders through the page's workers, and makes files as the negative control asks: in the
+/// command's frame, or a WAV from channels the worker answers with, made into a WAV in the
+/// application's memory.
+struct FilesMadeOnThePage {
+    workers: crate::worker::PageWorkers,
+    through_memory: bool,
+}
+
+impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
+    fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle> {
+        self.workers.begin(request)
+    }
+
+    fn let_go(&mut self, sound: HeldSound) {
+        self.workers.let_go(sound);
+    }
+
+    fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
+        if self.through_memory && made == FileMade::Wav {
+            Box::new(WavThroughMemory(WorkerJob::begin(
+                &crate::worker::render_request(request),
+                self.workers.0.clone(),
+            )))
+        } else {
+            file_made_in_place(request, made)
+        }
+    }
+}
+
+/// A WAV whose sound comes back as channels and is copied into the application's memory to be
+/// made into the file's bytes.
+struct WavThroughMemory(WorkerJob);
+
+impl FileHandle for WavThroughMemory {
+    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+        Some(match self.0.outcome()? {
+            Ok(Answered::Rendered(success)) => wav_of(&success),
+            Ok(_) => Err(in_place_failure("a render answered something else")),
+            Err(error) => Err(error),
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.0.end();
+    }
+}
+
+fn wav_of(success: &RenderSuccess) -> Result<Made, RenderError> {
+    let held_sound = success
+        .sound
+        .held()
+        .ok_or_else(|| in_place_failure("the render held no sound"))?;
+    let channels = held::take(held_sound.number)
+        .ok_or_else(|| in_place_failure("the render's sound was let go"))?;
+    let sound = midi_evil::StereoSound {
+        left: channels.left.to_vec(),
+        right: channels.right.to_vec(),
+        sample_rate: held_sound.sample_rate,
+    };
+    let bytes = sound
+        .to_wav_bytes()
+        .map_err(|error| in_place_failure(&error.to_string()))?;
+    let file = blob_of(&bytes).map_err(|_| in_place_failure("the WAV could not be held"))?;
+    Ok(crate::worker::held_made(
+        wire::MadeFigures {
+            kind: wire::MadeKind::Wav,
+            note_count: success.note_count,
+            track_count: success.track_count,
+            native_only_automation_events: 0,
+            unsupported_controller_events: success.unsupported_controller_events,
+            unsupported_mixer_automation_events: success.unsupported_mixer_automation_events,
+            skipped_drum_notes: success.skipped_drum_notes,
+        },
+        file,
+    ))
+}
+
+struct MadeInPlace(Option<Result<Made, RenderError>>);
+
+impl FileHandle for MadeInPlace {
+    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+        self.0.take()
+    }
+
+    fn cancel(&mut self) {
+        if let Some(Ok(made)) = self.0.take() {
+            crate::held_files::let_go(made.file.number);
+        }
     }
 }
 

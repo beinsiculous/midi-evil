@@ -48,6 +48,7 @@ impl StudioApp {
                         let shows_relink = shows(Shown::RelinkMidi);
                         let shows_export = shows(Shown::ExportMidi);
                         let shows_renders = shows(Shown::WavRenders);
+                        let shows_stems_and_parts = shows(Shown::StemsAndParts);
                         let project_menu = ui.menu_button("Project", |ui| {
                             let label = |title, gap, command| {
                                 key_help::menu_label(title, gap, command, platform)
@@ -100,7 +101,7 @@ impl StudioApp {
                                 self.export_midi();
                             }
                             if shows_renders {
-                                self.render_menu_items(ui);
+                                self.render_menu_items(ui, shows_stems_and_parts);
                             }
                             ui.separator();
                             if ui.button("Keyboard notes…").clicked() {
@@ -299,6 +300,9 @@ impl StudioApp {
                                 self.render_section_audio();
                                 self.show_export = false;
                             }
+                            if !platform::shows(ui.ctx(), Shown::StemsAndParts) {
+                                return;
+                            }
                             if ui.button("Track stems…").clicked() {
                                 self.render_track_stems();
                                 self.show_export = false;
@@ -313,8 +317,9 @@ impl StudioApp {
             });
     }
 
-    /// The Project menu's renders, which write a WAV file each.
-    fn render_menu_items(&mut self, ui: &mut egui::Ui) {
+    /// The Project menu's renders, which write a WAV file each; the stems and parts where they are
+    /// shown.
+    fn render_menu_items(&mut self, ui: &mut egui::Ui, shows_stems_and_parts: bool) {
         if ui.button("Render WAV…").clicked() {
             ui.close();
             self.render_audio();
@@ -322,6 +327,9 @@ impl StudioApp {
         if ui.button("Render section WAV…").clicked() {
             ui.close();
             self.render_section_audio();
+        }
+        if !shows_stems_and_parts {
+            return;
         }
         if ui.button("Track stems…").clicked() {
             ui.close();

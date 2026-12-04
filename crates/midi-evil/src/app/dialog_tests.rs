@@ -125,6 +125,46 @@ fn relink_midi_reaches_past_its_dialog_and_the_next_save_writes_the_new_link() {
     );
 }
 
+/// A path no string holds whole, here by a folder's name, since a project's own file name must be
+/// text: the import links the file it read, not one its name rebuilt from text, so the next Save
+/// exports to that same file and makes no other.
+#[cfg(unix)]
+#[test]
+fn an_import_from_a_path_that_is_not_utf8_links_and_saves_to_that_same_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"songs-\xff"));
+    std::fs::create_dir(&folder).unwrap();
+    let original = folder.join("bach-invention-02.mid");
+    std::fs::copy(fixture("bach-invention-02.mid"), &original).unwrap();
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    harness.app.import_midi_path(&original);
+    harness.run(vec![]);
+    assert_eq!(harness.app.source_midi.as_deref(), Some(original.as_path()));
+
+    let before = std::fs::read(&original).unwrap();
+    harness.app.save_project();
+    let heard = harness.heard_after_a_frame();
+    assert!(
+        heard.len() == 1
+            && heard[0].starts_with("Saved bach-invention-02.evil and exported ")
+            && heard[0].ends_with(" notes to bach-invention-02.mid."),
+        "{heard:?}"
+    );
+    assert_ne!(std::fs::read(&original).unwrap(), before);
+    let folders: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        folders.len(),
+        1,
+        "a folder other than the import's was written: {folders:?}"
+    );
+}
+
 #[test]
 fn choose_wav_and_create_draft_reach_past_their_dialogs_and_the_draft_opens() {
     let directory = tempfile::tempdir().unwrap();

@@ -43,6 +43,7 @@ import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
 import { FILES_ROWS } from "./web-app-files-rows.mjs";
+import { MADE_FILES_ROWS } from "./web-app-made-files-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
 import { WORKER_ROWS } from "./web-app-worker-rows.mjs";
 
@@ -56,6 +57,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
     ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
     ...Object.entries(FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
+    ...Object.entries(MADE_FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
   ],
 );
 
@@ -458,12 +460,16 @@ async function howThePageSaves(engine, settings) {
   }
 }
 
+// Where a row's downloads land: under the repository's target/, never the machine's temporary
+// directory, since a download at the WAV's limit is hundreds of mebibytes.
+const DOWNLOADS = new URL("../../../target/web-files/downloads/", import.meta.url).pathname;
+
 function launch(engine, settings, firefoxUserPrefs) {
   return engine
     .launch(
       settings.browser === "firefox"
-        ? { headless: true, firefoxUserPrefs: { "webgl.force-enabled": true, ...firefoxUserPrefs } }
-        : { headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
+        ? { headless: true, downloadsPath: DOWNLOADS, firefoxUserPrefs: { "webgl.force-enabled": true, ...firefoxUserPrefs } }
+        : { headless: true, downloadsPath: DOWNLOADS, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
     )
     .catch((error) => {
       throw new ToolingFailure(`${settings.browser} did not launch: ${error.message.split("\n")[0]}`);

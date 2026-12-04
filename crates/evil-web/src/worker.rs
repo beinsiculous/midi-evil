@@ -5,7 +5,9 @@
 //! back. The request is copied out of the application's memory when the render begins and posted
 //! once the worker says it is ready; the sound the worker transfers back is held, never copied
 //! into the application's memory; and everything the worker says is heard through the
-//! application's own conversation, which holds the order a worker speaks in.
+//! application's own conversation, which holds the order a worker speaks in. A file made in the
+//! worker arrives as a `Blob`, kept with its job as an answer not yet read until the application
+//! asks for it, when it is held among the page's files; an answer never read goes with its job.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -13,17 +15,19 @@ use std::rc::{Rc, Weak};
 
 use evil_render_worker::wire;
 use midi_evil::{
-    HeldSound, PreviewSound, RenderError, RenderHandle, RenderRequest, RenderStage, RenderSuccess,
-    RenderWorkerFailure, WorkerConversation, WorkerEvent, WorkerStep,
+    FileHandle, FileMade, HeldFile, HeldSound, Made, PreviewSound, RenderError, RenderHandle,
+    RenderRequest, RenderStage, RenderSuccess, RenderWorkerFailure, WorkerConversation,
+    WorkerEvent, WorkerStep,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
-use web_sys::{ErrorEvent, Event, MessageEvent, Worker, WorkerOptions, WorkerType};
+use web_sys::{Blob, ErrorEvent, Event, MessageEvent, Worker, WorkerOptions, WorkerType};
 
 use eframe::egui;
 
 use crate::describe;
 use crate::held::{self, Channels};
+use crate::held_files::{self, Outliving};
 
 /// How long a worker has to say it is ready once it is made, and to say it has started once it
 /// is sent its request. Once started it has no deadline: a slow machine is not a broken one.
@@ -49,27 +53,68 @@ impl midi_evil::RenderElsewhere for PageWorkers {
     fn let_go(&mut self, sound: HeldSound) {
         held::let_go(sound.number);
     }
+
+    fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
+        Box::new(PageFile(WorkerJob::begin(
+            &file_request(request, made),
+            self.0.clone(),
+        )))
+    }
 }
 
-/// The wire's form of the application's request, which it consumes.
+/// The wire's form of the application's request to render, which it consumes.
 pub fn render_request(request: RenderRequest) -> wire::Request {
+    let (project_text, start_tick, end_tick, files) = wire_fields(request);
     let request = wire::Request::Render {
-        project_text: request.project_text,
-        start_tick: request.start_tick,
-        end_tick: request.end_tick,
-        files: request
-            .files
-            .into_iter()
-            .map(|file| wire::GivenFile {
-                kind: file.kind,
-                reference: file.reference,
-                bytes: file.bytes,
-            })
-            .collect(),
+        project_text,
+        start_tick,
+        end_tick,
+        files,
     };
     #[cfg(feature = "gate")]
     let request = crate::gate::request_in_place_of(request);
     request
+}
+
+/// The wire's form of the application's request to make a file of `made`. The gate's request
+/// stands in for a render's alone, so a row can keep a made file's download before it.
+pub fn file_request(request: RenderRequest, made: FileMade) -> wire::Request {
+    let (project_text, start_tick, end_tick, files) = wire_fields(request);
+    match made {
+        FileMade::Wav => wire::Request::RenderWav {
+            project_text,
+            start_tick,
+            end_tick,
+            files,
+        },
+        FileMade::Midi => wire::Request::ExportMidi {
+            project_text,
+            start_tick,
+            end_tick,
+            files,
+        },
+    }
+}
+
+/// A request's project, range and files, in the order the wire's requests name them.
+type WireFields = (String, u64, Option<u64>, Vec<wire::GivenFile>);
+
+fn wire_fields(request: RenderRequest) -> WireFields {
+    let files = request
+        .files
+        .into_iter()
+        .map(|file| wire::GivenFile {
+            kind: file.kind,
+            reference: file.reference,
+            bytes: file.bytes,
+        })
+        .collect();
+    (
+        request.project_text,
+        request.start_tick,
+        request.end_tick,
+        files,
+    )
 }
 
 /// A render as the application asks after it.
@@ -79,7 +124,28 @@ impl RenderHandle for PageRender {
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
         Some(match self.0.outcome()? {
             Ok(Answered::Rendered(success)) => Ok(success),
-            Ok(Answered::Drafted(_)) => Err(failure(&RenderWorkerFailure::CouldNotRead)),
+            Ok(Answered::Drafted(_) | Answered::Made(_)) => {
+                Err(failure(&RenderWorkerFailure::CouldNotRead))
+            }
+            Err(error) => Err(error),
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.0.end();
+    }
+}
+
+/// A file being made, as the application asks after it.
+pub struct PageFile(pub WorkerJob);
+
+impl FileHandle for PageFile {
+    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+        Some(match self.0.outcome()? {
+            Ok(Answered::Made(unread)) => Ok(held_made(unread.figures, unread.file.blob().clone())),
+            Ok(Answered::Rendered(_) | Answered::Drafted(_)) => {
+                Err(failure(&RenderWorkerFailure::CouldNotRead))
+            }
             Err(error) => Err(error),
         })
     }
@@ -102,6 +168,14 @@ pub enum Answered {
         )
     )]
     Drafted(String),
+    /// A file, not yet read: held among the page's files only once the application asks for it.
+    Made(UnreadFile),
+}
+
+/// A made file's answer as it arrived: what its sentence needs, and its `Blob`.
+pub struct UnreadFile {
+    figures: wire::MadeFigures,
+    file: Outliving,
 }
 
 /// One worker's render or draft, from its making to its end.
@@ -141,6 +215,8 @@ struct AnswerArrays {
     left: Float32Array,
     right: Float32Array,
     meter_blocks: Float32Array,
+    /// A made file, which comes as a `Blob` beside the arrays.
+    file: Option<Blob>,
 }
 
 impl WorkerJob {
@@ -195,10 +271,11 @@ impl WorkerJob {
         job.outcome.take()
     }
 
-    /// Ends the job wherever it has got to and lets go of a sound it was answered with.
+    /// Ends the job wherever it has got to and lets go of a sound or a file it was answered with.
     pub fn end(&mut self) {
         let mut job = self.0.borrow_mut();
         job.end();
+        // An unread file's `Blob` goes with the outcome; a sound is held apart, and let go here.
         if let Some(Ok(Answered::Rendered(success))) = job.outcome.take()
             && let Some(sound) = success.sound.held()
         {
@@ -326,6 +403,8 @@ impl Job {
             self.retired.push(Box::new(listeners));
         }
         self.clear_deadline();
+        #[cfg(feature = "gate")]
+        crate::gate::worker_ending();
         worker.terminate();
         self.request = None;
     }
@@ -428,16 +507,21 @@ fn answer_arrays(data: &JsValue) -> Option<AnswerArrays> {
         return None;
     }
     let array = |index: u32| buffers.get(index).dyn_into::<Float32Array>().ok();
+    let file = Reflect::get(data, &"file".into())
+        .ok()
+        .and_then(|file| file.dyn_into::<Blob>().ok());
     Some(AnswerArrays {
         form,
         left: array(0)?,
         right: array(1)?,
         meter_blocks: array(2)?,
+        file,
     })
 }
 
 /// The answer read: a render's sound held where it arrived and its meters' blocks let go, since
-/// no surface the browser shows reads them; a draft's JSON; or the failure the work returned.
+/// no surface the browser shows reads them; a made file held as the `Blob` it arrived as, once it
+/// is the size the form says; a draft's JSON; or the failure the work returned.
 fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
     let lengths = wire::AnswerBuffers {
         left: arrays.left.length() as usize,
@@ -457,6 +541,16 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
             Ok(Answered::Rendered(held_success(rendered, number)))
         }
         wire::AnswerForm::Drafted { json } => Ok(Answered::Drafted(json)),
+        wire::AnswerForm::Made { figures, size } => {
+            let file = arrays
+                .file
+                .filter(|file| file.size() as usize == size)
+                .ok_or_else(|| failure(&RenderWorkerFailure::CouldNotRead))?;
+            Ok(Answered::Made(UnreadFile {
+                figures,
+                file: Outliving::new(file),
+            }))
+        }
         wire::AnswerForm::Failed(failed) => Err(RenderError {
             stage: match failed.stage {
                 wire::FailureStage::Resolution => RenderStage::Resolution,
@@ -465,6 +559,23 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
             message: failed.message,
             cancelled: failed.cancelled,
         }),
+    }
+}
+
+/// A made file's answer, its file held among the page's files from now.
+pub fn held_made(figures: wire::MadeFigures, file: Blob) -> Made {
+    Made {
+        file: HeldFile {
+            name: String::new(),
+            size: file.size() as u64,
+            number: held_files::hold(file),
+        },
+        note_count: figures.note_count,
+        track_count: figures.track_count,
+        native_only_automation_events: figures.native_only_automation_events,
+        unsupported_controller_events: figures.unsupported_controller_events,
+        unsupported_mixer_automation_events: figures.unsupported_mixer_automation_events,
+        skipped_drum_notes: figures.skipped_drum_notes,
     }
 }
 
@@ -530,7 +641,7 @@ fn start_deadline_milliseconds() -> i32 {
 
 /// Ends every render as the page leaves, and lets go of the sound it holds. A page kept for going
 /// back comes back to its application, so each render it ended answers that it stopped: one still
-/// running, and one whose sound arrived but was not yet asked for, whose arrays are let go here.
+/// running, and one whose sound or file arrived but was not yet asked for, which is let go here.
 pub fn end_every_render() {
     let renders = RENDERS.with(|renders| std::mem::take(&mut *renders.borrow_mut()));
     for render in renders.iter().filter_map(Weak::upgrade) {
@@ -548,7 +659,10 @@ impl Job {
                 WorkerStep::Fail(why) => self.settle(Err(failure(&why))),
                 _ => self.end(),
             }
-        } else if matches!(self.outcome, Some(Ok(Answered::Rendered(_)))) {
+        } else if matches!(
+            self.outcome,
+            Some(Ok(Answered::Rendered(_) | Answered::Made(_)))
+        ) {
             self.settle(Err(failure(&RenderWorkerFailure::PageLeft)));
         }
     }

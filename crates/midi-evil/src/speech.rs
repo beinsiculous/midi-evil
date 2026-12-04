@@ -251,6 +251,8 @@ pub fn unavailable_reason(reason: Unavailable) -> &'static str {
 
 /// Said when a preview is refused because rendering it would stop the page for too long.
 pub const TOO_MUCH_TO_PLAY: &str = "Too much to play in the browser build yet.";
+/// A WAV whose render and bytes are more than the browser's worker holds.
+pub const TOO_MUCH_TO_RENDER: &str = "Too much to render in the browser build yet.";
 
 /// Said when a preview is given up because its device never ran or stopped running.
 pub const PREVIEW_NOT_HEARD: &str = "The browser is not playing the sound; press Play again.";
@@ -401,7 +403,8 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",
         Shown::ExportMidi => "Exporting MIDI",
-        Shown::WavRenders => "Rendering WAV files, track stems and arrangement parts",
+        Shown::WavRenders => "Rendering a WAV of the mix or a section",
+        Shown::StemsAndParts => "Rendering track stems and arrangement parts",
         Shown::ExportRow => "The export row",
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",

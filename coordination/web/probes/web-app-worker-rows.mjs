@@ -154,7 +154,7 @@ async function stopAndSilence(probe, label) {
 // Every process descended from this one, the browser among them, by its resident memory in
 // kibibytes as /proc/PID/status reads it: the named source of the browser's memory, which the page
 // itself cannot read without an isolation it does not have.
-function browserResidentKibibytes() {
+export function browserResidentKibibytes() {
   const parents = new Map();
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;

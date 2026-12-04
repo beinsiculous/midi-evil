@@ -9,7 +9,8 @@
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
-# WEB_APP_FILES_TIMEOUT_SECONDS, default 900), and a group that runs out says its name:
+# WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox), and a group
+# that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -46,10 +47,13 @@
 #                    server refuses it too.
 # A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
 # groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
-# each control then runs only with the group whose row it is run on. A part that holds says
+# each control then runs only with the group whose row it is run on; with one group named,
+# WEB_APP_ONLY_ROWS narrows it to the rows it names, by spaces or commas
+# (WEB_APP_ONLY_ROWS="export-midi render-wav"), and each control then runs only when its row is
+# among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then nineteen negative controls, in both browsers, each run on the row that shows it and each
+# Then twenty-seven negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -98,7 +102,25 @@
 #                       edit made meanwhile is written;
 #   adopts-without-looking-again
 #                       an Open that adopts what it read without looking at the work again, so
-#                       an edit made during the read is discarded unasked.
+#                       an edit made during the read is discarded unasked;
+#   import-adopts-without-looking-again
+#                       the same, for an Import;
+#   export-marks-saved  a made file's end marks the document saved, so an export of unsaved
+#                       work leaves none;
+#   export-on-the-page  a file made in the command's own frame, so the largest export's frame
+#                       bound fails;
+#   wav-through-memory  a WAV whose sound the worker answers as channels and the application
+#                       makes into bytes, so the application's memory grows by the file;
+#   blob-kept           a made file's Blob kept after its command ends, so one is still held;
+#   written-without-comparing
+#                       a made file written over its place without comparing it with what it
+#                       held when it was chosen, so a file changed meanwhile is overwritten
+#                       unasked;
+#   leaves-without-asking
+#                       a page that does not ask before it is left while a file is made;
+#   made-over-the-project
+#                       a made file's place asked for as any other, so an export chosen over
+#                       the open project's own file replaces it.
 # The first three are copies of the visitor's bundle with one line put into the page,
 # play-never-pressed a copy of the gate's bundle with one line put into its page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
@@ -114,7 +136,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all thirty-eight controls (nineteen in each browser) failed as they must.
+# and all fifty-four controls (twenty-seven in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -376,7 +398,7 @@ matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
-files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-900}
+files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -421,10 +443,25 @@ for browser in $browsers; do
         *) echo "web-app-gate: WEB_APP_ONLY_BROWSERS names no browser called '$browser' (chromium firefox)" >&2; exit 2 ;;
     esac
 done
+# The rows named, by commas or spaces, as one space between each; a row is one group's, so they
+# narrow exactly one group, and a control runs only when its row is among them.
+only_rows=$(echo "${WEB_APP_ONLY_ROWS:-}" | tr ',' ' ' | xargs)
+if [ -n "$only_rows" ] && [ "$(echo "${WEB_APP_ONLY_GROUPS:-}" | wc -w)" -ne 1 ]; then
+    echo "web-app-gate: WEB_APP_ONLY_ROWS narrows one group, and WEB_APP_ONLY_GROUPS names ${WEB_APP_ONLY_GROUPS:-none}" >&2
+    exit 2
+fi
 whole=1
-if [ "$groups" != "$every_group" ] || [ "$browsers" != "chromium firefox" ]; then
+if [ "$groups" != "$every_group" ] || [ "$browsers" != "chromium firefox" ] || [ -n "$only_rows" ]; then
     whole=0
 fi
+# The rows of the group named that the part runs: all of them, or those WEB_APP_ONLY_ROWS names.
+rows_of() {
+    if [ -z "$only_rows" ]; then
+        echo "--group $1"
+    else
+        echo "--rows ${only_rows// /,}"
+    fi
+}
 runs_group() {
     case " $groups " in
         *" $1 "*) return 0 ;;
@@ -439,7 +476,8 @@ for browser in $browsers; do
         echo
         echo "################ $browser: the $group group"
         status=0
-        probe "$browser" bundle "$(seconds_for "$group")" --group "$group" || status=$?
+        # shellcheck disable=SC2046
+        probe "$browser" bundle "$(seconds_for "$group")" $(rows_of "$group") || status=$?
         echo "################ $browser: $group: $((SECONDS - started)) s"
         case $status in
             0) ;;
@@ -465,6 +503,12 @@ must_fail() {
         *) stop_for_tooling "the control $2 is filed under '$group', which is not a group" ;;
     esac
     runs_group "$group" || return 0
+    if [ -n "$only_rows" ]; then
+        case " $only_rows " in
+            *" $3 "*) ;;
+            *) return 0 ;;
+        esac
+    fi
     controls_run=$((controls_run + 1))
     local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds
     # A control runs under the deadline of the group its row is in.
@@ -518,10 +562,18 @@ declare -A gate_query=(
     [question-lets-commands-through]=files-control=question-lets-commands-through
     [body-from-the-live-project]=files-control=body-from-the-live-project
     [adopts-without-looking-again]=files-control=adopts-without-looking-again
+    [import-adopts-without-looking-again]=files-control=import-adopts-without-looking-again
+    [export-marks-saved]=files-control=export-marks-saved
+    [export-on-the-page]=files-control=export-on-the-page
+    [wav-through-memory]=files-control=wav-through-memory
+    [blob-kept]=files-control=blob-kept
+    [written-without-comparing]=files-control=written-without-comparing
+    [leaves-without-asking]=files-control=leaves-without-asking
+    [made-over-the-project]=files-control=made-over-the-project
 )
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
-controls_in_each_browser=19
+controls_in_each_browser=27
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -581,6 +633,22 @@ for browser in $browsers; do
         "FAILED: what was written is not the project when Save was pressed"
     must_fail files "$browser" adopts-without-looking-again open-then-edit \
         "FAILED: the read released after an edit: nothing holding \"Unsaved changes. Discard unsaved changes?\""
+    must_fail files "$browser" import-adopts-without-looking-again import-then-edit \
+        "FAILED: the read released after an edit: nothing holding \"Unsaved changes. Discard unsaved changes?\""
+    must_fail files "$browser" export-marks-saved export-midi \
+        "FAILED: an export of an unsaved document marked it saved"
+    must_fail files "$browser" export-on-the-page export-midi-large \
+        "FAILED: a frame from Export MIDI to its end took"
+    must_fail files "$browser" wav-through-memory render-wav-at-the-limit \
+        "FAILED: one-track-at-the-wav-limit: the application's wasm memory grew"
+    must_fail files "$browser" blob-kept render-wav-stopped \
+        "FAILED: a Blob is held after a render written"
+    must_fail files "$browser" written-without-comparing render-wav-over-a-changed-file \
+        "FAILED: the render over a changed file: nothing holding"
+    must_fail files "$browser" leaves-without-asking leaving-while-a-file-is-made \
+        "FAILED: leaving during a render did not ask"
+    must_fail files "$browser" made-over-the-project a-file-over-the-open-project \
+        "FAILED: Export MIDI over the project's file: nothing matching"
 done
 
 echo

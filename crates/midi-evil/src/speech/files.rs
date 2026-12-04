@@ -1,41 +1,98 @@
-//! What the browser's file commands say: each state a person can be in while a project is opened
-//! or saved elsewhere, each refusal and each failure, in a sentence. The desktop's own sentences
-//! stay with its commands; none of these is ever said there.
+//! What the browser's file commands say: each state a person can be in while a project is opened,
+//! imported or saved elsewhere, or a MIDI file or a WAV made, each refusal and each failure, in a
+//! sentence. The desktop's own sentences stay with its commands; none of these is ever said there.
 
 /// The most a browser opens, as a sentence gives it: "19 MiB".
 fn limit(bytes: u64) -> String {
     format!("{} MiB", bytes / 1_048_576)
 }
 
-pub fn opening(name: &str) -> String {
-    format!("Opening {name}…")
+/// Whether a picked file is read to open it as a project or to import it as a MIDI file: an Import
+/// says what an Open says, with "import" for "open".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    Open,
+    Import,
 }
 
-pub fn too_large_to_open(name: &str, limit_bytes: u64) -> String {
-    format!(
-        "Could not open {name}: it is larger than the browser opens ({}).",
-        limit(limit_bytes)
-    )
-}
+impl Reading {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Import => "import",
+        }
+    }
 
-pub fn changed_while_opening(name: &str) -> String {
-    format!("Could not open {name}: it changed while it was being opened.")
-}
+    fn present(self) -> &'static str {
+        match self {
+            Self::Open => "Opening",
+            Self::Import => "Importing",
+        }
+    }
 
-pub fn not_given(name: &str) -> String {
-    format!("Could not open {name}: the browser did not give the file.")
+    fn past(self) -> &'static str {
+        match self {
+            Self::Open => "opened",
+            Self::Import => "imported",
+        }
+    }
+
+    fn browser_does(self) -> &'static str {
+        match self {
+            Self::Open => "opens",
+            Self::Import => "imports",
+        }
+    }
+
+    pub fn reading(self, name: &str) -> String {
+        format!("{} {name}…", self.present())
+    }
+
+    pub fn too_large(self, name: &str, limit_bytes: u64) -> String {
+        format!(
+            "Could not {} {name}: it is larger than the browser {} ({}).",
+            self.verb(),
+            self.browser_does(),
+            limit(limit_bytes)
+        )
+    }
+
+    pub fn changed_while_reading(self, name: &str) -> String {
+        format!(
+            "Could not {} {name}: it changed while it was being {}.",
+            self.verb(),
+            self.past()
+        )
+    }
+
+    pub fn not_given(self, name: &str) -> String {
+        format!(
+            "Could not {} {name}: the browser did not give the file.",
+            self.verb()
+        )
+    }
+
+    pub fn could_not(self, name: &str, cause: &str) -> String {
+        format!("Could not {} {name}: {cause}.", self.verb())
+    }
+
+    pub fn still_reading(self, name: &str) -> String {
+        format!("{} {name}; wait for it to finish.", self.present())
+    }
 }
 
 pub fn not_a_project(name: &str) -> String {
     format!("Could not open {name}: it is not a MIDI Evil project.")
 }
 
-pub fn could_not_open(name: &str, cause: &str) -> String {
-    format!("Could not open {name}: {cause}.")
+/// A MIDI file of more tracks than the browser imports; how many more is not counted.
+pub fn too_many_tracks(name: &str, limit: u16) -> String {
+    format!("Could not import {name}: it has more tracks than the browser imports ({limit}).")
 }
 
-pub fn still_opening(name: &str) -> String {
-    format!("Opening {name}; wait for it to finish.")
+/// A picked file refused unread for its name: the browser's filter is advice.
+pub fn not_a_midi_name(name: &str) -> String {
+    format!("Could not import {name}: it is not a .mid or .midi file.")
 }
 
 pub fn still_saving(name: &str) -> String {
@@ -96,7 +153,19 @@ pub fn changed_and_no_longer_open(name: &str) -> String {
     format!("{name} was not saved: it has changed, and is no longer the open project.")
 }
 
-/// Once a visit, on the save the picker would not open for.
+/// A picker that refused to open on a page that is not framed, and did not refuse the time before:
+/// the operation ends, and nothing about the visit changes.
+pub fn picker_would_not_ask(name: &str) -> String {
+    format!("The browser would not ask where {name} goes; try again.")
+}
+
+/// A made file's place chosen over the open project's own file, which is left as it was.
+pub fn the_open_projects_file(name: &str) -> String {
+    format!("{name} is the open project's file; choose another.")
+}
+
+/// Once a visit, on the save the picker would not open for, where the page is framed or the
+/// picker refused the time before too.
 pub const PICKER_REFUSED: &str = "The browser would not ask where to save, so a new file is downloaded, now and for the \
      rest of this visit; a file already chosen is still written where it is.";
 
@@ -176,6 +245,169 @@ impl Saved {
     }
 }
 
+/// A MIDI file or a WAV made in the worker, and what each sentence about one says of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Making {
+    Midi,
+    Wav,
+}
+
+impl Making {
+    /// Said once the request is with the worker.
+    pub fn in_the_background(self) -> &'static str {
+        match self {
+            Self::Midi => "Exporting in the background…",
+            Self::Wav => super::RENDERING_ELSEWHERE,
+        }
+    }
+
+    /// Said when Play's button or Space stops the work.
+    pub fn stopped(self) -> &'static str {
+        match self {
+            Self::Midi => "Export stopped.",
+            Self::Wav => super::RENDER_STOPPED,
+        }
+    }
+
+    /// The refusal of a command while the worker makes the file.
+    pub fn still_making(self, name: &str) -> String {
+        match self {
+            Self::Midi => format!("Exporting {name}; stop it or wait for it to finish."),
+            Self::Wav => format!("Rendering {name}; stop it or wait for it to finish."),
+        }
+    }
+
+    fn again(self) -> &'static str {
+        match self {
+            Self::Midi => "Export it again",
+            Self::Wav => "Render it again",
+        }
+    }
+
+    /// A picker that refused the name offered.
+    pub fn name_refused(self, name: &str) -> String {
+        format!(
+            "Could not ask where {name} goes: the browser refused the name. {}.",
+            self.again()
+        )
+    }
+
+    /// A write that did not close in time, and was abandoned.
+    pub fn could_not_confirm(self, name: &str) -> String {
+        format!(
+            "Could not confirm that {name} was written: the write did not finish. {}, under \
+             another name.",
+            self.again()
+        )
+    }
+
+    /// The file written, with what the desktop says of it.
+    pub fn written(self, name: &str, figures: &MadeFigures) -> String {
+        match self {
+            Self::Midi => figures.midi_suffix(format!(
+                "Exported {} notes from {} tracks to {name}.",
+                figures.note_count, figures.track_count
+            )),
+            Self::Wav => figures.render_suffix(format!(
+                "Rendered {} notes from {} tracks to {name}",
+                figures.note_count, figures.track_count
+            )),
+        }
+    }
+
+    /// The file handed to the browser to download, which is all the page can know of it.
+    pub fn downloading(self, name: &str, figures: &MadeFigures) -> String {
+        let said = format!(
+            "Downloading {name}: {} notes from {} tracks",
+            figures.note_count, figures.track_count
+        );
+        let said = match self {
+            Self::Midi => figures.midi_suffix(said),
+            Self::Wav => figures.render_suffix(said),
+        };
+        format!("{said}.")
+    }
+
+    /// The worker failed: the desktop's sentence for an export, the render's own for a render.
+    pub fn failed(self, cause: &str) -> String {
+        match self {
+            Self::Midi => format!("Could not export MIDI: {cause}."),
+            Self::Wav => format!("Could not render audio: {cause}"),
+        }
+    }
+}
+
+/// What a made file's sentence reports beside its counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MadeFigures {
+    pub note_count: usize,
+    pub track_count: usize,
+    pub native_only_automation_events: usize,
+    pub unsupported_controller_events: usize,
+    pub unsupported_mixer_automation_events: usize,
+    pub skipped_drum_notes: usize,
+}
+
+impl MadeFigures {
+    fn midi_suffix(&self, said: String) -> String {
+        crate::automation::midi_export_status(said, self.native_only_automation_events)
+    }
+
+    fn render_suffix(&self, said: String) -> String {
+        crate::automation::render_status(
+            said,
+            self.unsupported_controller_events,
+            self.unsupported_mixer_automation_events,
+            self.skipped_drum_notes,
+        )
+    }
+}
+
+/// Refused while the transport renders, hands over or records: a file is the page's one render.
+pub const RENDERING_FIRST: &str = "Rendering; stop it first.";
+pub const RECORDING_FIRST: &str = "Recording; stop the take first.";
+
+/// Play, Record and the file commands while a made file's place is chosen.
+pub fn choosing_where(name: &str) -> String {
+    format!("Choosing where {name} goes; finish that first.")
+}
+
+/// The file commands while a made file is written.
+pub fn still_writing(name: &str) -> String {
+    format!("Writing {name}; wait for it to finish.")
+}
+
+/// A place for a made file that is named as a project is: the page cannot tell it from the open
+/// project's own file, so the name is what is refused.
+pub fn a_projects_name(name: &str) -> String {
+    format!("{name} is a project's name; choose another.")
+}
+
+/// A chosen place whose file could not be looked at, in the browser's words or none.
+pub fn could_not_look(name: &str, cause: Option<&str>) -> String {
+    format!(
+        "Could not look at {name}: {}.",
+        cause.unwrap_or("the browser did not answer")
+    )
+}
+
+/// Said where a picker made the file and nothing was written to it.
+pub fn may_be_empty(name: &str) -> String {
+    format!("{name} may have been left empty.")
+}
+
+pub fn could_not_write(name: &str, cause: &str) -> String {
+    format!("Could not write {name}: {cause}.")
+}
+
+pub fn abandoned_write_landed(name: &str) -> String {
+    format!("The earlier write of {name} finished after all.")
+}
+
+pub fn abandoned_write_did_not_land(name: &str) -> String {
+    format!("The earlier write of {name} did not finish.")
+}
+
 /// The three questions the browser's file commands ask, each a title and a sentence.
 pub const DISCARD_TITLE: &str = "Unsaved changes";
 pub const DISCARD_QUESTION: &str = "Discard unsaved changes?";
@@ -184,6 +416,11 @@ pub const KEPT_TITLE: &str = "Was the file kept?";
 
 pub fn replace_changed(name: &str) -> String {
     format!("{name} has changed since it was saved here. Replace it?")
+}
+
+/// The question for a made file's place that changed after it was chosen.
+pub fn replace_changed_since_chosen(name: &str) -> String {
+    format!("{name} has changed since it was chosen. Replace it?")
 }
 
 pub fn was_it_kept(name: &str) -> String {
@@ -253,6 +490,160 @@ mod tests {
             "Saved song.evil. It is larger than the browser opens (19 MiB); open it in the \
              desktop application. Its linked MIDI file is not written in the browser yet."
         );
+    }
+
+    #[test]
+    fn an_import_says_what_an_open_says_with_import_for_open() {
+        let limit_bytes = 4 * 1_048_576;
+        assert_eq!(Reading::Open.reading("a.evil"), "Opening a.evil…");
+        assert_eq!(Reading::Import.reading("a.mid"), "Importing a.mid…");
+        assert_eq!(
+            Reading::Open.too_large("a.evil", 19 * 1_048_576),
+            "Could not open a.evil: it is larger than the browser opens (19 MiB)."
+        );
+        assert_eq!(
+            Reading::Import.too_large("a.mid", limit_bytes),
+            "Could not import a.mid: it is larger than the browser imports (4 MiB)."
+        );
+        assert_eq!(
+            Reading::Import.changed_while_reading("a.mid"),
+            "Could not import a.mid: it changed while it was being imported."
+        );
+        assert_eq!(
+            Reading::Open.changed_while_reading("a.evil"),
+            "Could not open a.evil: it changed while it was being opened."
+        );
+        assert_eq!(
+            Reading::Import.not_given("a.mid"),
+            "Could not import a.mid: the browser did not give the file."
+        );
+        assert_eq!(
+            Reading::Import.could_not("a.mid", "NotReadableError"),
+            "Could not import a.mid: NotReadableError."
+        );
+        assert_eq!(
+            Reading::Import.still_reading("a.mid"),
+            "Importing a.mid; wait for it to finish."
+        );
+        assert_eq!(
+            not_a_midi_name("a.txt"),
+            "Could not import a.txt: it is not a .mid or .midi file."
+        );
+    }
+
+    #[test]
+    fn a_made_file_says_each_stage_and_ending_in_its_own_words() {
+        let figures = MadeFigures {
+            note_count: 634,
+            track_count: 2,
+            ..MadeFigures::default()
+        };
+        assert_eq!(
+            Making::Midi.written("Untitled.mid", &figures),
+            "Exported 634 notes from 2 tracks to Untitled.mid."
+        );
+        assert_eq!(
+            Making::Wav.written("Untitled.wav", &figures),
+            "Rendered 634 notes from 2 tracks to Untitled.wav"
+        );
+        assert_eq!(
+            Making::Midi.downloading("Untitled.mid", &figures),
+            "Downloading Untitled.mid: 634 notes from 2 tracks."
+        );
+        let with_automation = MadeFigures {
+            native_only_automation_events: 3,
+            skipped_drum_notes: 2,
+            ..figures
+        };
+        assert_eq!(
+            Making::Midi.downloading("a.mid", &with_automation),
+            "Downloading a.mid: 634 notes from 2 tracks; 3 typed effect/send automation event(s) \
+             remain in the .evil project and are not MIDI events."
+        );
+        assert_eq!(
+            Making::Wav.downloading("a.wav", &with_automation),
+            "Downloading a.wav: 634 notes from 2 tracks; 2 drum note(s) outside the kit mapping \
+             or on empty pads."
+        );
+        assert_eq!(
+            Making::Midi.in_the_background(),
+            "Exporting in the background…"
+        );
+        assert_eq!(
+            Making::Wav.in_the_background(),
+            "Rendering in the background…"
+        );
+        assert_eq!(Making::Midi.stopped(), "Export stopped.");
+        assert_eq!(Making::Wav.stopped(), "Render stopped.");
+        assert_eq!(
+            Making::Midi.still_making("a.mid"),
+            "Exporting a.mid; stop it or wait for it to finish."
+        );
+        assert_eq!(
+            Making::Wav.still_making("a.wav"),
+            "Rendering a.wav; stop it or wait for it to finish."
+        );
+        assert_eq!(
+            Making::Wav.could_not_confirm("a.wav"),
+            "Could not confirm that a.wav was written: the write did not finish. Render it \
+             again, under another name."
+        );
+        assert_eq!(
+            Making::Midi.could_not_confirm("a.mid"),
+            "Could not confirm that a.mid was written: the write did not finish. Export it \
+             again, under another name."
+        );
+        assert_eq!(
+            Making::Midi.name_refused("Untitled.mid"),
+            "Could not ask where Untitled.mid goes: the browser refused the name. Export it again."
+        );
+        assert_eq!(
+            Making::Midi.failed("too many melodic instruments"),
+            "Could not export MIDI: too many melodic instruments."
+        );
+        assert_eq!(
+            Making::Wav.failed("the render worker stopped"),
+            "Could not render audio: the render worker stopped"
+        );
+        assert_eq!(
+            choosing_where("Section.wav"),
+            "Choosing where Section.wav goes; finish that first."
+        );
+        assert_eq!(
+            still_writing("a.wav"),
+            "Writing a.wav; wait for it to finish."
+        );
+        assert_eq!(
+            a_projects_name("song.EVIL"),
+            "song.EVIL is a project's name; choose another."
+        );
+        assert_eq!(
+            could_not_look("a.wav", Some("NotFoundError")),
+            "Could not look at a.wav: NotFoundError."
+        );
+        assert_eq!(
+            could_not_look("a.wav", None),
+            "Could not look at a.wav: the browser did not answer."
+        );
+        assert_eq!(may_be_empty("a.wav"), "a.wav may have been left empty.");
+        assert_eq!(
+            could_not_write("a.wav", "QuotaExceededError"),
+            "Could not write a.wav: QuotaExceededError."
+        );
+        assert_eq!(
+            abandoned_write_landed("a.wav"),
+            "The earlier write of a.wav finished after all."
+        );
+        assert_eq!(
+            abandoned_write_did_not_land("a.wav"),
+            "The earlier write of a.wav did not finish."
+        );
+        assert_eq!(
+            picker_would_not_ask("Untitled.evil"),
+            "The browser would not ask where Untitled.evil goes; try again."
+        );
+        assert_eq!(RENDERING_FIRST, "Rendering; stop it first.");
+        assert_eq!(RECORDING_FIRST, "Recording; stop the take first.");
     }
 
     #[test]

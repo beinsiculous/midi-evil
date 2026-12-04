@@ -1,14 +1,16 @@
-//! The file commands' road where the platform keeps its files elsewhere: New, Open, Save and Save
-//! As through the application's question and the `FilesElsewhere` seam, with everything the seam
+//! The file commands' road where the platform keeps its files elsewhere: New, Open, Import MIDI,
+//! Save and Save As, Export MIDI and the two WAV renders, through the application's question and
+//! the `FilesElsewhere` seam, with everything the seam
 //! does answered later and asked once a frame, at the frame's start, before that frame's keys and
 //! clicks. The desktop's road through `Dialogs` and paths is `files.rs`'s, and a command chooses
 //! between the two by asking the platform, never the compiler, so this road runs natively under
 //! the tests.
 //!
-//! One file operation is under way at a time — an Open from the moment its file is picked until it
-//! is adopted or refused, a Save from its command until it ends, its question included — with at
-//! most one pick besides, since a chooser left open is not an operation: a browser may never say it
-//! closed. A save is a statement about one revision of one document: it takes a snapshot, writes
+//! One file operation is under way at a time — an Open or an Import from the moment its file is
+//! picked until it is adopted or refused, a Save or a file to be made from its command until it
+//! ends, its question included — with at most one pick besides, since a chooser left open is not
+//! an operation: a browser may never say it closed. The pick keeps whether it was to open or to
+//! import, and so does a file picked while another operation runs, which waits for it to end. A save is a statement about one revision of one document: it takes a snapshot, writes
 //! the snapshot's text and never the live project's, and when it completes for the same document
 //! the frame's end decides whether the document is saved, by comparing the live project with what
 //! was written, where the desktop's save already decides it.
@@ -20,15 +22,23 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use super::files::{Discard, NOT_SAVED, NOTHING_OPENED};
+use super::files::{
+    Discard, Imported, KEPT_NOTHING_IMPORTED, KEPT_NOTHING_OPENED, NOT_SAVED, NOTHING_IMPORTED,
+    NOTHING_OPENED,
+};
 use super::question::{Asking, Reply};
 use super::*;
 use crate::files_elsewhere::{
-    AbandonedWrite, FilesElsewhere, HeldFile, OPEN_LIMIT_BYTES, PROJECT_KINDS, PickHandle, Picked,
-    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
-    SavesBy, project_file_name,
+    AbandonedWrite, FileKind, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES, IMPORT_TRACK_LIMIT,
+    OPEN_LIMIT_BYTES, PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle,
+    SavePlace, SaveTo, SaveWants, SavesBy, midi_has_more_tracks_than, project_file_name,
 };
-use crate::speech::files::{self as said, SaveEnding};
+use crate::speech::files::{self as said, Reading, SaveEnding};
+
+mod making;
+
+pub(super) use making::FileToMake;
+use making::MakingFile;
 
 /// Each way a negative control of the gate breaks the file commands, to see its row fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +55,16 @@ pub enum Broken {
     BodyFromTheLiveProject,
     /// A read project is adopted without looking at the work again.
     AdoptsWithoutLookingAgain,
+    /// A made file's completion marks the document saved.
+    ExportMarksSaved,
+    /// A made file is written without comparing its place with what was there when it was chosen.
+    WrittenWithoutComparing,
+    /// The page is not warned of a file being made when it is left.
+    LeavesWithoutAsking,
+    /// A made file's answer is kept after its operation ends.
+    BlobKept,
+    /// A made file's place is asked for as any other, not apart from the open project's own.
+    MadeOverTheProject,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -55,11 +75,12 @@ pub(super) const MACHINE_DEADLINE: Duration = Duration::from_secs(30);
 /// The document's files as the platform keeps them elsewhere, and the work under way on them.
 pub(super) struct FilesKeptElsewhere {
     seam: Box<dyn FilesElsewhere>,
-    /// A chooser still open, whose file, once picked, is what an Open decides about.
-    pick: Option<Box<dyn PickHandle>>,
+    /// A chooser still open, and whether its file, once picked, is to be opened or imported.
+    pick: Option<(Reading, Box<dyn PickHandle>)>,
     operation: Option<Operation>,
-    /// A file picked while a save was in flight, read or asked about once the save has ended.
-    picked_during_a_save: Option<HeldFile>,
+    /// A file picked while a save or a file being made was under way, read or asked about once
+    /// that has ended.
+    picked_meanwhile: Option<(Reading, HeldFile)>,
     /// Writes given up on, kept until each says whether it landed after all. None is let go after
     /// a time: one that may still land must keep a save from writing its file meanwhile.
     abandoned: Vec<Abandoned>,
@@ -80,7 +101,27 @@ pub(super) struct FilesKeptElsewhere {
 
 enum Operation {
     Open(Opening),
+    Import(Opening),
     Save(Saving),
+    MakeFile(MakingFile),
+}
+
+impl Operation {
+    /// The refusal of a file command while this is under way.
+    fn refusal(&self) -> String {
+        match self {
+            Self::Open(opening) => Reading::Open.still_reading(opening.name()),
+            Self::Import(opening) => Reading::Import.still_reading(opening.name()),
+            Self::Save(saving) => said::still_saving(&saving.name),
+            Self::MakeFile(making) => making.refusal(),
+        }
+    }
+}
+
+/// A project read for an Open, or made from a file read for an Import, waiting to be adopted.
+enum Adoption {
+    Opened(Project),
+    Imported(Imported),
 }
 
 enum Opening {
@@ -93,7 +134,10 @@ enum Opening {
         allowed: Allowance,
     },
     /// Read, loaded and the file let go, and the discard question asked again.
-    AskingAgain { name: String, project: Box<Project> },
+    AskingAgain {
+        name: String,
+        adoption: Box<Adoption>,
+    },
 }
 
 impl Opening {
@@ -178,6 +222,8 @@ enum SaveStage {
 struct Abandoned {
     write: Box<dyn AbandonedWrite>,
     name: String,
+    /// A made file's write, which says "write" where a save's says "save".
+    of_a_made_file: bool,
 }
 
 impl FilesKeptElsewhere {
@@ -186,7 +232,7 @@ impl FilesKeptElsewhere {
             seam,
             pick: None,
             operation: None,
-            picked_during_a_save: None,
+            picked_meanwhile: None,
             abandoned: Vec::new(),
             name: None,
             kept_place: None,
@@ -226,15 +272,23 @@ impl FilesKeptElsewhere {
         }
     }
 
-    /// Ends an Open wherever it has got to, and drops a chooser still open: its pick dropped, its
-    /// read ignored, its file let go.
+    /// Whether a file is being made: from its command until it ends, its question included.
+    pub(super) fn making(&self) -> bool {
+        matches!(self.operation, Some(Operation::MakeFile(_)))
+    }
+
+    /// Ends an Open or an Import wherever it has got to, and drops a chooser still open: its pick
+    /// dropped, its read ignored, its file let go.
     fn end_any_open(&mut self) {
         self.pick = None;
-        if let Some(file) = self.picked_during_a_save.take() {
+        if let Some((_, file)) = self.picked_meanwhile.take() {
             self.seam.let_go(file);
         }
-        if matches!(self.operation, Some(Operation::Open(_)))
-            && let Some(Operation::Open(opening)) = self.operation.take()
+        if matches!(
+            self.operation,
+            Some(Operation::Open(_) | Operation::Import(_))
+        ) && let Some(Operation::Open(opening) | Operation::Import(opening)) =
+            self.operation.take()
             && let Some(file) = opening.into_held_file()
         {
             self.seam.let_go(file);
@@ -280,6 +334,12 @@ impl StudioApp {
         self.files.saving()
     }
 
+    /// Whether a file is being made, from its command until it ends: the page asks before it is
+    /// left meanwhile, though the document is no less saved for it.
+    pub(super) fn making_a_file_elsewhere(&self) -> bool {
+        self.files.making() && !self.files_broken(Broken::LeavesWithoutAsking)
+    }
+
     /// The document's new name, and no kept place: a document opened or made anew. A save still
     /// in flight goes on, for a document no longer open.
     pub(super) fn document_replaced(&mut self, name: Option<&str>) {
@@ -302,6 +362,10 @@ impl StudioApp {
         if self.question_is_open() {
             return;
         }
+        self.poll_making();
+        if self.question_is_open() {
+            return;
+        }
         self.poll_open();
         if self.question_is_open() {
             return;
@@ -312,10 +376,13 @@ impl StudioApp {
     fn poll_abandoned_writes(&mut self) {
         let mut sentences = Vec::new();
         self.files.abandoned.retain_mut(|abandoned| {
-            match abandoned.write.settled() {
-                None => return true,
-                Some(true) => sentences.push(said::abandoned_save_landed(&abandoned.name)),
-                Some(false) => sentences.push(said::abandoned_save_did_not_land(&abandoned.name)),
+            let name = &abandoned.name;
+            match (abandoned.write.settled(), abandoned.of_a_made_file) {
+                (None, _) => return true,
+                (Some(true), false) => sentences.push(said::abandoned_save_landed(name)),
+                (Some(false), false) => sentences.push(said::abandoned_save_did_not_land(name)),
+                (Some(true), true) => sentences.push(said::abandoned_write_landed(name)),
+                (Some(false), true) => sentences.push(said::abandoned_write_did_not_land(name)),
             }
             false
         });
@@ -325,18 +392,30 @@ impl StudioApp {
     }
 
     fn poll_pick(&mut self) {
-        let Some(answer) = self.files.pick.as_mut().and_then(|pick| pick.answer()) else {
+        let Some((reading, answer)) = self
+            .files
+            .pick
+            .as_mut()
+            .and_then(|(reading, pick)| Some((*reading, pick.answer()?)))
+        else {
             return;
         };
         self.files.pick = None;
         match answer {
-            Picked::Cancelled => self.report(NOTHING_OPENED),
+            Picked::Cancelled => self.report(match reading {
+                Reading::Open => NOTHING_OPENED,
+                Reading::Import => NOTHING_IMPORTED,
+            }),
             // A save that completed this frame has not yet been judged saved or not: the file
             // waits for the frame's end, as one picked during the save does.
-            Picked::Picked(file) if self.files.saving() || self.files.completed.is_some() => {
-                self.files.picked_during_a_save = Some(file);
+            Picked::Picked(file)
+                if self.files.operation.is_some() || self.files.completed.is_some() =>
+            {
+                if let Some((_, earlier)) = self.files.picked_meanwhile.replace((reading, file)) {
+                    self.files.seam.let_go(earlier);
+                }
             }
-            Picked::Picked(file) => self.decide_about(file),
+            Picked::Picked(file) => self.decide_about(reading, file),
         }
     }
 
@@ -373,25 +452,52 @@ impl StudioApp {
         self.after_an_operation();
     }
 
-    /// Open, where files are kept elsewhere: a pick, replacing any Open still pending, which says
-    /// nothing until a file is chosen.
+    /// Open, where files are kept elsewhere: a pick, replacing any Open or Import still pending,
+    /// which says nothing until a file is chosen.
     pub(super) fn open_project_elsewhere(&mut self) {
-        self.files.end_any_open();
-        self.files.pick = Some(self.files.seam.pick(&PROJECT_KINDS));
+        self.begin_a_pick(Reading::Open);
     }
 
-    /// A picked file, once no save is in flight: refused by its size, asked about over unsaved
-    /// work before anything is read, or read.
-    fn decide_about(&mut self, file: HeldFile) {
-        if file.size > OPEN_LIMIT_BYTES {
-            self.report(said::too_large_to_open(&file.name, OPEN_LIMIT_BYTES));
+    /// Import MIDI, where files are kept elsewhere: Open's pick, for a MIDI file.
+    pub(super) fn import_midi_elsewhere(&mut self) {
+        if self.question_holds_the_application() {
+            return;
+        }
+        self.begin_a_pick(Reading::Import);
+    }
+
+    fn begin_a_pick(&mut self, reading: Reading) {
+        self.files.end_any_open();
+        let kind = match reading {
+            Reading::Open => FileKind::Project,
+            Reading::Import => FileKind::Midi,
+        };
+        self.files.pick = Some((reading, self.files.seam.pick(kind)));
+    }
+
+    /// A picked file, once no other operation is under way: an import's refused unread by its
+    /// name; either refused by its size, asked about over unsaved work before anything is read, or
+    /// read.
+    fn decide_about(&mut self, reading: Reading, file: HeldFile) {
+        if reading == Reading::Import && !FileKind::Midi.names(&file.name) {
+            self.report(said::not_a_midi_name(&file.name));
+            self.files.seam.let_go(file);
+            return;
+        }
+        let limit_bytes = limit_of(reading);
+        if file.size > limit_bytes {
+            self.report(reading.too_large(&file.name, limit_bytes));
             self.files.seam.let_go(file);
             return;
         }
         if self.unsaved_changes() {
             self.stop_keyboard();
             self.beats.stop();
-            self.files.operation = Some(Operation::Open(Opening::AskingBeforeReading { file }));
+            let asking = Opening::AskingBeforeReading { file };
+            self.files.operation = Some(match reading {
+                Reading::Open => Operation::Open(asking),
+                Reading::Import => Operation::Import(asking),
+            });
             self.ask(
                 Asking::DiscardForOpen,
                 said::DISCARD_TITLE,
@@ -399,64 +505,81 @@ impl StudioApp {
             );
             return;
         }
-        self.read_picked(file, Discard::NothingUnsaved);
+        self.read_picked(reading, file, Discard::NothingUnsaved);
     }
 
     pub(super) fn open_answered_before_reading(&mut self, reply: Reply) {
-        let Some(Operation::Open(Opening::AskingBeforeReading { file })) =
-            self.files.operation.take()
-        else {
-            return;
+        let (reading, file) = match self.files.operation.take() {
+            Some(Operation::Open(Opening::AskingBeforeReading { file })) => (Reading::Open, file),
+            Some(Operation::Import(Opening::AskingBeforeReading { file })) => {
+                (Reading::Import, file)
+            }
+            other => {
+                self.files.operation = other;
+                return;
+            }
         };
         match reply {
             Reply::Yes => {
                 self.finish_recording();
-                self.read_picked(file, Discard::Discarded);
+                self.read_picked(reading, file, Discard::Discarded);
             }
             Reply::No => {
                 self.files.seam.let_go(file);
-                self.report(super::files::KEPT_NOTHING_OPENED);
+                self.report(kept_nothing(reading));
                 self.after_an_operation();
             }
         }
     }
 
-    /// Reads at most the limit and one byte of `file`, remembering what the Open is allowed to
-    /// replace: the work as it is now.
-    fn read_picked(&mut self, file: HeldFile, discard: Discard) {
+    /// Reads at most the limit and one byte of `file`, remembering what the Open or the Import is
+    /// allowed to replace: the work as it is now.
+    fn read_picked(&mut self, reading: Reading, file: HeldFile, discard: Discard) {
         let allowed = Allowance {
             unsaved: self.unsaved_work(),
             project: Box::new(self.project.clone()),
             discard,
         };
-        let handle = self.files.seam.read(&file, OPEN_LIMIT_BYTES + 1);
-        self.report(said::opening(&file.name));
-        self.files.operation = Some(Operation::Open(Opening::Reading {
+        let handle = self.files.seam.read(&file, limit_of(reading) + 1);
+        self.report(reading.reading(&file.name));
+        let opening = Opening::Reading {
             file,
             handle,
             since: Instant::now(),
             allowed,
-        }));
+        };
+        self.files.operation = Some(match reading {
+            Reading::Open => Operation::Open(opening),
+            Reading::Import => Operation::Import(opening),
+        });
     }
 
     fn poll_open(&mut self) {
-        let Some(Operation::Open(Opening::Reading {
-            file,
-            handle,
-            since,
-            ..
-        })) = &mut self.files.operation
-        else {
-            return;
+        let (reading, file, handle, since) = match &mut self.files.operation {
+            Some(Operation::Open(Opening::Reading {
+                file,
+                handle,
+                since,
+                ..
+            })) => (Reading::Open, file, handle, since),
+            Some(Operation::Import(Opening::Reading {
+                file,
+                handle,
+                since,
+                ..
+            })) => (Reading::Import, file, handle, since),
+            _ => return,
         };
         let answer = handle.answer();
         let sentence = match &answer {
             Some(_) => None,
-            None if since.elapsed() >= self.files.deadline => Some(said::not_given(&file.name)),
+            None if since.elapsed() >= self.files.deadline => Some(reading.not_given(&file.name)),
             None => return,
         };
-        let Some(Operation::Open(Opening::Reading { file, allowed, .. })) =
-            self.files.operation.take()
+        let Some(
+            Operation::Open(Opening::Reading { file, allowed, .. })
+            | Operation::Import(Opening::Reading { file, allowed, .. }),
+        ) = self.files.operation.take()
         else {
             unreachable!("matched above");
         };
@@ -468,8 +591,8 @@ impl StudioApp {
             self.after_an_operation();
             return;
         }
-        match answer.map(|answer| judge_read(answer, &name, size)) {
-            Some(Ok(project)) => self.adopt_if_allowed(project, name, allowed),
+        match answer.map(|answer| judge_read(reading, answer, &name, size)) {
+            Some(Ok(adoption)) => self.adopt_if_allowed(adoption, name, allowed),
             Some(Err(sentence)) => {
                 self.report(sentence);
                 self.after_an_operation();
@@ -478,24 +601,30 @@ impl StudioApp {
         }
     }
 
-    /// Adopts a project read for an Open if the work is still what the Open was allowed to
+    /// Adopts what was read if the work is still what the Open or the Import was allowed to
     /// replace; otherwise asks again.
-    fn adopt_if_allowed(&mut self, project: Project, name: String, allowed: Allowance) {
+    fn adopt_if_allowed(&mut self, adoption: Adoption, name: String, allowed: Allowance) {
         let now = self.unsaved_work();
         let still_allowed = self.files_broken(Broken::AdoptsWithoutLookingAgain)
             || (self.recorder.is_none()
                 && allowed.unsaved.includes(now)
                 && *allowed.project == self.project);
         if still_allowed {
-            self.adopt_opened(project, &name, allowed.discard);
+            self.adopt_read(adoption, &name, allowed.discard);
             return;
         }
         self.stop_keyboard();
         self.beats.stop();
-        self.files.operation = Some(Operation::Open(Opening::AskingAgain {
+        let imported = matches!(adoption, Adoption::Imported(_));
+        let asking = Opening::AskingAgain {
             name,
-            project: Box::new(project),
-        }));
+            adoption: Box::new(adoption),
+        };
+        self.files.operation = Some(if imported {
+            Operation::Import(asking)
+        } else {
+            Operation::Open(asking)
+        });
         self.ask(
             Asking::DiscardForOpenAgain,
             said::DISCARD_TITLE,
@@ -504,43 +633,53 @@ impl StudioApp {
     }
 
     pub(super) fn open_answered_after_reading(&mut self, reply: Reply) {
-        let Some(Operation::Open(Opening::AskingAgain { name, project })) =
-            self.files.operation.take()
+        let Some(
+            Operation::Open(Opening::AskingAgain { name, adoption })
+            | Operation::Import(Opening::AskingAgain { name, adoption }),
+        ) = self.files.operation.take()
         else {
             return;
         };
         match reply {
             Reply::Yes => {
                 self.finish_recording();
-                self.adopt_opened(*project, &name, Discard::Discarded);
+                self.adopt_read(*adoption, &name, Discard::Discarded);
             }
             Reply::No => {
-                self.report(super::files::KEPT_NOTHING_OPENED);
+                self.report(match *adoption {
+                    Adoption::Opened(_) => KEPT_NOTHING_OPENED,
+                    Adoption::Imported(_) => KEPT_NOTHING_IMPORTED,
+                });
                 self.after_an_operation();
             }
         }
     }
 
-    fn adopt_opened(&mut self, project: Project, name: &str, discard: Discard) {
-        self.adopt_project(project, None, name, discard);
+    /// An opened project adopted as Open adopts it; an imported one as the desktop's import does,
+    /// linked to the picked file by its name and with no place to write to.
+    fn adopt_read(&mut self, adoption: Adoption, name: &str, discard: Discard) {
+        match adoption {
+            Adoption::Opened(project) => self.adopt_project(project, None, name, discard),
+            Adoption::Imported(imported) => {
+                self.adopt_imported(
+                    imported,
+                    name.to_owned(),
+                    PathBuf::from(name),
+                    None,
+                    discard,
+                );
+            }
+        }
         self.after_an_operation();
     }
 
     /// Save or Save As, where files are kept elsewhere. The snapshot is validated before any
     /// place is asked for, so no empty file is made for a project that cannot be written.
     pub(super) fn save_project_elsewhere(&mut self, save_as: bool) {
-        match &self.files.operation {
-            Some(Operation::Save(saving)) => {
-                let sentence = said::still_saving(&saving.name);
-                self.report(sentence);
-                return;
-            }
-            Some(Operation::Open(opening)) => {
-                let sentence = said::still_opening(opening.name());
-                self.report(sentence);
-                return;
-            }
-            None => {}
+        if let Some(operation) = &self.files.operation {
+            let sentence = operation.refusal();
+            self.report(sentence);
+            return;
         }
         // The snapshot is everything played so far: a take still recording is not in the
         // project until it ends.
@@ -566,7 +705,7 @@ impl StudioApp {
         if makes_a_new_file {
             snapshot.source_midi = None;
         }
-        let handle = self.files.seam.save(to, &offered);
+        let handle = self.files.seam.save(to, &offered, FileKind::Project);
         self.files.operation = Some(Operation::Save(Saving {
             document: self.document,
             snapshot,
@@ -629,7 +768,9 @@ impl StudioApp {
                 }
             }
             SaveStage::Writing { since } => {
-                if let Some(answer) = handle.answer() {
+                if let Some(wants) = handle.wants() {
+                    self.save_wants(wants);
+                } else if let Some(answer) = handle.answer() {
                     self.save_answered(answer);
                 } else if since.elapsed() >= deadline {
                     self.abandon_the_write();
@@ -718,6 +859,10 @@ impl StudioApp {
     }
 
     pub(super) fn replace_answered(&mut self, reply: Reply) {
+        if self.files.making() {
+            self.made_file_replace_answered(reply);
+            return;
+        }
         match reply {
             Reply::Yes => {
                 if let Some(handle) = self.saving_mut().and_then(|saving| saving.handle.as_mut()) {
@@ -756,6 +901,19 @@ impl StudioApp {
                 );
             }
             SaveAnswer::Cancelled => self.save_failed(SaveEnding::NotSaved),
+            SaveAnswer::PickerRefused => {
+                let name = self.saving_name();
+                self.end_the_save(said::picker_would_not_ask(&name));
+            }
+            SaveAnswer::LookFailed(cause) => {
+                let name = self.saving_name();
+                self.end_the_save(said::could_not_look(&name, cause.as_deref()));
+            }
+            // A project's save is never asked apart from a place; were it, it would end so.
+            SaveAnswer::OpenProjectsFile => {
+                let name = self.saving_name();
+                self.end_the_save(said::the_open_projects_file(&name));
+            }
             SaveAnswer::NameRefused => {
                 if !self.saving_another_document() {
                     self.files.offer_untitled_next = true;
@@ -892,6 +1050,7 @@ impl StudioApp {
             self.files.abandoned.push(Abandoned {
                 write: handle.abandon(),
                 name,
+                of_a_made_file: false,
             });
         }
         self.end_the_save_unwritten(SaveEnding::NotConfirmed);
@@ -907,13 +1066,14 @@ impl StudioApp {
         self.after_an_operation();
     }
 
-    /// Once an operation has ended, a file picked during a save is decided about.
+    /// Once an operation has ended, a file picked meanwhile is decided about.
     fn after_an_operation(&mut self) {
         if self.files.operation.is_none()
             && !self.question_is_open()
-            && let Some(file) = self.files.picked_during_a_save.take()
+            && self.files.completed.is_none()
+            && let Some((reading, file)) = self.files.picked_meanwhile.take()
         {
-            self.decide_about(file);
+            self.decide_about(reading, file);
         }
     }
 
@@ -938,20 +1098,57 @@ impl StudioApp {
     }
 }
 
-/// What was read for an Open, judged before anything is adopted: a full slice is too large, a
-/// slice of another length than was reported is a file that changed, and then the bytes must be
-/// text and the text a project.
-fn judge_read(answer: ReadAnswer, name: &str, reported_size: u64) -> Result<Project, String> {
+/// The most an Open or an Import reads, past which a file is refused.
+fn limit_of(reading: Reading) -> u64 {
+    match reading {
+        Reading::Open => OPEN_LIMIT_BYTES,
+        Reading::Import => IMPORT_LIMIT_BYTES,
+    }
+}
+
+fn kept_nothing(reading: Reading) -> &'static str {
+    match reading {
+        Reading::Open => KEPT_NOTHING_OPENED,
+        Reading::Import => KEPT_NOTHING_IMPORTED,
+    }
+}
+
+/// What was read for an Open or an Import, judged before anything is adopted: a full slice is too
+/// large and a slice of another length than was reported is a file that changed; then an Open's
+/// bytes must be text and the text a project, and an Import's a Standard MIDI File the desktop
+/// imports, named from the file's stem.
+fn judge_read(
+    reading: Reading,
+    answer: ReadAnswer,
+    name: &str,
+    reported_size: u64,
+) -> Result<Adoption, String> {
     let bytes = match answer {
         ReadAnswer::Read(bytes) => bytes,
-        ReadAnswer::Failed(cause) => return Err(said::could_not_open(name, &cause)),
+        ReadAnswer::Failed(cause) => return Err(reading.could_not(name, &cause)),
     };
-    if bytes.len() as u64 > OPEN_LIMIT_BYTES {
-        return Err(said::too_large_to_open(name, OPEN_LIMIT_BYTES));
+    let limit_bytes = limit_of(reading);
+    if bytes.len() as u64 > limit_bytes {
+        return Err(reading.too_large(name, limit_bytes));
     }
     if bytes.len() as u64 != reported_size {
-        return Err(said::changed_while_opening(name));
+        return Err(reading.changed_while_reading(name));
+    }
+    if reading == Reading::Import {
+        if midi_has_more_tracks_than(&bytes, usize::from(IMPORT_TRACK_LIMIT)) {
+            return Err(said::too_many_tracks(name, IMPORT_TRACK_LIMIT));
+        }
+        let stem = Path::new(name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Imported MIDI")
+            .to_owned();
+        return Imported::make(stem, evil_imports::import_midi(&bytes))
+            .map(Adoption::Imported)
+            .map_err(|error| reading.could_not(name, &error));
     }
     let text = String::from_utf8(bytes).map_err(|_| said::not_a_project(name))?;
-    Project::from_json(&text).map_err(|error| said::could_not_open(name, &error.to_string()))
+    Project::from_json(&text)
+        .map(Adoption::Opened)
+        .map_err(|error| reading.could_not(name, &error.to_string()))
 }
