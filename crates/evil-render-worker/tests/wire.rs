@@ -8,8 +8,8 @@ use std::cell::Cell;
 use evil_project::Project;
 use evil_render::{MemorySources, RenderOutput, SourceKind};
 use evil_render_worker::wire::{
-    self, Answer, AnswerBuffers, AnswerForm, Failure, FailureStage, GivenFile, MadeFigures,
-    MadeKind, Request,
+    self, Answer, AnswerBuffers, AnswerForm, DraftFigures, DraftLimits, DraftRefusal, Failure,
+    FailureStage, GivenFile, MadeFigures, MadeKind, Request, TempoCandidate,
 };
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
@@ -189,19 +189,64 @@ fn a_render_answer_is_read_without_its_buffers_and_names_their_lengths() {
     assert_eq!(blocks, [(0, 2), (3, 1)]);
 }
 
+/// The figures of a draft with two tempo candidates.
+fn figures() -> DraftFigures {
+    DraftFigures {
+        beats_per_minute: 120.0,
+        grid: 16,
+        note_count: 5,
+        quantization_origin_seconds: 0.25,
+        tempo_candidates: vec![
+            TempoCandidate {
+                beats_per_minute: 120.0,
+                score: 0.75,
+            },
+            TempoCandidate {
+                beats_per_minute: 60.0,
+                score: 0.5,
+            },
+        ],
+    }
+}
+
+/// The limits a page names for a draft.
+const LIMITS: DraftLimits = DraftLimits {
+    frames: 30 * 60 * 48_000,
+    text_bytes: 19 * 1_048_576,
+};
+
 #[test]
-fn a_draft_answer_and_a_returned_failure_round_trip() {
+fn a_draft_answer_its_refusals_and_a_returned_failure_round_trip() {
     let encoded = wire::encode_answer(Answer::Drafted {
-        json: PULSE_DRAFT.to_owned(),
+        project_text: PULSE_DRAFT.to_owned(),
+        figures: figures(),
     });
     assert_eq!(
         wire::decode_answer(&encoded.form, lengths(&encoded))
             .unwrap()
             .form,
         AnswerForm::Drafted {
-            json: PULSE_DRAFT.to_owned()
+            project_text: PULSE_DRAFT.to_owned(),
+            figures: figures(),
         }
     );
+    for refusal in [
+        DraftRefusal::TooLong {
+            frame_limit: LIMITS.frames,
+            sample_rate: 44_100,
+        },
+        DraftRefusal::TextTooLarge {
+            limit_bytes: LIMITS.text_bytes,
+        },
+    ] {
+        let encoded = wire::encode_answer(Answer::DraftRefused(refusal));
+        assert_eq!(
+            wire::decode_answer(&encoded.form, lengths(&encoded))
+                .unwrap()
+                .form,
+            AnswerForm::DraftRefused(refusal)
+        );
+    }
     for failure in [
         Failure {
             stage: FailureStage::Resolution,
@@ -246,16 +291,45 @@ fn a_render_request_and_a_draft_request_round_trip() {
             recording: PULSE.to_vec(),
             beats_per_minute: Some(120.0),
             grid: 16,
+            limits: LIMITS,
         },
         Request::Draft {
             file_name: "pulse.wav".to_owned(),
             recording: PULSE.to_vec(),
             beats_per_minute: None,
             grid: 8,
+            limits: DraftLimits {
+                frames: 1,
+                text_bytes: 2,
+            },
         },
     ] {
         assert_eq!(round_trip(&request), request);
     }
+}
+
+#[test]
+fn a_drafts_form_made_without_its_recording_reads_with_the_recording_beside_it() {
+    let form = wire::encode_draft_form("pulse.wav", PULSE.len() as u64, Some(120.0), 16, LIMITS);
+    let request = Request::Draft {
+        file_name: "pulse.wav".to_owned(),
+        recording: PULSE.to_vec(),
+        beats_per_minute: Some(120.0),
+        grid: 16,
+        limits: LIMITS,
+    };
+    assert_eq!(form, wire::encode_request(&request).form);
+    assert_eq!(
+        wire::decode_request(&form, vec![PULSE.to_vec()]).unwrap(),
+        request
+    );
+    // A recording read at another length than it was picked with is not the one the form names.
+    for read in [&PULSE[..PULSE.len() - 1], PULSE, &[PULSE, &[0]].concat()] {
+        if read.len() != PULSE.len() {
+            assert!(wire::decode_request(&form, vec![read.to_vec()]).is_err());
+        }
+    }
+    assert!(wire::decode_request(&form, Vec::new()).is_err());
 }
 
 #[test]
@@ -346,15 +420,37 @@ fn a_decoder_given_lengths_that_lie_refuses_without_allocating_them() {
     assert!(wire::decode_answer(&encoded.form, shorter).is_err());
     // A draft or a failure sent buffers it does not have.
     let drafted = wire::encode_answer(Answer::Drafted {
-        json: String::new(),
+        project_text: String::new(),
+        figures: figures(),
     });
     assert!(wire::decode_answer(&drafted.form, buffers).is_err());
+    let refused = wire::encode_answer(Answer::DraftRefused(DraftRefusal::TextTooLarge {
+        limit_bytes: 1,
+    }));
+    assert!(wire::decode_answer(&refused.form, buffers).is_err());
+}
+
+#[test]
+fn a_draft_answer_naming_more_tempo_candidates_than_its_form_holds_is_refused() {
+    let encoded = wire::encode_answer(Answer::Drafted {
+        project_text: String::new(),
+        figures: figures(),
+    });
+    // The count is the eight bytes before the two candidates' thirty-two.
+    let mut lied = encoded.form.clone();
+    let count_at = lied.len() - 32 - 8;
+    lied[count_at..count_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let largest = largest_allocation_of(|| {
+        assert!(wire::decode_answer(&lied, lengths(&encoded)).is_err());
+    });
+    assert!(largest < 4_096, "the decoder allocated {largest} bytes");
 }
 
 #[test]
 fn a_form_of_another_version_or_with_bytes_past_its_end_is_refused() {
     let encoded = wire::encode_answer(Answer::Drafted {
-        json: "{}".to_owned(),
+        project_text: "{}".to_owned(),
+        figures: figures(),
     });
     let mut other_version = encoded.form.clone();
     other_version[0] += 1;
@@ -409,18 +505,194 @@ fn a_missing_source_in_the_work_fails_at_resolution_in_the_desktops_words() {
     );
 }
 
-#[test]
-fn a_draft_in_the_work_is_the_desktops_draft() {
-    let answer = evil_render_worker::work::answer(Request::Draft {
+fn draft_of(recording: Vec<u8>, limits: DraftLimits) -> Answer {
+    evil_render_worker::work::answer(Request::Draft {
         file_name: "pulse.wav".to_owned(),
-        recording: PULSE.to_vec(),
+        recording,
         beats_per_minute: Some(120.0),
         grid: 16,
-    });
-    let Answer::Drafted { json } = answer else {
+        limits,
+    })
+}
+
+#[test]
+fn a_draft_in_the_work_is_the_desktops_draft() {
+    let Answer::Drafted {
+        project_text,
+        figures,
+    } = draft_of(PULSE.to_vec(), LIMITS)
+    else {
         panic!("the draft failed");
     };
-    assert_eq!(json + "\n", PULSE_DRAFT);
+    let expected: serde_json::Value = serde_json::from_str(PULSE_DRAFT).unwrap();
+    let project: serde_json::Value = serde_json::from_str(&project_text).unwrap();
+    assert_eq!(project, expected["project"]);
+    // The text is the desktop's file of the project, as `create_draft` saves it.
+    assert_eq!(
+        project_text,
+        Project::from_json(&project_text)
+            .unwrap()
+            .to_json_pretty()
+            .unwrap()
+    );
+    // The figures are the desktop's own, bit for bit: the report's text rounds them.
+    let desktop = evil_imports::draft_from_bytes("pulse.wav", PULSE, Some(120.0), 16).unwrap();
+    assert_eq!(figures.beats_per_minute, desktop.bpm);
+    assert_eq!(figures.grid, desktop.grid);
+    assert_eq!(figures.note_count, desktop.note_count);
+    assert_eq!(
+        figures.quantization_origin_seconds,
+        desktop.quantization_origin_seconds
+    );
+    assert_eq!(
+        figures
+            .tempo_candidates
+            .iter()
+            .map(|candidate| (candidate.beats_per_minute, candidate.score))
+            .collect::<Vec<_>>(),
+        desktop
+            .tempo_candidates
+            .iter()
+            .map(|candidate| (candidate.bpm, candidate.score))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        expected["note_count"].as_u64().unwrap(),
+        desktop.note_count as u64
+    );
+}
+
+/// A WAV header of 16-bit `channels` at `sample_rate` whose data chunk claims `frames` frames,
+/// followed by `held_frames` frames of silence: a header may claim more than its file holds.
+fn wav_claiming(channels: u16, sample_rate: u32, frames: u32, held_frames: u32) -> Vec<u8> {
+    let block_align = channels * 2;
+    let data_bytes = frames * u32::from(block_align);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * u32::from(block_align)).to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    bytes.resize(
+        bytes.len() + (held_frames * u32::from(block_align)) as usize,
+        0,
+    );
+    bytes
+}
+
+#[test]
+fn a_recording_whose_header_names_more_frames_than_the_limit_is_refused_before_decoding() {
+    let limits = DraftLimits {
+        frames: 1_000,
+        ..LIMITS
+    };
+    // Its header says too long though it holds nothing: refused on the header's word alone.
+    let Answer::DraftRefused(refusal) = draft_of(wav_claiming(2, 44_100, 1_001, 0), limits) else {
+        panic!("a recording over the frames was drafted");
+    };
+    assert_eq!(
+        refusal,
+        DraftRefusal::TooLong {
+            frame_limit: 1_000,
+            sample_rate: 44_100,
+        }
+    );
+    // At the limit it is decoded, and the decoder answers for silence in its own words.
+    let Answer::Failed(failure) = draft_of(wav_claiming(2, 44_100, 1_000, 1_000), limits) else {
+        panic!("a silent recording at the limit was not decoded");
+    };
+    assert_eq!(failure.message, "no onsets were detected");
+}
+
+#[test]
+fn bytes_that_are_no_wav_and_a_header_claiming_more_than_its_file_are_the_decoders_to_refuse() {
+    let Answer::Failed(no_wav) = draft_of(b"not a recording".to_vec(), LIMITS) else {
+        panic!("bytes that are no WAV were drafted");
+    };
+    let decoder = evil_imports::draft_from_bytes("pulse.wav", b"not a recording", Some(120.0), 16)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(no_wav.message, decoder);
+    let claiming = wav_claiming(1, 48_000, 48_000, 10);
+    let Answer::Failed(short) = draft_of(claiming.clone(), LIMITS) else {
+        panic!("a header claiming more than its file was drafted");
+    };
+    let decoder = evil_imports::draft_from_bytes("pulse.wav", &claiming, Some(120.0), 16)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(short.message, decoder);
+}
+
+/// `recording` with the 16-bit field of its format chunk at `offset` replaced by `value`.
+fn with_format_field(mut recording: Vec<u8>, offset: usize, value: u16) -> Vec<u8> {
+    recording[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    recording
+}
+
+#[test]
+fn a_header_of_no_channels_or_no_bits_a_sample_is_the_decoders_to_refuse_and_panics_nothing() {
+    const CHANNELS_AT: usize = 22;
+    const BITS_PER_SAMPLE_AT: usize = 34;
+    let limits = DraftLimits {
+        frames: 1_000,
+        ..LIMITS
+    };
+    for (what, recording, words) in [
+        (
+            "no channels",
+            with_format_field(wav_claiming(2, 44_100, 1_000, 1_000), CHANNELS_AT, 0),
+            "file contains zero channels",
+        ),
+        (
+            "no bits a sample",
+            with_format_field(wav_claiming(2, 44_100, 1_000, 1_000), BITS_PER_SAMPLE_AT, 0),
+            "bits per sample is 0",
+        ),
+    ] {
+        let Answer::Failed(failure) = draft_of(recording.clone(), limits) else {
+            panic!("a header of {what} was drafted");
+        };
+        let decoder = evil_imports::draft_from_bytes("pulse.wav", &recording, Some(120.0), 16)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(failure.message, decoder, "{what}");
+        assert!(decoder.ends_with(words), "{what}: {decoder}");
+    }
+}
+
+#[test]
+fn a_draft_whose_projects_text_is_over_its_limit_is_refused() {
+    let Answer::Drafted { project_text, .. } = draft_of(PULSE.to_vec(), LIMITS) else {
+        panic!("the draft failed");
+    };
+    let at_the_limit = DraftLimits {
+        text_bytes: project_text.len() as u64,
+        ..LIMITS
+    };
+    assert!(matches!(
+        draft_of(PULSE.to_vec(), at_the_limit),
+        Answer::Drafted { .. }
+    ));
+    let under = DraftLimits {
+        text_bytes: project_text.len() as u64 - 1,
+        ..LIMITS
+    };
+    let Answer::DraftRefused(refusal) = draft_of(PULSE.to_vec(), under) else {
+        panic!("a draft over its text's limit was answered");
+    };
+    assert_eq!(
+        refusal,
+        DraftRefusal::TextTooLarge {
+            limit_bytes: project_text.len() as u64 - 1
+        }
+    );
 }
 
 #[test]

@@ -60,9 +60,9 @@ pub use dialogs::Dialogs;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use files_elsewhere::{
     AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES,
-    IMPORT_TRACK_LIMIT, OPEN_LIMIT_BYTES, PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer,
-    SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy, project_file_name,
-    unchanged_since_chosen, unchanged_since_written,
+    IMPORT_TRACK_LIMIT, OPEN_LIMIT_BYTES, PickHandle, Picked, RECOVER_LIMIT_BYTES,
+    RECOVER_LIMIT_FRAMES, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace,
+    SaveTo, SaveWants, SavesBy, project_file_name, unchanged_since_chosen, unchanged_since_written,
 };
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
@@ -73,12 +73,14 @@ pub use preview_output::{
     HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
 };
 pub use render_elsewhere::{
-    FileHandle, FileMade, Made, RenderElsewhere, RenderHandle, RenderRequest, SentFile,
+    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, Made, RenderElsewhere,
+    RenderHandle, RenderRequest, SentFile, TempoCandidate,
 };
 pub use render_job::{RenderError, RenderStage, RenderSuccess};
+pub use speech::recovery::{draft_too_large, draft_worker_failure, recording_too_long};
 pub use speech::{PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};
-pub use worker_conversation::{WorkerConversation, WorkerEvent, WorkerStep};
+pub use worker_conversation::{WorkerConversation, WorkerEvent, WorkerStep, read_deadline};
 
 /// The desktop application: reads the command line, hands the launch to a running copy when
 /// there is one, and otherwise opens the window and runs until it closes.

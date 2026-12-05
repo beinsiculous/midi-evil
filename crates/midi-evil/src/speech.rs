@@ -14,6 +14,7 @@ use crate::workspace::View;
 
 mod controls;
 pub(crate) mod files;
+pub(crate) mod recovery;
 pub use controls::*;
 
 const PITCH_CLASS_NAMES: [&str; 12] = [
@@ -306,6 +307,11 @@ pub enum RenderWorkerFailure {
     CouldNotRead,
     /// The page was left while it rendered, and has been come back to.
     PageLeft,
+    /// A draft's recording could not be read, or was read at another length than it was picked
+    /// with.
+    RecordingUnread,
+    /// A draft's recording was not read within its deadline.
+    RecordingReadLate,
 }
 
 /// What a render that ended elsewhere without a sound says, after "Could not render audio: ".
@@ -332,6 +338,11 @@ pub fn render_worker_failure(failure: &RenderWorkerFailure) -> String {
         }
         RenderWorkerFailure::PageLeft => {
             "the render stopped when the page was left; press Play again".to_owned()
+        }
+        // Only a draft reads a recording, and its sentence names it: `recovery::draft_worker_failure`.
+        RenderWorkerFailure::RecordingUnread => recovery::recording_changed("the recording"),
+        RenderWorkerFailure::RecordingReadLate => {
+            recovery::recording_not_read_in_time("the recording")
         }
     }
 }

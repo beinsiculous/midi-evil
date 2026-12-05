@@ -37,6 +37,21 @@ pub const IMPORT_LIMIT_BYTES: u64 = 4 * 1_048_576;
 /// over two — so the count is refused before the file is imported.
 pub const IMPORT_TRACK_LIMIT: u16 = 512;
 
+/// The most bytes of a recording the browser recovers a rhythm from, refused by its picked size
+/// before anything is read or posted. Measured with `RECOVER_LIMIT_FRAMES` in both browsers over
+/// noise as 8-bit mono, 16-bit stereo and 32-bit stereo: at 64 MiB the largest growth of the
+/// browser's resident memory while a draft is made is 663 MiB, under the bound of 1024; at 128 MiB
+/// 8-bit mono grows it by 1300.
+pub const RECOVER_LIMIT_BYTES: u64 = 64 * 1_048_576;
+
+/// The most frames of a recording the browser's worker decodes, read from its header before a
+/// sample is: thirty minutes at 48 kHz. The decoding makes one `f32` a frame whatever the file's
+/// width and channels, so bytes alone would not bound it were `RECOVER_LIMIT_BYTES` raised: thirty
+/// minutes of 8-bit mono grew the browser's resident memory by 1026 MiB, and sixty ran the worker
+/// out of memory. Under today's bytes no recording reaches it, since one byte a frame is the least
+/// a WAV takes.
+pub const RECOVER_LIMIT_FRAMES: u64 = 30 * 60 * 48_000;
+
 /// Whether a Standard MIDI File holds more than `limit` tracks, counted as the importer reads
 /// them: inside a `RIFF` file's `RMID` form if it is one, past chunks it does not know, and every
 /// `MTrk` after the header whatever count the header declares, the last one to the end of the

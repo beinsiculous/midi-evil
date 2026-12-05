@@ -1,7 +1,7 @@
 //! The render worker's entry in wasm, called as its script calls it, with a request the wire's
 //! encoder built and an answer the wire's decoder reads: a render of the fixture within a step of
 //! the desktop's, a missing source in the desktop's words at the stage the desktop names, and a
-//! draft equal to the desktop's.
+//! draft whose project and figures are the desktop's.
 
 use evil_render::SourceKind;
 use evil_render_worker::wire::{
@@ -94,15 +94,34 @@ fn the_entry_names_a_missing_source_at_resolution_in_the_desktops_words() {
 }
 
 #[wasm_bindgen_test]
-fn the_entry_drafts_the_recording_to_the_json_the_desktop_gives() {
+fn the_entry_drafts_the_recording_to_the_project_and_figures_the_desktop_gives() {
     let (form, _) = answer(&Request::Draft {
         file_name: "pulse.wav".to_owned(),
         recording: PULSE.to_vec(),
         beats_per_minute: Some(120.0),
         grid: 16,
+        limits: wire::DraftLimits {
+            frames: 30 * 60 * 48_000,
+            text_bytes: 19 * 1_048_576,
+        },
     });
-    let AnswerForm::Drafted { json } = form else {
+    let AnswerForm::Drafted {
+        project_text,
+        figures,
+    } = form
+    else {
         panic!("the draft answered {form:?}");
     };
-    assert_eq!(json + "\n", PULSE_DRAFT);
+    let expected: serde_json::Value = serde_json::from_str(PULSE_DRAFT).unwrap();
+    let project: serde_json::Value = serde_json::from_str(&project_text).unwrap();
+    assert_eq!(project, expected["project"]);
+    assert_eq!(figures.beats_per_minute, expected["bpm"].as_f64().unwrap());
+    assert_eq!(
+        figures.note_count as u64,
+        expected["note_count"].as_u64().unwrap()
+    );
+    assert_eq!(
+        figures.tempo_candidates.len(),
+        expected["tempo_candidates"].as_array().unwrap().len()
+    );
 }

@@ -347,6 +347,147 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
             asked: false,
         })
     }
+
+    /// The draft made by the worker's own work, through the wire both ways, on a thread, from the
+    /// recording this process holds under the held file's number, at the limits the page names.
+    fn begin_draft(
+        &mut self,
+        recording: &crate::files_elsewhere::HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn crate::render_elsewhere::DraftHandle> {
+        use evil_render_worker::wire;
+        let name = recording.name.clone();
+        let Some(bytes) = recording_in_this_process(recording.number) else {
+            return crate::render_elsewhere::FailedDraft::boxed(crate::render_job::RenderError {
+                stage: crate::render_job::RenderStage::Render,
+                message: crate::speech::recovery::recording_changed(&name),
+                cancelled: false,
+            });
+        };
+        let request = wire::Request::Draft {
+            file_name: name.clone(),
+            recording: bytes,
+            beats_per_minute,
+            grid,
+            limits: wire::DraftLimits {
+                frames: crate::files_elsewhere::RECOVER_LIMIT_FRAMES,
+                text_bytes: crate::files_elsewhere::OPEN_LIMIT_BYTES,
+            },
+        };
+        let encoded = wire::encode_request(&request);
+        let form = encoded.form.clone();
+        let buffers: Vec<Vec<u8>> = encoded
+            .buffers
+            .iter()
+            .map(|buffer| buffer.to_vec())
+            .collect();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let request = wire::decode_request(&form, buffers).expect("the request reads back");
+            let _ = sender.send(wire::encode_answer(evil_render_worker::work::answer(
+                request,
+            )));
+        });
+        Box::new(DraftInThisProcess {
+            name,
+            receiver,
+            asked: false,
+        })
+    }
+}
+
+thread_local! {
+    /// The bytes of each recording a test holds, by its held number, as the page holds a file.
+    static RECORDINGS_IN_THIS_PROCESS: RefCell<Vec<(u64, Vec<u8>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Holds `bytes` as the recording picked as `number`, for the worker in this process to draft.
+pub(super) fn hold_recording_in_this_process(number: u64, bytes: Vec<u8>) {
+    RECORDINGS_IN_THIS_PROCESS.with(|recordings| recordings.borrow_mut().push((number, bytes)));
+}
+
+fn recording_in_this_process(number: u64) -> Option<Vec<u8>> {
+    RECORDINGS_IN_THIS_PROCESS.with(|recordings| {
+        recordings
+            .borrow()
+            .iter()
+            .find(|(held, _)| *held == number)
+            .map(|(_, bytes)| bytes.clone())
+    })
+}
+
+/// A draft being made on its thread; like a worker's, never had in the frame it was begun.
+struct DraftInThisProcess {
+    name: String,
+    receiver: std::sync::mpsc::Receiver<evil_render_worker::wire::EncodedAnswer>,
+    asked: bool,
+}
+
+impl crate::render_elsewhere::DraftHandle for DraftInThisProcess {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<crate::render_elsewhere::Drafted, crate::render_job::RenderError>> {
+        use evil_render_worker::wire;
+        if !std::mem::replace(&mut self.asked, true) {
+            return None;
+        }
+        let encoded = self.receiver.try_recv().ok()?;
+        let decoded = wire::decode_answer(
+            &encoded.form,
+            wire::AnswerBuffers {
+                left: 0,
+                right: 0,
+                meter_blocks: 0,
+            },
+        )
+        .expect("the answer reads back");
+        let failure = |message: String| crate::render_job::RenderError {
+            stage: crate::render_job::RenderStage::Render,
+            message,
+            cancelled: false,
+        };
+        Some(match decoded.form {
+            wire::AnswerForm::Drafted {
+                project_text,
+                figures,
+            } => Ok(crate::render_elsewhere::Drafted {
+                project_text,
+                figures: crate::render_elsewhere::DraftFigures {
+                    beats_per_minute: figures.beats_per_minute,
+                    grid: figures.grid,
+                    note_count: figures.note_count,
+                    quantization_origin_seconds: figures.quantization_origin_seconds,
+                    tempo_candidates: figures
+                        .tempo_candidates
+                        .iter()
+                        .map(|candidate| crate::render_elsewhere::TempoCandidate {
+                            beats_per_minute: candidate.beats_per_minute,
+                            score: candidate.score,
+                        })
+                        .collect(),
+                },
+            }),
+            wire::AnswerForm::DraftRefused(wire::DraftRefusal::TooLong {
+                frame_limit,
+                sample_rate,
+            }) => Err(failure(crate::speech::recovery::recording_too_long(
+                &self.name,
+                frame_limit,
+                sample_rate,
+            ))),
+            wire::AnswerForm::DraftRefused(wire::DraftRefusal::TextTooLarge { limit_bytes }) => {
+                Err(failure(crate::speech::recovery::draft_too_large(
+                    limit_bytes,
+                )))
+            }
+            wire::AnswerForm::Failed(returned) => Err(failure(returned.message)),
+            other => panic!("a draft was answered with {other:?}"),
+        })
+    }
+
+    fn cancel(&mut self) {}
 }
 
 thread_local! {
@@ -439,6 +580,10 @@ pub(super) struct MakerScript {
     answer: Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>>,
     pub(super) cancelled: usize,
     pub(super) renders: usize,
+    /// Each draft begun: its recording, its tempo and its grid.
+    pub(super) drafts: Vec<(crate::files_elsewhere::HeldFile, Option<f64>, u8)>,
+    draft_answer: Option<Result<crate::render_elsewhere::Drafted, crate::render_job::RenderError>>,
+    pub(super) drafts_cancelled: usize,
 }
 
 impl ScriptedMaker {
@@ -471,6 +616,36 @@ impl ScriptedMaker {
             cancelled: false,
         }));
     }
+
+    /// The draft being made answers with `project` and `note_count` notes at
+    /// `beats_per_minute`, quantized to `grid`.
+    pub(super) fn drafted(
+        &self,
+        project: &Project,
+        note_count: usize,
+        beats_per_minute: f64,
+        grid: u8,
+    ) {
+        self.script().draft_answer = Some(Ok(crate::render_elsewhere::Drafted {
+            project_text: project.to_json_pretty().unwrap(),
+            figures: crate::render_elsewhere::DraftFigures {
+                beats_per_minute,
+                grid,
+                note_count,
+                quantization_origin_seconds: 0.0,
+                tempo_candidates: Vec::new(),
+            },
+        }));
+    }
+
+    /// The draft being made fails with `cause`.
+    pub(super) fn draft_fails(&self, cause: &str) {
+        self.script().draft_answer = Some(Err(crate::render_job::RenderError {
+            stage: crate::render_job::RenderStage::Render,
+            message: cause.to_owned(),
+            cancelled: false,
+        }));
+    }
 }
 
 impl crate::render_elsewhere::RenderElsewhere for ScriptedMaker {
@@ -491,6 +666,32 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedMaker {
     ) -> Box<dyn crate::render_elsewhere::FileHandle> {
         self.script().begun.push((request, made));
         Box::new(ScriptedMade(self.clone()))
+    }
+
+    fn begin_draft(
+        &mut self,
+        recording: &crate::files_elsewhere::HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn crate::render_elsewhere::DraftHandle> {
+        self.script()
+            .drafts
+            .push((recording.clone(), beats_per_minute, grid));
+        Box::new(ScriptedDraft(self.clone()))
+    }
+}
+
+struct ScriptedDraft(ScriptedMaker);
+
+impl crate::render_elsewhere::DraftHandle for ScriptedDraft {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<crate::render_elsewhere::Drafted, crate::render_job::RenderError>> {
+        self.0.script().draft_answer.take()
+    }
+
+    fn cancel(&mut self) {
+        self.0.script().drafts_cancelled += 1;
     }
 }
 
@@ -556,9 +757,9 @@ impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
                 message: failure.message,
                 cancelled: failure.cancelled,
             }),
-            wire::AnswerForm::Drafted { .. } | wire::AnswerForm::Made { .. } => {
-                panic!("a render answered something else")
-            }
+            wire::AnswerForm::Drafted { .. }
+            | wire::AnswerForm::DraftRefused(_)
+            | wire::AnswerForm::Made { .. } => panic!("a render answered something else"),
         })
     }
 

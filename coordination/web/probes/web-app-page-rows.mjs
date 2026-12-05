@@ -9,19 +9,22 @@ import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./w
 const LEFT_OUT = [
   "MIXER", "SYNTH", "KEYBOARD", "PADS", "Add a Maxwell drum-kit track", "Open Evil Synth",
   "Open Pads", "Samples", "Modulation", "Mixer & FX", "Automation",
-  "Recover rhythm from WAV…", "Relink MIDI…", "Track stems…", "Arrangement parts…", "Load files…",
+  "Relink MIDI…", "Track stems…", "Arrangement parts…", "Load files…",
 ];
 const DRAGGED_ONLY = ["title bar", "Side panel width"];
 
 // What the page's desktop-only list must name: one line for each thing the browser leaves out.
 const DESKTOP_ONLY = [
   "The Mixer", "The Synth view", "The Keyboard view", "The Pads view", "automation lanes",
-  "Recovering a rhythm from a WAV file", "Relinking the MIDI file",
+  "Relinking the MIDI file",
   "Rendering track stems and arrangement parts", "Loading sound files", "Moving a window by its title bar",
   "Resizing the side panel",
 ];
 // What the desktop-only list named before the browser showed it.
-const NOW_SHOWN = ["Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row"];
+const NOW_SHOWN = [
+  "Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row",
+  "Recovering a rhythm from a WAV file",
+];
 // Every chord of the browser's table. None is refused: Space and B play in the browser too.
 const BROWSER_CHORDS = [
   "Control+S: ", "Control+Z: ", "Control+Shift+Z: ", "Control+Y: ", "Space: ", "Alt+Page Down: ", "Alt+Page Up: ",

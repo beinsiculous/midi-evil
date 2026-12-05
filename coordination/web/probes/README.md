@@ -395,12 +395,13 @@ visitor's, the gate's and the tree's are one, so neither bundle can be left from
 
 `web-app-gate.sh` serves copies of both on `127.0.0.1` and runs every row through
 `web-app-probe.mjs` in headless Chromium and then headless Firefox — each row in a fresh page — in
-nine groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
+ten groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
 default 300; `WEB_APP_MATRIX_TIMEOUT_SECONDS`, default 420, for the matrix group;
 `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 900, for the playing group;
 `WEB_APP_MIDI_TIMEOUT_SECONDS`, default 1200, for the midi group;
 `WEB_APP_WORKER_TIMEOUT_SECONDS`, default 2400, for the worker group; and
-`WEB_APP_FILES_TIMEOUT_SECONDS`, default 900, for the files group; the probe refuses to start a
+`WEB_APP_FILES_TIMEOUT_SECONDS`, default 1700, for the files group; and
+`WEB_APP_RECOVER_TIMEOUT_SECONDS`, default 1500, for the recover group; the probe refuses to start a
 row whose own deadline is more than half the deadline it runs under): **keys-and-bridge**
 (`web-app-rows.mjs`, and the owed click row in `web-app-page-rows.mjs`: the keys, the bridge, the
 focus boundary and the text entry, from the default project, on the visitor's bundle), **matrix**
@@ -413,20 +414,23 @@ below), **midi** (`web-app-midi-rows.mjs`, the MIDI input and a take, on the gat
 below), **worker** (`web-app-worker-rows.mjs`, the render in its worker; below) and **files**
 (`web-app-files-rows.mjs`: New, Open, Save and Save As through the gate's files stand-ins, each
 question by keyboard, and leaving the page; a row only one browser has the means for says "NOT
-RUN" in the other). Then nineteen negative controls in each browser, each run on the row that
+RUN" in the other) and **recover** (`web-app-recover-rows.mjs`: Recover rhythm from WAV, its
+recordings given through the chooser or, made by the row's script as a `Blob`, through
+`midiEvilGateGiveFile`, drafted in a worker that reads the file itself, and drafted at the
+limit). Then thirty-three negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
 (`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed` a copy of the
 gate's bundle with one line put into its page, `worker-swallows-its-trap` a copy of the gate's
 bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
 the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
-files' fourteen each by `files-control=` and its name). Each control runs under the deadline of the group its row is in. A control filed under a group
+files' each by `files-control=` and its name, and the drafts' by `draft-control=`). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but fifty-four. How the page saves — by writing where the browser has a save picker,
+controls but sixty-six. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all fifty-four controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all sixty-six controls
 failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names

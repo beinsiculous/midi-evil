@@ -12,7 +12,7 @@ impl StudioApp {
             self.stop_preview();
             return;
         }
-        if let Some(sentence) = self.transport_refused_for_a_made_file(true) {
+        if let Some(sentence) = self.transport_refused_by_an_operation(true) {
             self.report(sentence);
             return;
         }

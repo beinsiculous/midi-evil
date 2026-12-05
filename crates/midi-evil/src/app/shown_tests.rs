@@ -7,7 +7,7 @@ use super::test_harness::*;
 use super::*;
 
 /// The names of what the browser leaves out, as the desktop draws them.
-const LEFT_OUT: [&str; 16] = [
+const LEFT_OUT: [&str; 15] = [
     "MIXER",
     "SYNTH",
     "KEYBOARD",
@@ -19,7 +19,6 @@ const LEFT_OUT: [&str; 16] = [
     "Modulation",
     "Mixer & FX",
     "Automation",
-    "Recover rhythm from WAV…",
     "Relink MIDI…",
     "Track stems…",
     "Arrangement parts…",
@@ -113,6 +112,7 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Standard MIDI…",
         "Stereo WAV…",
         "Section WAV…",
+        "Recover rhythm from WAV…",
     ] {
         assert!(
             drawn.iter().any(|drawn| drawn == name),

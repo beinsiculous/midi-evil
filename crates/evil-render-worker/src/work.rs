@@ -1,12 +1,16 @@
 //! What a worker does with a request it has read: a render resolved and rendered exactly as the
 //! application's own render job does it on the desktop, a WAV of that render's mix as the desktop
 //! writes one, a Standard MIDI File as the desktop exports one, or a recovery draft made exactly as
-//! the desktop makes one from a file. It holds nothing between requests.
+//! the desktop makes one from a file, within the limits the page names. It holds nothing between
+//! requests.
 
 use evil_project::Project;
 use evil_render::{MemorySources, RenderCancellation, RenderSnapshot};
 
-use crate::wire::{Answer, Failure, FailureStage, GivenFile, MadeFigures, MadeKind, Request};
+use crate::wire::{
+    Answer, DraftFigures, DraftLimits, DraftRefusal, Failure, FailureStage, GivenFile, MadeFigures,
+    MadeKind, Request, TempoCandidate,
+};
 
 /// The answer to `request`.
 pub fn answer(request: Request) -> Answer {
@@ -34,8 +38,9 @@ pub fn answer(request: Request) -> Answer {
             recording,
             beats_per_minute,
             grid,
-        } => draft(&file_name, &recording, beats_per_minute, grid)
-            .map_or_else(Answer::Failed, |json| Answer::Drafted { json }),
+            limits,
+        } => draft(&file_name, recording, beats_per_minute, grid, limits)
+            .unwrap_or_else(Answer::Failed),
         #[cfg(feature = "gate")]
         Request::Gate(request) => crate::gate::answer(request),
     }
@@ -119,15 +124,63 @@ fn export_midi(project_text: &str, files: Vec<GivenFile>) -> Result<Answer, Fail
     })
 }
 
+/// A draft of the recording, refused before a sample is decoded when its header names more frames
+/// than the limit, since the decoding makes one `f32` a frame whatever the file's width; and
+/// refused once made when its project's text is more than its limit. A header the reader cannot
+/// read is left to the decoder, which refuses it in its own words. The recording is let go before
+/// the text is made.
 fn draft(
     file_name: &str,
-    recording: &[u8],
+    recording: Vec<u8>,
     beats_per_minute: Option<f64>,
     grid: u8,
-) -> Result<String, Failure> {
-    let draft = evil_imports::draft_from_bytes(file_name, recording, beats_per_minute, grid)
+    limits: DraftLimits,
+) -> Result<Answer, Failure> {
+    if let Ok(reader) = hound::WavReader::new(recording.as_slice()) {
+        let frames = u64::from(reader.duration());
+        if frames > limits.frames {
+            return Ok(Answer::DraftRefused(DraftRefusal::TooLong {
+                frame_limit: limits.frames,
+                sample_rate: reader.spec().sample_rate,
+            }));
+        }
+    }
+    let draft = evil_imports::draft_from_bytes(file_name, &recording, beats_per_minute, grid)
         .map_err(|error| failure(FailureStage::Render, error))?;
-    serde_json::to_string_pretty(&draft).map_err(|error| failure(FailureStage::Render, error))
+    drop(recording);
+    let evil_imports::RecoveryDraft {
+        project,
+        bpm,
+        grid,
+        quantization_origin_seconds,
+        note_count,
+        tempo_candidates,
+        ..
+    } = draft;
+    let project_text = project
+        .to_json_pretty()
+        .map_err(|error| failure(FailureStage::Render, error))?;
+    if project_text.len() as u64 > limits.text_bytes {
+        return Ok(Answer::DraftRefused(DraftRefusal::TextTooLarge {
+            limit_bytes: limits.text_bytes,
+        }));
+    }
+    Ok(Answer::Drafted {
+        project_text,
+        figures: DraftFigures {
+            beats_per_minute: bpm,
+            grid,
+            note_count,
+            quantization_origin_seconds,
+            tempo_candidates: tempo_candidates
+                .into_iter()
+                .map(|candidate| TempoCandidate {
+                    beats_per_minute: candidate.bpm,
+                    score: candidate.score,
+                })
+                .collect(),
+        },
+    })
 }
 
 fn failure(stage: FailureStage, error: impl std::fmt::Display) -> Failure {

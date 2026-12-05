@@ -13,7 +13,8 @@
 //       [--group matrix] [--rows nine-steps,held-key] [--shows-desktop] [--marker TEXT]
 //
 // The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the sound's in
-// web-app-playing-rows.mjs and the MIDI input's in web-app-midi-rows.mjs, every one with the
+// web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
+// WAV's in web-app-recover-rows.mjs, every one with the
 // audio tap of web-app-audio-tap.mjs installed before the page's own scripts, so whatever a row
 // plays is heard by the gate and by nobody else; a row of the midi group has the stand-in of
 // web-app-midi-stand-in.mjs installed too, in place of the browser's own MIDI, unless it is the
@@ -42,6 +43,7 @@ import { MIDI_ROWS, midiThroughIsClear } from "./web-app-midi-rows.mjs";
 import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
+import { RECOVER_ROWS } from "./web-app-recover-rows.mjs";
 import { FILES_ROWS } from "./web-app-files-rows.mjs";
 import { MADE_FILES_ROWS } from "./web-app-made-files-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
@@ -58,6 +60,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
     ...Object.entries(FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
     ...Object.entries(MADE_FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
+    ...Object.entries(RECOVER_ROWS).map(([name, row]) => [name, { group: "recover", bundle: "gate", ...row }]),
   ],
 );
 
@@ -541,7 +544,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi", "worker", "files"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["playing", "midi", "worker", "files", "recover"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

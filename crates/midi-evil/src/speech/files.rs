@@ -7,12 +7,15 @@ fn limit(bytes: u64) -> String {
     format!("{} MiB", bytes / 1_048_576)
 }
 
-/// Whether a picked file is read to open it as a project or to import it as a MIDI file: an Import
-/// says what an Open says, with "import" for "open".
+/// Whether a picked file is read to open it as a project or to import it as a MIDI file, or is a
+/// recording to recover a rhythm from: an Import says what an Open says, with "import" for "open",
+/// and a recording what an Open says of a file refused by its size. A recording is never read by
+/// the application, so nothing else here is ever said of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
     Open,
     Import,
+    Recording,
 }
 
 impl Reading {
@@ -20,6 +23,7 @@ impl Reading {
         match self {
             Self::Open => "open",
             Self::Import => "import",
+            Self::Recording => "recover a rhythm from",
         }
     }
 
@@ -27,6 +31,7 @@ impl Reading {
         match self {
             Self::Open => "Opening",
             Self::Import => "Importing",
+            Self::Recording => "Recovering a rhythm from",
         }
     }
 
@@ -34,6 +39,7 @@ impl Reading {
         match self {
             Self::Open => "opened",
             Self::Import => "imported",
+            Self::Recording => "recovered from",
         }
     }
 
@@ -41,6 +47,7 @@ impl Reading {
         match self {
             Self::Open => "opens",
             Self::Import => "imports",
+            Self::Recording => "recovers from",
         }
     }
 

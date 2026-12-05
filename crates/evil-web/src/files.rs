@@ -96,6 +96,10 @@ thread_local! {
     static LAST_OFFERED: RefCell<Option<String>> = const { RefCell::new(None) };
     /// How the page saves as it was found when its files were made, before any refusal.
     static FOUND_TO_SAVE_BY: Cell<SavesBy> = const { Cell::new(SavesBy::Writing) };
+    /// The pick waiting for a file, which the gate may answer with a `Blob` its row made.
+    #[cfg(feature = "gate")]
+    static WAITING_PICK: RefCell<Option<(std::rc::Weak<RefCell<PickState>>, Wake)>> =
+        const { RefCell::new(None) };
 }
 
 /// How the page saves now: as it was found, until a picker refuses to open.
@@ -189,6 +193,10 @@ impl FilesElsewhere for PageFiles {
             log::warn!("a pick could not begin: {}", cause(&error));
             state.borrow_mut().answer = Some(Picked::Cancelled);
         }
+        #[cfg(feature = "gate")]
+        WAITING_PICK.with(|waiting| {
+            *waiting.borrow_mut() = Some((Rc::downgrade(&state), self.wake()));
+        });
         Box::new(PagePick(state))
     }
 
@@ -334,18 +342,26 @@ fn begin_pick(state: &Rc<RefCell<PickState>>, kinds: &[&str], wake: Wake) -> Res
 }
 
 fn settle_pick(state: &Rc<RefCell<PickState>>, file: Option<web_sys::File>, wake: &Wake) {
-    let mut pick = state.borrow_mut();
-    if pick.ended {
+    if state.borrow().ended {
         return;
     }
-    let answer = match file {
-        Some(file) => Picked::Picked(HeldFile {
-            name: file.name(),
-            size: file.size() as u64,
-            number: held_files::hold(file.into()),
-        }),
-        None => Picked::Cancelled,
-    };
+    let held = file.map(|file| HeldFile {
+        name: file.name(),
+        size: file.size() as u64,
+        number: held_files::hold(file.into()),
+    });
+    settle_pick_with(state, held, wake);
+}
+
+fn settle_pick_with(state: &Rc<RefCell<PickState>>, held: Option<HeldFile>, wake: &Wake) {
+    let mut pick = state.borrow_mut();
+    if pick.ended {
+        if let Some(file) = held {
+            held_files::let_go(file.number);
+        }
+        return;
+    }
+    let answer = held.map_or(Picked::Cancelled, Picked::Picked);
     pick.end();
     give_the_canvas_focus();
     settle_into(true, &mut pick.answer, answer, wake);
@@ -1297,6 +1313,26 @@ pub fn give_word(what: &str) {
     for resolve in given {
         let _ = resolve.call0(&JsValue::NULL);
     }
+}
+
+/// Answers the pick waiting with `blob`, named `name` and said to be `size` bytes — its own size
+/// unless the row says otherwise, so a file can be larger than the size it was picked with. Says
+/// whether a pick was waiting.
+#[cfg(feature = "gate")]
+pub fn give_file(blob: Blob, name: String, size: Option<f64>) -> bool {
+    let Some((state, wake)) = WAITING_PICK.with(|waiting| waiting.borrow_mut().take()) else {
+        return false;
+    };
+    let Some(state) = state.upgrade().filter(|state| !state.borrow().ended) else {
+        return false;
+    };
+    let held = HeldFile {
+        name,
+        size: size.unwrap_or_else(|| blob.size()) as u64,
+        number: held_files::hold(blob),
+    };
+    settle_pick_with(&state, Some(held), &wake);
+    true
 }
 
 /// Names the file of the origin's private file system the next place asked for is to be.

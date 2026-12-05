@@ -7,7 +7,9 @@
 //! into the application's memory; and everything the worker says is heard through the
 //! application's own conversation, which holds the order a worker speaks in. A file made in the
 //! worker arrives as a `Blob`, kept with its job as an answer not yet read until the application
-//! asks for it, when it is held among the page's files; an answer never read goes with its job.
+//! asks for it, when it is held among the page's files; an answer never read goes with its job. A
+//! draft's recording is never copied: the picked file itself is posted, and the worker reads it,
+//! within a deadline that grows with the size it was picked at.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -15,9 +17,9 @@ use std::rc::{Rc, Weak};
 
 use evil_render_worker::wire;
 use midi_evil::{
-    FileHandle, FileMade, HeldFile, HeldSound, Made, PreviewSound, RenderError, RenderHandle,
-    RenderRequest, RenderStage, RenderSuccess, RenderWorkerFailure, WorkerConversation,
-    WorkerEvent, WorkerStep,
+    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, HeldFile, HeldSound,
+    Made, PreviewSound, RenderError, RenderHandle, RenderRequest, RenderStage, RenderSuccess,
+    RenderWorkerFailure, TempoCandidate, WorkerConversation, WorkerEvent, WorkerStep,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
@@ -60,6 +62,48 @@ impl midi_evil::RenderElsewhere for PageWorkers {
             self.0.clone(),
         )))
     }
+
+    /// The recording's file as the page holds it, posted to a worker of its own; a file the page
+    /// no longer holds is one that has changed.
+    fn begin_draft(
+        &mut self,
+        recording: &HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn DraftHandle> {
+        let Some(file) = held_files::get(recording.number) else {
+            return FailedDraft::boxed(RenderError {
+                stage: RenderStage::Render,
+                message: midi_evil::draft_worker_failure(
+                    &recording.name,
+                    &RenderWorkerFailure::RecordingUnread,
+                ),
+                cancelled: false,
+            });
+        };
+        #[cfg(feature = "gate")]
+        if let Some(through_memory) =
+            crate::gate::draft_in_place_of(&file, recording, beats_per_minute, grid, &self.0)
+        {
+            return through_memory;
+        }
+        Box::new(PageDraft::new(
+            WorkerJob::begin_draft(&file, recording, beats_per_minute, grid, self.0.clone()),
+            &recording.name,
+        ))
+    }
+}
+
+/// The most a draft's worker decodes and answers: the recording's frames and the project's text,
+/// as the browser recovers and opens them.
+pub fn draft_limits() -> wire::DraftLimits {
+    let limits = wire::DraftLimits {
+        frames: midi_evil::RECOVER_LIMIT_FRAMES,
+        text_bytes: midi_evil::OPEN_LIMIT_BYTES,
+    };
+    #[cfg(feature = "gate")]
+    let limits = crate::gate::draft_limits_in_place_of(limits);
+    limits
 }
 
 /// The wire's form of the application's request to render, which it consumes.
@@ -124,7 +168,7 @@ impl RenderHandle for PageRender {
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
         Some(match self.0.outcome()? {
             Ok(Answered::Rendered(success)) => Ok(success),
-            Ok(Answered::Drafted(_) | Answered::Made(_)) => {
+            Ok(Answered::Drafted(_) | Answered::DraftRefused(_) | Answered::Made(_)) => {
                 Err(failure(&RenderWorkerFailure::CouldNotRead))
             }
             Err(error) => Err(error),
@@ -143,7 +187,7 @@ impl FileHandle for PageFile {
     fn answer(&mut self) -> Option<Result<Made, RenderError>> {
         Some(match self.0.outcome()? {
             Ok(Answered::Made(unread)) => Ok(held_made(unread.figures, unread.file.blob().clone())),
-            Ok(Answered::Rendered(_) | Answered::Drafted(_)) => {
+            Ok(Answered::Rendered(_) | Answered::Drafted(_) | Answered::DraftRefused(_)) => {
                 Err(failure(&RenderWorkerFailure::CouldNotRead))
             }
             Err(error) => Err(error),
@@ -155,19 +199,75 @@ impl FileHandle for PageFile {
     }
 }
 
+/// A draft being made, as the application asks after it. Its worker's refusals are said by the
+/// recording's name, which the worker never learns.
+pub struct PageDraft {
+    job: Option<WorkerJob>,
+    recording_name: String,
+}
+
+impl PageDraft {
+    pub fn new(job: WorkerJob, recording_name: &str) -> Self {
+        Self {
+            job: Some(job),
+            recording_name: recording_name.to_owned(),
+        }
+    }
+}
+
+/// A draft refused at one of its limits, in the sentence that names the recording and the limit.
+pub fn draft_refused(recording_name: &str, refusal: wire::DraftRefusal) -> RenderError {
+    RenderError {
+        stage: RenderStage::Render,
+        message: match refusal {
+            wire::DraftRefusal::TooLong {
+                frame_limit,
+                sample_rate,
+            } => midi_evil::recording_too_long(recording_name, frame_limit, sample_rate),
+            wire::DraftRefusal::TextTooLarge { limit_bytes } => {
+                midi_evil::draft_too_large(limit_bytes)
+            }
+        },
+        cancelled: false,
+    }
+}
+
+impl DraftHandle for PageDraft {
+    fn answer(&mut self) -> Option<Result<Drafted, RenderError>> {
+        let job = self.job.as_mut()?;
+        Some(match job.outcome()? {
+            Ok(Answered::Drafted(drafted)) => Ok(drafted),
+            Ok(Answered::DraftRefused(refusal)) => {
+                Err(draft_refused(&self.recording_name, refusal))
+            }
+            Ok(Answered::Rendered(_) | Answered::Made(_)) => {
+                Err(failure(&RenderWorkerFailure::CouldNotRead))
+            }
+            Err(error) => Err(error),
+        })
+    }
+
+    fn cancel(&mut self) {
+        let Some(mut job) = self.job.take() else {
+            return;
+        };
+        #[cfg(feature = "gate")]
+        if crate::gate::draft_cancel_leaves_the_worker() {
+            crate::gate::keep_alive(Box::new(job));
+            return;
+        }
+        job.end();
+    }
+}
+
 /// What a worker answered, as the page keeps it.
 pub enum Answered {
     /// A render, its sound held under the number its success names.
     Rendered(RenderSuccess),
-    /// A recovery draft, as the desktop writes its JSON.
-    #[cfg_attr(
-        not(feature = "gate"),
-        allow(
-            dead_code,
-            reason = "only the gate's route asks for a draft until the browser shows the recovery window"
-        )
-    )]
-    Drafted(String),
+    /// A recovery draft: its project's text and its report's figures.
+    Drafted(Drafted),
+    /// A recovery draft refused at one of its limits.
+    DraftRefused(wire::DraftRefusal),
     /// A file, not yet read: held among the page's files only once the application asks for it.
     Made(UnreadFile),
 }
@@ -187,6 +287,11 @@ struct Job {
     worker: Option<Worker>,
     /// The request's form and buffers, copied out of the application's memory, until posted.
     request: Option<(Uint8Array, Array)>,
+    /// A draft's recording: the picked file, posted beside the request and never copied, until
+    /// posted; and its name and the size it was picked at for as long as the job lasts.
+    recording: Option<Blob>,
+    recording_name: Option<String>,
+    recording_size: u64,
     outcome: Option<Result<Answered, RenderError>>,
     /// Asked for a frame when the outcome is set, so the application takes it at its next frame
     /// rather than at its next idle repaint.
@@ -229,10 +334,58 @@ impl WorkerJob {
         for buffer in &encoded.buffers {
             buffers.push(&Uint8Array::from(*buffer));
         }
+        Self::start(
+            Uint8Array::from(encoded.form.as_slice()),
+            buffers,
+            None,
+            WorkerConversation::new(evil_render_worker::BUILD_IDENTITY),
+            wake,
+        )
+    }
+
+    /// Makes a draft's worker, to be posted `file`, held as `recording`, beside a request that
+    /// names its size and the limits it is drafted within.
+    pub fn begin_draft(
+        file: &Blob,
+        recording: &HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+        wake: egui::Context,
+    ) -> Self {
+        let form = wire::encode_draft_form(
+            &recording.name,
+            recording.size,
+            beats_per_minute,
+            grid,
+            draft_limits(),
+        );
+        Self::start(
+            Uint8Array::from(form.as_slice()),
+            Array::new(),
+            Some((file.clone(), recording)),
+            WorkerConversation::drafting(evil_render_worker::BUILD_IDENTITY, recording.size),
+            wake,
+        )
+    }
+
+    fn start(
+        form: Uint8Array,
+        buffers: Array,
+        recording: Option<(Blob, &HeldFile)>,
+        conversation: WorkerConversation,
+        wake: egui::Context,
+    ) -> Self {
+        let (file, recording_name, recording_size) = match recording {
+            Some((file, held)) => (Some(file), Some(held.name.clone()), held.size),
+            None => (None, None, 0),
+        };
         let job = Rc::new(RefCell::new(Job {
-            conversation: WorkerConversation::new(evil_render_worker::BUILD_IDENTITY),
+            conversation,
             worker: None,
-            request: Some((Uint8Array::from(encoded.form.as_slice()), buffers)),
+            request: Some((form, buffers)),
+            recording: file,
+            recording_name,
+            recording_size,
             outcome: None,
             wake,
             listeners: None,
@@ -245,7 +398,7 @@ impl WorkerJob {
                 let mut started = job.borrow_mut();
                 started.worker = Some(worker);
                 started.listeners = Some(listeners);
-                started.arm_deadline(Rc::downgrade(&job));
+                started.arm_deadline(Rc::downgrade(&job), start_deadline_milliseconds());
                 drop(started);
                 RENDERS.with(|renders| {
                     let mut renders = renders.borrow_mut();
@@ -302,15 +455,44 @@ impl Job {
             return;
         }
         let started = event == WorkerEvent::Started;
+        let was_reading = job.conversation.is_reading();
+        #[cfg(feature = "gate")]
+        if let WorkerEvent::Read { bytes } = event {
+            crate::gate::heard_read(bytes);
+        }
         match job.conversation.hear(event) {
             WorkerStep::SendRequest => job.send_request(weak),
-            WorkerStep::Wait if started => job.clear_deadline(),
+            // Started on a draft: the read's own deadline, which grows with the recording.
+            WorkerStep::Wait if started && job.conversation.is_reading() => {
+                job.clear_deadline();
+                let read = midi_evil::read_deadline(
+                    std::time::Duration::from_millis(start_deadline_milliseconds() as u64),
+                    job.recording_size,
+                );
+                job.arm_deadline(weak, read.as_millis().try_into().unwrap_or(i32::MAX));
+            }
+            WorkerStep::Wait if started || was_reading => job.clear_deadline(),
             WorkerStep::Wait => {}
             WorkerStep::ReadAnswer => job.settle(answer.map_or_else(
                 || Err(failure(&RenderWorkerFailure::CouldNotRead)),
                 read_answer,
             )),
-            WorkerStep::Fail(why) => job.settle(Err(failure(&why))),
+            WorkerStep::Fail(why) => {
+                let failed = job.failure(&why);
+                job.settle(Err(failed));
+            }
+        }
+    }
+
+    /// A failure of this job's worker: a draft's in its recording's name.
+    fn failure(&self, why: &RenderWorkerFailure) -> RenderError {
+        match &self.recording_name {
+            Some(name) => RenderError {
+                stage: RenderStage::Render,
+                message: midi_evil::draft_worker_failure(name, why),
+                cancelled: false,
+            },
+            None => failure(why),
         }
     }
 
@@ -325,14 +507,31 @@ impl Job {
         for buffer in buffers.iter() {
             transfer.push(&buffer.unchecked_ref::<Uint8Array>().buffer());
         }
-        let posted = Reflect::set(&message, &"kind".into(), &"request".into())
+        let mut posted = Reflect::set(&message, &"kind".into(), &"request".into())
             .and_then(|_| Reflect::set(&message, &"form".into(), &form))
-            .and_then(|_| Reflect::set(&message, &"buffers".into(), &buffers))
-            .and_then(|_| worker.post_message_with_transfer(&message, &transfer));
+            .and_then(|_| Reflect::set(&message, &"buffers".into(), &buffers));
+        // A `Blob` is posted as it is, not transferred: it crosses without its bytes being copied.
+        if let Some(file) = self.recording.take() {
+            posted = posted
+                .and_then(|_| Reflect::set(&message, &"file".into(), &file))
+                .and_then(|_| {
+                    Reflect::set(
+                        &message,
+                        &"size".into(),
+                        &JsValue::from_f64(self.recording_size as f64),
+                    )
+                });
+            #[cfg(feature = "gate")]
+            if let Some(stand_in) = crate::gate::read_stand_in() {
+                posted = posted
+                    .and_then(|_| Reflect::set(&message, &"readStandIn".into(), &stand_in.into()));
+            }
+        }
+        let posted = posted.and_then(|_| worker.post_message_with_transfer(&message, &transfer));
         match posted {
             Ok(()) => {
                 self.clear_deadline();
-                self.arm_deadline(weak);
+                self.arm_deadline(weak, start_deadline_milliseconds());
             }
             Err(error) => self.settle(Err(failure(&RenderWorkerFailure::CouldNotLoad(Some(
                 format!("its request could not be sent: {}", describe(&error)),
@@ -348,7 +547,7 @@ impl Job {
         self.wake.request_repaint();
     }
 
-    fn arm_deadline(&mut self, weak: Weak<RefCell<Self>>) {
+    fn arm_deadline(&mut self, weak: Weak<RefCell<Self>>, milliseconds: i32) {
         let callback = Closure::<dyn FnMut()>::new(move || {
             if let Some(job) = weak.upgrade() {
                 Self::hear(&job, WorkerEvent::Deadline, None);
@@ -358,7 +557,7 @@ impl Job {
             window
                 .set_timeout_with_callback_and_timeout_and_arguments_0(
                     callback.as_ref().unchecked_ref(),
-                    start_deadline_milliseconds(),
+                    milliseconds,
                 )
                 .ok()
         });
@@ -407,6 +606,7 @@ impl Job {
         crate::gate::worker_ending();
         worker.terminate();
         self.request = None;
+        self.recording = None;
     }
 }
 
@@ -481,6 +681,14 @@ fn read_message(event: &MessageEvent) -> (WorkerEvent, Option<AnswerArrays>) {
         },
         Some("another-release") => WorkerEvent::AnotherRelease,
         Some("started") => WorkerEvent::Started,
+        Some("read") => Reflect::get(&data, &"bytes".into())
+            .ok()
+            .and_then(|bytes| bytes.as_f64())
+            .filter(|bytes| *bytes >= 0.0 && bytes.fract() == 0.0)
+            .map_or(WorkerEvent::Unreadable, |bytes| WorkerEvent::Read {
+                bytes: bytes as u64,
+            }),
+        Some("could-not-read") => WorkerEvent::CouldNotReadRecording,
         Some("stopped") => WorkerEvent::Stopped {
             panic: text("panic"),
         },
@@ -521,7 +729,8 @@ fn answer_arrays(data: &JsValue) -> Option<AnswerArrays> {
 
 /// The answer read: a render's sound held where it arrived and its meters' blocks let go, since
 /// no surface the browser shows reads them; a made file held as the `Blob` it arrived as, once it
-/// is the size the form says; a draft's JSON; or the failure the work returned.
+/// is the size the form says; a draft, or the limit it was refused at; or the failure the work
+/// returned.
 fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
     let lengths = wire::AnswerBuffers {
         left: arrays.left.length() as usize,
@@ -540,7 +749,11 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
             });
             Ok(Answered::Rendered(held_success(rendered, number)))
         }
-        wire::AnswerForm::Drafted { json } => Ok(Answered::Drafted(json)),
+        wire::AnswerForm::Drafted {
+            project_text,
+            figures,
+        } => Ok(Answered::Drafted(drafted(project_text, &figures))),
+        wire::AnswerForm::DraftRefused(refusal) => Ok(Answered::DraftRefused(refusal)),
         wire::AnswerForm::Made { figures, size } => {
             let file = arrays
                 .file
@@ -559,6 +772,27 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
             message: failed.message,
             cancelled: failed.cancelled,
         }),
+    }
+}
+
+/// A draft's answer as the application takes it.
+pub fn drafted(project_text: String, figures: &wire::DraftFigures) -> Drafted {
+    Drafted {
+        project_text,
+        figures: DraftFigures {
+            beats_per_minute: figures.beats_per_minute,
+            grid: figures.grid,
+            note_count: figures.note_count,
+            quantization_origin_seconds: figures.quantization_origin_seconds,
+            tempo_candidates: figures
+                .tempo_candidates
+                .iter()
+                .map(|candidate| TempoCandidate {
+                    beats_per_minute: candidate.beats_per_minute,
+                    score: candidate.score,
+                })
+                .collect(),
+        },
     }
 }
 

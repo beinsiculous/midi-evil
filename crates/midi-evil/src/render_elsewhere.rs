@@ -5,7 +5,9 @@
 //! the project's text and the files its sounding tracks need, each read once — so that what is
 //! estimated is exactly what is sent, and a queued render sends the project as it was when Play
 //! was pressed. A file made elsewhere — a WAV of the mix, or the project's Standard MIDI File —
-//! is begun through the same seam and answers with a file the front end holds, never its bytes.
+//! is begun through the same seam and answers with a file the front end holds, never its bytes;
+//! and a rhythm drafted from a recording the front end holds is begun through it too, the recording
+//! read where the draft is made.
 
 use std::collections::BTreeSet;
 
@@ -29,6 +31,55 @@ pub trait RenderElsewhere {
     /// The file it answers with is held among the front end's files, and let go through
     /// `FilesElsewhere::let_go`.
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle>;
+
+    /// Begins drafting a rhythm from `recording`, a file the front end holds, elsewhere, at
+    /// `beats_per_minute` or at the tempo detected when there is none, quantized to `grid`; and
+    /// gives back what to ask of it. The recording is read where the draft is made and never
+    /// handed to the application; it stays held until it is let go through
+    /// `FilesElsewhere::let_go`.
+    fn begin_draft(
+        &mut self,
+        recording: &HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn DraftHandle>;
+}
+
+/// A rhythm drafted from a recording: the project's text, which the application parses and
+/// drops, and what the draft's report says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drafted {
+    pub project_text: String,
+    pub figures: DraftFigures,
+}
+
+/// What a draft's report says, apart from the project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftFigures {
+    pub beats_per_minute: f64,
+    pub grid: u8,
+    pub note_count: usize,
+    pub quantization_origin_seconds: f64,
+    pub tempo_candidates: Vec<TempoCandidate>,
+}
+
+/// A tempo the analysis considered, and its score.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TempoCandidate {
+    pub beats_per_minute: f64,
+    pub score: f64,
+}
+
+/// One draft begun elsewhere.
+pub trait DraftHandle {
+    /// Whether it has answered: nothing yet, then once the draft or why it failed, the failure's
+    /// message the cause a sentence gives after "Could not create the draft: ". Asked once a
+    /// frame, and never again once it has answered.
+    fn answer(&mut self) -> Option<Result<Drafted, RenderError>>;
+
+    /// Stops the draft wherever it has got to and takes its listeners off; the recording stays
+    /// held.
+    fn cancel(&mut self);
 }
 
 /// The kind of file made elsewhere.
@@ -111,23 +162,52 @@ impl RenderRequest {
 /// that ever reached it fails at once, as a worker that could not be made does.
 impl RenderElsewhere for () {
     fn begin(&mut self, _request: RenderRequest) -> Box<dyn RenderHandle> {
-        Box::new(Answered(Some(Err(RenderError::new(
-            RenderStage::Render,
-            crate::speech::render_worker_failure(
-                &crate::speech::RenderWorkerFailure::CouldNotLoad(None),
-            ),
-        )))))
+        Box::new(Answered(Some(Err(could_not_load()))))
     }
 
     fn let_go(&mut self, _sound: HeldSound) {}
 
     fn begin_file(&mut self, _request: RenderRequest, _made: FileMade) -> Box<dyn FileHandle> {
-        FailedFile::boxed(RenderError::new(
-            RenderStage::Render,
-            crate::speech::render_worker_failure(
-                &crate::speech::RenderWorkerFailure::CouldNotLoad(None),
-            ),
-        ))
+        FailedFile::boxed(could_not_load())
+    }
+
+    fn begin_draft(
+        &mut self,
+        _recording: &HeldFile,
+        _beats_per_minute: Option<f64>,
+        _grid: u8,
+    ) -> Box<dyn DraftHandle> {
+        FailedDraft::boxed(could_not_load())
+    }
+}
+
+/// A worker that could not be made, as `()` answers every request.
+fn could_not_load() -> RenderError {
+    RenderError::new(
+        RenderStage::Render,
+        crate::speech::render_worker_failure(&crate::speech::RenderWorkerFailure::CouldNotLoad(
+            None,
+        )),
+    )
+}
+
+/// A draft that failed before it was begun: its worker could not be made, or its recording is no
+/// longer held.
+pub struct FailedDraft(Option<RenderError>);
+
+impl FailedDraft {
+    pub fn boxed(error: RenderError) -> Box<dyn DraftHandle> {
+        Box::new(Self(Some(error)))
+    }
+}
+
+impl DraftHandle for FailedDraft {
+    fn answer(&mut self) -> Option<Result<Drafted, RenderError>> {
+        self.0.take().map(Err)
+    }
+
+    fn cancel(&mut self) {
+        self.0 = None;
     }
 }
 

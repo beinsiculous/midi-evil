@@ -246,18 +246,34 @@ impl StudioApp {
     }
 
     /// What Play and Record say while a made file's place is chosen, or Record while the worker
-    /// makes it: none once the file is being written, when the transport is the document's again.
-    pub(in crate::app) fn transport_refused_for_a_made_file(
+    /// makes a file or a draft: none once the file is being written, when the transport is the
+    /// document's again, and none for Play while the worker works, since Play's button cancels it.
+    pub(in crate::app) fn transport_refused_by_an_operation(
         &self,
         recording: bool,
     ) -> Option<String> {
-        let Some(Operation::MakeFile(making)) = &self.files.operation else {
-            return None;
-        };
-        match making.stage {
-            Stage::Placing { .. } => Some(said::choosing_where(&making.name)),
-            Stage::Making { .. } if recording => Some(making.refusal()),
+        match &self.files.operation {
+            Some(Operation::MakeFile(making)) => match making.stage {
+                Stage::Placing { .. } => Some(said::choosing_where(&making.name)),
+                Stage::Making { .. } if recording => Some(making.refusal()),
+                _ => None,
+            },
+            Some(Operation::Draft(drafting)) if recording => Some(drafting.refusal()),
             _ => None,
+        }
+    }
+
+    /// Whether the worker is making a file or a draft, which Play's button and Space cancel.
+    pub(in crate::app) fn play_cancels_the_workers_work(&self) -> bool {
+        self.making_a_file_in_the_worker() || self.drafting()
+    }
+
+    /// Play's button or Space while the worker makes a file or a draft: that work ended.
+    pub(in crate::app) fn cancel_the_workers_work(&mut self) {
+        if self.drafting() {
+            self.cancel_the_draft();
+        } else {
+            self.stop_the_file_being_made();
         }
     }
 

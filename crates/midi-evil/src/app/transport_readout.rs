@@ -14,8 +14,8 @@ impl StudioApp {
     pub(super) fn transport_block(&mut self, ui: &mut egui::Ui) {
         let cancelling = self.render_is_cancelling();
         let queued = self.queued_render.is_some();
-        // A file the worker makes is the page's one render, and Play's button stops it.
-        let making = self.making_a_file_in_the_worker();
+        // A file or a draft the worker makes is the page's one render, and Play's button stops it.
+        let making = self.play_cancels_the_workers_work();
         // A take runs the transport whether or not it has a preview to play.
         let active = self.render_job.is_some() || self.preview.is_some() || self.recorder.is_some();
         let label = if queued || making {
@@ -46,7 +46,7 @@ impl StudioApp {
         .on_hover_text(format!("Render and play the song{play_key}"));
         if play.clicked() {
             if making {
-                self.stop_the_file_being_made();
+                self.cancel_the_workers_work();
             } else if queued {
                 self.stop_transport();
             } else if cancelling {

@@ -36,9 +36,11 @@ use crate::files_elsewhere::{
 use crate::speech::files::{self as said, Reading, SaveEnding};
 
 mod making;
+mod recovering;
 
 pub(super) use making::FileToMake;
 use making::MakingFile;
+use recovering::{Drafting, Recovery};
 
 /// Each way a negative control of the gate breaks the file commands, to see its row fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,10 @@ pub enum Broken {
     BlobKept,
     /// A made file's place is asked for as any other, not apart from the open project's own.
     MadeOverTheProject,
+    /// A recovered draft is adopted as a saved document.
+    DraftAdoptsSaved,
+    /// A recovered draft is adopted over unsaved work without asking.
+    DraftAdoptsWithoutAsking,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -96,6 +102,8 @@ pub(super) struct FilesKeptElsewhere {
     /// New was asked for in the frame a save completed, before the frame's end decided whether
     /// the work is saved: it runs once the save has been said.
     new_after_the_completion: bool,
+    /// The recording chosen to recover a rhythm from, and the draft made of it.
+    recovery: Recovery,
     pub(super) deadline: Duration,
 }
 
@@ -104,6 +112,7 @@ enum Operation {
     Import(Opening),
     Save(Saving),
     MakeFile(MakingFile),
+    Draft(Drafting),
 }
 
 impl Operation {
@@ -114,6 +123,7 @@ impl Operation {
             Self::Import(opening) => Reading::Import.still_reading(opening.name()),
             Self::Save(saving) => said::still_saving(&saving.name),
             Self::MakeFile(making) => making.refusal(),
+            Self::Draft(drafting) => drafting.refusal(),
         }
     }
 }
@@ -239,6 +249,7 @@ impl FilesKeptElsewhere {
             offer_untitled_next: false,
             completed: None,
             new_after_the_completion: false,
+            recovery: Recovery::default(),
             deadline: MACHINE_DEADLINE,
         }
     }
@@ -277,10 +288,13 @@ impl FilesKeptElsewhere {
         matches!(self.operation, Some(Operation::MakeFile(_)))
     }
 
-    /// Ends an Open or an Import wherever it has got to, and drops a chooser still open: its pick
-    /// dropped, its read ignored, its file let go.
+    /// Ends an Open or an Import wherever it has got to, and drops a chooser still open for one:
+    /// its pick dropped, its read ignored, its file let go. A chooser open for a recording stays,
+    /// since a recording is never a document's.
     fn end_any_open(&mut self) {
-        self.pick = None;
+        if !matches!(self.pick, Some((Reading::Recording, _))) {
+            self.pick = None;
+        }
         if let Some((_, file)) = self.picked_meanwhile.take() {
             self.seam.let_go(file);
         }
@@ -363,6 +377,7 @@ impl StudioApp {
             return;
         }
         self.poll_making();
+        self.poll_drafting();
         if self.question_is_open() {
             return;
         }
@@ -405,7 +420,12 @@ impl StudioApp {
             Picked::Cancelled => self.report(match reading {
                 Reading::Open => NOTHING_OPENED,
                 Reading::Import => NOTHING_IMPORTED,
+                Reading::Recording => crate::speech::recovery::NOTHING_CHOSEN,
             }),
+            // A recording belongs to no document, asks nothing and replaces nothing of one, so it
+            // never waits behind an operation: queued, a document replaced meanwhile would let it
+            // go, and a window closed meanwhile would not.
+            Picked::Picked(file) if reading == Reading::Recording => self.recording_picked(file),
             // A save that completed this frame has not yet been judged saved or not: the file
             // waits for the frame's end, as one picked during the save does.
             Picked::Picked(file)
@@ -471,13 +491,14 @@ impl StudioApp {
         let kind = match reading {
             Reading::Open => FileKind::Project,
             Reading::Import => FileKind::Midi,
+            Reading::Recording => FileKind::Wav,
         };
         self.files.pick = Some((reading, self.files.seam.pick(kind)));
     }
 
-    /// A picked file, once no other operation is under way: an import's refused unread by its
-    /// name; either refused by its size, asked about over unsaved work before anything is read, or
-    /// read.
+    /// A picked file for an Open or an Import, once no other operation is under way: an import's
+    /// refused unread by its name; either refused by its size, asked about over unsaved work
+    /// before anything is read, or read. A recording never comes here: it is judged as it answers.
     fn decide_about(&mut self, reading: Reading, file: HeldFile) {
         if reading == Reading::Import && !FileKind::Midi.names(&file.name) {
             self.report(said::not_a_midi_name(&file.name));
@@ -494,10 +515,7 @@ impl StudioApp {
             self.stop_keyboard();
             self.beats.stop();
             let asking = Opening::AskingBeforeReading { file };
-            self.files.operation = Some(match reading {
-                Reading::Open => Operation::Open(asking),
-                Reading::Import => Operation::Import(asking),
-            });
+            self.files.operation = Some(reading_operation(reading, asking));
             self.ask(
                 Asking::DiscardForOpen,
                 said::DISCARD_TITLE,
@@ -548,10 +566,7 @@ impl StudioApp {
             since: Instant::now(),
             allowed,
         };
-        self.files.operation = Some(match reading {
-            Reading::Open => Operation::Open(opening),
-            Reading::Import => Operation::Import(opening),
-        });
+        self.files.operation = Some(reading_operation(reading, opening));
     }
 
     fn poll_open(&mut self) {
@@ -1098,18 +1113,32 @@ impl StudioApp {
     }
 }
 
-/// The most an Open or an Import reads, past which a file is refused.
+/// The most an Open or an Import reads, past which a file is refused, and the most of a recording
+/// the browser recovers from.
 fn limit_of(reading: Reading) -> u64 {
     match reading {
         Reading::Open => OPEN_LIMIT_BYTES,
         Reading::Import => IMPORT_LIMIT_BYTES,
+        Reading::Recording => crate::files_elsewhere::RECOVER_LIMIT_BYTES,
     }
 }
 
+/// What a No to the discard question says. A recording asks none: a draft is adopted apart from
+/// its recording, and its No says what an Open's does.
 fn kept_nothing(reading: Reading) -> &'static str {
     match reading {
-        Reading::Open => KEPT_NOTHING_OPENED,
+        Reading::Open | Reading::Recording => KEPT_NOTHING_OPENED,
         Reading::Import => KEPT_NOTHING_IMPORTED,
+    }
+}
+
+/// The operation an Open or an Import is. A recording is never read as a document's file:
+/// `decide_about` hands it to the recovery before anything is.
+fn reading_operation(reading: Reading, opening: Opening) -> Operation {
+    match reading {
+        Reading::Open => Operation::Open(opening),
+        Reading::Import => Operation::Import(opening),
+        Reading::Recording => unreachable!("a recording is judged before anything is read"),
     }
 }
 

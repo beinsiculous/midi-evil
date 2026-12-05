@@ -2,14 +2,16 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in nine groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in ten groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's sixty synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
-# WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox), and a group
+# WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox; the recover
+# group, which drafts recordings at the browser's limit, WEB_APP_RECOVER_TIMEOUT_SECONDS, default
+# 1500), and a group
 # that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
@@ -44,7 +46,12 @@
 #                    question by keyboard, leaving the page, and the frames of a save. A row only
 #                    one browser has the means for says "NOT RUN" in the other. It plays and
 #                    records through the tap and the MIDI stand-in, so a browser with no audio
-#                    server refuses it too.
+#                    server refuses it too;
+#   recover          Recover rhythm from WAV: recordings given through the chooser and, made by
+#                    the row's script as a Blob, through the gate's stand-in for it, drafted in a
+#                    worker that reads the file itself, refused by the page and by the worker,
+#                    cancelled, read short, late or past the picked size, one operation at a
+#                    time, adopted unsaved through the question, and drafted at the limit.
 # A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
 # groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
 # each control then runs only with the group whose row it is run on; with one group named,
@@ -53,7 +60,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then twenty-seven negative controls, in both browsers, each run on the row that shows it and each
+# Then thirty-three negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -120,13 +127,25 @@
 #                       a page that does not ask before it is left while a file is made;
 #   made-over-the-project
 #                       a made file's place asked for as any other, so an export chosen over
-#                       the open project's own file replaces it.
+#                       the open project's own file replaces it;
+#   draft-adopts-saved  an adopted draft marked saved, so the page does not ask before it is
+#                       left;
+#   draft-adopts-without-asking
+#                       an adopted draft replacing unsaved work unasked;
+#   draft-through-memory
+#                       the recording read into the application's memory and posted as bytes, so
+#                       the clicks at the limit grow the application's memory by the recording;
+#   draft-not-cancelled a cancel that leaves the draft's worker running;
+#   draft-read-unbounded
+#                       a worker that reads the whole file whatever size it was picked at, so a
+#                       grown file's read says more than the picked size and a byte;
+#   draft-limits-unheld a worker given no limits, so a recording over the frames is drafted.
 # The first three are copies of the visitor's bundle with one line put into the page,
 # play-never-pressed a copy of the gate's bundle with one line put into its page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
 # and the rest the gate's bundle with a setting of its query, the files' controls each by
-# `files-control=` and its name. The gate
+# `files-control=` and its name and the drafts' by `draft-control=` and theirs. The gate
 # refuses to start, as a tooling failure, without a gate bundle whose wasm carries the marker
 # only the gate's build compiles in, carries the digest of the fixture set it was built from and
 # that digest is the tracked files' own, and whose page is the page in the source tree; without
@@ -136,7 +155,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all fifty-four controls (twenty-seven in each browser) failed as they must.
+# and all sixty-six controls (thirty-three in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -399,6 +418,7 @@ playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
+recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -407,6 +427,7 @@ seconds_for() {
         midi) echo "$midi_timeout" ;;
         worker) echo "$worker_timeout" ;;
         files) echo "$files_timeout" ;;
+        recover) echo "$recover_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -428,7 +449,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix surfaces absence page playing midi worker files"
+every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -570,10 +591,16 @@ declare -A gate_query=(
     [written-without-comparing]=files-control=written-without-comparing
     [leaves-without-asking]=files-control=leaves-without-asking
     [made-over-the-project]=files-control=made-over-the-project
+    [draft-adopts-saved]=files-control=draft-adopts-saved
+    [draft-adopts-without-asking]=files-control=draft-adopts-without-asking
+    [draft-through-memory]=draft-control=through-memory
+    [draft-not-cancelled]=draft-control=not-cancelled
+    [draft-read-unbounded]=draft-control=read-unbounded
+    [draft-limits-unheld]=draft-control=limits-unheld
 )
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
-controls_in_each_browser=27
+controls_in_each_browser=33
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -649,6 +676,18 @@ for browser in $browsers; do
         "FAILED: leaving during a render did not ask"
     must_fail files "$browser" made-over-the-project a-file-over-the-open-project \
         "FAILED: Export MIDI over the project's file: nothing matching"
+    must_fail recover "$browser" draft-adopts-saved recover-pulse \
+        "FAILED: the adopted draft is not unsaved"
+    must_fail recover "$browser" draft-adopts-without-asking recover-asks-before-adopting \
+        "FAILED: Open recovered draft over an edit: the question"
+    must_fail recover "$browser" draft-through-memory recover-at-the-limit \
+        "FAILED: the clicks: the application's wasm memory grew"
+    must_fail recover "$browser" draft-not-cancelled recover-cancelled \
+        "FAILED: the window's Cancel: 1 workers are left running"
+    must_fail recover "$browser" draft-read-unbounded recover-file-gone \
+        "FAILED: the worker read"
+    must_fail recover "$browser" draft-limits-unheld recover-refused-by-the-worker \
+        "FAILED: mono.wav: nothing holding"
 done
 
 echo
