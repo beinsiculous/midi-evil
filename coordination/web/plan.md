@@ -4100,8 +4100,8 @@ is the desktop's too and is filed.
 **Landed 2026-12-05** as `2ae2d93`, merged into `jesse` as `0a642e2`. Built by an Opus
 executor in a worktree of its own; reviewed in code mode by codex and deepseek (the product)
 and gemini (the gate), then by codex over the whole, two rounds. The whole web gate ran once
-(66 negative controls) and the native gate passed on the tree committed. **The sitting's
-answers are not recorded**: the batch was committed by Jesse's runner with none reported.
+(66 negative controls) and the native gate passed on the tree committed. **The sitting
+passed** (Jesse, 2026-12-05, unitemised; `review/web-w5b3a/w5b3a-sitting.md`).
 
 What the building changed in this section:
 
