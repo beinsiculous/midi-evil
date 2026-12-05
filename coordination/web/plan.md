@@ -3878,7 +3878,7 @@ What the building changed in this section:
 Left with an issue each: Play's silence estimate; the margin of `export-midi-large`'s frame
 bound in Chromium on a loaded machine.
 
-### W5b-3a — Recover rhythm from WAV — settled 2026-12-04
+### W5b-3a — Recover rhythm from WAV — DONE 2026-12-05
 
 W5b-3 is three batches of their own, each small enough to settle alone: **W5b-3a, this one —
 Recover rhythm from WAV; W5b-3b — track stems and arrangement parts as one zip; W5b-3c — Load
@@ -4096,6 +4096,27 @@ is the desktop's too and is filed.
 - A draft made and not yet opened is lost when the page is left, and the page does not ask:
   the recording is still on the disk, and the question's words are about the document.
 - W5b-3 becomes three batches: a, b, c as named at the top.
+
+**Landed 2026-12-05** as `2ae2d93`, merged into `jesse` as `0a642e2`. Built by an Opus
+executor in a worktree of its own; reviewed in code mode by codex and deepseek (the product)
+and gemini (the gate), then by codex over the whole, two rounds. The whole web gate ran once
+(66 negative controls) and the native gate passed on the tree committed. **The sitting's
+answers are not recorded**: the batch was committed by Jesse's runner with none reported.
+
+What the building changed in this section:
+
+- The limits are the lowest step: 64 MiB, and 30 minutes of frames at 48 kHz. 128 MiB of
+  8-bit mono grew the browser by 1299 MiB and 60 minutes trapped the worker. No file within
+  the bytes' limit reaches the frames' limit (a byte a frame at the least), so the worker's
+  refusal by frames is a second guard, met only with the limits shrunk by the gate.
+- A recording's pick is judged the frame it answers, never queued behind an Open or a Save:
+  queued, it was let go with a replaced document, or kept past a closed window.
+- A file that is not a WAV inside is refused in the decoder's own words, not "invalid WAV".
+- Space cancels with no control focused: while a window is open the roll hears no keys.
+- Focus is given back after a question once every window of the frame is drawn; before, a
+  window drawn after the question lost its button to the roll. This is every question's.
+- The gate's group is `recover`: eleven rows and six controls. Every WAV a row makes is read
+  back from its own header, after the clicks at the limit were found written as mono.
 
 ### W5b-3b and W5b-3c — the zip and the sound files — constraints, their sections to follow
 

@@ -183,6 +183,10 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 76 | W5b-3a draft 2 (plan) | gemini | 8 | 6 | 2 | 0 | Open and Import against the one operation | refuted by the tree: W4's start deadline; the wire is bytes |
 | 76 | W5b-3a draft 2 (plan) | deepseek | 12 | 11 | 0 | 1 | adopting during a take leaves the recorder on the replaced project | — |
 | 77 | W5b-3a draft 3 (plan) | codex | 2 | 2 | 0 | 0 | a slice of the picked size cannot see a file that grew | — |
+| 78 | W5b-3a (code) | codex | 1 | 1 | 0 | 0 | a recording picked during an Open is let go with the replaced document | — |
+| 78 | W5b-3a (code) | deepseek | 3 | 2 | 0 | 1 | the gate's other draft roads lose the recording's name | refuted by the dependency and a test: hound refuses no channels before a reader exists |
+| 78 | W5b-3a gate (code) | gemini | 2 | 2 | 0 | 0 | the clicks at the limit were written under a mono header | could read only the diff in its prompt |
+| 79 | W5b-3a whole (code) | codex | 1 | 1 | 0 | 0 | No to the draft's question sends focus to the roll | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
