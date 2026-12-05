@@ -4118,7 +4118,279 @@ What the building changed in this section:
 - The gate's group is `recover`: eleven rows and six controls. Every WAV a row makes is read
   back from its own header, after the clicks at the limit were found written as mono.
 
-### W5b-3b and W5b-3c — the zip and the sound files — constraints, their sections to follow
+### W5b-3b — Track stems and arrangement parts as one zip — settled 2026-12-05
+
+The second of W5b-3's three batches. Everything
+above in W5b's section stands, and the Landed records of W5b-1, W5b-2 and W5b-3a. Written
+against `jesse` at `3b610a2`; file and line references are to that tree. The constraints
+written under "W5b-3b and W5b-3c" stand except the three this section amends, each said where
+it is amended. Reviewed in plan mode by codex, gemini and deepseek over three rounds and a last look
+by codex, answered in `review/web-w5b3b/rebuttal-1.md` to `rebuttal-4.md`.
+
+**What the desktop does, which does not change**
+
+Project › Track stems… and Arrangement parts… (`app/files.rs:572`, `:598`) plan the batch with
+`evil_render::stem_export_plan` / `part_export_plan`, ask for a folder, and render one WAV a
+track or a part that has notes into it, one render job after another over one
+`RenderSnapshot::with_scopes`. The names are `evil_render::stem_file_name` and
+`part_file_name`. No sentence of the desktop's changes, and **no shared crate changes**: the
+plan, the names, the scopes and the scoped render are used as they are.
+
+**What the browser does**
+
+The same two commands, shown in the Project menu and the Export row, each making **one zip**
+that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
+
+**Who owns what**
+
+- **The zip is a made file.** `FileToMake` gains `StemsZip` and `PartsZip`; `FileKind` gains
+  `Zip` (`.zip`, `application/zip`); the offered names are `Stems.zip` and `Parts.zip`.
+  Everything `making.rs` does for a WAV it does for a zip unchanged: the place asked for in the
+  command's frame, the three stages and what each allows, the comparison with what the place
+  held, the open project's own file refused, the download, **and every ending once a place
+  is chosen saying that the place may have been left empty where W5b-2's does**: a stop, a
+  refusal by the worker and a failure all end through `making.rs`'s one ending. Nothing of
+  the zip enters the application. What the command orders rides in `FileMade::Zip(ZipOrder {
+  batch, modified, limit_bytes, limit_entries })`, a small `Copy` value kept by the
+  operation from the command's frame and handed to `begin_file` with the request; the
+  seam's shape is otherwise W5b-2's.
+- **One worker makes the whole zip, and plans it.** The request names the project, its files,
+  which of the two batches it is, the time, and the limits. The worker makes the plan with
+  `stem_export_plan` or `part_export_plan`, names the entries with `evil-render`'s names,
+  resolves one snapshot over the planned scopes as the desktop does, and for each entry in
+  order renders the scope, encodes the WAV as W5b-2's worker does, computes its CRC-32, and
+  hands the bytes on. At the end it answers with one `Blob` made of the entries' `Blob`s
+  between the zip's headers. **This amends two constraints.** That the page assembles the zip
+  from parts each worker made: one worker resolves the project once, the conversation stays
+  one request and one answer, and the page's side is W5b-2's with a new kind; the
+  constraint's reason — a `Blob` of `Blob`s, no entry copied twice, the CRC in wasm — is
+  kept. And that the application plans: `part_export_plan` reads every part's pattern for
+  notes, which over twenty thousand parts of a long pattern is seconds on the page's thread,
+  in the frame that must ask for the place; in the worker it costs the page nothing. So no
+  name crosses the wire, and the worker's names are `evil-render`'s by construction.
+- **An entry leaves the worker's memory as it is made.** `work.rs` renders the batch against
+  a sink it is given, one entry at a time: name, bytes, CRC. `entry.rs`'s sink turns each
+  entry's bytes into a `Blob` and drops them before the next is rendered; the native tests'
+  sink concatenates. The worker never holds two entries' bytes.
+- **The zip's writing is the worker crate's**, a module of its own (`zip.rs`) that knows the
+  format and nothing of rendering: given names, sizes, CRCs and a time, it returns each
+  entry's local header and the central directory with its end record, as bytes.
+- **The request's files are those of every track, muted or not, and of no instrument no track
+  uses**: a gathering of its own beside `gather` (which leaves a muted track's out, though a
+  stem unmutes it) and `gather_every_instrument` (which sends an instrument nothing plays).
+  The first run confirms `RenderSnapshot::with_scopes` resolves no more than its scopes'
+  tracks; if it resolves every instrument, the gathering is `gather_every_instrument`.
+
+**What this section decides**
+
+1. **The format is the plainest zip**: stored; no data descriptor, since each entry's CRC and
+   size are known before its header is written; no zip64; names ASCII, so no UTF-8 flag;
+   version needed 1.0; made by MS-DOS with no external attributes, so an extractor on Unix
+   gives its own default permissions. Every entry carries one time, **the command's local
+   time, read in the command's frame** through the files' seam (`local_time`, which the
+   fakes fix), kept by the operation and carried in the request as the DOS date and time,
+   the year held within 1980 to 2107 and the month and day never zero.
+2. **Every count of bytes and every offset is a `u64`, added with a check**, in the estimate,
+   the worker's count and `zip.rs`: a `usize` is 32 bits where this runs and 64 where its
+   native tests do. A native test gives `zip.rs` sizes past `u32::MAX`. An archive of more
+   than 4 GiB less one byte is refused by `zip.rs` whatever the limits given it.
+3. **Two limits of the browser's own, both below the format's, both from the first run**:
+   - `ZIP_LIMIT_BYTES`, the largest of 128 MiB, 256 MiB, 512 MiB, 1 GiB, 2 GiB and 3 GiB at
+     which the
+     whole browser's resident memory grows by less than 1024 MiB, in both browsers, over the
+     worst the feature reaches: the worker rendering the costliest entry **the limit itself
+     admits** (an entry of the limit's bytes, or the worker's bound of decision 5 if that is
+     less) while the entries before it are held; the zip then held by the page and written,
+     and downloaded. A zip is 11 MiB a track-minute at 48 kHz, so these are about 12, 23,
+     46, 93, 186 and 279 track-minutes of stems; ten tracks of five minutes need 550 MiB.
+     **If the limit found is under 1 GiB, the batch stops and reports**: a stems command
+     that refuses an ordinary song is a ruling, not a number.
+   - `ZIP_LIMIT_ENTRIES`, the largest of 1,000, 5,000 and 20,000 at which a batch of that
+     many one-note parts stays within the same memory bound **and** the worker's work that
+     is not rendering — `scoped_project` clones and validates the project for every scope —
+     stays under ten minutes on a project of `OPEN_LIMIT_BYTES`, on this machine, both
+     browsers, **in the worse of two shapes**: one-note parts each of a pattern of its own,
+     and parts sharing one pattern of ten thousand notes. The time for each is reported.
+   If the smallest of either fails, the batch stops and reports.
+4. **What the page still holds from before is measured, and decided by what is found.**
+   `held_files.rs` keeps the last download until the next is handed over, and a write that
+   outlived its deadline keeps its body until it settles. The first run measures whether a
+   retained `Blob` of the limit's size, and of the largest WAV W5b-2 admits, costs resident
+   memory while a zip at the limit is made — two downloads one after the other, a WAV's
+   download then a zip, an unsettled write then a zip. If it does not (a browser may keep a
+   large `Blob` on disk), nothing is built. If it does, two things are built, and no more:
+   **the last download is let go when a made file's worker begins**, a whole command after
+   it was handed over, as it is now let go when the next download is handed over; and **an
+   unsettled write's bytes are taken from the limit**, for the estimate and in the limit
+   the request carries to the worker alike, a batch over what is left refused before the
+   place in a sentence of its own, "Still writing NAME from
+   before; the zip would be too much beside it." Each has a row and a control.
+5. **The worker's memory is one entry's at a time, and judged before the place by the
+   costliest**, by a function of the zip's own in `platform.rs` with the WAV's estimate's
+   terms — `estimated_wav_mebibytes` itself is not changed and what a WAV is refused at does
+   not move: one track rendered alone, muted or not, from the song's start to a tick. A
+   scoped render works from the song's start whatever it returns — a part is rendered at
+   its place and cropped. For stems the tick is each track's bound; for parts, each part's
+   own. **A bound reads each note once and each part without its pattern**: a part's is its
+   start, its length and its pattern's longest note, which may ring past the part and is
+   found once a pattern, never once a part; a track's is the later of its last direct
+   note's end and its parts' bounds. **The whole of what the page does before the place is
+   linear** in the notes, the parts and the tempo changes, but for a sort: the project's
+   timing is prepared once a command, never once a part, and ticks are turned to minutes
+   against it in order. Any entry over the worker's
+   bound refuses the batch, "Too much to render in the browser build yet.", before the
+   place. The request's
+   bytes are known only once it is gathered, after the place is asked for, and are judged
+   then, as a WAV's are: that refusal may follow the place. The first run shows the worker's
+   peak over a batch is within the costliest track's estimate, for stems and for parts and
+   for a short part late in a long song, or the estimate gains a term.
+6. **The archive's bytes are judged twice.** Before the place, by an estimate that reads no
+   note of a pattern: a stem as the minutes from the song's start to its track's bound of
+   decision 5, a part as the minutes of its own length, through the tempo map as `minutes_to` goes, at the
+   project's rate, sixteen bits and two channels, with the headers. It counts a track or a
+   part without notes, which the worker will skip, so it can refuse a batch that would have
+   fit: accepted, since reading the notes is what the page must not do. And by the worker,
+   exactly: after each entry is made, the bytes so far and the directory to come are
+   counted, and the batch is refused the moment it cannot fit; a tail's length is known only
+   once it has rung out. **This amends the constraint** that the decision is made in bytes
+   before anything is rendered. The entries are judged the same two ways: the tracks, or the
+   parts, counted before the place, and the plan's own entries counted by the worker.
+7. **Nothing to export.** A project in which no track has a direct note or a part says the
+   desktop's sentence and asks for no place; no pattern is read to say it. Anything else is
+   the worker's plan to find, after the place — a project whose parts all lack notes: the same sentence, and W5b-2's words if the place may have
+   been left empty. **A take under way refuses the command, as it refuses a WAV in the
+   browser**; the desktop finishes the take once the folder is chosen, and the browser does
+   not follow it, since every made file here refuses a take the same way.
+8. **What is said.** "Rendering in the background…" as a WAV says. At the end: "Rendered N
+   track stems to NAME." / "Rendered N arrangement parts to NAME.", or "Downloading NAME: N
+   track stems." in W5b-2's form, each with ", skipped M with no notes" when any were, and
+   with what the renders left out — the counts a WAV's sentence carries, summed over the
+   entries. N, M and the sums come back in the answer's figures. Stopped: "Render stopped."
+   **A refusal is not a failure**: `FileHandle::answer`'s error becomes a type of two cases,
+   and `making.rs` says a refusal's own sentence without the failure's prefix; a WAV's and a
+   MIDI file's sentences are unchanged. The refusals: "Too much to render in the browser
+   build yet."; "The stems would make a zip larger than the browser makes (N MiB)." and the
+   same of parts; "More than N files; the browser's zip does not hold them."; the desktop's
+   nothing-to-export sentence. A project that cannot be resolved fails in the render's own
+   sentence, which names the source. An entry whose render fails ends the batch in that
+   sentence with the entry's name before it, put there by the worker. No progress is said
+   between entries: the transport's button reads CANCEL throughout.
+9. **The write's deadline is measured for a zip.** W5b-2's rate was one WAV's. The first run
+   measures writing and closing a zip at the bytes' limit of few entries, and one of the
+   entries' limit of few bytes; the deadline is the machine's, a second for each of the
+   zip's own mebibytes a second (half the slower browser's), and a term for each thousand
+   entries if entries cost apart from bytes.
+10. **The limits reach the gate by named stand-ins**, as the draft's did: the query's
+    `zip-limit-bytes` and `zip-limit-entries` change what the application judges by and what
+    it puts in the request; `zip-worker-limit-bytes` and `zip-worker-limit-entries` change
+    the request alone, so the worker refuses what the application passed. Only the gate's
+    build reads them.
+
+**The numbers**
+
+- `ZIP_LIMIT_BYTES`, `ZIP_LIMIT_ENTRIES`, the zip's write rate: from the first run.
+- The estimate's bytes a minute of an entry: 48,000 × 4 × 60 at 48 kHz, scaled by the
+  project's rate; no allowance for a tail, which the worker's count covers.
+- Wire version 4: `Request::RenderZip { project_text, files, batch: Stems | Parts, modified,
+  limit_bytes, limit_entries }`; `Answer::Made` with a kind `Zip` and figures of entries
+  made, entries skipped and the renders' summed counts; `Answer::ZipRefused(TooLarge {
+  limit_bytes } | TooManyEntries { limit } | NothingToExport)`.
+
+**Builds**
+
+0. `platform.rs`: the track's bound, the zip's two estimates, the limits. `speech/files.rs`:
+   `Making::Zip`'s sentences and the figures they need.
+1. `evil-render-worker`: `zip.rs`; a CRC-32 written in the crate (a table of 256), tested
+   against known values; the request and answers on the wire; `work.rs` planning and
+   rendering against a sink; `entry.rs`'s sink and the `Blob` of `Blob`s.
+2. `render_elsewhere.rs`: `FileMade::Zip`; the gathering; the answer's failure-or-refusal;
+   the fakes follow, the test harness making the zip through the real worker code on a
+   thread with the concatenating sink.
+3. `making.rs`: the two commands, the checks before the place, the sentences.
+   `files_elsewhere.rs` and `evil-web/src/files.rs`: `FileKind::Zip`, `local_time`.
+4. What is shown: `Shown::StemsAndParts` leaves `LEFT_OUT_OF_THE_BROWSER`; the page's note
+   about it goes; the help follows.
+5. The gate: group `zip`, its rows and controls below.
+
+**Gate**
+
+Rows, each in both browsers. A zip is read back by the row's own reader (stored entries
+only); where the row writes it to disk it is also tested and extracted by `unzip`, the
+extracted files readable. An entry's WAV is proved as W5b-2's row proves its WAV: against
+the same scope rendered by the native test of the same fixture, by a digest both read from
+one tracked file.
+
+- `zip-stems`: four tracks, one without notes and one muted whose patch no other track uses,
+  beside an instrument nothing plays: three entries under `evil-render`'s names, the muted
+  one sounding; "skipped 1"; every CRC true; every entry's date the command's, the row
+  moving the clock between the command and the place; the unplayed instrument's file not in
+  the request; a controller the synthesis does not render said in the sentence.
+- `zip-parts`: the same for arrangement parts, with a part without notes.
+- `zip-hostile-names`: tracks and patterns named with separators, `..`, a leading dot,
+  control characters, a name of 300 bytes and two of one name: every entry name
+  `evil-render`'s, unique.
+- `zip-nothing-to-export`: no note anywhere: the sentence and no place asked for; notes but
+  no part with one: the sentence after the place, no worker left.
+- `zip-over-the-limit-estimated`, `zip-too-many-entries`: each limit shrunk: refused before
+  a place is asked for; shrunk for the worker alone: refused by it, the sentence with the
+  number, no worker left, nothing written.
+- `zip-long-muted-stem`: a short sounding track beside a muted one over the worker's bound
+  alone: refused before a place; the same for parts, the long track's part short and late.
+- `zip-cancelled`: Space during the batch: "Render stopped.", no worker left, the place as
+  W5b-2's cancelled WAV leaves its own and said so, Play works after.
+- `zip-direct-notes-only`: a muted track of direct notes and no part, over the worker's
+  bound: refused before a place. A project whose every note is in a part: its stems made.
+- `zip-dense-pattern`: thousands of parts sharing a pattern of ten thousand notes, and the
+  same over a hundred thousand tempo changes: **the command's frame within 500 ms**, the
+  batch whole.
+- `zip-long-note-in-a-short-part`: an early one-beat part whose note lasts past the worker's
+  bound: refused before a place.
+- `zip-at-the-limit`: a batch at the bytes' limit as decision 3 measures it: the resident
+  peak, the worker's wasm memory against the costliest track's estimate, the time, the
+  frames over 50 ms, the write and the download.
+- `zip-many-entries`: the entries' limit of one-note parts on a project near the open limit:
+  whole, within the bound, the time; **the command's frame within 500 ms**.
+- `zip-twice`: the sequences of decision 4, as far as that decision builds anything.
+- `zip-entry-fails`: a stand-in of the gate's worker that fails the second entry's render:
+  the sentence names that entry, nothing is written, no worker left. And a source missing:
+  the render's sentence names the source.
+- `zip-worker-stops`: the worker trapping mid-batch: the stop's sentence, no worker left,
+  the transport back.
+- `zip-own-project-refused` and `zip-downloaded`: W5b-2's rows of the same names, for a zip.
+
+Negative controls, each failing one row for its own reason: a CRC of zeros; an entry's size
+wrong in the directory; the bytes' limit unheld by the worker; the entries' limit unheld by
+the worker; the estimate skipped; the batch not cancelled; a muted stem's files left out;
+the muted track left out of the estimate; the time read when the place is ready; a track's
+bound that reads a pattern for every part.
+
+Native: `zip.rs`'s tests, its output read by a reader written in the test; the wire's;
+`work.rs`'s over the concatenating sink, each entry equal to `render_project_scoped`'s WAV;
+`making.rs`'s through the test harness.
+
+**What the first run may find**
+
+Before building, with a throwaway probe over the existing WAV road and the renderer:
+decisions 3, 4 and 9's figures; that a scoped render's span is as decisions 5 and 6 say; what
+`with_scopes` resolves; the worker's peak over a batch against the costliest track's
+estimate. The batch stops and reports where a decision says it does.
+
+**Leaves out**
+
+- Compression, zip64, folders inside the zip, a choice of which tracks or parts.
+- Progress between entries.
+- A folder written into directly where the browser offers one.
+
+**What Jesse ruled (2026-12-05)**
+
+1. One zip, not a file a stem.
+2. The offered names are `Stems.zip` and `Parts.zip`.
+3. The entries are dated when they were made: one time, the command's.
+4. No progress is said between entries; CANCEL on the transport.
+
+### W5b-3c — the sound files — constraints, its section to follow
+
+The zip's two constraints here are W5b-3b's, as its section above amends them.
 
 - **The zip is stored, and is a `Blob` of `Blob`s** made by the page from parts each worker
   made, with each entry's CRC-32 computed in the worker's wasm (findings 12, 13); no `zip`

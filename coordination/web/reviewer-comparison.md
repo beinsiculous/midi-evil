@@ -187,6 +187,15 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 78 | W5b-3a (code) | deepseek | 3 | 2 | 0 | 1 | the gate's other draft roads lose the recording's name | refuted by the dependency and a test: hound refuses no channels before a reader exists |
 | 78 | W5b-3a gate (code) | gemini | 2 | 2 | 0 | 0 | the clicks at the limit were written under a mono header | could read only the diff in its prompt |
 | 79 | W5b-3a whole (code) | codex | 1 | 1 | 0 | 0 | No to the draft's question sends focus to the roll | — |
+| 80 | W5b-3b draft 1 (plan) | codex | 5 | 5 | 0 | 0 | the whole mix's estimate leaves out a muted track a stem unmutes | — |
+| 80 | W5b-3b draft 1 (plan) | deepseek | 11 | 11 | 0 | 0 | a refusal has no road to its own sentence | — |
+| 80 | W5b-3b draft 1 (plan) | gemini | 6 | 4 | 2 | 0 | `usize` wraps at 4 GiB where this runs and not where it is tested | two of its parts refuted by the tree, one given a row |
+| 81 | W5b-3b draft 2 (plan) | codex | 2 | 2 | 0 | 0 | a part is rendered from the song's start and cropped | — |
+| 81 | W5b-3b draft 2 (plan) | deepseek | 10 | 9 | 0 | 1 | the planned note scans run on the page's thread in the picker's frame | one moot |
+| 81 | W5b-3b draft 2 (plan) | gemini | 7 | 7 | 0 | 0 | extracted files' permissions from made-by and attributes | — |
+| 82 | W5b-3b draft 3 (plan) | codex | 2 | 2 | 0 | 0 | a track's sound end is itself a pattern scan for every part | — |
+| 82 | W5b-3b draft 3 (plan) | deepseek | 10 | 9 | 0 | 1 | a gibibyte refuses an ordinary song | one deferred to W5b-3c |
+| 83 | W5b-3b draft 4 (plan) | codex | 3 | 3 | 0 | 0 | an unsettled write counted by the estimate and not by the worker | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
