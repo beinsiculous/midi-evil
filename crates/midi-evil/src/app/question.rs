@@ -28,6 +28,8 @@ pub(super) enum Asking {
     ReplaceChangedFile,
     /// After a download, whether it was kept.
     WasTheDownloadKept,
+    /// Before a recovered draft replaces unsaved work.
+    DiscardForDraft,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,13 +164,11 @@ impl StudioApp {
         });
     }
 
-    /// Draws the question when one is open, and acts on the answer given in this frame.
-    pub(super) fn question_window(&mut self, context: &egui::Context) {
+    /// Draws the question when one is open, and acts on the answer given in this frame: says
+    /// whether one was drawn.
+    pub(super) fn question_window(&mut self, context: &egui::Context) -> bool {
         let Some(question) = &self.question else {
-            if let Some(before) = self.focus_after_question.take() {
-                self.return_focus(before);
-            }
-            return;
+            return false;
         };
         let title = question.title;
         let sentence = question.sentence.clone();
@@ -211,6 +211,7 @@ impl StudioApp {
         if let Some(reply) = reply {
             self.answer_question(reply);
         }
+        true
     }
 
     /// Closes the question, gives focus back, and does what the answer means.
@@ -229,6 +230,20 @@ impl StudioApp {
             Asking::DiscardForOpenAgain => self.open_answered_after_reading(reply),
             Asking::ReplaceChangedFile => self.replace_answered(reply),
             Asking::WasTheDownloadKept => self.kept_answered(reply),
+            Asking::DiscardForDraft => self.draft_answered(reply),
+        }
+    }
+
+    /// Focus given back in the first frame no question was drawn in, once every window of the
+    /// frame has been: a window drawn after the question's, whose own button asked it, would
+    /// otherwise not yet be among this pass's widgets, and its button taken for gone. A question
+    /// opened since by a window drawn after it keeps the focus for its own answer.
+    pub(super) fn give_focus_back_after_the_question(&mut self, question_drawn: bool) {
+        if !question_drawn
+            && self.question.is_none()
+            && let Some(before) = self.focus_after_question.take()
+        {
+            self.return_focus(before);
         }
     }
 

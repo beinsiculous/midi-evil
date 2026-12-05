@@ -40,6 +40,8 @@ mod notes_view;
 mod one_action_tests;
 mod patch_toolbar;
 mod question;
+#[cfg(test)]
+mod recover_elsewhere_tests;
 pub(crate) use question::question_layer;
 mod recording;
 #[cfg(test)]
@@ -651,7 +653,7 @@ impl StudioApp {
     /// this platform renders. A render elsewhere says it has begun, since the page goes on
     /// answering meanwhile.
     fn play(&mut self, platform: crate::platform::Platform) {
-        if let Some(sentence) = self.transport_refused_for_a_made_file(false) {
+        if let Some(sentence) = self.transport_refused_by_an_operation(false) {
             self.report(sentence);
         } else if !self.preview_unless_too_much(platform) {
             self.report(crate::speech::TOO_MUCH_TO_PLAY);
@@ -1673,13 +1675,12 @@ impl eframe::App for StudioApp {
         self.about_window(root.ctx());
         self.sound_browser(root.ctx());
         self.key_help_window(root.ctx());
-        self.question_window(root.ctx());
-        if let Some(path) = self.recovery.show(root.ctx(), self.dialogs.as_mut()) {
-            self.open_project_path(&path);
-        }
+        let question_drawn = self.question_window(root.ctx());
+        self.recovery_window(root.ctx());
         if let Some(outcome) = self.recovery.take_outcome() {
             self.report(outcome);
         }
+        self.give_focus_back_after_the_question(question_drawn);
         crate::accessibility::name_window(root.ctx());
         self.announcer.end_frame(root.ctx());
         regions::end_frame(root.ctx());

@@ -2,10 +2,25 @@
 //! means for the render: send the request now, wait, read the answer, or fail with which failure
 //! it was. A worker's life is short and has one order — made, ready, sent its request, started,
 //! answered — so anything heard out of that order is a failure of its own, and anything heard
-//! once the render is over changes nothing. It names no browser API: the front end turns what the
-//! browser hands it into these events, and the order is held here, where it is tested.
+//! once the render is over changes nothing. A draft's worker reads the recording it was handed
+//! between starting and answering, and says whether it read it and how much. It names no browser
+//! API: the front end turns what the browser hands it into these events, and the order is held
+//! here, where it is tested.
+
+use std::time::Duration;
 
 use crate::speech::RenderWorkerFailure;
+
+/// A slow disk's rate of reading a recording, and not a write's: a read is given a second more
+/// than the machine's deadline for each of these mebibytes of the recording.
+pub const READ_MEBIBYTES_A_SECOND: u64 = 5;
+
+/// How long a draft's worker has to read a recording of `size` bytes once it has started: the
+/// machine's deadline, and a second more for each `READ_MEBIBYTES_A_SECOND` mebibytes of it,
+/// rounded up.
+pub fn read_deadline(machine: Duration, size: u64) -> Duration {
+    machine + Duration::from_secs(size.div_ceil(READ_MEBIBYTES_A_SECOND * 1_048_576))
+}
 
 /// Something the page heard from or about its worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +33,10 @@ pub enum WorkerEvent {
     AnotherRelease,
     /// It has the request and has begun on it.
     Started,
+    /// A draft's worker read this many bytes of its recording.
+    Read { bytes: u64 },
+    /// A draft's worker could not read its recording.
+    CouldNotReadRecording,
     /// It stopped in the middle of the render; with the panic's own message, when one was
     /// handed over before the stop.
     Stopped { panic: Option<String> },
@@ -54,6 +73,8 @@ enum Phase {
     Made,
     /// Ready, and sent its request.
     Sent,
+    /// Begun on a draft, and reading its recording within the read's deadline.
+    Reading,
     /// Begun on its request, which has no deadline: a slow machine is not a broken one.
     Started,
     Over,
@@ -65,6 +86,8 @@ pub struct WorkerConversation {
     phase: Phase,
     /// The page's own release, which a ready worker must be of.
     identity: String,
+    /// For a draft, the size its recording was picked with, which is what must be read.
+    recording_size: Option<u64>,
 }
 
 impl WorkerConversation {
@@ -73,7 +96,23 @@ impl WorkerConversation {
         Self {
             phase: Phase::Made,
             identity: identity.into(),
+            recording_size: None,
         }
+    }
+
+    /// A conversation with a draft's worker, which is to read a recording picked at
+    /// `recording_size` bytes before it drafts it.
+    pub fn drafting(identity: impl Into<String>, recording_size: u64) -> Self {
+        Self {
+            recording_size: Some(recording_size),
+            ..Self::new(identity)
+        }
+    }
+
+    /// Whether the worker is reading its recording: the read's deadline, not the start's, is
+    /// the one the front end counts.
+    pub fn is_reading(&self) -> bool {
+        self.phase == Phase::Reading
     }
 
     /// Whether the render is over, answered or failed; nothing heard after changes anything.
@@ -105,18 +144,32 @@ impl WorkerConversation {
                 RenderWorkerFailure::DidNotStartInTime
             }
             (Phase::Sent, WorkerEvent::Started) => {
+                self.phase = if self.recording_size.is_some() {
+                    Phase::Reading
+                } else {
+                    Phase::Started
+                };
+                return WorkerStep::Wait;
+            }
+            // Read at the size it was picked with, and no more or less: a file that has grown,
+            // shrunk or gone is not the one chosen.
+            (Phase::Reading, WorkerEvent::Read { bytes }) if Some(bytes) == self.recording_size => {
                 self.phase = Phase::Started;
                 return WorkerStep::Wait;
             }
+            (Phase::Reading, WorkerEvent::Read { .. } | WorkerEvent::CouldNotReadRecording) => {
+                RenderWorkerFailure::RecordingUnread
+            }
+            (Phase::Reading, WorkerEvent::Deadline) => RenderWorkerFailure::RecordingReadLate,
             (Phase::Started, WorkerEvent::Answer) => {
                 self.phase = Phase::Over;
                 return WorkerStep::ReadAnswer;
             }
-            (Phase::Started, WorkerEvent::Stopped { panic: Some(panic) }) => {
+            (Phase::Reading | Phase::Started, WorkerEvent::Stopped { panic: Some(panic) }) => {
                 RenderWorkerFailure::Panicked(panic)
             }
-            (Phase::Started, WorkerEvent::Stopped { panic: None })
-            | (Phase::Sent | Phase::Started, WorkerEvent::Error { .. }) => {
+            (Phase::Reading | Phase::Started, WorkerEvent::Stopped { panic: None })
+            | (Phase::Sent | Phase::Reading | Phase::Started, WorkerEvent::Error { .. }) => {
                 RenderWorkerFailure::StoppedUnexpectedly
             }
             // A deadline that came round after the start belongs to no one.
@@ -256,6 +309,95 @@ mod tests {
         let mut answered = started();
         answered.hear(WorkerEvent::Answer);
         assert_eq!(answered.hear(WorkerEvent::PageLeft), WorkerStep::Wait);
+    }
+
+    fn reading(size: u64) -> WorkerConversation {
+        let mut conversation = WorkerConversation::drafting(PAGE, size);
+        assert_eq!(conversation.hear(ready()), WorkerStep::SendRequest);
+        assert!(!conversation.is_reading());
+        assert_eq!(conversation.hear(WorkerEvent::Started), WorkerStep::Wait);
+        assert!(conversation.is_reading());
+        conversation
+    }
+
+    #[test]
+    fn a_drafts_worker_reads_its_recording_at_its_picked_size_before_it_answers() {
+        let mut conversation = reading(1_000);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Read { bytes: 1_000 }),
+            WorkerStep::Wait
+        );
+        assert!(!conversation.is_reading());
+        // The read's deadline was the last; one after it belongs to no one.
+        assert_eq!(conversation.hear(WorkerEvent::Deadline), WorkerStep::Wait);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Answer),
+            WorkerStep::ReadAnswer
+        );
+    }
+
+    #[test]
+    fn a_recording_read_short_long_not_at_all_or_late_ends_the_draft_with_its_failure() {
+        let unread = WorkerStep::Fail(RenderWorkerFailure::RecordingUnread);
+        for bytes in [999, 1_001, 0] {
+            let mut conversation = reading(1_000);
+            assert_eq!(conversation.hear(WorkerEvent::Read { bytes }), unread);
+            assert!(conversation.is_over());
+        }
+        let mut conversation = reading(1_000);
+        assert_eq!(
+            conversation.hear(WorkerEvent::CouldNotReadRecording),
+            unread
+        );
+        let mut conversation = reading(1_000);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Deadline),
+            WorkerStep::Fail(RenderWorkerFailure::RecordingReadLate)
+        );
+        let mut conversation = reading(1_000);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Stopped { panic: None }),
+            WorkerStep::Fail(RenderWorkerFailure::StoppedUnexpectedly)
+        );
+    }
+
+    #[test]
+    fn a_read_out_of_its_order_is_one_that_could_not_be_read() {
+        let could_not_read = WorkerStep::Fail(RenderWorkerFailure::CouldNotRead);
+        // A render's worker reads nothing.
+        let mut render = started();
+        assert_eq!(render.hear(WorkerEvent::Read { bytes: 0 }), could_not_read);
+        // A draft's answers only once it has read, and reads once.
+        let mut unread = reading(10);
+        assert_eq!(unread.hear(WorkerEvent::Answer), could_not_read);
+        let mut read_twice = reading(10);
+        read_twice.hear(WorkerEvent::Read { bytes: 10 });
+        assert_eq!(
+            read_twice.hear(WorkerEvent::Read { bytes: 10 }),
+            could_not_read
+        );
+        let mut before_starting = WorkerConversation::drafting(PAGE, 10);
+        before_starting.hear(ready());
+        assert_eq!(
+            before_starting.hear(WorkerEvent::Read { bytes: 10 }),
+            could_not_read
+        );
+    }
+
+    #[test]
+    fn a_reads_deadline_grows_a_second_for_each_slow_disks_share_of_the_recording() {
+        let machine = Duration::from_secs(30);
+        let share = READ_MEBIBYTES_A_SECOND * 1_048_576;
+        assert_eq!(read_deadline(machine, 0), machine);
+        assert_eq!(read_deadline(machine, 1), machine + Duration::from_secs(1));
+        assert_eq!(
+            read_deadline(machine, share),
+            machine + Duration::from_secs(1)
+        );
+        assert_eq!(
+            read_deadline(machine, 64 * 1_048_576),
+            machine + Duration::from_secs(13)
+        );
     }
 
     #[test]

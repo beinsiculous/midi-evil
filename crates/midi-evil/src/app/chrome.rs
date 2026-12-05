@@ -411,6 +411,28 @@ impl StudioApp {
         }
     }
 
+    /// The Recover rhythm from WAV window: on the desktop its own road of paths and dialogs; where
+    /// files are kept elsewhere drawn from the application's recovery, which carries out what it
+    /// hands back.
+    pub(super) fn recovery_window(&mut self, context: &egui::Context) {
+        let platform = crate::platform::of(context);
+        if !platform.keeps_files_elsewhere() {
+            if let Some(path) = self.recovery.show(context, self.dialogs.as_mut()) {
+                self.open_project_path(&path);
+            }
+            return;
+        }
+        let view = self.recovery_view();
+        let enabled = !self.question_holds_the_application();
+        let movable = platform::shows(context, Shown::MovingWindows);
+        if let Some(command) = self
+            .recovery
+            .show_elsewhere(context, &view, enabled, movable)
+        {
+            self.carry_out_recovery(command);
+        }
+    }
+
     /// The keyboard notes, written from each surface's table of chords. One read-only text, so
     /// a screen reader reads it line by line as it would any text.
     pub(super) fn key_help_window(&mut self, context: &egui::Context) {

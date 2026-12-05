@@ -106,6 +106,15 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedWorkers {
     ) -> Box<dyn crate::render_elsewhere::FileHandle> {
         panic!("these workers render; none is asked to make a file")
     }
+
+    fn begin_draft(
+        &mut self,
+        _recording: &crate::files_elsewhere::HeldFile,
+        _beats_per_minute: Option<f64>,
+        _grid: u8,
+    ) -> Box<dyn crate::render_elsewhere::DraftHandle> {
+        panic!("these workers render; none is asked to draft")
+    }
 }
 
 struct ScriptedHandle {

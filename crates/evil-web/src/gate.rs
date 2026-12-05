@@ -19,8 +19,13 @@
 //!   `sixteen-melodic-tracks`, more melodic instruments than MIDI has channels for;
 //!   `give=patch`: the application given a synth patch file, named `patches/missing.json`;
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
-//!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` send a recording
-//!   to a worker for its recovery draft;
+//!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` post a recording,
+//!   as a `Blob`, to a worker for its recovery draft;
+//! - the drafts': `draft-frames` and `draft-text-bytes` shrink the limits a worker drafts within,
+//!   and `draft-read=fails`, `=short`, `=held` and `=slow` make the worker's read of the
+//!   recording fail, come up a byte short, never finish or begin fifteen seconds late; the page publishes the bytes the last read said, and
+//!   gives the row `midiEvilGateGiveFile(blob, name, size)`, which answers the pick waiting with a
+//!   `Blob` the row made, said to be `size` bytes when the row gives one;
 //! - the files' stand-ins, for the rows of the files group: `save-to=private` writes into the
 //!   origin's private file system in place of the picker, `save-to=download` downloads,
 //!   `picker=refuses` refuses as a picker does, on a page `framed=yes` takes to be framed, and
@@ -41,8 +46,12 @@
 //!   `marks-saved-without-comparing`, `snapshot-replaces-the-live-project`,
 //!   `question-takes-no-focus`, `question-lets-commands-through`, `body-from-the-live-project`,
 //!   `adopts-without-looking-again`, `import-adopts-without-looking-again`, `export-marks-saved`,
-//!   `written-without-comparing`, `leaves-without-asking`, `blob-kept` and
-//!   `made-over-the-project`; and the made files'
+//!   `written-without-comparing`, `leaves-without-asking`, `blob-kept`,
+//!   `made-over-the-project`, `draft-adopts-saved` and `draft-adopts-without-asking`; the drafts'
+//!   `draft-control=` `through-memory`, whose recording is read into the application's memory and
+//!   posted as bytes, `not-cancelled`, whose cancel leaves the worker running, `read-unbounded`,
+//!   whose worker reads the whole file, and `limits-unheld`, whose worker is given no limits; and
+//!   the made files'
 //!   `export-on-the-page`, whose bytes are made in the command's frame, and `wav-through-memory`,
 //!   whose worker answers with channels the application makes the WAV of.
 
@@ -52,15 +61,18 @@ use std::cell::{Cell, RefCell};
 use eframe::egui;
 use evil_render_worker::wire;
 use midi_evil::{
-    FileHandle, FileMade, HeldSound, Made, PlayingState, RenderError, RenderHandle, RenderRequest,
-    RenderSuccess,
+    DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, HeldFile, HeldSound, Made,
+    PlayingState, RenderError, RenderHandle, RenderRequest, RenderSuccess,
 };
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::Blob;
 use web_sys::js_sys::{Float32Array, Reflect, Uint8Array};
 
 use crate::bridge::Bridge;
 use crate::held::{self, Channels};
-use crate::worker::{Answered, WorkerJob};
+use crate::worker::{Answered, PageDraft, WorkerJob};
 
 /// Compiled in by this feature alone, so a check of the bundle can tell the gate's from a
 /// visitor's: the fixtures' own names are ordinary words that prove nothing.
@@ -235,6 +247,10 @@ struct Settings {
     hand_over: Option<String>,
     first_request: Option<String>,
     render_in_place: bool,
+    draft_frames: Option<u64>,
+    draft_text_bytes: Option<u64>,
+    draft_read: Option<String>,
+    draft_control: Option<String>,
 }
 
 /// A route in progress, and what it has found.
@@ -251,7 +267,7 @@ enum Route {
         request: wire::Request,
     },
     Draft {
-        job: WorkerJob,
+        job: PageDraft,
         expected: Option<&'static str>,
         began_at: f64,
     },
@@ -265,6 +281,8 @@ thread_local! {
     static WORKER_ENDED_AT: Cell<Option<f64>> = const { Cell::new(None) };
     /// What a negative control keeps alive past the stop that should have ended it.
     static KEPT_ALIVE: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
+    /// The bytes the last draft's worker said it read.
+    static LAST_READ: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 const PULSE: &[u8] = include_bytes!("../../../wasm-tests/fixtures/pulse.wav");
@@ -295,6 +313,10 @@ pub fn application(
         hand_over: query(&search, "hand-over"),
         first_request: query(&search, "first-request"),
         render_in_place: query(&search, "render").as_deref() == Some("in-place"),
+        draft_frames: query(&search, "draft-frames").and_then(|value| value.parse().ok()),
+        draft_text_bytes: query(&search, "draft-text-bytes").and_then(|value| value.parse().ok()),
+        draft_read: query(&search, "draft-read"),
+        draft_control: query(&search, "draft-control"),
     };
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
@@ -433,13 +455,16 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "leaves-without-asking" => FilesBroken::LeavesWithoutAsking,
         "blob-kept" => FilesBroken::BlobKept,
         "made-over-the-project" => FilesBroken::MadeOverTheProject,
+        "draft-adopts-saved" => FilesBroken::DraftAdoptsSaved,
+        "draft-adopts-without-asking" => FilesBroken::DraftAdoptsWithoutAsking,
         _ => return None,
     })
 }
 
-/// The page's two functions a row speaks to the files with: `midiEvilGateWord(what)` lets a
-/// held read, write or download go on, and `midiEvilGateNextFile(name)` names the private file
-/// the next place asked for is to be. Each asks for a frame.
+/// The page's three functions a row speaks to the files with: `midiEvilGateWord(what)` lets a
+/// held read, write or download go on, `midiEvilGateNextFile(name)` names the private file the
+/// next place asked for is to be, and `midiEvilGateGiveFile(blob, name, size)` answers the pick
+/// waiting, saying whether one was. Each asks for a frame.
 fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("the page has no window")?;
     let woken = context.clone();
@@ -452,11 +477,21 @@ fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
         crate::files::name_the_next_private_file(name);
         woken.request_repaint();
     });
+    let woken = context.clone();
+    let give_file = Closure::<dyn FnMut(Blob, String, JsValue) -> bool>::new(
+        move |blob: Blob, name: String, size: JsValue| {
+            let given = crate::files::give_file(blob, name, size.as_f64());
+            woken.request_repaint();
+            given
+        },
+    );
     Reflect::set(&window, &"midiEvilGateWord".into(), word.as_ref())?;
     Reflect::set(&window, &"midiEvilGateNextFile".into(), next_file.as_ref())?;
+    Reflect::set(&window, &"midiEvilGateGiveFile".into(), give_file.as_ref())?;
     // The page's own functions, for the page's life.
     word.forget();
     next_file.forget();
+    give_file.forget();
     Ok(())
 }
 
@@ -482,28 +517,12 @@ fn begin_route(
             }
         }
         "draft-pulse" => Route::Draft {
-            job: WorkerJob::begin(
-                &wire::Request::Draft {
-                    file_name: "pulse.wav".to_owned(),
-                    recording: PULSE.to_vec(),
-                    beats_per_minute: Some(120.0),
-                    grid: 16,
-                },
-                context.clone(),
-            ),
+            job: draft_of_a_blob("pulse.wav", PULSE, Some(120.0), context)?,
             expected: Some(PULSE_DRAFT),
             began_at,
         },
         "draft-ten-minutes" => Route::Draft {
-            job: WorkerJob::begin(
-                &wire::Request::Draft {
-                    file_name: "ten-minutes.wav".to_owned(),
-                    recording: ten_minutes_of_clicks(),
-                    beats_per_minute: None,
-                    grid: 16,
-                },
-                context.clone(),
-            ),
+            job: draft_of_a_blob("ten-minutes.wav", &ten_minutes_of_clicks(), None, context)?,
             expected: None,
             began_at,
         },
@@ -542,6 +561,9 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     if let Some(ended_at) = WORKER_ENDED_AT.with(Cell::get) {
         bridge.set_attribute("data-worker-ended-at", ended_at.to_string());
     }
+    if let Some(bytes) = LAST_READ.with(Cell::get) {
+        bridge.set_attribute("data-read-bytes", bytes.to_string());
+    }
     let finding = ROUTE.with(|route| {
         let mut route = route.borrow_mut();
         let finding = match route.as_mut()? {
@@ -570,7 +592,7 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
                 expected,
                 began_at,
             } => {
-                let outcome = job.outcome()?;
+                let outcome = job.answer()?;
                 (
                     "data-gate-draft",
                     drafted(outcome, *expected, now() - *began_at),
@@ -600,7 +622,9 @@ fn phase_name(phase: PlayingState) -> &'static str {
 fn equal_to_in_place(outcome: Result<Answered, RenderError>, request: wire::Request) -> String {
     let rendered = match outcome {
         Ok(Answered::Rendered(success)) => success,
-        Ok(Answered::Drafted(_)) => return "differ: the worker answered a draft".to_owned(),
+        Ok(Answered::Drafted(_) | Answered::DraftRefused(_)) => {
+            return "differ: the worker answered a draft".to_owned();
+        }
         Ok(Answered::Made(_)) => return "differ: the worker answered a file".to_owned(),
         Err(error) => return format!("differ: the worker failed: {error}"),
     };
@@ -639,23 +663,85 @@ fn equal_to_in_place(outcome: Result<Answered, RenderError>, request: wire::Requ
     format!("equal: {} frames", in_place.sound.left.len())
 }
 
+/// A draft of `bytes`, posted to a worker as a `Blob` named `name`, as a picked recording is.
+fn draft_of_a_blob(
+    name: &str,
+    bytes: &[u8],
+    beats_per_minute: Option<f64>,
+    context: &egui::Context,
+) -> Result<PageDraft, String> {
+    let blob = blob_of(bytes).map_err(|error| crate::describe(&error))?;
+    let recording = HeldFile {
+        name: name.to_owned(),
+        size: bytes.len() as u64,
+        number: 0,
+    };
+    Ok(PageDraft::new(
+        WorkerJob::begin_draft(&blob, &recording, beats_per_minute, 16, context.clone()),
+        name,
+    ))
+}
+
 fn drafted(
-    outcome: Result<Answered, RenderError>,
+    outcome: Result<Drafted, RenderError>,
     expected: Option<&str>,
     milliseconds: f64,
 ) -> String {
     match (outcome, expected) {
-        (Ok(Answered::Drafted(json)), Some(expected)) if json.clone() + "\n" == expected => {
-            format!("equal in {milliseconds:.0} ms")
-        }
-        (Ok(Answered::Drafted(_)), Some(_)) => "differs from the expected draft".to_owned(),
-        (Ok(Answered::Drafted(json)), None) => {
-            format!("drafted {} bytes in {milliseconds:.0} ms", json.len())
-        }
-        (Ok(Answered::Rendered(_)), _) => "the worker answered a render".to_owned(),
-        (Ok(Answered::Made(_)), _) => "the worker answered a file".to_owned(),
+        (Ok(drafted), Some(expected)) => match differs_from_expected(&drafted, expected) {
+            None => format!("equal in {milliseconds:.0} ms"),
+            Some(difference) => format!("differs from the expected draft: {difference}"),
+        },
+        (Ok(drafted), None) => format!(
+            "drafted {} bytes in {milliseconds:.0} ms",
+            drafted.project_text.len()
+        ),
         (Err(error), _) => format!("failed: {error}"),
     }
+}
+
+/// Where a draft differs from the desktop's draft of the same recording: its project, value for
+/// value, and its report's figures, each as the desktop writes it.
+fn differs_from_expected(drafted: &Drafted, expected: &str) -> Option<String> {
+    let expected: serde_json::Value = match serde_json::from_str(expected) {
+        Ok(value) => value,
+        Err(error) => return Some(format!("the expected draft is unreadable: {error}")),
+    };
+    let project: serde_json::Value = match serde_json::from_str(&drafted.project_text) {
+        Ok(value) => value,
+        Err(error) => return Some(format!("the project is unreadable: {error}")),
+    };
+    if project != expected["project"] {
+        return Some("the project".to_owned());
+    }
+    // A figure is compared as the desktop's text of it, read back, so a float is compared as the
+    // same digits read the same way.
+    let as_written = |value: serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(&value.to_string()).unwrap_or(serde_json::Value::Null)
+    };
+    let figures = &drafted.figures;
+    let candidates: Vec<serde_json::Value> = figures
+        .tempo_candidates
+        .iter()
+        .map(|candidate| {
+            serde_json::json!({ "bpm": candidate.beats_per_minute, "score": candidate.score })
+        })
+        .collect();
+    for (name, ours) in [
+        ("bpm", serde_json::json!(figures.beats_per_minute)),
+        ("grid", serde_json::json!(figures.grid)),
+        ("note_count", serde_json::json!(figures.note_count)),
+        (
+            "quantization_origin_seconds",
+            serde_json::json!(figures.quantization_origin_seconds),
+        ),
+        ("tempo_candidates", serde_json::Value::Array(candidates)),
+    ] {
+        if as_written(ours) != expected[name] {
+            return Some(format!("its {name}"));
+        }
+    }
+    None
 }
 
 fn now() -> f64 {
@@ -913,6 +999,171 @@ pub fn keep_alive(kept: Box<dyn Any>) {
     KEPT_ALIVE.with(|kept_alive| kept_alive.borrow_mut().push(kept));
 }
 
+fn draft_control_is(name: &str) -> bool {
+    SETTINGS.with(|settings| settings.borrow().draft_control.as_deref() == Some(name))
+}
+
+/// The limits a draft's worker is given: shrunk where the query asks, and none at all for the
+/// negative control whose worker holds none.
+pub fn draft_limits_in_place_of(limits: wire::DraftLimits) -> wire::DraftLimits {
+    if draft_control_is("limits-unheld") {
+        return wire::DraftLimits {
+            frames: u64::MAX,
+            text_bytes: u64::MAX,
+        };
+    }
+    SETTINGS.with(|settings| {
+        let settings = settings.borrow();
+        wire::DraftLimits {
+            frames: settings.draft_frames.unwrap_or(limits.frames),
+            text_bytes: settings.draft_text_bytes.unwrap_or(limits.text_bytes),
+        }
+    })
+}
+
+/// What the worker's read of the recording is to do in place of the browser's, said to the
+/// worker beside its request.
+pub fn read_stand_in() -> Option<&'static str> {
+    let asked = SETTINGS.with(|settings| match settings.borrow().draft_read.as_deref() {
+        Some("fails") => Some("fails"),
+        Some("short") => Some("short"),
+        Some("held") => Some("held"),
+        Some("slow") => Some("slow"),
+        _ => None,
+    });
+    // The negative control reads whole only a read no row has asked something else of.
+    asked.or_else(|| draft_control_is("read-unbounded").then_some("whole"))
+}
+
+pub fn draft_cancel_leaves_the_worker() -> bool {
+    draft_control_is("not-cancelled")
+}
+
+pub fn heard_read(bytes: u64) {
+    LAST_READ.with(|last| last.set(Some(bytes)));
+}
+
+/// The negative control's draft, whose recording is read into the application's memory and
+/// posted to the worker as bytes; none unless the query asks for it.
+pub fn draft_in_place_of(
+    file: &Blob,
+    recording: &HeldFile,
+    beats_per_minute: Option<f64>,
+    grid: u8,
+    context: &egui::Context,
+) -> Option<Box<dyn DraftHandle>> {
+    if !draft_control_is("through-memory") {
+        return None;
+    }
+    let context = context.clone();
+    Some(draft_after_reading(
+        file,
+        recording,
+        beats_per_minute,
+        grid,
+        move |request, recording_name| {
+            Box::new(PageDraft::new(
+                WorkerJob::begin(&request, context),
+                &recording_name,
+            ))
+        },
+    ))
+}
+
+/// A draft whose recording is first read whole into the application's memory, then handed to
+/// `begin` as a request carrying its bytes, with the recording's name its refusals are said by.
+fn draft_after_reading(
+    file: &Blob,
+    recording: &HeldFile,
+    beats_per_minute: Option<f64>,
+    grid: u8,
+    begin: impl FnOnce(wire::Request, String) -> Box<dyn DraftHandle> + 'static,
+) -> Box<dyn DraftHandle> {
+    let state = Rc::new(RefCell::new(ReadIntoMemory::Reading));
+    let reading = Rc::clone(&state);
+    let file = file.clone();
+    let file_name = recording.name.clone();
+    spawn_local(async move {
+        let bytes = JsFuture::from(file.array_buffer())
+            .await
+            .map(|buffer| Uint8Array::new(&buffer).to_vec());
+        let mut state = reading.borrow_mut();
+        if matches!(*state, ReadIntoMemory::Cancelled) {
+            return;
+        }
+        *state = match bytes {
+            Ok(recording) => ReadIntoMemory::Drafting(begin(
+                wire::Request::Draft {
+                    file_name: file_name.clone(),
+                    recording,
+                    beats_per_minute,
+                    grid,
+                    limits: crate::worker::draft_limits(),
+                },
+                file_name,
+            )),
+            Err(error) => ReadIntoMemory::Drafting(FailedDraft::boxed(in_place_failure(
+                &crate::describe(&error),
+            ))),
+        };
+    });
+    Box::new(DraftAfterReading(state))
+}
+
+enum ReadIntoMemory {
+    Reading,
+    Drafting(Box<dyn DraftHandle>),
+    Cancelled,
+}
+
+struct DraftAfterReading(Rc<RefCell<ReadIntoMemory>>);
+
+impl DraftHandle for DraftAfterReading {
+    fn answer(&mut self) -> Option<Result<Drafted, RenderError>> {
+        match &mut *self.0.borrow_mut() {
+            ReadIntoMemory::Drafting(handle) => handle.answer(),
+            ReadIntoMemory::Reading | ReadIntoMemory::Cancelled => None,
+        }
+    }
+
+    fn cancel(&mut self) {
+        let mut state = self.0.borrow_mut();
+        if let ReadIntoMemory::Drafting(handle) = &mut *state {
+            handle.cancel();
+        }
+        *state = ReadIntoMemory::Cancelled;
+    }
+}
+
+/// A draft made on the page's own thread, once its recording is read into the application's
+/// memory: the work the worker took out of the page, put back.
+fn draft_made_in_place(request: wire::Request, recording_name: String) -> Box<dyn DraftHandle> {
+    let answer = match evil_render_worker::work::answer(request) {
+        wire::Answer::Drafted {
+            project_text,
+            figures,
+        } => Ok(crate::worker::drafted(project_text, &figures)),
+        wire::Answer::DraftRefused(refusal) => {
+            Err(crate::worker::draft_refused(&recording_name, refusal))
+        }
+        wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
+        _ => Err(in_place_failure("a draft answered something else")),
+    };
+    Box::new(DraftedInPlace(Some(answer)))
+}
+
+struct DraftedInPlace(Option<Result<Drafted, RenderError>>);
+
+impl DraftHandle for DraftedInPlace {
+    fn answer(&mut self) -> Option<Result<Drafted, RenderError>> {
+        self.0.take()
+    }
+
+    fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// Renders on the page's own thread, before the job is returned, and holds the sound as a
 /// worker's would be held: the render the batch moved out of the page, put back for the
 /// negative control that shows a row would see it.
@@ -942,7 +1193,9 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
                 }
             }
             wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
-            wire::Answer::Drafted { .. } | wire::Answer::Made { .. } => {
+            wire::Answer::Drafted { .. }
+            | wire::Answer::DraftRefused(_)
+            | wire::Answer::Made { .. } => {
                 Err(in_place_failure("a render answered something else"))
             }
         };
@@ -955,6 +1208,24 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
 
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
         file_made_in_place(request, made)
+    }
+
+    fn begin_draft(
+        &mut self,
+        recording: &HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn DraftHandle> {
+        match crate::held_files::get(recording.number) {
+            Some(file) => draft_after_reading(
+                &file,
+                recording,
+                beats_per_minute,
+                grid,
+                draft_made_in_place,
+            ),
+            None => FailedDraft::boxed(in_place_failure("the recording is no longer held")),
+        }
     }
 }
 
@@ -993,6 +1264,15 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
 
     fn let_go(&mut self, sound: HeldSound) {
         self.workers.let_go(sound);
+    }
+
+    fn begin_draft(
+        &mut self,
+        recording: &HeldFile,
+        beats_per_minute: Option<f64>,
+        grid: u8,
+    ) -> Box<dyn DraftHandle> {
+        self.workers.begin_draft(recording, beats_per_minute, grid)
     }
 
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {

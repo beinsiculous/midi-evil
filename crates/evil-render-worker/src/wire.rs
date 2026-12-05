@@ -7,12 +7,15 @@
 //! actually handed before it allocates anything on its word. A file made in the worker — a WAV,
 //! a Standard MIDI File — goes out as its bytes beside the form; the worker's entry hands them to
 //! its script as one `Blob`, and the form names their length so the page can check what arrived.
+//! A draft's recording is the one buffer the page never sends: it posts the picked file, and the
+//! worker's script reads it and hands its bytes to the entry beside the form, which names the size
+//! it was picked at.
 
 use evil_render::{RenderOutput, SourceKind};
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
 /// The form's version. A form of another version is refused whole.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 // Every kind of request and of answer has a number of its own. The gate's are from a range the
 // others never use, so a visitor's build and the gate's never read one number two ways.
@@ -33,7 +36,8 @@ const RENDERED_ANSWER: u32 = 1;
 const DRAFTED_ANSWER: u32 = 2;
 const FAILED_ANSWER: u32 = 3;
 const MADE_ANSWER: u32 = 4;
-/// The gate's answers are the four above, each followed by the size of the worker's memory.
+const DRAFT_REFUSED_ANSWER: u32 = 5;
+/// The gate's answers are the five above, each followed by the size of the worker's memory.
 #[cfg(feature = "gate")]
 const RENDERED_WITH_MEMORY_ANSWER: u32 = 1001;
 #[cfg(feature = "gate")]
@@ -42,6 +46,11 @@ const DRAFTED_WITH_MEMORY_ANSWER: u32 = 1002;
 const FAILED_WITH_MEMORY_ANSWER: u32 = 1003;
 #[cfg(feature = "gate")]
 const MADE_WITH_MEMORY_ANSWER: u32 = 1004;
+#[cfg(feature = "gate")]
+const DRAFT_REFUSED_WITH_MEMORY_ANSWER: u32 = 1005;
+
+const TOO_LONG: u8 = 1;
+const TEXT_TOO_LARGE: u8 = 2;
 
 const WAV_FILE: u8 = 1;
 const MIDI_FILE: u8 = 2;
@@ -77,15 +86,24 @@ pub enum Request {
         end_tick: Option<u64>,
         files: Vec<GivenFile>,
     },
-    /// A recovery draft of a recording's bytes.
+    /// A recovery draft of a recording's bytes, within the limits the page names.
     Draft {
         file_name: String,
         recording: Vec<u8>,
         beats_per_minute: Option<f64>,
         grid: u8,
+        limits: DraftLimits,
     },
     #[cfg(feature = "gate")]
     Gate(GateRequest),
+}
+
+/// The most a draft's worker decodes and answers: the recording's frames, read from its header
+/// before a sample is decoded, and the bytes of the project's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DraftLimits {
+    pub frames: u64,
+    pub text_bytes: u64,
 }
 
 /// A file a project names, as the page sends it.
@@ -114,16 +132,45 @@ pub enum GateRequest {
 /// What a worker answers.
 pub enum Answer {
     Rendered(RenderOutput),
-    /// The recovery draft as the desktop writes its JSON.
+    /// The recovery draft: its project's text, and its report's figures apart from it.
     Drafted {
-        json: String,
+        project_text: String,
+        figures: DraftFigures,
     },
+    /// A draft refused at one of its limits.
+    DraftRefused(DraftRefusal),
     /// A file made: what its sentence needs, and its bytes.
     Made {
         figures: MadeFigures,
         bytes: Vec<u8>,
     },
     Failed(Failure),
+}
+
+/// What a draft's report says, apart from the project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftFigures {
+    pub beats_per_minute: f64,
+    pub grid: u8,
+    pub note_count: usize,
+    pub quantization_origin_seconds: f64,
+    pub tempo_candidates: Vec<TempoCandidate>,
+}
+
+/// A tempo the analysis considered, and its score.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TempoCandidate {
+    pub beats_per_minute: f64,
+    pub score: f64,
+}
+
+/// Which of its limits a draft was refused at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRefusal {
+    /// The recording's header names more frames than `frame_limit`, at `sample_rate`.
+    TooLong { frame_limit: u64, sample_rate: u32 },
+    /// The project's text is more than `limit_bytes`.
+    TextTooLarge { limit_bytes: u64 },
 }
 
 /// The kind of file a worker made.
@@ -207,8 +254,10 @@ pub struct AnswerBuffers {
 pub enum AnswerForm {
     Rendered(RenderedForm),
     Drafted {
-        json: String,
+        project_text: String,
+        figures: DraftFigures,
     },
+    DraftRefused(DraftRefusal),
     /// A made file's figures and the length of the file that came beside the form.
     Made {
         figures: MadeFigures,
@@ -346,12 +395,16 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
             recording,
             beats_per_minute,
             grid,
+            limits,
         } => {
-            form.u32(DRAFT_REQUEST);
-            form.text(file_name);
-            form.optional_f64(*beats_per_minute);
-            form.u8(*grid);
-            form.count(recording.len());
+            write_draft_fields(
+                &mut form,
+                file_name,
+                recording.len() as u64,
+                *beats_per_minute,
+                *grid,
+                *limits,
+            );
             buffers.push(recording.as_slice());
         }
         #[cfg(feature = "gate")]
@@ -370,6 +423,45 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
         form: form.finish(),
         buffers,
     }
+}
+
+/// The form of a draft's request whose recording, of `recording_size` bytes, the page does not
+/// hold: the worker's script reads it from the file the page posts and hands it in beside the
+/// form, which the entry then checks against this size.
+pub fn encode_draft_form(
+    file_name: &str,
+    recording_size: u64,
+    beats_per_minute: Option<f64>,
+    grid: u8,
+    limits: DraftLimits,
+) -> Vec<u8> {
+    let mut form = Writer::new();
+    write_draft_fields(
+        &mut form,
+        file_name,
+        recording_size,
+        beats_per_minute,
+        grid,
+        limits,
+    );
+    form.finish()
+}
+
+fn write_draft_fields(
+    form: &mut Writer,
+    file_name: &str,
+    recording_size: u64,
+    beats_per_minute: Option<f64>,
+    grid: u8,
+    limits: DraftLimits,
+) {
+    form.u32(DRAFT_REQUEST);
+    form.text(file_name);
+    form.optional_f64(beats_per_minute);
+    form.u8(grid);
+    form.u64(limits.frames);
+    form.u64(limits.text_bytes);
+    form.u64(recording_size);
 }
 
 /// A render's fields, which a WAV's and an export's requests share: its kind, the project, the
@@ -461,12 +553,17 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
             let file_name = reader.text()?;
             let beats_per_minute = reader.optional_f64()?;
             let grid = reader.u8()?;
+            let limits = DraftLimits {
+                frames: reader.u64()?,
+                text_bytes: reader.u64()?,
+            };
             let recording = next_buffer(reader.count()?)?;
             Request::Draft {
                 file_name,
                 recording,
                 beats_per_minute,
                 grid,
+                limits,
             }
         }
         #[cfg(feature = "gate")]
@@ -522,6 +619,7 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
         Answer::Drafted { .. } => DRAFTED_ANSWER,
         Answer::Made { .. } => MADE_ANSWER,
         Answer::Failed(_) => FAILED_ANSWER,
+        Answer::DraftRefused(_) => DRAFT_REFUSED_ANSWER,
     };
     form.u32(with_memory(kind, worker_memory_bytes.is_some()));
     match answer {
@@ -580,7 +678,45 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             encoded.left = left;
             encoded.right = right;
         }
-        Answer::Drafted { json } => form.text(&json),
+        Answer::Drafted {
+            project_text,
+            figures,
+        } => {
+            // Exhaustive, as a render's output is above.
+            let DraftFigures {
+                beats_per_minute,
+                grid,
+                note_count,
+                quantization_origin_seconds,
+                tempo_candidates,
+            } = figures;
+            form.text(&project_text);
+            form.f64(beats_per_minute);
+            form.u8(grid);
+            form.count(note_count);
+            form.f64(quantization_origin_seconds);
+            form.count(tempo_candidates.len());
+            for TempoCandidate {
+                beats_per_minute,
+                score,
+            } in tempo_candidates
+            {
+                form.f64(beats_per_minute);
+                form.f64(score);
+            }
+        }
+        Answer::DraftRefused(DraftRefusal::TooLong {
+            frame_limit,
+            sample_rate,
+        }) => {
+            form.u8(TOO_LONG);
+            form.u64(frame_limit);
+            form.u32(sample_rate);
+        }
+        Answer::DraftRefused(DraftRefusal::TextTooLarge { limit_bytes }) => {
+            form.u8(TEXT_TOO_LARGE);
+            form.u64(limit_bytes);
+        }
         Answer::Made { figures, bytes } => {
             // Exhaustive, as a render's output is above.
             let MadeFigures {
@@ -636,6 +772,7 @@ fn with_memory(kind: u32, carries_memory: bool) -> u32 {
         (RENDERED_ANSWER, true) => RENDERED_WITH_MEMORY_ANSWER,
         (DRAFTED_ANSWER, true) => DRAFTED_WITH_MEMORY_ANSWER,
         (MADE_ANSWER, true) => MADE_WITH_MEMORY_ANSWER,
+        (DRAFT_REFUSED_ANSWER, true) => DRAFT_REFUSED_WITH_MEMORY_ANSWER,
         (_, true) => FAILED_WITH_MEMORY_ANSWER,
     }
 }
@@ -649,7 +786,8 @@ fn with_memory(kind: u32, _carries_memory: bool) -> u32 {
 pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswer, WireError> {
     let mut reader = Reader::open(form)?;
     let (kind, carries_memory) = match reader.u32()? {
-        kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | MADE_ANSWER | FAILED_ANSWER) => (kind, false),
+        kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | MADE_ANSWER | FAILED_ANSWER
+        | DRAFT_REFUSED_ANSWER) => (kind, false),
         #[cfg(feature = "gate")]
         RENDERED_WITH_MEMORY_ANSWER => (RENDERED_ANSWER, true),
         #[cfg(feature = "gate")]
@@ -658,6 +796,8 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
         FAILED_WITH_MEMORY_ANSWER => (FAILED_ANSWER, true),
         #[cfg(feature = "gate")]
         MADE_WITH_MEMORY_ANSWER => (MADE_ANSWER, true),
+        #[cfg(feature = "gate")]
+        DRAFT_REFUSED_WITH_MEMORY_ANSWER => (DRAFT_REFUSED_ANSWER, true),
         other => return Err(refused(format!("no answer is of kind {other}"))),
     };
     let answer = match kind {
@@ -693,9 +833,49 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
             check_rendered_buffers(&rendered, buffers)?;
             AnswerForm::Rendered(rendered)
         }
-        DRAFTED_ANSWER => AnswerForm::Drafted {
-            json: reader.text()?,
-        },
+        DRAFTED_ANSWER => {
+            let project_text = reader.text()?;
+            let beats_per_minute = reader.f64()?;
+            let grid = reader.u8()?;
+            let note_count = reader.count()?;
+            let quantization_origin_seconds = reader.f64()?;
+            let candidate_count = reader.count()?;
+            // Each candidate is sixteen bytes of the form: a count the form cannot hold is
+            // refused before anything is allocated on its word.
+            if candidate_count > reader.remaining() / 16 {
+                return Err(refused(format!(
+                    "the form names {candidate_count} tempo candidates and holds {} bytes",
+                    reader.remaining()
+                )));
+            }
+            let mut tempo_candidates = Vec::with_capacity(candidate_count);
+            for _ in 0..candidate_count {
+                tempo_candidates.push(TempoCandidate {
+                    beats_per_minute: reader.f64()?,
+                    score: reader.f64()?,
+                });
+            }
+            AnswerForm::Drafted {
+                project_text,
+                figures: DraftFigures {
+                    beats_per_minute,
+                    grid,
+                    note_count,
+                    quantization_origin_seconds,
+                    tempo_candidates,
+                },
+            }
+        }
+        DRAFT_REFUSED_ANSWER => AnswerForm::DraftRefused(match reader.u8()? {
+            TOO_LONG => DraftRefusal::TooLong {
+                frame_limit: reader.u64()?,
+                sample_rate: reader.u32()?,
+            },
+            TEXT_TOO_LARGE => DraftRefusal::TextTooLarge {
+                limit_bytes: reader.u64()?,
+            },
+            other => return Err(refused(format!("no draft is refused for reason {other}"))),
+        }),
         MADE_ANSWER => {
             let kind = match reader.u8()? {
                 WAV_FILE => MadeKind::Wav,
@@ -809,6 +989,10 @@ impl Writer {
         self.0.extend_from_slice(&value.to_le_bytes());
     }
 
+    fn f64(&mut self, value: f64) {
+        self.0.extend_from_slice(&value.to_le_bytes());
+    }
+
     /// A length or a count, which is a `usize` on either side and travels as 64 bits.
     fn count(&mut self, value: usize) {
         self.u64(value as u64);
@@ -821,8 +1005,7 @@ impl Writer {
 
     fn optional_f64(&mut self, value: Option<f64>) {
         self.u8(u8::from(value.is_some()));
-        self.0
-            .extend_from_slice(&value.unwrap_or_default().to_le_bytes());
+        self.f64(value.unwrap_or_default());
     }
 
     fn text(&mut self, text: &str) {
@@ -877,6 +1060,15 @@ impl<'form> Reader<'form> {
         Ok(f32::from_le_bytes(self.take()?))
     }
 
+    fn f64(&mut self) -> Result<f64, WireError> {
+        Ok(f64::from_le_bytes(self.take()?))
+    }
+
+    /// How much of the form is left to read.
+    fn remaining(&self) -> usize {
+        self.bytes.len()
+    }
+
     fn count(&mut self) -> Result<usize, WireError> {
         let value = self.u64()?;
         usize::try_from(value)
@@ -899,7 +1091,7 @@ impl<'form> Reader<'form> {
 
     fn optional_f64(&mut self) -> Result<Option<f64>, WireError> {
         let present = self.flag()?;
-        let value = f64::from_le_bytes(self.take()?);
+        let value = self.f64()?;
         Ok(present.then_some(value))
     }
 

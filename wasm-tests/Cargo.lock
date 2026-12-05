@@ -188,8 +188,8 @@ dependencies = [
  "evil-project",
  "evil-render",
  "evil-synth",
+ "hound",
  "js-sys",
- "serde_json",
  "wasm-bindgen",
  "web-sys",
 ]
