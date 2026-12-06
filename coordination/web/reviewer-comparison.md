@@ -207,6 +207,12 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 88 | W5b-3b product diff, answered (code) | codex | 2 | 2 | 0 | 0 | a mark that could not be read taken for no mark, the download removed inside its hour | — |
 | 89 | W5b-3b product diff, third look (code) | codex | 0 | 0 | 0 | 0 | — | nothing found |
 | 89 | W5b-3b gate diff (code) | gemini | 6 | 6 | 0 | 0 | a blind wait for the start's sweep, under which a control could pass | its reading tools were refused; it read the diff alone |
+| 90 | W5b-3c draft 1 (plan) | codex | 5 | 5 | 0 | 0 | a file parsed once for every instrument naming it, charged once | — |
+| 90 | W5b-3c draft 1 (plan) | deepseek | 9 | 9 | 0 | 0 | Export MIDI… posts every file under no bound | two references of one name taken as far as the ruling allows |
+| 90 | W5b-3c draft 1 (plan) | gemini | 9 | 8 | 0 | 1 | one held file posted once for each reference | the bound on a MIDI export accepted as it is |
+| 91 | W5b-3c draft 2 (plan) | codex | 2 | 2 | 0 | 0 | files of muted and unused instruments posted and uncharged | — |
+| 91 | W5b-3c draft 2 (plan) | deepseek | 13 | 13 | 0 | 0 | the chooser as part of the operation never ends where no cancel is said | the bare name losing a project's folder changed what a ruling writes |
+| 92 | W5b-3c draft 3, the last look (plan) | codex | 2 | 1 | 0 | 1 | a kept reference and its loaded file as two choices trap Next | the kept voices deferred again, filed |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

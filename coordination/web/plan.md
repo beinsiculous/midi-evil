@@ -4662,7 +4662,7 @@ What the building changed in this section:
   time, and a stored zip is read by the same checks as a downloaded one. Firefox's profiles
   and private files are put on disk, the machine's temporary directory being memory.
 
-### W5b-3c — the sound files — constraints, its section to follow
+### W5b-3c — the sound files — constraints
 
 The zip's two constraints here are W5b-3b's, as its section above amends them.
 
@@ -4689,6 +4689,362 @@ The zip's two constraints here are W5b-3b's, as its section above amends them.
   filed, not worked around here.
 - Recover rhythm from WAV runs `draft_from_bytes` in the worker, as W4's gate already does,
   from a picked `File` posted as it is.
+
+### W5b-3c — Load files… and the sound library — settled 2026-12-06
+
+The last of W5b-3's three batches, and of W5b. Everything above it in W5b's section of
+`coordination/web/plan.md` stands, with the Landed records of W5b-1, W5b-2, W5b-3a and
+W5b-3b. Written against `jesse` at `3342b8d`; file and line references are to that tree. The
+constraints written under "W5b-3c — the sound files" stand except the two this section
+amends, each said where it is amended. Draft 1 was reviewed in plan mode by codex, deepseek
+and gemini (`review-1-*.md`), answered in `rebuttal-1.md`; draft 2 by codex and deepseek, answered in
+`rebuttal-2.md`; a last look by codex, answered in `rebuttal-3.md`.
+
+**What this is**
+
+On the desktop, Load files… (the sound bar's button and the Sound library window's,
+`app/sounds.rs:307`, `app/sound_library.rs:46`) picks several `.json` synth patches or
+`.evilkit` drum kits — the kind of the selected track's sound — parses each, remembers it in
+the library, and assigns the first to the selected track by a path relative to the project.
+The browser build leaves both buttons out (`Shown::LoadSoundFiles`, `platform.rs:62`), so a
+project that names a patch or a kit file opens and cannot sound it: nothing fills
+`document_sources` but the gate's stand-in (`app/gate.rs:53`).
+
+This batch shows the buttons in the browser and makes them work: files picked through the
+page's own input, kept by the page as the `File`s they were picked as, named and judged by a
+worker, listed in the library for the visit, and posted to each render's worker as they are.
+
+**What this section decides**
+
+1. **A loaded file never enters the application's memory.** A kit carries its audio inside
+   its JSON, up to `MAX_BANK_BYTES` (128 MiB, `evil-beats/src/kit.rs:11`); a read on the page
+   costs a frame from about 40 MiB and the application's memory never shrinks (spike finding
+   5). The Synth and Pads views, the only places that show what is inside a patch or a kit,
+   are left out of the browser. So the application keeps, of each loaded file, what a worker
+   told it and nothing else: its kind, its name, its size, and for a patch the two things
+   assignment copies to the instrument (`midi_program`, `send_gains`,
+   `evil-project/src/instrument.rs:65`). This amends the constraint's "reads into its own
+   memory only what its interface must show" to W5b's own stricter sentence (plan.md:2882):
+   none of it.
+2. **A worker inspects what was picked, one file at a time.** A new request,
+   `Request::Inspect`, is posted with one picked `File` as it is. The worker reads it, up to
+   one byte past the size it was picked at, parses it with the loader the render uses
+   (`load_patch`, `load_drum_kit`), and answers its name, its metadata and the CRC-32 of its
+   bytes, or the loader's own refusal. The page inspects a pick's files in turn, a worker
+   each, so no more than one file's bytes and one parsed sound are ever resident, and each
+   inspection has the start's deadline and a work deadline from its own size. A file whose
+   read fails, or whose worker fails, is that file's refusal and the rest go on. The
+   inspections of one pick are one operation of the files' own, as a recovery draft is, and
+   it begins when the pick answers, not at the button: a browser may never say a chooser
+   was closed, so a chooser open is no operation, and a waiting pick is dropped by the next
+   pick as the seam's others are. While the operation runs every command a draft refuses is
+   refused in the draft's way, Open, New and a second Load files… among them, so the
+   document cannot be replaced under it; the transport's CANCEL and Space end it ("Loading
+   cancelled.", what was already inspected kept and said). What the answer may carry is
+   bounded before it is posted: a name over 256 bytes is the file's refusal ("its name is
+   longer than the browser lists"), and a refusal's words are cut at 1 KiB, on a
+   character's boundary. In the gate's bundle the answer also carries the worker's memory,
+   as a render's does.
+3. **A render is given files, not bytes.** `RenderRequest.files` in the browser carries, for
+   each reference the render needs, its kind, the reference, and which posted file serves
+   it; each held file is posted once however many references it serves, as a `Blob`, not
+   transferred, with the size and the CRC-32 its inspection found. The worker's script
+   reads each (sliced to its size and one byte) into the buffer the wire already expects,
+   and the worker counts each buffer's CRC-32 before it parses. Nothing is read in the
+   command's frame, which is deepseek's deferred point about the gathering answered by
+   construction: there is no gathering of bytes left to cap. What remains is the bound. A
+   posted file is resident in the worker once, whether or not anything sounds it, and is
+   parsed once for every instrument the worker resolves that names it
+   (`evil-render/src/lib.rs:160-227` caches by instrument). So each given file carries the
+   count of the instruments the request has the worker resolve that name it — the set the
+   gathering already chooses references from: the sounding tracks' for Play and a WAV, a
+   zip's own, every instrument for Export MIDI… — and the request's bytes for the worker's
+   estimate are its text and, for each posted file, its size once and once more for each
+   such instrument, one file named by eighty instruments counted eighty-one times; a render over the worker's
+   bound is refused before anything is posted in the existing sentence, "Too much to render
+   in the browser build yet.". Export MIDI…, which posts every instrument's file and was
+   judged by no bound while the browser had no files, is judged by the same term.
+4. **The gate's stand-in takes the same road.** `give=` makes `Blob`s the page holds and
+   registers them as loaded files; `document_sources: MemorySources` leaves the browser
+   build, and the application's native tests of the browser's front end give held files
+   through the test harness's `FilesElsewhere`. One road, so the rows that already exist
+   (`missing-source`, `large-file-and-large-project`, `export-midi-with-a-muted-patch`,
+   `zip-stems`) hold the new one.
+5. **A reference is satisfied by a file's name** (ruled). The browser has no directory. A
+   loaded file is known by its kind and its file name (`lead.json`), and a project's
+   reference (`patches/lead.json`, `..\kits\big.evilkit`, an absolute path of either
+   system) is satisfied by the loaded file of that kind whose name is the reference's last
+   component, compared byte for byte; the component is what follows the last `/` or `\`,
+   whichever system wrote the project, since the browser's own path rules know only `/`. A
+   picked file whose name lacks its kind's extension (`FileKind::names`) is refused at the
+   pick, unread ("NAME is not a .json file"): a patch's reference without `.json` is a
+   built-in's name to the loader. Of two loaded files with one kind and name the later
+   replaces the earlier, the earlier let go, and the sentence says so; what an earlier
+   assignment copied from the replaced file to an instrument stays, as it does on the
+   desktop when a file changes on disk. When a loaded file serves two or more different
+   references of the open project, the load's sentence says so ("; NAME serves both A and
+   B"), since two files of one name in two folders cannot both be given. Assigning a loaded
+   sound to an instrument whose reference the file already satisfies leaves that reference
+   as it is, so a project that named `patches/lead.json` still does when it is saved and
+   the desktop finds the file where it was; otherwise it writes the bare file name as the
+   reference of that track's instrument and of no other (ruled), the browser knowing no
+   folder to write, and the desktop then looks beside the project. Of a pick's files with
+   one name the first is inspected and the rest refused ("NAME was picked more than
+   once"), so what is assigned and what is held are one file. A project's own string stays the identity of its sound in the library (W5a's
+   carried note); the library asks `satisfying` to know whether such a sound is loadable,
+   and Forget is offered on a user's entry, whose key is the bare name. A project's
+   reference and the loaded file that satisfies it are one choice to Previous and Next,
+   listed once, so a reference kept at assignment cannot hold the cycle on one sound.
+6. **Loaded files last for the visit, across documents** (ruled). This amends the constraint's "the
+   application's set of files is emptied when a document is adopted". That sentence was
+   written when the set was bytes in the application's memory; a held `File` costs none, and
+   ruling 3 says a loaded sound lasts for the visit. Emptying at adoption would have the
+   person load the same kit again for each project opened. What it costs: a second project
+   naming `kit.evilkit` is given the first's file of that name. That a held `File` costs the
+   page nothing is measured in both browsers in the build's first step, sixty-four files at
+   the limit held; and every held file that is not kept is let go: one refused at the pick,
+   one whose inspection failed or was cancelled, one replaced, one forgotten, and every file
+   of a pick that is dropped or never asked for. A document adopted while files are loaded
+   is told what they serve: its opening sentence gains "; N of its sounds are files loaded
+   earlier this visit", since a file of the same name loaded for another project is given
+   to this one.
+7. **Nothing is remembered between visits.** In the browser the library's user sounds are
+   neither written to nor restored from eframe's storage (`instruments.rs:173-185`), by a
+   question the platform answers (`platform::remembers_sounds()`), so a reload never lists a
+   sound whose file the page no longer holds. The interface says so: the window's footer in
+   the browser reads "JSON synth patches · EVILKIT drum banks · Loaded files last for this
+   visit; load them again next time.", and the button's hover text "Load one or more
+   instruments for this visit".
+8. **A file that changed or went is said so.** A picked file is live in Firefox (finding
+   20). A read that is short, long or refused, and a buffer whose CRC-32 is not the
+   inspection's — a rewrite of the same length — fail the inspection or the render alike;
+   the script's failure and the worker's both carry the file's place in the request, and
+   the page, which knows the name at that place, says "NAME could not
+   be read, or has changed; load it again with Load files….", and the library's entry
+   stays, since the person may put the file back.
+9. **The limits are measured, the lowest step that holds.** The first step of the build
+   measures, in both browsers, a kit of 128, 64 and 32 MiB and a patch with a sample
+   oscillator of the same sizes: inspected, then played in a song at the track-minutes'
+   limit, the browser's growth under 1 GiB and the worker within its estimate.
+   `LOADED_LIMIT_BYTES` is the largest step that holds for both kinds; a file over it is
+   refused at the pick, unread, in "NAME is larger than the browser loads (N MiB).", and the
+   pick's other files go on; a pick with none left starts no worker. The
+   factor the estimate charges a given file's bytes (`REQUEST_TIMES_OVER`, 3.0,
+   `platform.rs:178`) is confirmed or raised by the same measurement. A pick of more than 64
+   files is refused whole in "More than 64 files; load them in smaller groups.".
+
+**Builds**
+
+0. **The measurement**, before anything else, as decision 9 has it, on a throwaway page.
+   What it finds is reported before the build goes on; a limit under 32 MiB stops the batch
+   for a ruling.
+1. **The seam** (`files_elsewhere.rs`). `FileKind::{Patch, Kit}` with the extensions
+   `SoundKind::extension()` gives. `pick_several(kind) -> PickHandle` whose answer is
+   `Picked::Several(Vec<HeldFile>)` or `Cancelled`, every file of it let go when the handle
+   is dropped or its answer never taken; the page's input gains `multiple`
+   (`evil-web/src/files.rs:319`). `inspect(&HeldFile, kind) -> InspectHandle`, answering
+   `Result<Inspected, String>`. `Inspected { name, midi_program, send_gains, crc }`. The seam's doc comment for `pick` keeps
+   "one file"; `pick_several` is its own method, not a flag.
+2. **The wire** (`evil-render-worker/src/wire.rs`), version 5: `Request::Inspect { kind, size }`
+   with its file beside it, a read of any other length refused; `Answer::Inspected`. A
+   request's given files carry the size and the CRC-32 expected of each, counted by
+   `crc.rs` before the parse, and a failure for a file carries its place.
+3. **The worker's script** (`evil-web/worker.js`). `request.files`: an array of `{ file,
+   size }` read in order by the function the draft's recording is read by, each to a buffer;
+   the draft's single `request.file` becomes the array's one case. A read that fails says
+   which place in the array failed, and the page names the file. The buffers of the request's form are kept; the files' are appended in the
+   order the form counts them.
+4. **The application's loaded files** (`midi-evil/src/app/files_elsewhere/loaded.rs`, new).
+   `LoadedFiles`: a map from (kind, name) to `{ held: HeldFile, inspected: Inspected }`;
+   `satisfying(kind, reference)` by decision 5; `forget(kind, name)` and a replacement let
+   the held file go.
+   It replaces `document_sources` under `cfg(target_arch = "wasm32")` and in the browser's
+   front-end tests; `instrument_sources()` in the browser gives a source of nothing but what is compiled in,
+   which is what its callers there need: a factory sound's load (`sounds.rs:194,265`), and
+   the Synth and Pads views' loads (`app.rs:418,1505`), which the browser never reaches.
+   The gathering (`making.rs:233`, `app.rs:805`) asks `LoadedFiles`.
+5. **Load files… in the browser** (`app/sounds.rs`, beside `load_sound_files`). The pick, by the
+   selected track's kind; when it answers, the command notes the selected track, its
+   instrument and the document's count of edits (one the document keeps for its undo, or one
+   added: raised by every undoable edit, undo and redo); the refusals of decisions 5 and 9; the inspections; then, for each
+   file inspected, `sounds.remember` with the inspected name and the file's name as its
+   reference, and the first assigned to the selected track as `assign_sound` does, with the
+   desktop's sentences: "Loaded N user instrument(s); Previous / Next cycles your library",
+   "…into your library; the track's sound is unchanged", "; could not load NAME: ERROR",
+   "Nothing loaded" for a cancelled pick, and, for a replaced file, "; NAME replaces the one
+   loaded before". The first is assigned, to the track noted and not to whatever is
+   selected by then, only if that track's kind was the pick's and the document's count of
+   edits is what was noted: a sound chosen meanwhile by Next, a track deleted, an undo, each
+   leaves the files remembered and the sentence the unchanged one. Assignment of a loaded
+   file in the browser builds no `PatchLab` and loads no kit into the pads: it writes the
+   reference, applies the inspected metadata, and makes the same undo entry. A factory
+   sound is assigned as it is now, loaded in the application from what is compiled in, its
+   metadata applied as the desktop applies it. `cycle_sound` counts a user sound loadable when its file is among the loaded.
+   "Forget library entry" in the browser forgets the loaded file too: "Forgot NAME; load it
+   again to use it.".
+6. **The render's files** (`render_elsewhere.rs`, `evil-web/src/worker.rs`). `SentFile {
+   kind, reference, held, size, crc, resolved_by }`; `gather_files` asks `LoadedFiles::satisfying` for each
+   reference a sounding track needs and leaves out one not loaded, as now; each held file
+   once; `RenderRequest::bytes()` adds a file's size once and once for each instrument
+   resolving it, and Export MIDI… is judged by it. `wire_fields` and `begin_beside` post the
+   `Blob`s (`held_files::get`); a number no longer held is the read's failure of decision 8.
+   Play, Render WAV…, Export MIDI…, and both zips take this road; the zip's worker reads
+   its files once, before its first entry.
+7. **A missing file's sentence** in the browser gains its remedy: "…NAME is not among the
+   files given; Load files… gives it." (`evil-render/src/sources.rs:37` is the shared
+   crate's and is not touched: the browser's speech appends the remedy.)
+8. **Shown** (`platform.rs:55-65`, `speech.rs:420`, `evil-web/index.html:111`,
+   `key_help.rs:388`): `Shown::LoadSoundFiles` leaves `LEFT_OUT_OF_THE_BROWSER`, its line
+   leaves the page's list and the help's, and the tests and the gate's `LEFT_OUT` and
+   `DESKTOP_ONLY` lists follow. Both buttons are reachable by keyboard and named as on the
+   desktop.
+9. **Storage** as decision 7; a test that the browser's `save` writes no sound and its
+   `restore` lists none even with the desktop's key present in storage.
+
+The desktop is unchanged: every change to `sounds.rs`, `sound_library.rs` and
+`instruments.rs` is behind the platform's questions or `cfg`, and the desktop's tests of Load
+files… pass untouched.
+
+**What must not change, and the tests that do**
+
+- The desktop's Load files…, its sentences and its storage: `dialog_tests.rs:347`,
+  `command_outcome_tests.rs:369-397`, `instruments.rs:508-532`.
+- A render's sound from a given patch or kit: the worker's existing fixtures, byte for byte.
+- Tests that change: `shown_tests.rs` and `surface_names_tests.rs` (the button is shown);
+  `front_end_browser_tests.rs:422,475` and `render_elsewhere_tests.rs:752,810,840` (held
+  files in place of `document_sources.insert`); the wire's version tests.
+
+**Gate**
+
+A new group, `sounds`, in `web-app-gate.sh` with a deadline of its own
+(`WEB_APP_SOUNDS_TIMEOUT_SECONDS`, set from twice what its rows take in Firefox), both
+browsers, files given through
+Playwright's chooser (several at once, finding 2) and made by the rows' own script:
+
+- `load-a-patch`: a project naming `patches/lead.json` says the missing sentence with its
+  remedy on Play; Load files… with `lead.json`; "Loaded 1 user instrument(s)…" once; Play is
+  heard; the library lists it USER; a second track assigned it by Next.
+- `load-a-kit`: the same for a kit on a drum track, heard.
+- `load-several`: three patches at once, one of them text that is no patch: two listed, the
+  first assigned, "; could not load NAME: …" for the third, in the order picked.
+- `load-cancelled`: a cancelled chooser: "Nothing loaded", nothing changed, no worker.
+- `load-wrong-kind`: a kit's bytes under a `.json` name given to a patch's pick: refused in
+  the loader's words; `lead.txt` holding a good patch (the chooser's all-files choice):
+  refused by its name, unread; nothing listed, nothing held.
+- `load-long-name`: a good patch whose name inside is 30 MiB of text: refused, the frames
+  and the page's growth within their bounds.
+- `load-many`: sixty-four files in one pick, eight of them at the limit, written under
+  `target/` with the room asked for first: every one listed, each inspection's worker
+  within one file's estimate by the answer's own figure, the browser's growth within its
+  bound, the time printed; then one removed before a second such pick: sixty-three listed
+  and one refused. Two files of one name in a pick: the second refused, the first assigned.
+- `load-target-moved`: during a slow inspection, another track selected: the track noted
+  is assigned. Next on the noted track; the noted track deleted where another shares its
+  instrument; an edit and its undo: nothing assigned, the files listed, the sentence the
+  unchanged one. Open, New and a second Load files… during the inspection are refused. A
+  chooser left open and never answered refuses nothing: Save, Play and a second Load
+  files… go on.
+- `load-factory`: Next onto a factory patch: the instrument's sends and program are the
+  preset's, and it is heard.
+- `load-too-large` and `load-too-many`: refused unread, no worker, the sentences of
+  decision 9.
+- `load-at-the-limit`: a kit at `LOADED_LIMIT_BYTES`, inspected and played in a song at the
+  track-minutes' limit: the browser's growth and the worker's memory within their bounds,
+  every frame of the pick, the inspection and Play within the frame bound, the times
+  printed. Then twenty Plays: the growth does not climb (the file is not copied per Play).
+- `load-over-the-worker`: files within the limit each, together over the worker's bound
+  for one render: refused before a worker in "Too much to render…", the command's frame
+  within its bound; the same for Export MIDI… and for Track stems… where every track
+  naming a file is muted or unused; and one patch within the bound named by so many
+  instruments that their parses are over it: refused, where the same patch named by one
+  plays.
+- `cycle-past-a-kept-reference`: a track naming `patches/lead.json`, with `lead.json` and
+  `bass.json` loaded: Next and Previous, repeated, reach each sound once a turn, and the
+  library lists the lead once.
+- `load-same-name`: a second `lead.json` replaces the first, said; Play sounds the second;
+  the page holds one file fewer than were picked.
+- `load-by-last-component`: references `patches/lead.json`, `../x/lead.json` and
+  `lead.json` and `patches\lead.json` on four tracks are all satisfied by one loaded
+  `lead.json`, posted once, and the load says which references it serves; `Lead.json` is
+  not.
+- `loaded-across-documents`: New, then Open of another project naming the same file: still
+  loaded, still listed, and the opening says one of its sounds is a file loaded earlier.
+- `loaded-file-changed`: in Firefox, the picked file rewritten longer, shorter, to another
+  good patch of the same length, and removed, each before Play: the sentence of decision 8, the entry kept, and after the file is put
+  back, Play is heard. In Chromium the row says what Chromium does with each and holds it.
+- `load-cancelled-while-inspecting` and `load-while-busy`: CANCEL and Space end an
+  inspection of a slow file ("Loading cancelled.", nothing listed, the worker gone, the held
+  files not yet listed let go); Save, Open, Play, Render WAV… during it are refused or held as during a
+  draft; Load files… during a render or a save is refused in the same sentence those use.
+- `load-page-left`: leaving during an inspection ends it; nothing listed on return.
+- `forget`: Forget library entry lets the file go (the page's held count falls); Play of
+  the track that named it says the missing sentence.
+- `reload-forgets`: after a load, a reload lists no user sound, and the storage holds none;
+  with the desktop's key planted in storage beforehand, none is listed either.
+- `saved-reference`: a project naming `patches/lead.json`, saved after `lead.json` is
+  loaded and assigned to that track, still names `patches/lead.json`; assigned to a track
+  that named nothing of the kind, the bare name; opened again in the same visit it plays.
+- `loaded-file-changed-among-several`: two files given to one render, the second rewritten
+  to the same length: the sentence names the second.
+- `zip-with-a-loaded-kit` and `export-midi-with-a-loaded-patch`: the made files take the
+  loaded file; the zip's entry is the kit's sound.
+- `absence-walk` and the page's rows: Load files… is there, by keyboard, and its line is
+  gone from the page's list.
+
+Negative controls, each failing its row for its own reason: the file's bytes read on the
+page (the frame bound and the growth of `load-at-the-limit`); a copy kept per Play (the
+twenty Plays); the read not bounded at the picked size (`loaded-file-changed`, longer); the
+set emptied at adoption (`loaded-across-documents`); the reference compared whole
+(`load-by-last-component`); storage written (`reload-forgets`); the estimate ignoring the
+files' sizes, and counting a file once however many instruments name it
+(`load-over-the-worker`); a pick's files inspected in one request (`load-many`); a posted file no instrument
+resolves left out of the estimate; the reference rewritten where it was already satisfied
+(`saved-reference`); the chooser made part of the operation; the CRC not compared (`loaded-file-changed`, same length); the
+assignment made to whatever is selected at the answer (`load-target-moved`); a refused or
+replaced file kept held; the reference split on `/` alone; the inspection not ended at CANCEL; forgetting that
+keeps the held file.
+
+Native: the seam's additions through the test harness; `LoadedFiles` (satisfying, replacing,
+forgetting); the browser's assignment without a `PatchLab`; the storage test. Wasm tests:
+the wire at version 5 round trip; the inspection of a patch, a kit, a wrong kind and
+garbage; the script's read of several files in order with one failing.
+
+The whole web gate once before the merge, the native gate on the debug build, a sitting.
+
+**What the first run may find**
+
+- The limit lower than a kit the desktop loads (128 MiB): the limit is what is measured, and
+  the sentence says its number.
+- A posted `Blob` read in the worker each Play costing more time than Play may take before
+  sound at the limit: the time is printed; if it breaks W4's bound from Play to sound, the
+  batch stops for a ruling between a lower limit and a worker kept between renders, which W4
+  left out.
+- Chromium keeping a snapshot of a picked file where Firefox reads it live: the row records
+  each.
+- Parsing a kit's JSON in the worker taking several times its bytes: the estimate's factor
+  is raised to what is measured.
+
+**Leaves out**
+
+- The Synth and Pads views in the browser, and with them anything shown from inside a patch
+  or a kit; a patch draft opened into the library (the desktop's, a no-op in the browser).
+- WAV or AIFF samples picked into a pad or an oscillator: those dialogs are in the views
+  left out.
+- Remembering loaded sounds between visits, by stored bytes or otherwise (ruling 3).
+- A worker kept between renders, and files kept in it.
+- The synthesis's kept voices, which no estimate charges and which a loaded patch with a
+  long release now reaches from a short song: filed with the events' bound, as W5b-3b left
+  it, and the first thing after this batch.
+- Folders: a pick is of files, and a project's directories are not walked.
+- A drop of files onto the page.
+
+**What Jesse ruled (2026-12-06)**
+
+1. Loaded files last for the visit across documents (decision 6), amending the constraint
+   that emptied them when a document is adopted.
+2. A reference is satisfied by the file's name alone (decision 5).
+3. Assigning a loaded sound writes the bare file name into the project.
+4. One limit for both kinds, as measured.
 
 ## The later batches — constraints, not yet sections
 
