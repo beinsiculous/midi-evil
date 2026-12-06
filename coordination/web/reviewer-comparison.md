@@ -196,6 +196,12 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 82 | W5b-3b draft 3 (plan) | codex | 2 | 2 | 0 | 0 | a track's sound end is itself a pattern scan for every part | — |
 | 82 | W5b-3b draft 3 (plan) | deepseek | 10 | 9 | 0 | 1 | a gibibyte refuses an ordinary song | one deferred to W5b-3c |
 | 83 | W5b-3b draft 4 (plan) | codex | 3 | 3 | 0 | 0 | an unsettled write counted by the estimate and not by the worker | — |
+| 84 | W5b-3b amendment, the zip on disk (plan) | codex | 4 | 4 | 0 | 0 | a scope's expanded notes exhaust the worker in a short song | — |
+| 84 | W5b-3b amendment, the zip on disk (plan) | deepseek | 11 | 8 | 3 | 0 | an abandoned write's private file removed under it, or never | a bound across tabs, eviction and a live project past the open limit rebutted |
+| 84 | W5b-3b amendment, the zip on disk (plan) | gemini | 8 | 7 | 0 | 1 | dropping the handle in Rust does not close it | the part's bound was already a sum |
+| 85 | W5b-3b amendment, answered (plan) | codex | 3 | 3 | 0 | 0 | a part's repeats of a one-tick pattern uncounted | — |
+| 85 | W5b-3b amendment, answered (plan) | deepseek | 7 | 6 | 0 | 1 | the events' bound by track refuses parts no render lays out | the entries' overcount accepted, its sentence made true |
+| 86 | W5b-3b amendment, the third run's numbers (plan) | codex | 3 | 3 | 0 | 0 | every event's time walks the tempo map, outside the bound on its work | the kept voices deferred with the events' bound, filed |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

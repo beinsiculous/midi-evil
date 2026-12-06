@@ -4118,14 +4118,24 @@ What the building changed in this section:
 - The gate's group is `recover`: eleven rows and six controls. Every WAV a row makes is read
   back from its own header, after the clicks at the limit were found written as mono.
 
-### W5b-3b — Track stems and arrangement parts as one zip — settled 2026-12-05
+### W5b-3b — Track stems and arrangement parts as one zip — settled 2026-12-05, amended after its first run
 
 The second of W5b-3's three batches. Everything
 above in W5b's section stands, and the Landed records of W5b-1, W5b-2 and W5b-3a. Written
 against `jesse` at `3b610a2`; file and line references are to that tree. The constraints
 written under "W5b-3b and W5b-3c" stand except the three this section amends, each said where
 it is amended. Reviewed in plan mode by codex, gemini and deepseek over three rounds and a last look
-by codex, answered in `review/web-w5b3b/rebuttal-1.md` to `rebuttal-4.md`.
+by codex, answered in `review/web-w5b3b/rebuttal-1.md` to `rebuttal-4.md`; the amendment by
+all three and then by codex and deepseek, answered in `rebuttal-5.md` to `rebuttal-7.md`;
+what the build's first step then found is in the section's last record of the runs.
+
+**Amended 2026-12-05 after the first run**, which stopped the batch as decision 3 said it
+would: a zip held as a `Blob` made from the worker's memory is resident in both browsers, and
+the bytes' limit on that road is 256 MiB. A second run measured the zip written by the worker
+to a file of the origin's private file system instead, and it passes at 3 GiB in both. Jesse
+ruled for that road (ruling 5) and for a refusal where the browser keeps no such files
+(ruling 6). What the two runs measured is in "What the first run found"; the section as it
+was settled before them is `review/web-w5b3b/settled-1.md`.
 
 **What the desktop does, which does not change**
 
@@ -4159,33 +4169,88 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
   `stem_export_plan` or `part_export_plan`, names the entries with `evil-render`'s names,
   resolves one snapshot over the planned scopes as the desktop does, and for each entry in
   order renders the scope, encodes the WAV as W5b-2's worker does, computes its CRC-32, and
-  hands the bytes on. At the end it answers with one `Blob` made of the entries' `Blob`s
-  between the zip's headers. **This amends two constraints.** That the page assembles the zip
+  hands the bytes on. **The zip is a file of the origin's private file system, written by
+  the worker as it goes** and never held in memory: the first run found a `Blob` made from a
+  worker's memory resident in both browsers at every size, so a zip of `Blob`s is bounded by
+  memory at 256 MiB, and a file is not. The worker's answer carries the figures and no
+  body; the page then takes the file (`getFile()`, a `Blob` the disk backs) and that is the
+  made file's body, written to the place or downloaded as a WAV's is. **This amends two
+  constraints.** That the page assembles the zip
   from parts each worker made: one worker resolves the project once, the conversation stays
   one request and one answer, and the page's side is W5b-2's with a new kind; the
-  constraint's reason — a `Blob` of `Blob`s, no entry copied twice, the CRC in wasm — is
-  kept. And that the application plans: `part_export_plan` reads every part's pattern for
+  constraint's reason — no entry copied twice, the CRC in wasm — is
+  kept, and its `Blob` of `Blob`s is given up for what was measured. And that the application plans: `part_export_plan` reads every part's pattern for
   notes, which over twenty thousand parts of a long pattern is seconds on the page's thread,
   in the frame that must ask for the place; in the worker it costs the page nothing. So no
   name crosses the wire, and the worker's names are `evil-render`'s by construction.
-- **An entry leaves the worker's memory as it is made.** `work.rs` renders the batch against
-  a sink it is given, one entry at a time: name, bytes, CRC. `entry.rs`'s sink turns each
-  entry's bytes into a `Blob` and drops them before the next is rendered; the native tests'
-  sink concatenates. The worker never holds two entries' bytes.
+- **An entry leaves the worker's memory as it is made.** `work.rs` writes the archive in
+  order to a sink it is given, which takes bytes and may refuse them: each entry's local
+  header, then its bytes, then at the end the directory. `entry.rs`'s sink is the private
+  file's sync access handle (`createSyncAccessHandle`, which a dedicated module worker has
+  in both browsers); the native tests' sink concatenates. The worker never holds two
+  entries' bytes. **The sink counts what each write returns**: at the store's limit Firefox
+  writes short without throwing and Chromium returns a count that is no count at all, so a
+  write that returns anything but the bytes it was given is the store full, and the batch
+  is refused; so is a `QuotaExceededError` thrown by the handle's making, a write, the
+  flush or the close. Any other error there is a failure. The file is cut to nothing before
+  the first write, and the handle is closed on every road out of the batch, by a guard:
+  dropping it in Rust does not close it. It is flushed and closed before the worker answers.
+- **The private file is `evil-web`'s to name, to guard and to remove, and nothing of it
+  crosses the seam**: `midi-evil` orders a zip and is answered with a body, as for a WAV.
+  When `evil-web` begins the file it makes a name from `crypto.randomUUID()` in one
+  directory of the private file system kept for made zips, **takes a lock of that name (the
+  Web Locks API) before the file exists and before the request is posted**, and puts the
+  name in the wire's request. The lock is held until the file is removed, and the browser
+  lets it go if the page goes. **The page takes the file only after the worker has
+  answered**, and nothing writes to it afterwards: in Chromium a file written after
+  `getFile()` cannot be read through what was taken. A take that is refused, or whose size
+  is not the answer's count of the archive's bytes, is a failure in a sentence, ended
+  through `making.rs`'s one ending like any other.
+- **When the file is removed.** When the batch ends any way but made: at once, and since a
+  stopped worker's handle is not free for some two seconds in Chromium, tried again over
+  the next five and then at each later made file's beginning. When a write of it to a chosen place
+  has settled, well or badly — **an abandoned write's too, only once that write has
+  settled**, the abandoned record carrying the private name. **And a download's no sooner
+  than an hour after it was handed to the browser**: removing the file takes the bytes
+  from under a download still being read, which letting a `Blob` of memory go does not, and
+  the browser says nothing when it has finished. An hour is 3 GiB at under a mebibyte a
+  second; a download paused, or left at the browser's own question of where to save, for
+  longer than that is lost, and that is said under Leaves out. **Before the download is
+  handed over, and while the lock is held, the page writes an empty file beside the zip,
+  of the zip's name and a mark, and waits for it**: its time of change is the handing
+  over's, and a download whose mark cannot be written is not handed over and fails in a
+  sentence, the zip removed. A downloaded zip's file therefore outlives
+  `held_files.rs`'s letting go, which only forgets the `Blob`; files past their hour
+  are removed with their marks, and the removal awaited, before a later made file's request
+  is posted. A file on disk costs no memory, so the wait costs room alone, and a zip that
+  finds the store full inside that hour is refused in the room's sentence.
+- **At start the page sweeps the directory**: a worker ended mid-write, or a page closed,
+  leaves its file behind. A file whose lock can be had at once (`ifAvailable`) — another
+  tab's, still held, is left — is removed **at once if it has no mark**, being a batch
+  never finished or a body never handed over, since a lock is taken before its file
+  exists; and **with a mark, once the mark is an hour old**, so a download begun before a
+  reload is not cut short. A removal that fails is left for the next sweep and said
+  nowhere.
 - **The zip's writing is the worker crate's**, a module of its own (`zip.rs`) that knows the
-  format and nothing of rendering: given names, sizes, CRCs and a time, it returns each
-  entry's local header and the central directory with its end record, as bytes.
+  format and nothing of rendering or of where the bytes go: given names, sizes, CRCs and a
+  time, it returns each entry's local header and the central directory with its end record,
+  as bytes.
 - **The request's files are those of every track, muted or not, and of no instrument no track
   uses**: a gathering of its own beside `gather` (which leaves a muted track's out, though a
   stem unmutes it) and `gather_every_instrument` (which sends an instrument nothing plays).
-  The first run confirms `RenderSnapshot::with_scopes` resolves no more than its scopes'
-  tracks; if it resolves every instrument, the gathering is `gather_every_instrument`.
+  The first run confirmed `RenderSnapshot::with_scopes` resolves no more than its scopes'
+  tracks, and that a muted track's stem needs its patch. A track with neither a direct
+  note nor a part is left out for stems, and a track without a part for parts, as the
+  desktop's snapshot never asks for theirs; a track whose parts all lack notes is gathered
+  though the plan will skip it, since telling them apart reads the patterns.
 
 **What this section decides**
 
 1. **The format is the plainest zip**: stored; no data descriptor, since each entry's CRC and
    size are known before its header is written; no zip64; names ASCII, so no UTF-8 flag;
-   version needed 1.0; made by MS-DOS with no external attributes, so an extractor on Unix
+   `evil-render`'s names are ASCII by construction (`ascii_slug`), and `zip.rs` refuses a name
+   that is not, or longer than 65,535 bytes, and more than 65,535 entries, whatever it is
+   asked; version needed 1.0; made by MS-DOS with no external attributes, so an extractor on Unix
    gives its own default permissions. Every entry carries one time, **the command's local
    time, read in the command's frame** through the files' seam (`local_time`, which the
    fakes fix), kept by the operation and carried in the request as the DOS date and time,
@@ -4194,46 +4259,45 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
    the worker's count and `zip.rs`: a `usize` is 32 bits where this runs and 64 where its
    native tests do. A native test gives `zip.rs` sizes past `u32::MAX`. An archive of more
    than 4 GiB less one byte is refused by `zip.rs` whatever the limits given it.
-3. **Two limits of the browser's own, both below the format's, both from the first run**:
-   - `ZIP_LIMIT_BYTES`, the largest of 128 MiB, 256 MiB, 512 MiB, 1 GiB, 2 GiB and 3 GiB at
-     which the
-     whole browser's resident memory grows by less than 1024 MiB, in both browsers, over the
-     worst the feature reaches: the worker rendering the costliest entry **the limit itself
-     admits** (an entry of the limit's bytes, or the worker's bound of decision 5 if that is
-     less) while the entries before it are held; the zip then held by the page and written,
-     and downloaded. A zip is 11 MiB a track-minute at 48 kHz, so these are about 12, 23,
-     46, 93, 186 and 279 track-minutes of stems; ten tracks of five minutes need 550 MiB.
-     **If the limit found is under 1 GiB, the batch stops and reports**: a stems command
-     that refuses an ordinary song is a ruling, not a number.
-   - `ZIP_LIMIT_ENTRIES`, the largest of 1,000, 5,000 and 20,000 at which a batch of that
-     many one-note parts stays within the same memory bound **and** the worker's work that
-     is not rendering — `scoped_project` clones and validates the project for every scope —
-     stays under ten minutes on a project of `OPEN_LIMIT_BYTES`, on this machine, both
-     browsers, **in the worse of two shapes**: one-note parts each of a pattern of its own,
-     and parts sharing one pattern of ten thousand notes. The time for each is reported.
-   If the smallest of either fails, the batch stops and reports.
-4. **What the page still holds from before is measured, and decided by what is found.**
-   `held_files.rs` keeps the last download until the next is handed over, and a write that
-   outlived its deadline keeps its body until it settles. The first run measures whether a
-   retained `Blob` of the limit's size, and of the largest WAV W5b-2 admits, costs resident
-   memory while a zip at the limit is made — two downloads one after the other, a WAV's
-   download then a zip, an unsettled write then a zip. If it does not (a browser may keep a
-   large `Blob` on disk), nothing is built. If it does, two things are built, and no more:
-   **the last download is let go when a made file's worker begins**, a whole command after
-   it was handed over, as it is now let go when the next download is handed over; and **an
-   unsettled write's bytes are taken from the limit**, for the estimate and in the limit
-   the request carries to the worker alike, a batch over what is left refused before the
-   place in a sentence of its own, "Still writing NAME from
-   before; the zip would be too much beside it." Each has a row and a control.
+3. **Two limits of the browser's own, both below the format's, both measured**:
+   - `ZIP_LIMIT_BYTES` is **3 GiB**, the largest candidate tried, at which the whole
+     browser's resident memory grew by less than 1024 MiB in both browsers over the worst
+     the feature reaches: the worker rendering the costliest entry the worker's bound of
+     decision 5 admits, after the entries before it were written; the file then copied to a
+     place, and downloaded. On this road the growth is that one render's, about 615 MiB at
+     every size, and the copy and the download add under 50. A zip is 11 MiB a track-minute
+     at 48 kHz, so 3 GiB is about 279 track-minutes of stems. **The bound holds where the
+     private file system is on disk**: a normal window. It is not promised in a Chromium
+     incognito window, which keeps those files in memory and cannot be told from a normal
+     one (decision 11).
+   - `ZIP_LIMIT_ENTRIES` is **5,000**: the largest of 1,000, 5,000 and 20,000 at which a
+     batch of that many one-note parts stayed within the same memory bound **and** the
+     worker's work that is not rendering — `scoped_project` clones and validates the
+     project for every scope — stayed under ten minutes on a project of `OPEN_LIMIT_BYTES`,
+     both browsers, in the worse of two shapes (each part a pattern of its own). At 20,000
+     Chromium grew by 1,218 MiB and Firefox's work apart from rendering took 643 s.
+4. **What the page still holds from before.** A file of the private file system held for a
+   download or by an unsettled write costs no resident memory (under 25 MiB measured), so a
+   zip held from before costs a later command nothing. A WAV's `Blob` does: the largest WAV
+   W5b-2 admits, kept as the last download, cost 225 MiB in Chromium and 433 in Firefox,
+   and an unsettled write of that size cost Chromium more, which beside a zip's 615 is over
+   the bound. So two things are built, and no more: **the last download is let go when a
+   made file's worker begins**, a whole command after it was handed over, as it is now let
+   go when the next download is handed over — letting a `Blob` of memory go takes nothing
+   from a download the browser has begun, which holds the bytes itself; and **a zip is
+   refused while an earlier write of a body held in memory is unsettled**, before the
+   place, in a sentence of its own, "Still writing NAME from before." An earlier zip's
+   unsettled write refuses nothing: its body is on disk. Each has a row and a control.
 5. **The worker's memory is one entry's at a time, and judged before the place by the
    costliest**, by a function of the zip's own in `platform.rs` with the WAV's estimate's
    terms — `estimated_wav_mebibytes` itself is not changed and what a WAV is refused at does
    not move: one track rendered alone, muted or not, from the song's start to a tick. A
    scoped render works from the song's start whatever it returns — a part is rendered at
    its place and cropped. For stems the tick is each track's bound; for parts, each part's
-   own. **A bound reads each note once and each part without its pattern**: a part's is its
-   start, its length and its pattern's longest note, which may ring past the part and is
-   found once a pattern, never once a part; a track's is the later of its last direct
+   own. **A bound reads each note once and each part without its pattern**: a part's is the
+   sum of its start, its length and its pattern's longest note — a note may begin at the
+   part's last tick and ring its whole length past it — the longest found once a pattern,
+   never once a part; a track's is the later of its last direct
    note's end and its parts' bounds. **The whole of what the page does before the place is
    linear** in the notes, the parts and the tempo changes, but for a sort: the project's
    timing is prepared once a command, never once a part, and ticks are turned to minutes
@@ -4241,9 +4305,44 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
    bound refuses the batch, "Too much to render in the browser build yet.", before the
    place. The request's
    bytes are known only once it is gathered, after the place is asked for, and are judged
-   then, as a WAV's are: that refusal may follow the place. The first run shows the worker's
-   peak over a batch is within the costliest track's estimate, for stems and for parts and
-   for a short part late in a long song, or the estimate gains a term.
+   then, as a WAV's are: that refusal may follow the place. The first run showed the worker's
+   peak over a batch is the costliest single entry's and within its estimate, for stems and
+   for parts and for a short part late in a long song — but for batches of a mebibyte or
+   two, which the module's own base exceeds: the zip's function carries a constant term of
+   2 MiB. The estimate is generous as a WAV's is (the entry at the WAV's bound peaked at
+   552 MiB against 1,023 estimated). **A zip's bound on an entry's estimate is 768 MiB,
+   under the WAV's 1,024**: Firefox does not give back its copy of a WAV let go as the
+   zip's worker begins, and the largest WAV downloaded and then a zip grew it by 1,057 MiB
+   at 1,024, 1,003 at 896 and 952 at 768. So a stem is refused from about seven minutes of
+   its track, where the track's WAV alone is made to about nine and a half.
+   **The events an entry expands to are bounded too**, which the WAV's estimate does not
+   do: resolving a scope lays every part's pattern out, once for each time the part repeats
+   it, notes and controllers and bends and aftertouch and automation alike, whether the
+   synthesis renders them or not. Ten thousand overlapping parts of a ten-thousand-note
+   pattern are a hundred million notes in a short song, and so is one part of a minute
+   repeating a pattern of one tick. Before the place, each entry's events are counted
+   without laying them out: for a part, the times it repeats its pattern, the last partial
+   one counted whole, by the pattern's count of every kind of event `expand_part` lays out,
+   found once a pattern; for a stem, its track's direct events and the sum of its parts'.
+   The count is **the scope's own**: a parts batch is judged by its costliest part, never
+   by a track's sum, which no part's render lays out. A batch with an entry over
+   `ZIP_LIMIT_EVENTS` is refused in the worker's-bound sentence. The number is **five
+   million**, the largest of one, five and twenty million at which a muted track of that
+   many events in a one-minute song kept the worker within its bound, for notes (386 MiB
+   of the worker's memory; 1,538 at twenty million) and for controllers (291; 1,026).
+   **And the tempo map's cost is bounded**, which is time and not memory: a render turns
+   each tempo change to seconds by walking the map from its start, the square of the
+   changes, once for every entry — a hundred thousand changes are 25 s a render in
+   Firefox, and five thousand entries of them a day and a half — and it turns every note's
+   two ends and every other event to seconds by the same walk. The work is counted in
+   steps of the walk: the project's tempo changes, times the sum of the entries as the page
+   counts them by the changes and of twice the events of every entry, which decision 5's
+   count already has. A batch over `ZIP_LIMIT_TEMPO_WORK`, 5 × 10^10 steps — about two
+   minutes of Firefox's — is refused before the place in the same sentence: 38 stems of few
+   notes over thirty-six thousand changes pass, and five thousand parts over three
+   thousand. That the walk is quadratic for Play and a WAV
+   and the desktop too is a shared crate's to mend, and filed. That Play and a WAV lack the same bound for a sounding track
+   is filed, not built here.
 6. **The archive's bytes are judged twice.** Before the place, by an estimate that reads no
    note of a pattern: a stem as the minutes from the song's start to its track's bound of
    decision 5, a part as the minutes of its own length, through the tempo map as `minutes_to` goes, at the
@@ -4254,8 +4353,11 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
    counted, and the batch is refused the moment it cannot fit; a tail's length is known only
    once it has rung out. **This amends the constraint** that the decision is made in bytes
    before anything is rendered. The entries are judged the same two ways: the tracks, or the
-   parts, counted before the place, and the plan's own entries counted by the worker.
-7. **Nothing to export.** A project in which no track has a direct note or a part says the
+   parts, counted before the place, and the plan's own entries counted by the worker. The
+   page's count takes in what the worker will skip, as its bytes do, and the sentence is
+   true of either count: it names the tracks or the parts, never the files.
+7. **Nothing to export.** A project in which no track has a direct note or a part — or,
+   for parts, no track has a part — says the
    desktop's sentence and asks for no place; no pattern is read to say it. Anything else is
    the worker's plan to find, after the place — a project whose parts all lack notes: the same sentence, and W5b-2's words if the place may have
    been left empty. **A take under way refuses the command, as it refuses a WAV in the
@@ -4270,31 +4372,59 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
    and `making.rs` says a refusal's own sentence without the failure's prefix; a WAV's and a
    MIDI file's sentences are unchanged. The refusals: "Too much to render in the browser
    build yet."; "The stems would make a zip larger than the browser makes (N MiB)." and the
-   same of parts; "More than N files; the browser's zip does not hold them."; the desktop's
+   same of parts; "More than N tracks; the browser's zip does not hold them." and the same of parts; "Not enough room in the
+   browser's storage to make the zip."; "This window keeps no storage to make a zip in; a
+   normal window does."; "Still writing NAME from before."; the desktop's
    nothing-to-export sentence. A project that cannot be resolved fails in the render's own
    sentence, which names the source. An entry whose render fails ends the batch in that
    sentence with the entry's name before it, put there by the worker. No progress is said
    between entries: the transport's button reads CANCEL throughout.
-9. **The write's deadline is measured for a zip.** W5b-2's rate was one WAV's. The first run
-   measures writing and closing a zip at the bytes' limit of few entries, and one of the
-   entries' limit of few bytes; the deadline is the machine's, a second for each of the
-   zip's own mebibytes a second (half the slower browser's), and a term for each thousand
-   entries if entries cost apart from bytes.
+9. **The write's deadline is a zip's own, and the write is given the file whole.** The page
+   writes the body with `write` given the `Blob` itself, as W5b-2's does, never a stream
+   piped: piped, Chromium held a gibibyte of it. Copying a file so, Firefox is the slower
+   at about 220 MiB a second on this machine's disk. But the place is the person's to
+   choose, and a deadline passed abandons a write that was only slow, after a batch that may
+   have taken many minutes: the zip's rate is **5 MiB a second**, a removable drive's, so
+   3 GiB has a little over ten minutes beyond the machine's. A write slower than that is
+   abandoned as W5b-2's is. A file is one file however many entries it holds: no term for
+   entries. A native test settles a zip's write after a WAV's deadline for its size and
+   within the zip's, and it is written.
 10. **The limits reach the gate by named stand-ins**, as the draft's did: the query's
     `zip-limit-bytes` and `zip-limit-entries` change what the application judges by and what
     it puts in the request; `zip-worker-limit-bytes` and `zip-worker-limit-entries` change
-    the request alone, so the worker refuses what the application passed. Only the gate's
-    build reads them.
+    the request alone, so the worker refuses what the application passed.
+    `zip-store-limit-bytes` makes the gate's sink write short after that many bytes, as a
+    full store does, `zip-store-throws` makes it throw a `QuotaExceededError` there
+    instead, and `zip-no-store` makes the private file system refuse as a Firefox
+    private window's does. Only the gate's build reads them.
+11. **Where there is no room, or no store.** Whether the private file system can be had is
+    asked once at start, with the sweep, and remembered: a Firefox private window refuses
+    it outright. A zip command there says so before the place and asks for none; a command
+    given before the answer is in goes on, and the worker, refused the file, refuses the
+    batch after the place. Room is the worker's to find and never the page's, which cannot
+    wait for an answer in the frame that must ask for the place: a write that comes back
+    short, or throws for quota, refuses the batch wherever it happens. Nothing is asked of
+    the store's estimate first: its quota is not the truth in either browser, and the
+    page's estimate of the archive counts what the worker will skip, so a refusal by it
+    could be false. A full store may therefore be found late in a long batch: accepted.
+    The refusal follows the place, as the request's bytes do. A Chromium incognito window
+    is not told apart: its store is memory, of a little under a gibibyte, so a zip there is
+    made if it fits and refused for room if it does not, and the memory bound of decision 3
+    is not promised.
 
 **The numbers**
 
-- `ZIP_LIMIT_BYTES`, `ZIP_LIMIT_ENTRIES`, the zip's write rate: from the first run.
+- `ZIP_LIMIT_BYTES` 3 GiB; `ZIP_LIMIT_ENTRIES` 5,000; the zip's write rate 5 MiB a second;
+  the zip's worker estimate's constant term 2 MiB; a download's file kept an hour;
+  `ZIP_LIMIT_EVENTS` five million; `ZIP_LIMIT_TEMPO_WORK` 5 × 10^10; a zip's bound on an
+  entry's estimate 768 MiB; a failed removal tried again for five seconds.
 - The estimate's bytes a minute of an entry: 48,000 × 4 × 60 at 48 kHz, scaled by the
   project's rate; no allowance for a tail, which the worker's count covers.
 - Wire version 4: `Request::RenderZip { project_text, files, batch: Stems | Parts, modified,
-  limit_bytes, limit_entries }`; `Answer::Made` with a kind `Zip` and figures of entries
-  made, entries skipped and the renders' summed counts; `Answer::ZipRefused(TooLarge {
-  limit_bytes } | TooManyEntries { limit } | NothingToExport)`.
+  limit_bytes, limit_entries, file_name }`; `Answer::Made` with a kind
+  `Zip`, no body, and figures of entries made, entries skipped, the archive's bytes and the
+  renders' summed counts; `Answer::ZipRefused(TooLarge { limit_bytes } | TooManyEntries {
+  limit } | NothingToExport | NoRoom | NoStore)`.
 
 **Builds**
 
@@ -4302,12 +4432,16 @@ that is written to a chosen place or downloaded, exactly as W5b-2's WAV is.
    `Making::Zip`'s sentences and the figures they need.
 1. `evil-render-worker`: `zip.rs`; a CRC-32 written in the crate (a table of 256), tested
    against known values; the request and answers on the wire; `work.rs` planning and
-   rendering against a sink; `entry.rs`'s sink and the `Blob` of `Blob`s.
+   rendering against a sink; `entry.rs`'s sink over the sync access handle, counting each
+   write.
 2. `render_elsewhere.rs`: `FileMade::Zip`; the gathering; the answer's failure-or-refusal;
-   the fakes follow, the test harness making the zip through the real worker code on a
-   thread with the concatenating sink.
+   whether the store can be had, asked of the seam; the fakes follow, the test harness
+   making the zip through the real worker code on a thread with the concatenating sink.
 3. `making.rs`: the two commands, the checks before the place, the sentences.
    `files_elsewhere.rs` and `evil-web/src/files.rs`: `FileKind::Zip`, `local_time`.
+   `evil-web`: the private file's name, lock, taking and removal beside `held_files.rs`,
+   in a module of its own; the sweep and the store's question at start; the last download
+   let go when a made file's worker begins.
 4. What is shown: `Shown::StemsAndParts` leaves `LEFT_OUT_OF_THE_BROWSER`; the page's note
    about it goes; the help follows.
 5. The gate: group `zip`, its rows and controls below.
@@ -4340,17 +4474,52 @@ one tracked file.
   W5b-2's cancelled WAV leaves its own and said so, Play works after.
 - `zip-direct-notes-only`: a muted track of direct notes and no part, over the worker's
   bound: refused before a place. A project whose every note is in a part: its stems made.
+- `zip-events-over-tempo`: a hundred overlapping parts of some millions of bends each over
+  twenty thousand tempo changes, within every other bound: refused for the tempo map's
+  work before a place.
 - `zip-dense-pattern`: thousands of parts sharing a pattern of ten thousand notes, and the
-  same over a hundred thousand tempo changes: **the command's frame within 500 ms**, the
-  batch whole.
+  same over a hundred thousand tempo changes, refused for the tempo map's work before a
+  place, and over three thousand, made: **the command's frame within 500 ms** in each, a
+  batch made whole **within ten minutes**.
 - `zip-long-note-in-a-short-part`: an early one-beat part whose note lasts past the worker's
   bound: refused before a place.
-- `zip-at-the-limit`: a batch at the bytes' limit as decision 3 measures it: the resident
-  peak, the worker's wasm memory against the costliest track's estimate, the time, the
-  frames over 50 ms, the write and the download.
-- `zip-many-entries`: the entries' limit of one-note parts on a project near the open limit:
-  whole, within the bound, the time; **the command's frame within 500 ms**.
-- `zip-twice`: the sequences of decision 4, as far as that decision builds anything.
+- `zip-at-the-limit`: a rendered batch at the bytes' limit: the resident peak under the
+  bound, the worker's wasm memory against the costliest track's estimate, the time, the
+  frames over 50 ms, the write and the download; after the write has settled, its file
+  gone from the private directory. **In Chromium this row and `zip-twice` run in a persistent context**, whose
+  private file system is on disk; the gate's default context is off the record and keeps it
+  in memory. The browsers' profiles and downloads are under `target/`, never the machine's
+  temporary directory, which here is memory. If rendering 3 GiB takes either browser more
+  than twenty minutes, the row runs at 1 GiB by `zip-limit-bytes`, and says so, the 3 GiB
+  figures standing on the second run's.
+- `zip-store-full`: `zip-store-limit-bytes` mid-batch, and `zip-store-throws`: each the
+  room's sentence, the place as a refusal leaves it, no worker left, the private directory
+  empty.
+- `zip-no-store`: `zip-no-store`: the window's sentence before any place is asked for; and,
+  the command given before the store has answered, the same sentence after the place.
+- `zip-leftovers-swept`: files put in the private directory, the gate's clock moved: one
+  unlocked without a mark: gone after start; one whose lock another page holds: still
+  there; one unlocked with a new mark: still there, and after a reload too; with a mark
+  over an hour old: gone with its mark. A second page opened while the first makes a zip:
+  the zip whole.
+- `zip-removed-after`: after a write has settled, the directory is empty; after a download,
+  the file is there when the next made file begins inside the hour and gone when one
+  begins after, the clock moved; after a batch stopped mid-write, gone within seconds; a
+  zip's write abandoned at its deadline and settling later: the place whole, the private
+  file gone only then, and a zip command meanwhile not refused.
+- `zip-too-many-events`: over `ZIP_LIMIT_EVENTS` in a short song, each refused before a
+  place with the command's frame within 500 ms: a muted track of overlapping parts of one
+  long pattern; one part of a minute repeating a one-tick pattern of notes; the same of
+  controllers and one note. Just under the limit: made, the worker within its bound. And
+  parts whose track's sum is over the limit while no part's is: made.
+- `zip-many-entries`: the entries' limit of one-note parts on a project near the open limit,
+  **one entry among them at the worker's bound**: whole, within the bound, the time; **the
+  command's frame within 500 ms**.
+- `zip-twice`: decision 4's sequences: the largest WAV downloaded, then a zip at the limit
+  — the WAV's download let go as the zip's worker begins, the peak under the bound by the
+  margin the first step set; a zip
+  downloaded, then another; a WAV's write held unsettled by the gate's stand-in, then
+  a zip command: refused before a place in its sentence.
 - `zip-entry-fails`: a stand-in of the gate's worker that fails the second entry's render:
   the sentence names that entry, nothing is written, no worker left. And a source missing:
   the render's sentence names the source.
@@ -4362,24 +4531,81 @@ Negative controls, each failing one row for its own reason: a CRC of zeros; an e
 wrong in the directory; the bytes' limit unheld by the worker; the entries' limit unheld by
 the worker; the estimate skipped; the batch not cancelled; a muted stem's files left out;
 the muted track left out of the estimate; the time read when the place is ready; a track's
-bound that reads a pattern for every part.
+bound that reads a pattern for every part; a write's count unread; the private file never
+removed; the sweep taking a file whose lock is held; the last download kept while a zip is
+made; a zip let through beside a WAV's unsettled write; a thrown quota error taken for a
+failure; the handle left open at a refusal; a download's file removed at once; the file not
+cut to nothing before its first write; the lock taken after the request is posted; the
+events' bound skipped; a part's repeats uncounted; the mark never written; the tempo map's
+bound skipped; the events left out of the tempo map's work; a download handed over before
+its mark is written.
 
 Native: `zip.rs`'s tests, its output read by a reader written in the test; the wire's;
 `work.rs`'s over the concatenating sink, each entry equal to `render_project_scoped`'s WAV;
 `making.rs`'s through the test harness.
 
-**What the first run may find**
+**What the first run found**
 
-Before building, with a throwaway probe over the existing WAV road and the renderer:
-decisions 3, 4 and 9's figures; that a scoped render's span is as decisions 5 and 6 say; what
-`with_scopes` resolves; the worker's peak over a batch against the costliest track's
-estimate. The batch stops and reports where a decision says it does.
+Two runs of throwaway probes, headless Chromium and Firefox on bob-ross, resident memory as
+W5b-2's rows read it, the browsers' files on disk. Growth in MiB over the start.
+
+- **A zip of `Blob`s** (the road first settled), making / written / downloaded: 256 MiB
+  +931 / +818 / +548 in Chromium and +882 / +636 / +540 in Firefox; 512 MiB +1,180 making
+  in Chromium and +1,139 in Firefox; 1 GiB +1,693 and +1,649, Firefox's download +2,274.
+  The limit on that road is 256 MiB.
+- **A zip written to a private file**, making / copied with `write` / downloaded, in
+  Chromium's persistent context and Firefox: 1 GiB +615 / +19 / +20 and +615 / 0 / +5;
+  2 GiB +615 / +8 / +1 and +605 / 0 / +5; 3 GiB +615 / +9 / +43 and +588 / 0 / +5. Piped
+  instead, the copy cost Chromium +1,031 to +1,152. In Chromium's default Playwright
+  context, off the record, the private file system is memory: +1,215 making 512 MiB, and
+  full at about 930 MiB.
+- **At the store's limit**: Firefox's sync handle wrote short without throwing; Chromium's
+  returned 4,294,967,288. The estimate's quota was 10 GiB in both, enforced by Firefox and
+  not by Chromium's persistent context.
+- **Held from before**, at 1 GiB on the file's road: a kept download +11 and +8, an
+  unsettled write +22 and +1; a zip made then within 25 of one made alone. A kept WAV
+  `Blob` of 221 MB: +225 and +433.
+- **Entries**, the worse shape: 5,000 parts +473 and 72 s in Chromium, +219 and 375 s in
+  Firefox; 20,000 +1,218 in Chromium, and 643 s apart from rendering in Firefox. Through
+  the sync handle Firefox's 10,000 small writes took 5.9 s, which is the worker's time and
+  no deadline's.
+- **Rates**: the page's `write` of the file 1,398–1,764 MiB a second in Chromium, 217–239
+  in Firefox; a download about a second a gibibyte in both.
+- **Left behind**: a worker ended mid-write leaves its file, there after a reload and
+  removable. A removal while an object URL refers to the file succeeds and the URL then
+  fails. A Firefox private window refuses the private file system (`SecurityError`).
+- **Scopes and spans**: `with_scopes` resolves its scopes' tracks only; a one-beat part at
+  four and a half minutes is a WAV of its own length and tail, rendered from the song's
+  start at 494.5 MiB of the worker's memory. The worker's peak over a batch is its
+  costliest entry's.
+
+**The build's first step**, a third run, found: `ZIP_LIMIT_EVENTS` and the entry's bound as
+decision 5 has them; a lock of the Web Locks API refused to another page and to the sweep
+while held, and free within 45 ms of its page's going, in both browsers; a stopped worker's
+file free for removal after about 2 s in Chromium and under 100 ms in Firefox; an empty
+private file's time of change good to the millisecond and unmoved by a reload; a rendered
+3 GiB batch of 38 stems made in 46 s in Chromium and 230 s in Firefox, the browser growing
+by 517 and 485 MiB; and the tempo map's cost, which decision 5 now bounds. It also found a
+track of controllers all of one number rendered in time linear in them for every sample,
+which is the synthesis's and filed: the events' rows use controllers of two numbers.
 
 **Leaves out**
 
 - Compression, zip64, folders inside the zip, a choice of which tracks or parts.
 - Progress between entries.
 - A folder written into directly where the browser offers one.
+- A zip in a Firefox private window, and the memory bound in a Chromium incognito one.
+- A WAV made by way of the private file system: its limits are W5b-2's and do not move.
+- A bound across tabs: two pages each making a zip are each within the bound, as two each
+  making a WAV are, and together are not.
+- The tempo map's walk and the controllers' scan mended in the shared crates; the events'
+  bound for Play and a WAV; and the synthesis's kept voices, up to 128 of a note's length
+  each, which no estimate of a render charges, a WAV's or a zip's entry's: filed with the
+  events' bound, as the estimate's terms are W5b-2's and one for all three.
+- A download still unread an hour after it was handed over, paused or left at the browser's
+  own question: its file may be removed under it.
+- A request that the browser keep the origin's storage: a page that is open is not what a
+  browser clears first, and a file gone before it is taken fails in a sentence.
 
 **What Jesse ruled (2026-12-05)**
 
@@ -4387,6 +4613,10 @@ estimate. The batch stops and reports where a decision says it does.
 2. The offered names are `Stems.zip` and `Parts.zip`.
 3. The entries are dated when they were made: one time, the command's.
 4. No progress is said between entries; CANCEL on the transport.
+5. The zip is written to the browser's private file system, not held in memory, after the
+   first run found the memory road's limit to be 256 MiB.
+6. Where the browser keeps no such storage — a private window — the command refuses in a
+   sentence; no second road is built.
 
 ### W5b-3c — the sound files — constraints, its section to follow
 
