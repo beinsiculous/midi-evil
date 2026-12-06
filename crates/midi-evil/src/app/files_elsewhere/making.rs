@@ -1,7 +1,7 @@
-//! A MIDI file or a WAV made in the render worker, where files are kept elsewhere: its place asked
-//! for in the command's frame, its request gathered from the project as it was then, the file made
-//! in a worker of its own, then compared with what its place held when it was chosen, and written
-//! there or downloaded. The made file never enters the application: it is a held file from the
+//! A MIDI file, a WAV, or a zip of the track stems or the arrangement parts made in the render
+//! worker, where files are kept elsewhere: its place asked for in the command's frame, its request
+//! gathered from the project as it was then, the file made in a worker of its own, then compared
+//! with what its place held when it was chosen, and written there or downloaded. The made file never enters the application: it is a held file from the
 //! worker's answer until the operation ends, however it ends, and is let go then. The document's
 //! name, place, link and unsaved state are never touched: a made file's place is never the
 //! document's.
@@ -17,12 +17,20 @@ use web_time::Instant;
 
 use super::super::files::{NOTHING_EXPORTED, NOTHING_RENDERED};
 use super::*;
-use crate::render_elsewhere::{FileHandle, FileMade, Made, RenderRequest};
+use crate::platform::{EstimateBroken, ZipEstimate, ZipJudgement};
+use crate::render_elsewhere::{
+    FileHandle, FileMade, FileNotMade, Made, RenderRequest, ZipBatch, ZipOrder, ZipRefusal,
+};
 use crate::speech::files::{MadeFigures, Making};
 
 /// Half the slower browser's measured rate of writing and closing the largest WAV the estimate
 /// allows: a held body's write is given a second more for each of these.
 const WRITE_MEBIBYTES_A_SECOND: u64 = 300;
+
+/// A removable drive's rate of writing: a zip's write, of a file the browser keeps on its disk to
+/// a place a person chose after a batch that may have taken many minutes, is given a second more
+/// for each of these, so a write that is only slow is not abandoned.
+const ZIP_WRITE_MEBIBYTES_A_SECOND: u64 = 5;
 
 /// What a file command makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +38,8 @@ pub(in crate::app) enum FileToMake {
     Midi,
     Wav,
     SectionWav,
+    StemsZip,
+    PartsZip,
 }
 
 impl FileToMake {
@@ -37,6 +47,17 @@ impl FileToMake {
         match self {
             Self::Midi => Making::Midi,
             Self::Wav | Self::SectionWav => Making::Wav,
+            Self::StemsZip => Making::Zip(ZipBatch::Stems),
+            Self::PartsZip => Making::Zip(ZipBatch::Parts),
+        }
+    }
+
+    /// The batch a zip holds; none for a file that is no zip.
+    fn zip_batch(self) -> Option<ZipBatch> {
+        match self {
+            Self::StemsZip => Some(ZipBatch::Stems),
+            Self::PartsZip => Some(ZipBatch::Parts),
+            Self::Midi | Self::Wav | Self::SectionWav => None,
         }
     }
 
@@ -46,6 +67,8 @@ impl FileToMake {
             Self::Midi => "Untitled.mid",
             Self::Wav => "Untitled.wav",
             Self::SectionWav => "Section.wav",
+            Self::StemsZip => "Stems.zip",
+            Self::PartsZip => "Parts.zip",
         }
     }
 
@@ -53,20 +76,33 @@ impl FileToMake {
         match self {
             Self::Midi => FileKind::Midi,
             Self::Wav | Self::SectionWav => FileKind::Wav,
-        }
-    }
-
-    fn made(self) -> FileMade {
-        match self {
-            Self::Midi => FileMade::Midi,
-            Self::Wav | Self::SectionWav => FileMade::Wav,
+            Self::StemsZip | Self::PartsZip => FileKind::Zip,
         }
     }
 
     fn nothing_made(self) -> &'static str {
         match self {
             Self::Midi => NOTHING_EXPORTED,
-            Self::Wav | Self::SectionWav => NOTHING_RENDERED,
+            Self::Wav | Self::SectionWav | Self::StemsZip | Self::PartsZip => NOTHING_RENDERED,
+        }
+    }
+
+    /// The rate its body's write is given time by.
+    fn write_mebibytes_a_second(self) -> u64 {
+        match self {
+            Self::StemsZip | Self::PartsZip => ZIP_WRITE_MEBIBYTES_A_SECOND,
+            Self::Midi | Self::Wav | Self::SectionWav => WRITE_MEBIBYTES_A_SECOND,
+        }
+    }
+
+    /// Why a file not made was not, in its sentence: a refusal is only ever a zip's.
+    fn not_made(self, why: &FileNotMade) -> String {
+        match (why, self.making()) {
+            (FileNotMade::Refused(refusal), Making::Zip(batch)) => {
+                crate::speech::files::zip_refused(batch, *refusal)
+            }
+            (FileNotMade::Refused(refusal), making) => making.failed(&format!("{refusal:?}")),
+            (FileNotMade::Failed(error), making) => making.failed(&error.to_string()),
         }
     }
 }
@@ -74,14 +110,16 @@ impl FileToMake {
 /// A file being made, from its command until it ends.
 pub(in crate::app) struct MakingFile {
     to_make: FileToMake,
+    /// What the worker is asked to make, and for a zip what its command ordered.
+    made: FileMade,
     /// The name offered, until the place reports the file's own.
     name: String,
     place: Option<Box<dyn SaveHandle>>,
     /// The request, gathered in the command's frame, until the place is ready for the file.
     request: Option<RenderRequest>,
-    /// A WAV the request's own bytes made too much: refused once its place is ready, since the
-    /// picker the command opened cannot be closed.
-    too_much: bool,
+    /// A file the request's own bytes made too much, refused in this sentence once its place is
+    /// ready, since the picker the command opened cannot be closed.
+    refused_once_placed: Option<String>,
     stage: Stage,
     /// How the page saved when the command was given: a change by the time the place is ready is
     /// a picker that refused on a framed page, said before the stage's own sentence.
@@ -124,16 +162,17 @@ impl MakingFile {
 }
 
 /// How long a held body's write is given: the machine's deadline, and a second more for each
-/// `WRITE_MEBIBYTES_A_SECOND` mebibytes of it, rounded up.
-fn write_deadline(machine: Duration, size: u64) -> Duration {
-    machine + Duration::from_secs(size.div_ceil(WRITE_MEBIBYTES_A_SECOND * 1_048_576))
+/// `mebibytes_a_second` mebibytes of it, rounded up.
+fn write_deadline(machine: Duration, size: u64, mebibytes_a_second: u64) -> Duration {
+    machine + Duration::from_secs(size.div_ceil(mebibytes_a_second * 1_048_576))
 }
 
 impl StudioApp {
-    /// Export MIDI, Render WAV or Render section WAV, where files are kept elsewhere: refused
-    /// while a file operation, a render, a hand-over or a take is under way, and a WAV refused when
-    /// it is more than the worker holds; otherwise playback stopped, the place asked for in this
-    /// frame, and the request gathered from the project as it is now.
+    /// Export MIDI, Render WAV, Render section WAV, Track stems or Arrangement parts, where files
+    /// are kept elsewhere: refused while a file operation, a render, a hand-over or a take is under
+    /// way, a WAV refused when it is more than the worker holds, and a zip when it is judged too
+    /// much before its place; otherwise playback stopped, the place asked for in this frame, and
+    /// the request gathered from the project as it is now.
     pub(in crate::app) fn make_a_file_elsewhere(&mut self, to_make: FileToMake) {
         if self.question_holds_the_application() {
             return;
@@ -155,18 +194,27 @@ impl StudioApp {
             return;
         }
         let (start_tick, end_tick) = match to_make {
-            FileToMake::Midi | FileToMake::Wav => (0, None),
             FileToMake::SectionWav => self.transport.range(),
+            _ => (0, None),
         };
         // Judged before the place is asked for on all but the request's bytes, which are known
         // only once it is gathered, and judged again then.
         let platform = self.platform();
-        if to_make != FileToMake::Midi
-            && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0)
-        {
+        let is_a_wav = matches!(to_make, FileToMake::Wav | FileToMake::SectionWav);
+        if is_a_wav && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0) {
             self.report(crate::speech::TOO_MUCH_TO_RENDER);
             return;
         }
+        let zip = match to_make.zip_batch() {
+            Some(batch) => match self.judge_a_zip_before_its_place(batch) {
+                Ok(zip) => Some(zip),
+                Err(sentence) => {
+                    self.report(sentence);
+                    return;
+                }
+            },
+            None => None,
+        };
         if self.preview.is_some() {
             self.stop_preview();
         }
@@ -183,11 +231,17 @@ impl StudioApp {
         };
         let place = self.files.seam.save(to, &name, to_make.kind());
         let sources = self.instrument_sources();
-        let gathered = match to_make {
-            FileToMake::Midi => {
+        let gathered = match (to_make, &zip) {
+            (FileToMake::Midi, _) => {
                 crate::render_elsewhere::gather_every_instrument(&self.project, sources.as_ref())
             }
-            FileToMake::Wav | FileToMake::SectionWav => crate::render_elsewhere::gather(
+            (_, Some((order, _))) => crate::render_elsewhere::gather_for_a_zip(
+                &self.project,
+                sources.as_ref(),
+                order.batch,
+                self.files_broken(Broken::MutedStemsFilesLeftOut),
+            ),
+            _ => crate::render_elsewhere::gather(
                 &self.project,
                 sources.as_ref(),
                 start_tick,
@@ -195,36 +249,109 @@ impl StudioApp {
             ),
         };
         let request = match gathered {
-            Ok(request)
-                if to_make != FileToMake::Midi
-                    && platform.wav_renders_too_much(
-                        &self.project,
-                        start_tick,
-                        end_tick,
-                        request.bytes(),
-                    ) =>
-            {
-                None
-            }
-            Ok(request) => Some(request),
+            Ok(request) => request,
             Err(error) => {
                 drop(place);
                 self.report(to_make.making().failed(&error.to_string()));
                 return;
             }
         };
+        let too_much = match &zip {
+            Some((_, Some(estimate))) => {
+                estimate.judge(self.files.zip_limits, request.bytes()) != ZipJudgement::Fits
+            }
+            Some((_, None)) => false,
+            None => {
+                is_a_wav
+                    && platform.wav_renders_too_much(
+                        &self.project,
+                        start_tick,
+                        end_tick,
+                        request.bytes(),
+                    )
+            }
+        };
+        let made = match zip {
+            Some((order, _)) => FileMade::Zip(order),
+            None if to_make == FileToMake::Midi => FileMade::Midi,
+            None => FileMade::Wav,
+        };
         self.files.operation = Some(Operation::MakeFile(MakingFile {
             to_make,
+            made,
             name,
             place: Some(place),
-            too_much: request.is_none(),
-            request,
+            refused_once_placed: too_much.then(|| crate::speech::TOO_MUCH_TO_RENDER.to_owned()),
+            request: (!too_much).then_some(request),
             stage: Stage::Placing { chosen_at: None },
             saves_by_at_the_command,
             may_be_left_empty: false,
             figures: MadeFigures::default(),
             file: None,
         }));
+    }
+
+    /// What a zip of `batch` orders, and its estimate to judge its request by once it is
+    /// gathered; or the sentence it is refused in before its place: where the page keeps no store,
+    /// beside an earlier write of a body held in memory, with nothing to export, or judged too
+    /// much. The time is read here, in the command's frame, unless the gate's control reads it
+    /// when the place is ready.
+    fn judge_a_zip_before_its_place(
+        &self,
+        batch: ZipBatch,
+    ) -> Result<(ZipOrder, Option<ZipEstimate>), String> {
+        if self.render_elsewhere.keeps_zips() == Some(false) {
+            return Err(crate::speech::files::zip_refused(
+                batch,
+                ZipRefusal::NoStore,
+            ));
+        }
+        if !self.files_broken(Broken::ZipBesideAnUnsettledWrite)
+            && let Some(earlier) = self
+                .files
+                .abandoned
+                .iter()
+                .find(|abandoned| !abandoned.body_on_disk)
+        {
+            return Err(said::still_writing_from_before(&earlier.name));
+        }
+        let broken = EstimateBroken {
+            muted_tracks_left_out: self.files_broken(Broken::MutedTrackLeftOutOfTheEstimate),
+            a_pattern_read_for_every_part: self.files_broken(Broken::PatternReadForEveryPart),
+            events_unbounded: self.files_broken(Broken::EventsBoundSkipped),
+            repeats_uncounted: self.files_broken(Broken::RepeatsUncounted),
+            tempo_work_unbounded: self.files_broken(Broken::TempoBoundSkipped),
+            events_left_out_of_the_tempo_work: self
+                .files_broken(Broken::EventsLeftOutOfTheTempoWork),
+            names_slugged_for_every_entry: self.files_broken(Broken::NamesSluggedForEveryEntry),
+        };
+        let Some(estimate) = ZipEstimate::of(&self.project, batch, broken) else {
+            return Err(said::NOTHING_TO_EXPORT.to_owned());
+        };
+        let limits = self.files.zip_limits;
+        let estimate = (!self.files_broken(Broken::ZipEstimateSkipped)).then_some(estimate);
+        let refusal = match estimate.map(|estimate| estimate.judge(limits, 0)) {
+            None | Some(ZipJudgement::Fits) => None,
+            Some(ZipJudgement::TooMuchToRender) => {
+                return Err(crate::speech::TOO_MUCH_TO_RENDER.to_owned());
+            }
+            Some(ZipJudgement::TooLarge) => Some(ZipRefusal::TooLarge {
+                limit_bytes: limits.bytes,
+            }),
+            Some(ZipJudgement::TooManyEntries) => Some(ZipRefusal::TooManyEntries {
+                limit: limits.entries,
+            }),
+        };
+        if let Some(refusal) = refusal {
+            return Err(crate::speech::files::zip_refused(batch, refusal));
+        }
+        let order = ZipOrder {
+            batch,
+            modified: self.files.seam.local_time(),
+            limit_bytes: self.files.worker_zip_limits.bytes,
+            limit_entries: self.files.worker_zip_limits.entries,
+        };
+        Ok((order, estimate))
     }
 
     fn making_mut(&mut self) -> Option<&mut MakingFile> {
@@ -327,13 +454,14 @@ impl StudioApp {
             Stage::Making { handle } => match handle.answer() {
                 None => {}
                 Some(Ok(made)) => self.give_the_made_file(made),
-                Some(Err(error)) => {
-                    let sentence = making.to_make.making().failed(&error.to_string());
+                Some(Err(why)) => {
+                    let sentence = making.to_make.not_made(&why);
                     self.end_the_made_file(sentence, true);
                 }
             },
             Stage::Writing { since, size } => {
-                let late = since.elapsed() >= write_deadline(deadline, *size);
+                let late = since.elapsed()
+                    >= write_deadline(deadline, *size, making.to_make.write_mebibytes_a_second());
                 let Some(place) = making.place.as_mut() else {
                     return;
                 };
@@ -351,6 +479,9 @@ impl StudioApp {
 
     fn made_file_wants(&mut self, wants: SaveWants) {
         let saves_by_now = self.files.saves_by();
+        let time_now = self
+            .files_broken(Broken::TimeReadWhenThePlaceIsReady)
+            .then(|| self.files.seam.local_time());
         let Some(making) = self.making_mut() else {
             return;
         };
@@ -360,18 +491,22 @@ impl StudioApp {
                 let picker_refused = saves_by_now != making.saves_by_at_the_command;
                 let request = making.request.take();
                 let to_make = making.to_make;
-                let too_much = making.too_much;
+                let refused = making.refused_once_placed.take();
+                let mut made = making.made;
+                if let (FileMade::Zip(order), Some(time_now)) = (&mut made, time_now) {
+                    order.modified = time_now;
+                }
                 if picker_refused {
                     self.report(said::PICKER_REFUSED);
                 }
-                if too_much {
-                    self.end_the_made_file(crate::speech::TOO_MUCH_TO_RENDER.to_owned(), true);
+                if let Some(sentence) = refused {
+                    self.end_the_made_file(sentence, true);
                     return;
                 }
                 let Some(request) = request else {
                     return;
                 };
-                let handle = self.render_elsewhere.begin_file(request, to_make.made());
+                let handle = self.render_elsewhere.begin_file(request, made);
                 if let Some(making) = self.making_mut() {
                     making.stage = Stage::Making { handle };
                 }
@@ -409,6 +544,8 @@ impl StudioApp {
             unsupported_controller_events: made.unsupported_controller_events,
             unsupported_mixer_automation_events: made.unsupported_mixer_automation_events,
             skipped_drum_notes: made.skipped_drum_notes,
+            entries_made: made.entries_made,
+            entries_skipped: made.entries_skipped,
         };
         making.stage = Stage::Writing {
             since: Instant::now(),
@@ -488,11 +625,13 @@ impl StudioApp {
         making.may_be_left_empty = false;
         let name = making.name.clone();
         let sentence = making.to_make.making().could_not_confirm(&name);
+        let body_on_disk = making.to_make.zip_batch().is_some();
         if let Some(place) = making.place.take() {
             self.files.abandoned.push(Abandoned {
                 write: place.abandon(),
                 name,
                 of_a_made_file: true,
+                body_on_disk,
             });
         }
         self.end_the_made_file(sentence, false);
@@ -530,15 +669,32 @@ mod tests {
     fn a_held_bodys_deadline_grows_a_second_for_each_measured_share_of_its_size() {
         let machine = Duration::from_secs(30);
         let share = WRITE_MEBIBYTES_A_SECOND * 1_048_576;
-        assert_eq!(write_deadline(machine, 0), machine);
-        assert_eq!(write_deadline(machine, 1), machine + Duration::from_secs(1));
+        let deadline = |size| write_deadline(machine, size, WRITE_MEBIBYTES_A_SECOND);
+        assert_eq!(deadline(0), machine);
+        assert_eq!(deadline(1), machine + Duration::from_secs(1));
+        assert_eq!(deadline(share), machine + Duration::from_secs(1));
+        assert_eq!(deadline(share + 1), machine + Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_zips_write_is_given_a_removable_drives_time_for_its_size() {
+        let machine = Duration::from_secs(30);
+        let three_gibibytes = 3 * 1_024 * 1_048_576;
         assert_eq!(
-            write_deadline(machine, share),
-            machine + Duration::from_secs(1)
+            write_deadline(
+                machine,
+                three_gibibytes,
+                FileToMake::StemsZip.write_mebibytes_a_second()
+            ),
+            machine + Duration::from_secs(615)
         );
         assert_eq!(
-            write_deadline(machine, share + 1),
-            machine + Duration::from_secs(2)
+            write_deadline(
+                machine,
+                three_gibibytes,
+                FileToMake::Wav.write_mebibytes_a_second()
+            ),
+            machine + Duration::from_secs(11)
         );
     }
 }

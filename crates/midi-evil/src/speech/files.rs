@@ -1,6 +1,9 @@
 //! What the browser's file commands say: each state a person can be in while a project is opened,
-//! imported or saved elsewhere, or a MIDI file or a WAV made, each refusal and each failure, in a
-//! sentence. The desktop's own sentences stay with its commands; none of these is ever said there.
+//! imported or saved elsewhere, or a MIDI file, a WAV or a zip made, each refusal and each
+//! failure, in a sentence. The desktop's own sentences stay with its commands, and none of these
+//! is ever said there but the one a zip with nothing to export shares with the desktop's batches.
+
+use crate::render_elsewhere::{ZipBatch, ZipRefusal};
 
 /// The most a browser opens, as a sentence gives it: "19 MiB".
 fn limit(bytes: u64) -> String {
@@ -257,6 +260,7 @@ impl Saved {
 pub enum Making {
     Midi,
     Wav,
+    Zip(ZipBatch),
 }
 
 impl Making {
@@ -264,7 +268,7 @@ impl Making {
     pub fn in_the_background(self) -> &'static str {
         match self {
             Self::Midi => "Exporting in the background…",
-            Self::Wav => super::RENDERING_ELSEWHERE,
+            Self::Wav | Self::Zip(_) => super::RENDERING_ELSEWHERE,
         }
     }
 
@@ -272,7 +276,7 @@ impl Making {
     pub fn stopped(self) -> &'static str {
         match self {
             Self::Midi => "Export stopped.",
-            Self::Wav => super::RENDER_STOPPED,
+            Self::Wav | Self::Zip(_) => super::RENDER_STOPPED,
         }
     }
 
@@ -280,14 +284,16 @@ impl Making {
     pub fn still_making(self, name: &str) -> String {
         match self {
             Self::Midi => format!("Exporting {name}; stop it or wait for it to finish."),
-            Self::Wav => format!("Rendering {name}; stop it or wait for it to finish."),
+            Self::Wav | Self::Zip(_) => {
+                format!("Rendering {name}; stop it or wait for it to finish.")
+            }
         }
     }
 
     fn again(self) -> &'static str {
         match self {
             Self::Midi => "Export it again",
-            Self::Wav => "Render it again",
+            Self::Wav | Self::Zip(_) => "Render it again",
         }
     }
 
@@ -319,18 +325,29 @@ impl Making {
                 "Rendered {} notes from {} tracks to {name}",
                 figures.note_count, figures.track_count
             )),
+            Self::Zip(batch) => format!(
+                "{}.",
+                figures.zip_suffix(format!(
+                    "Rendered {} to {name}",
+                    entries(batch, figures.entries_made)
+                ))
+            ),
         }
     }
 
     /// The file handed to the browser to download, which is all the page can know of it.
     pub fn downloading(self, name: &str, figures: &MadeFigures) -> String {
-        let said = format!(
-            "Downloading {name}: {} notes from {} tracks",
+        let counted = format!(
+            "{} notes from {} tracks",
             figures.note_count, figures.track_count
         );
         let said = match self {
-            Self::Midi => figures.midi_suffix(said),
-            Self::Wav => figures.render_suffix(said),
+            Self::Midi => figures.midi_suffix(format!("Downloading {name}: {counted}")),
+            Self::Wav => figures.render_suffix(format!("Downloading {name}: {counted}")),
+            Self::Zip(batch) => figures.zip_suffix(format!(
+                "Downloading {name}: {}",
+                entries(batch, figures.entries_made)
+            )),
         };
         format!("{said}.")
     }
@@ -339,9 +356,57 @@ impl Making {
     pub fn failed(self, cause: &str) -> String {
         match self {
             Self::Midi => format!("Could not export MIDI: {cause}."),
-            Self::Wav => format!("Could not render audio: {cause}"),
+            Self::Wav | Self::Zip(_) => format!("Could not render audio: {cause}"),
         }
     }
+}
+
+/// `count` entries of `batch`, as a zip's sentences name them.
+fn entries(batch: ZipBatch, count: usize) -> String {
+    match batch {
+        ZipBatch::Stems => format!("{count} track stems"),
+        ZipBatch::Parts => format!("{count} arrangement parts"),
+    }
+}
+
+/// The sentence for a batch of stems or parts with nothing to export, the desktop's and the
+/// browser's zip's.
+pub const NOTHING_TO_EXPORT: &str = "No track or arrangement part with notes to export.";
+
+/// A zip refused, before its place or by its worker, in a sentence of its own.
+pub fn zip_refused(batch: ZipBatch, refusal: ZipRefusal) -> String {
+    let (what, counted) = match batch {
+        ZipBatch::Stems => ("stems", "tracks"),
+        ZipBatch::Parts => ("parts", "arrangement parts"),
+    };
+    match refusal {
+        ZipRefusal::TooLarge { limit_bytes } => format!(
+            "The {what} would make a zip larger than the browser makes ({}).",
+            limit(limit_bytes)
+        ),
+        ZipRefusal::TooManyEntries { limit } => {
+            format!("More than {limit} {counted}; the browser's zip does not hold them.")
+        }
+        ZipRefusal::NothingToExport => NOTHING_TO_EXPORT.to_owned(),
+        ZipRefusal::NoRoom => {
+            "Not enough room in the browser's storage to make the zip.".to_owned()
+        }
+        ZipRefusal::NoStore => {
+            "This window keeps no storage to make a zip in; a normal window does.".to_owned()
+        }
+    }
+}
+
+/// A zip refused while an earlier write of a body held in memory is unsettled: the two together
+/// are more than the browser's memory bound.
+pub fn still_writing_from_before(name: &str) -> String {
+    format!("Still writing {name} from before.")
+}
+
+/// What a zip made in the browser's storage says, after "Could not render audio: ", when the page
+/// could not take the file the worker wrote, or took one of another size than the worker counted.
+pub fn zip_not_taken(cause: &str) -> String {
+    format!("the zip made in the browser's storage could not be taken: {cause}")
 }
 
 /// What a made file's sentence reports beside its counts.
@@ -353,9 +418,21 @@ pub struct MadeFigures {
     pub unsupported_controller_events: usize,
     pub unsupported_mixer_automation_events: usize,
     pub skipped_drum_notes: usize,
+    pub entries_made: usize,
+    pub entries_skipped: usize,
 }
 
 impl MadeFigures {
+    /// A zip's: the entries skipped for having no notes, then what the renders left out, summed.
+    fn zip_suffix(&self, said: String) -> String {
+        let said = if self.entries_skipped > 0 {
+            format!("{said}, skipped {} with no notes", self.entries_skipped)
+        } else {
+            said
+        };
+        self.render_suffix(said)
+    }
+
     fn midi_suffix(&self, said: String) -> String {
         crate::automation::midi_export_status(said, self.native_only_automation_events)
     }
@@ -466,6 +543,84 @@ pub const TWO_TABS: &str = "the same file open in two tabs is not noticed, and t
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zip_says_its_entries_what_it_skipped_and_what_its_renders_left_out() {
+        let figures = MadeFigures {
+            entries_made: 3,
+            entries_skipped: 1,
+            unsupported_controller_events: 2,
+            ..MadeFigures::default()
+        };
+        let stems = Making::Zip(ZipBatch::Stems);
+        assert_eq!(
+            stems.written("Stems.zip", &figures),
+            "Rendered 3 track stems to Stems.zip, skipped 1 with no notes; 2 CC/RPN event(s) \
+             preserved for MIDI export but not rendered."
+        );
+        let plain = MadeFigures {
+            entries_made: 2,
+            ..MadeFigures::default()
+        };
+        let parts = Making::Zip(ZipBatch::Parts);
+        assert_eq!(
+            parts.written("Parts.zip", &plain),
+            "Rendered 2 arrangement parts to Parts.zip."
+        );
+        assert_eq!(
+            parts.downloading("Parts.zip", &figures),
+            "Downloading Parts.zip: 3 arrangement parts, skipped 1 with no notes; 2 CC/RPN \
+             event(s) preserved for MIDI export but not rendered."
+        );
+        assert_eq!(stems.in_the_background(), "Rendering in the background…");
+        assert_eq!(stems.stopped(), "Render stopped.");
+        assert_eq!(
+            stems.failed("01-lead.wav: the patch is missing"),
+            "Could not render audio: 01-lead.wav: the patch is missing"
+        );
+    }
+
+    #[test]
+    fn a_zips_refusals_are_sentences_of_their_own() {
+        let stems = |refusal| zip_refused(ZipBatch::Stems, refusal);
+        let parts = |refusal| zip_refused(ZipBatch::Parts, refusal);
+        assert_eq!(
+            stems(ZipRefusal::TooLarge {
+                limit_bytes: 3 * 1_024 * 1_048_576
+            }),
+            "The stems would make a zip larger than the browser makes (3072 MiB)."
+        );
+        assert_eq!(
+            parts(ZipRefusal::TooLarge {
+                limit_bytes: 1_048_576
+            }),
+            "The parts would make a zip larger than the browser makes (1 MiB)."
+        );
+        assert_eq!(
+            stems(ZipRefusal::TooManyEntries { limit: 5_000 }),
+            "More than 5000 tracks; the browser's zip does not hold them."
+        );
+        assert_eq!(
+            parts(ZipRefusal::TooManyEntries { limit: 2 }),
+            "More than 2 arrangement parts; the browser's zip does not hold them."
+        );
+        assert_eq!(
+            parts(ZipRefusal::NothingToExport),
+            "No track or arrangement part with notes to export."
+        );
+        assert_eq!(
+            stems(ZipRefusal::NoRoom),
+            "Not enough room in the browser's storage to make the zip."
+        );
+        assert_eq!(
+            stems(ZipRefusal::NoStore),
+            "This window keeps no storage to make a zip in; a normal window does."
+        );
+        assert_eq!(
+            still_writing_from_before("mix.wav"),
+            "Still writing mix.wav from before."
+        );
+    }
 
     #[test]
     fn a_completed_save_says_what_was_written_and_what_was_not() {

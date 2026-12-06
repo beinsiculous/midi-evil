@@ -1,0 +1,10 @@
+{"format":"midi-evil-project","version":2,"name":"zip-four-tracks","tempo_bpm":120,"beats_per_bar":4,"beat_unit":4,"ticks_per_quarter":480,"sample_rate":48000,
+ "instruments":[{"name":"Lead","source":{"type":"synth","patch":"lead"}},{"name":"Bass","source":{"type":"synth","patch":"lead"}},{"name":"Muted","source":{"type":"synth","patch":"patches/missing.json"}},{"name":"Unplayed","source":{"type":"synth","patch":"patches/unplayed.json"}}],
+ "patterns":[{"name":"Riff","length_ticks":480,"notes":[{"pitch":67,"velocity":100,"start_tick":0,"duration_ticks":240}]},{"name":"Silence","length_ticks":480,"notes":[]}],
+ "tracks":[
+  {"name":"Lead","instrument":0,"notes":[{"pitch":60,"velocity":100,"start_tick":0,"duration_ticks":480},{"pitch":62,"velocity":100,"start_tick":480,"duration_ticks":480},{"pitch":64,"velocity":100,"start_tick":960,"duration_ticks":480}],
+   "controllers":[{"tick":0,"controller":74,"value":64}],
+   "parts":[{"pattern":0,"start_tick":1920,"length_ticks":960},{"pattern":1,"start_tick":2880,"length_ticks":480}]},
+  {"name":"Bass","instrument":1,"notes":[{"pitch":40,"velocity":100,"start_tick":0,"duration_ticks":3840}]},
+  {"name":"Empty","instrument":1,"notes":[]},
+  {"name":"Muted","instrument":2,"muted":true,"notes":[{"pitch":72,"velocity":100,"start_tick":480,"duration_ticks":480}]}]}

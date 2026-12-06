@@ -16,6 +16,7 @@
 //! never pass through the application.
 
 pub use crate::file_names::{PROJECT_KINDS, project_file_name};
+use crate::render_elsewhere::LocalTime;
 
 /// The most bytes of a project the browser opens: the largest measured size whose open, in the
 /// slower of the two browsers, keeps its longest frame within half a second and its memory well
@@ -122,6 +123,7 @@ pub enum FileKind {
     Project,
     Midi,
     Wav,
+    Zip,
 }
 
 impl FileKind {
@@ -131,6 +133,7 @@ impl FileKind {
             Self::Project => &PROJECT_KINDS,
             Self::Midi => &["mid", "midi"],
             Self::Wav => &["wav"],
+            Self::Zip => &["zip"],
         }
     }
 
@@ -140,6 +143,7 @@ impl FileKind {
             Self::Project => "MIDI Evil project",
             Self::Midi => "Standard MIDI File",
             Self::Wav => "WAV audio",
+            Self::Zip => "Zip archive",
         }
     }
 
@@ -149,6 +153,7 @@ impl FileKind {
             Self::Project => "application/json",
             Self::Midi => "audio/midi",
             Self::Wav => "audio/wav",
+            Self::Zip => "application/zip",
         }
     }
 
@@ -187,6 +192,10 @@ pub trait FilesElsewhere {
 
     /// How this front end saves, asked once, for the words of the help.
     fn saves_by(&self) -> SavesBy;
+
+    /// The local time now, to the second, by the front end's clock: what a zip's entries are
+    /// dated with.
+    fn local_time(&self) -> LocalTime;
 }
 
 /// A file the front end holds for the application: the number it keeps it under, its name and
@@ -392,6 +401,10 @@ impl FilesElsewhere for () {
 
     fn saves_by(&self) -> SavesBy {
         SavesBy::Downloading
+    }
+
+    fn local_time(&self) -> LocalTime {
+        LocalTime::default()
     }
 }
 

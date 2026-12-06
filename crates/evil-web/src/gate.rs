@@ -16,7 +16,10 @@
 //!   `generate=`, a project in place of a fixture: `notes-N`, N notes in one minute;
 //!   `parts-20000-of-20000-notes`, a pattern of 20,000 notes in 20,000 parts;
 //!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it; and
-//!   `sixteen-melodic-tracks`, more melodic instruments than MIDI has channels for;
+//!   `sixteen-melodic-tracks`, more melodic instruments than MIDI has channels for; the zips'
+//!   shapes, each said where it is made, `zip-dense-P-N-C`, P parts of one N-note pattern over C
+//!   changes of tempo, `zip-repeats-P-N-T-L`, P parts L ticks long from bar 101 of one N-note
+//!   pattern T ticks long, and `zip-shared-long-name-P-K`, P parts on a track named by K KiB;
 //!   `give=patch`: the application given a synth patch file, named `patches/missing.json`;
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
 //!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` post a recording,
@@ -53,7 +56,40 @@
 //!   whose worker reads the whole file, and `limits-unheld`, whose worker is given no limits; and
 //!   the made files'
 //!   `export-on-the-page`, whose bytes are made in the command's frame, and `wav-through-memory`,
-//!   whose worker answers with channels the application makes the WAV of.
+//!   whose worker answers with channels the application makes the WAV of;
+//! - the zips': `zip-limit-bytes` and `zip-limit-entries` change what the application judges a
+//!   zip by and puts in its request, `zip-worker-limit-bytes` and `zip-worker-limit-entries` the
+//!   request alone; `zip-store-limit-bytes` fills the worker's store after that many bytes, writing
+//!   short or, with `zip-store-throws=yes`, throwing the quota's error; `zip-no-store=yes` refuses
+//!   the private file system to the page and the worker, `zip-store-question=slow` holds the
+//!   page's question of it for the word `store`, and `zip-prefill=yes` leaves four mebibytes in the
+//!   worker's file when it is opened. `zip-breakage=` names, comma-separated, what the worker's
+//!   work does wrong — `fail-entry-N` the Nth entry's render failed in its stead, `panic-entry-N`
+//!   the worker trapping as it reaches the Nth, and the controls
+//!   `crc-of-zeros`, `size-wrong-in-the-directory`, `bytes-limit-unheld`,
+//!   `entries-limit-unheld`, `write-count-unread`, `file-not-cut` and
+//!   `quota-taken-for-a-failure`; `zip-control=` names the page's controls,
+//!   `never-removed`, `sweep-takes-held`, `last-download-kept`, `download-removed-at-once`,
+//!   `mark-never-written`, `handed-before-mark`, `batch-not-cancelled`,
+//!   `begin-without-deadline`, `mark-unread-as-absent`, `made-in-store-kept-at-leave`,
+//!   `zip-making-unheard-at-leave` and `store-error-latched`; and
+//!   `files-control=` the application's, `zip-estimate-skipped`, `muted-stems-files-left-out`,
+//!   `muted-track-left-out-of-the-estimate`, `time-read-when-the-place-is-ready`,
+//!   `pattern-read-for-every-part`, `zip-beside-an-unsettled-write`, `events-bound-skipped`,
+//!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work` and
+//!   `names-slugged-for-every-entry`. The
+//!   page's `midiEvilGateSweepsEnded()` counts the sweeps of the made zips' directory ended, the
+//!   start's and each before a made file begins; its `midiEvilGateMoveClock(milliseconds)` moves
+//!   its wall clock ahead, as
+//!   `zip-clock-ahead-ms` does from the start; `zip-mark=fails` fails a download's mark, and
+//!   `zip-mark-read=fails` its reading; `zip-begin=never` holds a zip's beginning before its
+//!   worker exists, for ever, and `zip-begin=held` until the word `begin`; `zip-take=held` holds
+//!   the taking of a made zip's file until the word `take`;
+//!   `zip-store-error=NAME` refuses the page's private file system with an error of that name;
+//!   and the bundle
+//!   publishes the zips kept for a download's hour, the removals left behind, the references
+//!   of the files the last made file's request gave its worker, the words waited for, and how
+//!   many places have been asked for.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -61,8 +97,8 @@ use std::cell::{Cell, RefCell};
 use eframe::egui;
 use evil_render_worker::wire;
 use midi_evil::{
-    DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, HeldFile, HeldSound, Made,
-    PlayingState, RenderError, RenderHandle, RenderRequest, RenderSuccess,
+    DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, FileNotMade, HeldFile, HeldSound,
+    Made, PlayingState, RenderError, RenderHandle, RenderRequest, RenderSuccess,
 };
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -127,7 +163,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 25] = [
+const FIXTURES: [(&str, &str); 27] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -228,6 +264,14 @@ const FIXTURES: [(&str, &str); 25] = [
         "two-tracks",
         include_str!("../../../coordination/web/probes/fixtures/two-tracks.evil"),
     ),
+    (
+        "zip-four-tracks",
+        include_str!("../../../coordination/web/probes/fixtures/zip-four-tracks.evil"),
+    ),
+    (
+        "zip-hostile-names",
+        include_str!("../../../coordination/web/probes/fixtures/zip-hostile-names.evil"),
+    ),
 ];
 
 /// The value of `name` in the page's query string, as given.
@@ -283,6 +327,8 @@ thread_local! {
     static KEPT_ALIVE: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
     /// The bytes the last draft's worker said it read.
     static LAST_READ: Cell<Option<u64>> = const { Cell::new(None) };
+    /// The references of the files the last made file's request gave its worker.
+    static LAST_GIVEN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 const PULSE: &[u8] = include_bytes!("../../../wasm-tests/fixtures/pulse.wav");
@@ -334,6 +380,8 @@ pub fn application(
         }
     };
     SETTINGS.with(|current| *current.borrow_mut() = settings);
+    crate::made_zips::set_for_the_gate(zips_asked(&search));
+    crate::made_zips::ask_and_sweep_at_start();
     let fixture = query(&search, "fixture");
     let generate = query(&search, "generate");
     let named_text = match (generate.as_deref(), fixture.as_deref()) {
@@ -396,6 +444,16 @@ pub fn application(
     if let Some(broken) = query(&search, "files-control").and_then(|name| files_broken(&name)) {
         app.break_files_for_the_gate(broken);
     }
+    let number = |name: &str| query(&search, name).and_then(|value| value.parse::<u64>().ok());
+    if number("zip-limit-bytes").is_some() || number("zip-limit-entries").is_some() {
+        app.limit_zips_for_the_gate(number("zip-limit-bytes"), number("zip-limit-entries"));
+    }
+    if number("zip-worker-limit-bytes").is_some() || number("zip-worker-limit-entries").is_some() {
+        app.limit_the_zip_worker_for_the_gate(
+            number("zip-worker-limit-bytes"),
+            number("zip-worker-limit-entries"),
+        );
+    }
     give_the_gate_its_words(&creation.egui_ctx)?;
     if query(&search, "take-clock").as_deref() == Some("press") {
         app.begin_takes_at_the_press_for_the_gate();
@@ -438,6 +496,30 @@ fn files_stand_ins(search: &str) -> crate::files::StandIns {
     }
 }
 
+/// What the query asks of the zips' store and worker.
+fn zips_asked(search: &str) -> crate::made_zips::GateZips {
+    let asks = |name: &str, value: &str| query(search, name).as_deref() == Some(value);
+    crate::made_zips::GateZips {
+        control: query(search, "zip-control"),
+        no_store: asks("zip-no-store", "yes"),
+        store_error: query(search, "zip-store-error"),
+        store_question_held: asks("zip-store-question", "slow"),
+        store_limit_bytes: query(search, "zip-store-limit-bytes")
+            .and_then(|value| value.parse().ok()),
+        store_throws: asks("zip-store-throws", "yes"),
+        prefill: asks("zip-prefill", "yes"),
+        breakage: query(search, "zip-breakage").unwrap_or_default(),
+        mark_fails: asks("zip-mark", "fails"),
+        mark_read_fails: asks("zip-mark-read", "fails"),
+        begin_never_settles: asks("zip-begin", "never"),
+        begin_held: asks("zip-begin", "held"),
+        take_held: asks("zip-take", "held"),
+        clock_ahead_milliseconds: query(search, "zip-clock-ahead-ms")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_default(),
+    }
+}
+
 /// The application's own negative controls of the file commands, by the query's name.
 fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
     use midi_evil::FilesBroken;
@@ -457,6 +539,17 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "made-over-the-project" => FilesBroken::MadeOverTheProject,
         "draft-adopts-saved" => FilesBroken::DraftAdoptsSaved,
         "draft-adopts-without-asking" => FilesBroken::DraftAdoptsWithoutAsking,
+        "zip-estimate-skipped" => FilesBroken::ZipEstimateSkipped,
+        "muted-stems-files-left-out" => FilesBroken::MutedStemsFilesLeftOut,
+        "muted-track-left-out-of-the-estimate" => FilesBroken::MutedTrackLeftOutOfTheEstimate,
+        "time-read-when-the-place-is-ready" => FilesBroken::TimeReadWhenThePlaceIsReady,
+        "pattern-read-for-every-part" => FilesBroken::PatternReadForEveryPart,
+        "zip-beside-an-unsettled-write" => FilesBroken::ZipBesideAnUnsettledWrite,
+        "events-bound-skipped" => FilesBroken::EventsBoundSkipped,
+        "repeats-uncounted" => FilesBroken::RepeatsUncounted,
+        "tempo-bound-skipped" => FilesBroken::TempoBoundSkipped,
+        "events-left-out-of-the-tempo-work" => FilesBroken::EventsLeftOutOfTheTempoWork,
+        "names-slugged-for-every-entry" => FilesBroken::NamesSluggedForEveryEntry,
         _ => return None,
     })
 }
@@ -488,6 +581,27 @@ fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
     Reflect::set(&window, &"midiEvilGateWord".into(), word.as_ref())?;
     Reflect::set(&window, &"midiEvilGateNextFile".into(), next_file.as_ref())?;
     Reflect::set(&window, &"midiEvilGateGiveFile".into(), give_file.as_ref())?;
+    let woken = context.clone();
+    let move_clock = Closure::<dyn FnMut(f64)>::new(move |milliseconds: f64| {
+        crate::made_zips::move_the_clock_for_the_gate(milliseconds);
+        woken.request_repaint();
+    });
+    Reflect::set(
+        &window,
+        &"midiEvilGateMoveClock".into(),
+        move_clock.as_ref(),
+    )?;
+    move_clock.forget();
+    // Read at once rather than published at a frame: a row reads it from a page it is not
+    // looking at, whose frames may wait.
+    let sweeps_ended =
+        Closure::<dyn FnMut() -> f64>::new(|| crate::made_zips::sweeps_ended() as f64);
+    Reflect::set(
+        &window,
+        &"midiEvilGateSweepsEnded".into(),
+        sweeps_ended.as_ref(),
+    )?;
+    sweeps_ended.forget();
     // The page's own functions, for the page's life.
     word.forget();
     next_file.forget();
@@ -548,9 +662,16 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     let (kept_places, abandoned_writes) = crate::files::kept_and_abandoned();
     bridge.set_attribute("data-kept-places", kept_places.to_string());
     bridge.set_attribute("data-abandoned-writes", abandoned_writes.to_string());
+    let (zips_downloaded, zip_removals_left) = crate::made_zips::kept_and_left_behind();
+    bridge.set_attribute("data-zips-downloaded", zips_downloaded.to_string());
+    bridge.set_attribute("data-zip-removals-left", zip_removals_left.to_string());
     bridge.set_attribute(
         "data-saves-by",
         crate::files::how_the_page_saves().to_owned(),
+    );
+    bridge.set_attribute(
+        "data-places-asked",
+        crate::files::places_asked().to_string(),
     );
     if let Some(offered) = crate::files::last_offered() {
         bridge.set_attribute("data-offered-name", offered);
@@ -563,6 +684,10 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     }
     if let Some(bytes) = LAST_READ.with(Cell::get) {
         bridge.set_attribute("data-read-bytes", bytes.to_string());
+    }
+    bridge.set_attribute("data-words-waited", crate::files::words_waited());
+    if let Some(references) = LAST_GIVEN.with(|given| given.borrow().clone()) {
+        bridge.set_attribute("data-given-references", references);
     }
     let finding = ROUTE.with(|route| {
         let mut route = route.borrow_mut();
@@ -625,7 +750,9 @@ fn equal_to_in_place(outcome: Result<Answered, RenderError>, request: wire::Requ
         Ok(Answered::Drafted(_) | Answered::DraftRefused(_)) => {
             return "differ: the worker answered a draft".to_owned();
         }
-        Ok(Answered::Made(_)) => return "differ: the worker answered a file".to_owned(),
+        Ok(Answered::Made(_) | Answered::MadeInStore { .. } | Answered::ZipRefused(_)) => {
+            return "differ: the worker answered a file".to_owned();
+        }
         Err(error) => return format!("differ: the worker failed: {error}"),
     };
     let Some(held) = rendered
@@ -758,10 +885,100 @@ fn generated(name: &str) -> Result<String, JsValue> {
     {
         return many_notes(name, notes);
     }
+    if let Some(shape) = name.strip_prefix("zip-shared-long-name-") {
+        let (parts, kibibytes) = shape
+            .split_once('-')
+            .and_then(|(parts, kibibytes)| Some((parts.parse().ok()?, kibibytes.parse().ok()?)))
+            .ok_or_else(|| format!("the gate generates no {name}"))?;
+        let project =
+            shared_long_name(name, parts, kibibytes).map_err(|error| error.to_string())?;
+        return Ok(project
+            .to_json_pretty()
+            .map_err(|error| error.to_string())?);
+    }
+    if let Some(shape) = name.strip_prefix("zip-repeats-") {
+        let counts: Vec<u64> = shape
+            .split('-')
+            .map(|count| {
+                count
+                    .parse()
+                    .map_err(|_| format!("the gate generates no {name}"))
+            })
+            .collect::<Result<_, _>>()?;
+        let [parts, notes, pattern_ticks, part_ticks] = counts[..] else {
+            return Err(format!("the gate generates no {name}").into());
+        };
+        let project = repeated_parts(name, parts, notes, pattern_ticks, part_ticks)
+            .map_err(|error| error.to_string())?;
+        return Ok(project
+            .to_json_pretty()
+            .map_err(|error| error.to_string())?);
+    }
+    if let Some(shape) = name.strip_prefix("zip-dense-") {
+        let counts: Vec<u64> = shape
+            .split('-')
+            .map(|count| {
+                count
+                    .parse()
+                    .map_err(|_| format!("the gate generates no {name}"))
+            })
+            .collect::<Result<_, _>>()?;
+        let [parts, notes, tempo_changes] = counts[..] else {
+            return Err(format!("the gate generates no {name}").into());
+        };
+        let project =
+            dense_parts(name, parts, notes, tempo_changes).map_err(|error| error.to_string())?;
+        // Compact, as the application writes its request: a pattern of hundreds of thousands of
+        // notes stays under the open limit.
+        return Ok(serde_json::to_string(&project).map_err(|error| error.to_string())?);
+    }
     let project = match name {
         "parts-20000-of-20000-notes" => parts_of_one_pattern(name, 20_000, 20_000, false),
         "parts-100000-too-short" => parts_of_one_pattern(name, 20_000, 100_000, true),
         "sixteen-melodic-tracks" => melodic_tracks(name, 16),
+        "zip-silent" => zip_project(name, &[ZipTrack::silent()]),
+        "zip-empty-parts" => zip_project(name, &[ZipTrack::silent().with_empty_part()]),
+        "zip-long-muted" => zip_project(
+            name,
+            &[
+                ZipTrack::sounding(TICKS_A_MINUTE / 4),
+                // Eight minutes over a stem's bound; a part's, of a cheaper render, is passed only
+                // past ten.
+                ZipTrack::sounding(8 * TICKS_A_MINUTE)
+                    .muted()
+                    .with_part_at(11 * TICKS_A_MINUTE),
+            ],
+        ),
+        // Long enough to stop, or to open a second page beside, and small enough that its zip and
+        // its place's copy stay well inside a private window's storage, which memory bounds.
+        "zip-slow" => zip_project(name, &[ZipTrack::sounding(2 * TICKS_A_MINUTE); 10]),
+        // Six million events in a minute's part: over the events' bound, under every other.
+        "zip-repeating-pattern" => repeating_pattern(name, 100, TICKS_A_MINUTE + 2_400, 0),
+        // 1.3 million events over twenty thousand tempo changes: under the events' bound, over
+        // the tempo map's work.
+        "zip-tempo-work" => repeating_pattern(name, 20, 65_000, 20_000),
+        // A muted track of direct notes over a stem's bound, and no part anywhere.
+        "zip-direct-notes-only" => zip_project(
+            name,
+            &[
+                ZipTrack::sounding(TICKS_A_MINUTE / 4),
+                ZipTrack::sounding(8 * TICKS_A_MINUTE).muted(),
+            ],
+        ),
+        // Every note in a part, none direct.
+        "zip-notes-in-parts" => zip_project(
+            name,
+            &[
+                ZipTrack::silent().with_part_at(0),
+                ZipTrack::silent().with_part_at(480),
+                ZipTrack::silent().with_part_at(960),
+            ],
+        ),
+        "zip-long-note" => long_note_in_a_short_part(name),
+        // Thirty-nine stems of seven minutes: about 3,000 MiB, at the bytes' limit, each stem's
+        // estimate under the worker's bound.
+        "zip-at-the-limit" => zip_project(name, &[ZipTrack::sounding(7 * TICKS_A_MINUTE); 39]),
+        "zip-many-entries" => many_entries(name),
         other => return Err(format!("the gate generates no {other}").into()),
     }
     .map_err(|error| error.to_string())?;
@@ -840,6 +1057,340 @@ fn melodic_tracks(name: &str, tracks: usize) -> Result<evil_project::Project, ev
     Ok(project)
 }
 
+/// A minute's ticks at the generated projects' 120 beats a minute.
+const TICKS_A_MINUTE: u64 = 120 * 480;
+
+/// A track of the zips' generated projects: a beat's notes from the song's start to its length, or
+/// none;
+/// muted or not; and a part, of an empty pattern or of a beat's note, at a tick.
+#[derive(Clone, Copy)]
+struct ZipTrack {
+    note_ticks: Option<u64>,
+    muted: bool,
+    part_at: Option<u64>,
+    part_empty: bool,
+}
+
+impl ZipTrack {
+    const fn silent() -> Self {
+        Self {
+            note_ticks: None,
+            muted: false,
+            part_at: None,
+            part_empty: false,
+        }
+    }
+
+    const fn sounding(note_ticks: u64) -> Self {
+        Self {
+            note_ticks: Some(note_ticks),
+            ..Self::silent()
+        }
+    }
+
+    const fn muted(self) -> Self {
+        Self {
+            muted: true,
+            ..self
+        }
+    }
+
+    const fn with_part_at(self, tick: u64) -> Self {
+        Self {
+            part_at: Some(tick),
+            ..self
+        }
+    }
+
+    const fn with_empty_part(self) -> Self {
+        Self {
+            part_at: Some(0),
+            part_empty: true,
+            ..self
+        }
+    }
+}
+
+/// A project of `tracks`, each on its own instrument, with the two patterns their parts play.
+fn zip_project(
+    name: &str,
+    tracks: &[ZipTrack],
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = evil_project::Project::new(name);
+    project.sample_rate = 48_000;
+    let beat = project.add_pattern(evil_project::Pattern {
+        name: "Beat".to_owned(),
+        length_ticks: 480,
+        notes: vec![evil_project::Note {
+            pitch: 67,
+            velocity: 100,
+            start_tick: 0,
+            duration_ticks: 480,
+        }],
+        ..evil_project::Pattern::default()
+    })?;
+    let empty = project.add_pattern(evil_project::Pattern {
+        name: "Empty".to_owned(),
+        length_ticks: 480,
+        ..evil_project::Pattern::default()
+    })?;
+    for (index, track) in tracks.iter().enumerate() {
+        let track_name = format!("Track {}", index + 1);
+        let instrument =
+            project.add_instrument(evil_project::Instrument::synth(&track_name, "lead"))?;
+        project.add_track(evil_project::Track {
+            name: track_name,
+            instrument,
+            muted: track.muted,
+            // A beat's notes to its length: a synth note lasts at most a minute.
+            notes: (0..track.note_ticks.unwrap_or(0).div_ceil(480))
+                .map(|beat| evil_project::Note {
+                    pitch: 48 + ((index + beat as usize) % 24) as u8,
+                    velocity: 100,
+                    start_tick: beat * 480,
+                    duration_ticks: 480,
+                })
+                .collect(),
+            parts: track
+                .part_at
+                .map(|start_tick| evil_project::Part {
+                    pattern: if track.part_empty { empty } else { beat },
+                    start_tick,
+                    length_ticks: 480,
+                })
+                .into_iter()
+                .collect(),
+            ..evil_project::Track::default()
+        })?;
+    }
+    Ok(project)
+}
+
+/// A one-beat part at the song's start whose one note lasts eight minutes, past the worker's bound
+/// for a part, beside a short sounding track.
+fn long_note_in_a_short_part(name: &str) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = zip_project(name, &[ZipTrack::sounding(480)])?;
+    let pattern = project.add_pattern(evil_project::Pattern {
+        name: "Long".to_owned(),
+        length_ticks: 480,
+        notes: vec![evil_project::Note {
+            pitch: 60,
+            velocity: 100,
+            start_tick: 0,
+            duration_ticks: 8 * TICKS_A_MINUTE,
+        }],
+        ..evil_project::Pattern::default()
+    })?;
+    let instrument = project.add_instrument(evil_project::Instrument::synth("Long", "lead"))?;
+    project.add_track(evil_project::Track {
+        name: "Long".to_owned(),
+        instrument,
+        parts: vec![evil_project::Part {
+            pattern,
+            start_tick: 0,
+            length_ticks: 480,
+        }],
+        ..evil_project::Track::default()
+    })?;
+    Ok(project)
+}
+
+/// `parts` parts of one pattern on one track named by `kibibytes` of separators, which a slug
+/// reads to its end: the parts times the name read, were each entry's name slugged. A beat apart,
+/// so the arranger draws a few of them and not all of them over each other; and the pattern's
+/// name short: the editor lays out a name of a quarter of a mebibyte for a second and more a
+/// frame, and a pattern's for every part it draws, before any command.
+fn shared_long_name(
+    name: &str,
+    parts: usize,
+    kibibytes: usize,
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = zip_project(name, &[ZipTrack::silent()])?;
+    let track = &mut project.tracks[0];
+    track.name = "-".repeat(kibibytes * 1_024);
+    track.parts = (0..parts as u64)
+        .map(|index| evil_project::Part {
+            pattern: 0,
+            start_tick: index * 480,
+            length_ticks: 480,
+        })
+        .collect();
+    Ok(project)
+}
+
+/// The most parts the browser's zip holds.
+const ZIP_ENTRIES_LIMIT: usize = 5_000;
+/// How near the open limit the many entries' project is written: 18 MiB of its 19.
+const NEAR_THE_OPEN_LIMIT_BYTES: usize = 18 * 1_048_576;
+
+/// The entries' limit of parts on one track, every one a beat of one note from the song's start
+/// but one, which repeats the beat as long as the worker's bound on an entry admits with three
+/// mebibytes to spare; the project, as it is saved, padded near the open limit by a pattern no
+/// part plays, so that the request every entry's render is charged is that large.
+fn many_entries(name: &str) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = zip_project(name, &[ZipTrack::silent()])?;
+    let beat = 0;
+    project.tracks[0].parts = (0..ZIP_ENTRIES_LIMIT)
+        .map(|_| evil_project::Part {
+            pattern: beat,
+            start_tick: 0,
+            length_ticks: 480,
+        })
+        .collect();
+    let padding = project.add_pattern(evil_project::Pattern {
+        name: "Padding".to_owned(),
+        length_ticks: 1,
+        ..evil_project::Pattern::default()
+    })?;
+    // Padded once by a guess and again by what the guess came to, as the saved form's bytes a
+    // note depend on its digits.
+    let mut padding_notes: u64 = 100_000;
+    for _ in 0..2 {
+        project.patterns[padding].notes = (0..padding_notes)
+            .map(|index| evil_project::Note {
+                pitch: 36 + (index % 60) as u8,
+                velocity: 100,
+                start_tick: index,
+                duration_ticks: 1,
+            })
+            .collect();
+        project.patterns[padding].length_ticks = padding_notes + 1;
+        let saved_bytes = project.to_json_pretty()?.len() as f64;
+        padding_notes =
+            (padding_notes as f64 * NEAR_THE_OPEN_LIMIT_BYTES as f64 / saved_bytes) as u64;
+    }
+    // The part's estimate, as platform/zip.rs makes it: 106.2 MiB a minute to its bound, two
+    // more, and three times the request, which is the project as the application sends it.
+    let request_mebibytes = serde_json::to_string(&project)
+        .map(|text| text.len())
+        .unwrap_or(NEAR_THE_OPEN_LIMIT_BYTES) as f64
+        / 1_048_576.0;
+    let minutes = (768.0 - 3.0 - 2.0 - 3.0 * request_mebibytes) / 106.2;
+    let bound_ticks = (minutes * TICKS_A_MINUTE as f64) as u64;
+    // The last part repeats the beat to its bound, the beat's note a beat past its end: a synth
+    // note lasts at most a minute.
+    if let Some(part) = project.tracks[0].parts.last_mut() {
+        part.length_ticks = bound_ticks - 480;
+    }
+    Ok(project)
+}
+
+/// One track of `parts` parts `part_ticks` long from bar 101, all of one pattern of `notes`
+/// one-tick notes packed into `pattern_ticks`: few notes stored, so the request gathered at the
+/// command is small, and many laid out, the parts times their repeats times the notes, were each
+/// part laid out. Past what the arrangement shows at its start, the parts' marks are not drawn,
+/// which in Chromium's software rendering takes frames longer than the command's.
+/// Bar 101 of four beats of 480 ticks.
+const REPEATED_PARTS_START_TICK: u64 = 100 * 4 * 480;
+
+fn repeated_parts(
+    name: &str,
+    parts: u64,
+    notes: u64,
+    pattern_ticks: u64,
+    part_ticks: u64,
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = evil_project::Project::new(name);
+    project.sample_rate = 48_000;
+    let instrument = project.add_instrument(evil_project::Instrument::synth("Parts", "lead"))?;
+    let pattern = project.add_pattern(evil_project::Pattern {
+        name: "Packed".to_owned(),
+        length_ticks: pattern_ticks,
+        notes: (0..notes)
+            .map(|index| evil_project::Note {
+                pitch: 36 + (index % 60) as u8,
+                velocity: 100,
+                start_tick: index % pattern_ticks,
+                duration_ticks: 1,
+            })
+            .collect(),
+        ..evil_project::Pattern::default()
+    })?;
+    project.add_track(evil_project::Track {
+        name: "Parts".to_owned(),
+        instrument,
+        parts: (0..parts)
+            .map(|_| evil_project::Part {
+                pattern,
+                start_tick: REPEATED_PARTS_START_TICK,
+                length_ticks: part_ticks,
+            })
+            .collect(),
+        ..evil_project::Track::default()
+    })?;
+    Ok(project)
+}
+
+/// One track of `parts` parts of a thirty-second from the song's start, all of one pattern of
+/// `notes` sixteenths, over `tempo_changes` changes of tempo after the first: a pattern read once
+/// a part costs the estimate the parts times the notes, and each entry is a short WAV.
+fn dense_parts(
+    name: &str,
+    parts: u64,
+    notes: u64,
+    tempo_changes: u64,
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = parts_of_one_pattern(name, notes, 0, false)?;
+    project.tracks[0].parts = (0..parts)
+        .map(|_| evil_project::Part {
+            pattern: 0,
+            start_tick: 0,
+            length_ticks: 60,
+        })
+        .collect();
+    project.tempo_changes = (1..=tempo_changes)
+        .map(|change| evil_project::TempoChange {
+            tick: change * 3,
+            bpm: if change % 2 == 0 { 120.0 } else { 121.0 },
+        })
+        .collect();
+    Ok(project)
+}
+
+/// A muted track beside a sounding one-note track, its one part `part_ticks` long repeating a
+/// pattern of a tick that holds `notes_a_repeat` notes, over `tempo_changes` changes of tempo.
+fn repeating_pattern(
+    name: &str,
+    notes_a_repeat: u8,
+    part_ticks: u64,
+    tempo_changes: u64,
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = zip_project(name, &[ZipTrack::sounding(480)])?;
+    project.tempo_changes = (1..=tempo_changes)
+        .map(|change| evil_project::TempoChange {
+            tick: change * 3,
+            bpm: if change % 2 == 0 { 120.0 } else { 121.0 },
+        })
+        .collect();
+    let pattern = project.add_pattern(evil_project::Pattern {
+        name: "Tick".to_owned(),
+        length_ticks: 1,
+        notes: (0..notes_a_repeat)
+            .map(|index| evil_project::Note {
+                pitch: 36 + index % 60,
+                velocity: 100,
+                start_tick: 0,
+                duration_ticks: 1,
+            })
+            .collect(),
+        ..evil_project::Pattern::default()
+    })?;
+    let instrument =
+        project.add_instrument(evil_project::Instrument::synth("Repeating", "lead"))?;
+    project.add_track(evil_project::Track {
+        name: "Repeating".to_owned(),
+        instrument,
+        muted: true,
+        parts: vec![evil_project::Part {
+            pattern,
+            start_tick: 0,
+            length_ticks: part_ticks,
+        }],
+        ..evil_project::Track::default()
+    })?;
+    Ok(project)
+}
+
 /// A project of `notes` short notes in one minute on one track, as text.
 fn many_notes(name: &str, notes: u64) -> Result<String, JsValue> {
     let mut project = evil_project::Project::new(name);
@@ -847,7 +1398,7 @@ fn many_notes(name: &str, notes: u64) -> Result<String, JsValue> {
     let instrument = project
         .add_instrument(evil_project::Instrument::synth("Many", "lead"))
         .map_err(|error| error.to_string())?;
-    let ticks_a_minute = 120 * 480;
+    let ticks_a_minute = TICKS_A_MINUTE;
     project
         .add_track(evil_project::Track {
             name: "Many".to_owned(),
@@ -950,6 +1501,14 @@ pub fn request_in_place_of(request: wire::Request) -> wire::Request {
 /// A worker is about to be ended: a row finds the frame its ending held by when it was.
 pub fn worker_ending() {
     WORKER_ENDED_AT.with(|ended_at| ended_at.set(Some(now())));
+}
+
+/// The references a made file's request gives its worker, sorted and joined by new lines: a row
+/// reads which files went with it.
+pub fn heard_given_files(files: &[wire::GivenFile]) {
+    let mut references: Vec<&str> = files.iter().map(|file| file.reference.as_str()).collect();
+    references.sort_unstable();
+    LAST_GIVEN.with(|given| *given.borrow_mut() = Some(references.join("\n")));
 }
 
 pub fn heard_worker_memory(bytes: Option<u64>) {
@@ -1193,11 +1752,7 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
                 }
             }
             wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
-            wire::Answer::Drafted { .. }
-            | wire::Answer::DraftRefused(_)
-            | wire::Answer::Made { .. } => {
-                Err(in_place_failure("a render answered something else"))
-            }
+            _ => Err(in_place_failure("a render answered something else")),
         };
         Box::new(AnsweredInPlace(Some(answer)))
     }
@@ -1232,15 +1787,18 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
 /// A file made in the command's own frame, its bytes in the application's memory: what the
 /// worker took out of the page, put back for the negative control that shows a row would see it.
 fn file_made_in_place(request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
-    let answer = match evil_render_worker::work::answer(crate::worker::file_request(request, made))
-    {
+    let answer = match evil_render_worker::work::answer(crate::worker::file_request(
+        request,
+        made,
+        String::new(),
+    )) {
         wire::Answer::Made { figures, bytes } => blob_of(&bytes)
             .map(|file| crate::worker::held_made(figures, file))
             .map_err(|_| in_place_failure("the file made in place could not be held")),
         wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
         _ => Err(in_place_failure("a file was answered with something else")),
     };
-    Box::new(MadeInPlace(Some(answer)))
+    Box::new(MadeInPlace(Some(answer.map_err(FileNotMade::from))))
 }
 
 fn blob_of(bytes: &[u8]) -> Result<web_sys::Blob, JsValue> {
@@ -1275,7 +1833,14 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
         self.workers.begin_draft(recording, beats_per_minute, grid)
     }
 
+    fn keeps_zips(&self) -> Option<bool> {
+        self.workers.keeps_zips()
+    }
+
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
+        if matches!(made, FileMade::Zip(_)) {
+            return self.workers.begin_file(request, made);
+        }
         if self.through_memory && made == FileMade::Wav {
             Box::new(WavThroughMemory(WorkerJob::begin(
                 &crate::worker::render_request(request),
@@ -1292,12 +1857,15 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
 struct WavThroughMemory(WorkerJob);
 
 impl FileHandle for WavThroughMemory {
-    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
-        Some(match self.0.outcome()? {
-            Ok(Answered::Rendered(success)) => wav_of(&success),
-            Ok(_) => Err(in_place_failure("a render answered something else")),
-            Err(error) => Err(error),
-        })
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>> {
+        Some(
+            match self.0.outcome()? {
+                Ok(Answered::Rendered(success)) => wav_of(&success),
+                Ok(_) => Err(in_place_failure("a render answered something else")),
+                Err(error) => Err(error),
+            }
+            .map_err(FileNotMade::from),
+        )
     }
 
     fn cancel(&mut self) {
@@ -1335,10 +1903,10 @@ fn wav_of(success: &RenderSuccess) -> Result<Made, RenderError> {
     ))
 }
 
-struct MadeInPlace(Option<Result<Made, RenderError>>);
+struct MadeInPlace(Option<Result<Made, FileNotMade>>);
 
 impl FileHandle for MadeInPlace {
-    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>> {
         self.0.take()
     }
 

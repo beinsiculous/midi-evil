@@ -570,13 +570,17 @@ impl StudioApp {
     }
 
     pub(super) fn render_track_stems(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.make_a_file_elsewhere(super::files_elsewhere::FileToMake::StemsZip);
+            return;
+        }
         if self.batch_export_refused() {
             return;
         }
         match evil_render::stem_export_plan(&self.project, None) {
             Ok(plan) if self.batch_export_eligible(&plan, false) => {}
             Ok(_) => {
-                self.report("No track or arrangement part with notes to export.");
+                self.report(crate::speech::files::NOTHING_TO_EXPORT);
                 return;
             }
             Err(error) => {
@@ -596,13 +600,17 @@ impl StudioApp {
     }
 
     pub(super) fn render_arrangement_parts(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.make_a_file_elsewhere(super::files_elsewhere::FileToMake::PartsZip);
+            return;
+        }
         if self.batch_export_refused() {
             return;
         }
         match evil_render::part_export_plan(&self.project, None, None) {
             Ok(plan) if self.batch_export_eligible(&plan, true) => {}
             Ok(_) => {
-                self.report("No track or arrangement part with notes to export.");
+                self.report(crate::speech::files::NOTHING_TO_EXPORT);
                 return;
             }
             Err(error) => {
@@ -644,7 +652,7 @@ impl StudioApp {
         ));
         let mut queue = WavExportQueue::new(output_directory, plan, snapshot);
         if queue.is_empty() {
-            self.report("No track or arrangement part with notes to export.");
+            self.report(crate::speech::files::NOTHING_TO_EXPORT);
             return;
         }
         let Some(current) = queue.next_spec() else {

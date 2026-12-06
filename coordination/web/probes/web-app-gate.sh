@@ -2,7 +2,7 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in ten groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in eleven groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's sixty synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
@@ -11,7 +11,7 @@
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
 # WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox; the recover
 # group, which drafts recordings at the browser's limit, WEB_APP_RECOVER_TIMEOUT_SECONDS, default
-# 1500), and a group
+# 1500; the zip group, which makes zips of 3 GiB, WEB_APP_ZIP_TIMEOUT_SECONDS, default 7200), and a group
 # that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
@@ -51,7 +51,13 @@
 #                    the row's script as a Blob, through the gate's stand-in for it, drafted in a
 #                    worker that reads the file itself, refused by the page and by the worker,
 #                    cancelled, read short, late or past the picked size, one operation at a
-#                    time, adopted unsaved through the question, and drafted at the limit.
+#                    time, adopted unsaved through the question, and drafted at the limit;
+#   zip              Track stems… and Arrangement parts…: each one zip written by its worker into
+#                    a file of the origin's private file system, read back by the row's own
+#                    reader and by unzip against the entries the native test tracks; refused
+#                    before a place at each of its bounds and after it by the worker and by a
+#                    full or absent store; stopped; and its private file removed, kept for a
+#                    download's hour, and swept at start.
 # A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
 # groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
 # each control then runs only with the group whose row it is run on; with one group named,
@@ -60,7 +66,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then thirty-three negative controls, in both browsers, each run on the row that shows it and each
+# Then fifty-seven negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -139,7 +145,9 @@
 #   draft-read-unbounded
 #                       a worker that reads the whole file whatever size it was picked at, so a
 #                       grown file's read says more than the picked size and a byte;
-#   draft-limits-unheld a worker given no limits, so a recording over the frames is drafted.
+#   draft-limits-unheld a worker given no limits, so a recording over the frames is drafted;
+#   and the zip group's thirty-two, each named beside the failure it must show where it is run
+#                       below.
 # The first three are copies of the visitor's bundle with one line put into the page,
 # play-never-pressed a copy of the gate's bundle with one line put into its page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
@@ -155,7 +163,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all sixty-six controls (thirty-three in each browser) failed as they must.
+# and all hundred and thirty controls (sixty-five in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -271,6 +279,10 @@ if [ -z "$node" ]; then
     exit 2
 fi
 
+# Every browser's profile, Firefox's private file system in it, under target/: the machine's
+# temporary directory is memory, and a zip row writes gibibytes there.
+export TMPDIR=$repository/target/web-files/tmp
+mkdir -p -- "$TMPDIR"
 runtime=$(mktemp -d)
 server=
 stop_server() {
@@ -278,7 +290,7 @@ stop_server() {
         kill "$server" 2> /dev/null || true
         wait "$server" 2> /dev/null || true
     fi
-    rm -rf -- "$runtime"
+    rm -rf -- "$runtime" "$TMPDIR"
 }
 trap stop_server EXIT
 
@@ -419,6 +431,7 @@ midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
 recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
+zip_timeout=${WEB_APP_ZIP_TIMEOUT_SECONDS:-7200}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -428,6 +441,7 @@ seconds_for() {
         worker) echo "$worker_timeout" ;;
         files) echo "$files_timeout" ;;
         recover) echo "$recover_timeout" ;;
+        zip) echo "$zip_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -449,7 +463,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover"
+every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover zip"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -597,10 +611,40 @@ declare -A gate_query=(
     [draft-not-cancelled]=draft-control=not-cancelled
     [draft-read-unbounded]=draft-control=read-unbounded
     [draft-limits-unheld]=draft-control=limits-unheld
+    [zip-estimate-skipped]=files-control=zip-estimate-skipped
+    [muted-stems-files-left-out]=files-control=muted-stems-files-left-out
+    [muted-track-left-out-of-the-estimate]=files-control=muted-track-left-out-of-the-estimate
+    [time-read-when-the-place-is-ready]=files-control=time-read-when-the-place-is-ready
+    [pattern-read-for-every-part]=files-control=pattern-read-for-every-part
+    [zip-beside-an-unsettled-write]=files-control=zip-beside-an-unsettled-write
+    [events-bound-skipped]=files-control=events-bound-skipped
+    [repeats-uncounted]=files-control=repeats-uncounted
+    [tempo-bound-skipped]=files-control=tempo-bound-skipped
+    [events-left-out-of-the-tempo-work]=files-control=events-left-out-of-the-tempo-work
+    [crc-of-zeros]=zip-breakage=crc-of-zeros
+    [size-wrong-in-the-directory]=zip-breakage=size-wrong-in-the-directory
+    [bytes-limit-unheld]=zip-breakage=bytes-limit-unheld
+    [entries-limit-unheld]=zip-breakage=entries-limit-unheld
+    [write-count-unread]=zip-breakage=write-count-unread
+    [file-not-cut]=zip-breakage=file-not-cut
+    [quota-taken-for-a-failure]=zip-breakage=quota-taken-for-a-failure
+    [zip-never-removed]=zip-control=never-removed
+    [sweep-takes-held]=zip-control=sweep-takes-held
+    [last-download-kept]=zip-control=last-download-kept
+    [download-removed-at-once]=zip-control=download-removed-at-once
+    [mark-never-written]=zip-control=mark-never-written
+    [handed-before-mark]=zip-control=handed-before-mark
+    [batch-not-cancelled]=zip-control=batch-not-cancelled
+    [begin-without-deadline]=zip-control=begin-without-deadline
+    [mark-unread-as-absent]=zip-control=mark-unread-as-absent
+    [made-in-store-kept-at-leave]=zip-control=made-in-store-kept-at-leave
+    [zip-making-unheard-at-leave]=zip-control=zip-making-unheard-at-leave
+    [store-error-latched]=zip-control=store-error-latched
+    [names-slugged-for-every-entry]=files-control=names-slugged-for-every-entry
 )
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
-controls_in_each_browser=33
+controls_in_each_browser=65
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -688,6 +732,70 @@ for browser in $browsers; do
         "FAILED: the worker read"
     must_fail recover "$browser" draft-limits-unheld recover-refused-by-the-worker \
         "FAILED: mono.wav: nothing holding"
+    must_fail zip "$browser" zip-estimate-skipped zip-over-the-limit-estimated \
+        "FAILED: stems over the limit: a place was asked for"
+    must_fail zip "$browser" muted-stems-files-left-out zip-stems \
+        "FAILED: the stems: nothing holding"
+    must_fail zip "$browser" muted-track-left-out-of-the-estimate zip-long-muted-stem \
+        "FAILED: the long muted stem: a place was asked for"
+    must_fail zip "$browser" time-read-when-the-place-is-ready zip-stems \
+        "not the command's"
+    must_fail zip "$browser" pattern-read-for-every-part zip-dense-pattern \
+        "FAILED: the dense pattern's parts: the command's frame took"
+    must_fail zip "$browser" pattern-read-for-every-part zip-dense-pattern-repeats \
+        "FAILED: the repeated pattern's parts: the command's frame took"
+    must_fail zip "$browser" names-slugged-for-every-entry zip-shared-long-name \
+        "FAILED: the long shared names' parts: the command's frame took"
+    must_fail zip "$browser" begin-without-deadline zip-begin-never-settles \
+        "FAILED: the beginning that never settles: nothing holding"
+    must_fail zip "$browser" zip-beside-an-unsettled-write zip-twice \
+        "FAILED: a zip beside the unsettled write: nothing holding"
+    must_fail zip "$browser" events-bound-skipped zip-too-many-events \
+        "FAILED: the repeated pattern's stems: a place was asked for"
+    must_fail zip "$browser" repeats-uncounted zip-too-many-events \
+        "FAILED: the repeated pattern's stems: a place was asked for"
+    must_fail zip "$browser" tempo-bound-skipped zip-events-over-tempo \
+        "FAILED: the stems over the tempo map: a place was asked for"
+    must_fail zip "$browser" events-left-out-of-the-tempo-work zip-events-over-tempo \
+        "FAILED: the stems over the tempo map: a place was asked for"
+    must_fail zip "$browser" crc-of-zeros zip-stems \
+        "CRC is not its bytes'"
+    must_fail zip "$browser" size-wrong-in-the-directory zip-stems \
+        "local size is not its directory's"
+    must_fail zip "$browser" bytes-limit-unheld zip-over-the-limit-estimated \
+        "FAILED: stems over the worker's limit: nothing holding"
+    must_fail zip "$browser" entries-limit-unheld zip-too-many-entries \
+        "FAILED: more stems than the worker's limit: nothing holding"
+    must_fail zip "$browser" write-count-unread zip-store-full \
+        "FAILED: a store that writes short: nothing holding"
+    must_fail zip "$browser" file-not-cut zip-stems \
+        "FAILED: the stems: nothing holding"
+    must_fail zip "$browser" quota-taken-for-a-failure zip-store-full \
+        "FAILED: a store that throws: nothing holding"
+    must_fail zip "$browser" zip-never-removed zip-stems \
+        "FAILED: after the write settled: the private directory still holds"
+    must_fail zip "$browser" sweep-takes-held zip-leftovers-swept \
+        "FAILED: after start the private directory holds"
+    must_fail zip "$browser" last-download-kept zip-twice \
+        "FAILED: the WAV's download is still held as the zip's worker runs"
+    must_fail zip "$browser" download-removed-at-once zip-removed-after \
+        "not a zip and its mark"
+    must_fail zip "$browser" mark-never-written zip-removed-after \
+        "not a zip and its mark"
+    must_fail zip "$browser" handed-before-mark zip-removed-after \
+        "FAILED: a download whose mark could not be written was handed over"
+    must_fail zip "$browser" batch-not-cancelled zip-cancelled \
+        "FAILED: the stopped batch: 1 workers are left running"
+    must_fail zip "$browser" mark-unread-as-absent zip-mark-unread \
+        "FAILED: a reload's sweep that could not read the mark took the download inside its hour"
+    must_fail zip "$browser" made-in-store-kept-at-leave zip-page-left \
+        "FAILED: the zip left as its worker answered: not stopped as the page was left"
+    must_fail zip "$browser" zip-making-unheard-at-leave zip-page-left \
+        "FAILED: the zip left while it began: not stopped as the page was left"
+    must_fail zip "$browser" zip-making-unheard-at-leave zip-page-left \
+        "FAILED: the zip left while its file was taken: not stopped as the page was left"
+    must_fail zip "$browser" store-error-latched zip-no-store \
+        "FAILED: a store whose quota refuses the zips' directory, again: nothing holding"
 done
 
 echo

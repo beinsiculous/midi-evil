@@ -43,6 +43,12 @@ pub trait RenderElsewhere {
         beats_per_minute: Option<f64>,
         grid: u8,
     ) -> Box<dyn DraftHandle>;
+
+    /// Whether the front end has storage to make a zip in: `None` until it has found out, which
+    /// it asks once at its start. A front end that keeps every file it makes has.
+    fn keeps_zips(&self) -> Option<bool> {
+        Some(true)
+    }
 }
 
 /// A rhythm drafted from a recording: the project's text, which the application parses and
@@ -89,6 +95,70 @@ pub enum FileMade {
     Midi,
     /// The mix of the request's range, as the desktop renders it to a WAV.
     Wav,
+    /// One zip of the track stems or the arrangement parts the desktop renders to a folder.
+    Zip(ZipOrder),
+}
+
+/// Which of the desktop's two batches a zip holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipBatch {
+    /// A WAV of each track with notes, muted or not.
+    Stems,
+    /// A WAV of each arrangement part with notes.
+    Parts,
+}
+
+/// What a zip's command orders, kept from the command's frame: the batch, the one time every
+/// entry carries, and the limits the worker holds it to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZipOrder {
+    pub batch: ZipBatch,
+    pub modified: LocalTime,
+    pub limit_bytes: u64,
+    pub limit_entries: u64,
+}
+
+/// A local time to the second, as the front end's clock gives it; what a zip's entries are
+/// dated with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LocalTime {
+    pub year: u16,
+    /// From 1.
+    pub month: u8,
+    /// From 1.
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// Why a file made elsewhere was not made: it failed, in a cause the making's own sentence gives
+/// after its prefix, or it was refused, in a sentence of its own.
+#[derive(Debug)]
+pub enum FileNotMade {
+    Failed(RenderError),
+    Refused(ZipRefusal),
+}
+
+/// Why a zip's worker refused its batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipRefusal {
+    /// The archive would be larger than this many bytes.
+    TooLarge { limit_bytes: u64 },
+    /// The batch has more entries than this.
+    TooManyEntries { limit: u64 },
+    /// No track or part of the batch has a note.
+    NothingToExport,
+    /// The browser's storage is full.
+    NoRoom,
+    /// The browser keeps no storage to make the zip in.
+    NoStore,
+}
+
+impl From<RenderError> for FileNotMade {
+    fn from(error: RenderError) -> Self {
+        Self::Failed(error)
+    }
 }
 
 /// A file made elsewhere: the file, held, and the figures its sentence gives.
@@ -99,17 +169,20 @@ pub struct Made {
     pub track_count: usize,
     /// For a MIDI file: the mixer automation the file cannot carry.
     pub native_only_automation_events: usize,
-    /// For a WAV: what the render reported it could not render.
+    /// For a WAV, and summed over a zip's entries: what the render reported it could not render.
     pub unsupported_controller_events: usize,
     pub unsupported_mixer_automation_events: usize,
     pub skipped_drum_notes: usize,
+    /// For a zip: the entries made, and the tracks or parts skipped for having no notes.
+    pub entries_made: usize,
+    pub entries_skipped: usize,
 }
 
 /// One file begun elsewhere.
 pub trait FileHandle {
-    /// Whether it has answered: nothing yet, then once the file made or why it failed. Asked once
-    /// a frame, and never again once it has answered.
-    fn answer(&mut self) -> Option<Result<Made, RenderError>>;
+    /// Whether it has answered: nothing yet, then once the file made, or why it failed or was
+    /// refused. Asked once a frame, and never again once it has answered.
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>>;
 
     /// Stops the making wherever it has got to and lets go of anything it holds, an answer not
     /// yet read among them.
@@ -234,8 +307,8 @@ impl FailedFile {
 }
 
 impl FileHandle for FailedFile {
-    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
-        self.0.take().map(Err)
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>> {
+        self.0.take().map(|error| Err(FileNotMade::Failed(error)))
     }
 
     fn cancel(&mut self) {
@@ -284,6 +357,35 @@ pub(crate) fn gather_every_instrument(
     sources: &dyn InstrumentSources,
 ) -> Result<RenderRequest, RenderError> {
     gather_files(project, sources, 0, None, |_, _| true)
+}
+
+/// The request a zip of `batch` sends: its text, and the files of every track the batch may
+/// render, muted or not, since a stem sounds its track whatever its mute: for stems a track with
+/// a direct note or a part, for parts a track with a part. No pattern is read: a track whose
+/// parts all lack notes is gathered though the worker's plan will skip it. With
+/// `muted_left_out`, a negative control of the gate's, a muted track's files are left out as
+/// `gather` leaves them. A file the sources do not hold, or fail to read, is as `gather` leaves
+/// it.
+pub(crate) fn gather_for_a_zip(
+    project: &Project,
+    sources: &dyn InstrumentSources,
+    batch: ZipBatch,
+    muted_left_out: bool,
+) -> Result<RenderRequest, RenderError> {
+    let rendered: BTreeSet<(SourceKind, &str)> = project
+        .tracks
+        .iter()
+        .filter(|track| !(muted_left_out && track.muted))
+        .filter(|track| match batch {
+            ZipBatch::Stems => !track.notes.is_empty() || !track.parts.is_empty(),
+            ZipBatch::Parts => !track.parts.is_empty(),
+        })
+        .filter_map(|track| project.instruments.get(track.instrument))
+        .map(|instrument| evil_render::instrument_reference(&instrument.source))
+        .collect();
+    gather_files(project, sources, 0, None, |kind, reference| {
+        rendered.contains(&(kind, reference))
+    })
 }
 
 fn gather_files(

@@ -8,6 +8,13 @@
 // after started, and never further than one byte past that size, so a file that grew is found
 // without reading all of it; what was read is said, and the page compares it with the size.
 //
+// A zip's request names a file of the origin's private file system, in the directory the page
+// keeps for made zips. The file is opened here, after started, with a sync access handle, which a
+// dedicated worker alone may have, and the module writes the archive through it as it makes each
+// entry; what the browser refused on the way to it is handed to the module instead, to say
+// whether that is no store, no room or a failure. The module closes the handle; the page removes
+// the file.
+//
 // The handler is set in the first statement, since a message that reaches a worker with none is
 // lost; the glue and the module are loaded after it, the glue by a dynamic import, since a static
 // import is fetched before the first statement runs and one that fails leaves no script at all.
@@ -80,9 +87,15 @@ async function answer(request) {
     say({ kind: "read", bytes: recording.length });
     buffers = [recording];
   }
+  const opened = request.zip ? await openZip(request.zip, zipStandIn(request)) : null;
   let answered;
   try {
-    answered = module.answer_request(request.form, buffers);
+    if (request.zip) {
+      module.set_zip_breakage?.(request.zipBreakage ?? "");
+      answered = module.answer_zip_request(request.form, buffers, opened);
+    } else {
+      answered = module.answer_request(request.form, buffers);
+    }
   } catch {
     stopped = true;
     say({ kind: "stopped", panic });
@@ -107,6 +120,50 @@ async function read(file, size, standIn) {
   } catch {
     return null;
   }
+}
+
+// The zip's file, created empty if it is not there, and its sync access handle; or where and how
+// the browser refused: the store itself, or the file or its handle.
+async function openZip({ directory, name }, standIn) {
+  let store;
+  try {
+    if (standIn?.noStore) throw new DOMException("the gate refuses the private file system", "SecurityError");
+    store = await (await navigator.storage.getDirectory()).getDirectoryHandle(directory, { create: true });
+  } catch (error) {
+    return { refusedAt: "store", error };
+  }
+  try {
+    const file = await store.getFileHandle(name, { create: true });
+    const handle = await file.createSyncAccessHandle();
+    return standIn ? standInHandle(handle, standIn) : handle;
+  } catch (error) {
+    return { refusedAt: "file", error };
+  }
+}
+
+// The handle as the gate's rows ask it to behave in place of a store's own: a file left holding
+// four mebibytes from before, more than any zip its rows make; a store full after `limitBytes`,
+// which writes short as Firefox's does or throws the quota's error.
+function standInHandle(handle, { prefill, limitBytes, throws }) {
+  if (prefill) handle.write(new Uint8Array(4 << 20).fill(0xaa), { at: 0 });
+  if (limitBytes === undefined) return handle;
+  return {
+    write(bytes, options) {
+      const room = Math.max(limitBytes - options.at, 0);
+      if (bytes.length <= room) return handle.write(bytes, options);
+      if (throws) throw new DOMException("the gate's store is full", "QuotaExceededError");
+      return handle.write(bytes.subarray(0, room), options);
+    },
+    truncate: (size) => handle.truncate(size),
+    flush: () => handle.flush(),
+    close: () => handle.close(),
+  };
+}
+
+// What the gate's rows ask of a zip's store, in place of the browser's. Only the gate's build
+// exports its marker, so a visitor's worker opens every file as the browser gives it.
+function zipStandIn(request) {
+  return module.gate_marker ? request.zipStandIn : undefined;
 }
 
 // What the gate's rows ask the read to do in place of the browser's: fail, come up short, never

@@ -1127,6 +1127,6 @@ export const FILES_ROWS = ROWS;
 // What the rows of files made in the worker share with these.
 export {
   ANSWER_MILLISECONDS, answerNo, answerYes, closingAsks, edit, expectQuestion, fixturePath, gateWord, inTheEditor, made,
-  MADE, nameTheNextPrivateFile, newProject, privateNames, privateText, projectMenu, published, reopenWith, save, saidBefore,
+  MADE, nameTheNextPrivateFile, newProject, openFile, privateNames, privateText, projectMenu, published, reopenWith, save, saidBefore,
   saidIn, sentence, untilWritten, wait, writePrivate, writesFor, writesOf,
 };

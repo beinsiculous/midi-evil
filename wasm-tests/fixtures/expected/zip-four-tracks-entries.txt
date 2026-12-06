@@ -1,0 +1,4 @@
+stems 01-lead.wav 551084 2868f16e 19d21fe0
+stems 02-bass.wav 791084 9f1914cb 129b4be8
+stems 04-muted.wav 215084 8b2c0cec 3a25e517
+parts 01-lead__part-0001-riff.wav 167084 718e5efc 4034b072

@@ -1,0 +1,1189 @@
+//! What the browser judges of a zip of track stems or arrangement parts before its place is asked
+//! for, in the command's frame: whether there is anything to export, whether any entry is more
+//! than the worker renders alone, and whether the archive's bytes and its entries are within the
+//! browser's limits. Nothing here lays a part out or reads a pattern's notes more than once:
+//! every pattern is read once, every part and direct note once, and the tempo map is prepared
+//! once and searched, so the whole is linear in the project but for the searches.
+//!
+//! The worker judges the archive's bytes and its entries again, exactly, as it makes them; what
+//! is judged here may refuse a batch the worker would have made, since it counts the tracks and
+//! parts the worker's plan skips for having no notes.
+
+use evil_project::{Part, Pattern, Project, Track};
+
+use super::{
+    EACH_TRACK_MEBIBYTES_A_MINUTE, LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE,
+    REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE,
+};
+use crate::render_elsewhere::ZipBatch;
+
+/// The largest archive the browser makes, in bytes: at it, the whole browser grew by under a
+/// gibibyte over the costliest entry's render, the copy to a place and the download, in both
+/// browsers, the archive written to a file of the origin's private file system as it was made.
+const ZIP_LIMIT_BYTES: u64 = 3 * 1_024 * 1_024 * 1_024;
+
+/// The most entries a zip holds: the most at which the worker's work apart from rendering stayed
+/// under ten minutes on a project at the open limit, and its memory within the bound.
+const ZIP_LIMIT_ENTRIES: u64 = 5_000;
+
+/// The most events one entry may lay out — notes, bends, aftertouch, controllers and mixer
+/// automation, its parts repeated — at which a muted track of that many in a one-minute song
+/// kept the worker within its bound.
+const ZIP_LIMIT_EVENTS: u64 = 5_000_000;
+
+/// The most steps of the tempo map's walk a batch may take, about two minutes of the slower
+/// browser's: each change, for every entry's changes and every event's ends.
+const ZIP_LIMIT_TEMPO_WORK: u64 = 50_000_000_000;
+
+/// The most an entry's render is estimated to cost the worker, in mebibytes: under the WAV's
+/// bound, since one browser keeps its copy of a WAV let go as the zip's worker begins.
+const ZIP_ENTRY_MEBIBYTES: f64 = 768.0;
+
+/// What the zip's worker holds apart from any entry, in mebibytes: a batch of a mebibyte or two
+/// is under the module's own base.
+const ZIP_WORKER_BASE_MEBIBYTES: f64 = 2.0;
+
+/// A minute of sixteen-bit stereo at the rate the estimate's minutes are scaled to.
+const WAV_BYTES_A_MINUTE: f64 = MEASURED_SAMPLE_RATE * 4.0 * 60.0;
+
+/// The header of a WAV the worker encodes: sixteen-bit PCM, two channels.
+pub(crate) const WAV_HEADER_BYTES: u64 = 44;
+
+/// What a stored zip spends on an entry beside its name and its bytes — its local header and its
+/// record in the directory — and on its end record. The pair of `evil-render-worker`'s `zip.rs`,
+/// held to it by a test.
+pub(crate) const ZIP_LOCAL_HEADER_BYTES: u64 = 30;
+pub(crate) const ZIP_DIRECTORY_RECORD_BYTES: u64 = 46;
+pub(crate) const ZIP_END_RECORD_BYTES: u64 = 22;
+
+/// The limits a zip is judged by: the browser's own, or the gate's shrunk ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ZipLimits {
+    pub(crate) bytes: u64,
+    pub(crate) entries: u64,
+}
+
+impl Default for ZipLimits {
+    fn default() -> Self {
+        Self {
+            bytes: ZIP_LIMIT_BYTES,
+            entries: ZIP_LIMIT_ENTRIES,
+        }
+    }
+}
+
+/// What a zip is judged before, or once its request is gathered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZipJudgement {
+    Fits,
+    /// An entry is more than the worker renders alone, lays out more events than it holds, or
+    /// the batch walks the tempo map too far.
+    TooMuchToRender,
+    TooLarge,
+    TooManyEntries,
+}
+
+/// Each way a negative control of the gate's breaks the estimate, to see a row fail; none,
+/// outside the gate's bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct EstimateBroken {
+    pub(crate) muted_tracks_left_out: bool,
+    pub(crate) a_pattern_read_for_every_part: bool,
+    pub(crate) events_unbounded: bool,
+    pub(crate) repeats_uncounted: bool,
+    pub(crate) tempo_work_unbounded: bool,
+    pub(crate) events_left_out_of_the_tempo_work: bool,
+    pub(crate) names_slugged_for_every_entry: bool,
+}
+
+/// What a zip's batch is estimated to be, before its request is gathered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ZipEstimate {
+    /// The tracks or parts, those the worker will skip among them.
+    entries: u64,
+    /// The costliest entry's render, in mebibytes of the worker's memory, its request apart.
+    costliest_entry_mebibytes: f64,
+    /// The most events any one entry lays out.
+    most_events: u64,
+    tempo_work: u64,
+    archive_bytes: u64,
+    broken: EstimateBroken,
+}
+
+impl ZipEstimate {
+    /// The estimate of a zip of `batch` of `project`, or `None` when there is nothing to export:
+    /// no track with a direct note or a part, or for parts no part.
+    pub(crate) fn of(project: &Project, batch: ZipBatch, broken: EstimateBroken) -> Option<Self> {
+        let candidates: Vec<(usize, &Track)> = project
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| match batch {
+                ZipBatch::Stems => !track.notes.is_empty() || !track.parts.is_empty(),
+                ZipBatch::Parts => !track.parts.is_empty(),
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let timing = PreparedTiming::of(project);
+        let patterns: Vec<PatternFacts> = project.patterns.iter().map(PatternFacts::of).collect();
+        // The pattern's facts, and under the gate's control the events the part lays out, counted
+        // by laying it out.
+        let facts_of = |part: &Part| -> (PatternFacts, Option<u64>) {
+            let pattern = project.patterns.get(part.pattern);
+            match pattern {
+                Some(pattern) if broken.a_pattern_read_for_every_part => (
+                    PatternFacts::of(pattern),
+                    Some(laid_out_events(pattern, part)),
+                ),
+                _ => (
+                    patterns.get(part.pattern).copied().unwrap_or_default(),
+                    None,
+                ),
+            }
+        };
+        let mut estimate = Self {
+            entries: 0,
+            costliest_entry_mebibytes: 0.0,
+            most_events: 0,
+            tempo_work: 0,
+            archive_bytes: ZIP_END_RECORD_BYTES,
+            broken,
+        };
+        let mut all_events: u64 = 0;
+        let pattern_slugs: Vec<u64> = match batch {
+            ZipBatch::Stems => Vec::new(),
+            ZipBatch::Parts => project
+                .patterns
+                .iter()
+                .map(|pattern| pattern_slug_bytes(&pattern.name))
+                .collect(),
+        };
+        for (track_index, track) in candidates {
+            let estimated = !(broken.muted_tracks_left_out && track.muted);
+            let (stem_bytes, track_slug) = stem_name_bytes(track_index, &track.name);
+            let parts = track.parts.iter().map(|part| {
+                let (facts, laid_out) = facts_of(part);
+                let repeats = if broken.repeats_uncounted {
+                    1
+                } else {
+                    part.length_ticks.div_ceil(
+                        project
+                            .patterns
+                            .get(part.pattern)
+                            .map_or(1, |pattern| pattern.length_ticks.max(1)),
+                    )
+                };
+                (
+                    part,
+                    PartFacts {
+                        bound_tick: part
+                            .start_tick
+                            .saturating_add(part.length_ticks)
+                            .saturating_add(facts.longest_note_ticks),
+                        events: laid_out.unwrap_or(repeats.saturating_mul(facts.events)),
+                    },
+                )
+            });
+            match batch {
+                ZipBatch::Stems => {
+                    let mut bound_tick = track
+                        .notes
+                        .iter()
+                        .map(|note| note.start_tick.saturating_add(note.duration_ticks))
+                        .max()
+                        .unwrap_or(0);
+                    let mut events = direct_events(track);
+                    for (_, part) in parts {
+                        bound_tick = bound_tick.max(part.bound_tick);
+                        events = events.saturating_add(part.events);
+                    }
+                    let name_bytes = if broken.names_slugged_for_every_entry {
+                        evil_render::stem_file_name(track_index, &track.name).len() as u64
+                    } else {
+                        stem_bytes
+                    };
+                    let bytes = timing.minutes_to(bound_tick) * WAV_BYTES_A_MINUTE;
+                    estimate.count(name_bytes, bytes, events, &mut all_events);
+                    if estimated {
+                        estimate.charge(&timing, 0, bound_tick, events);
+                    }
+                }
+                ZipBatch::Parts => {
+                    for (part_index, (part, facts)) in parts.enumerate() {
+                        let name_bytes = if broken.names_slugged_for_every_entry {
+                            let pattern_name = project
+                                .patterns
+                                .get(part.pattern)
+                                .map_or("", |pattern| pattern.name.as_str());
+                            evil_render::part_file_name(
+                                track_index,
+                                &track.name,
+                                part_index,
+                                pattern_name,
+                            )
+                            .len() as u64
+                        } else {
+                            let pattern_slug = pattern_slugs
+                                .get(part.pattern)
+                                .copied()
+                                .unwrap_or(FALLBACK_PART_SLUG_BYTES);
+                            part_name_bytes(track_index, track_slug, part_index, pattern_slug)
+                        };
+                        let end_tick = part.start_tick.saturating_add(part.length_ticks);
+                        let bytes = (timing.minutes_to(end_tick)
+                            - timing.minutes_to(part.start_tick))
+                            * WAV_BYTES_A_MINUTE;
+                        estimate.count(name_bytes, bytes, facts.events, &mut all_events);
+                        if estimated {
+                            estimate.charge(
+                                &timing,
+                                part.start_tick,
+                                facts.bound_tick,
+                                facts.events,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Each change walked again for every entry's own changes, and for both ends of each
+        // event: the render turns each to seconds from the map's start.
+        let changes = timing.changes();
+        let walked = if broken.events_left_out_of_the_tempo_work {
+            0
+        } else {
+            all_events.saturating_mul(2)
+        };
+        estimate.tempo_work = changes.saturating_mul(
+            estimate
+                .entries
+                .saturating_mul(changes)
+                .saturating_add(walked),
+        );
+        Some(estimate)
+    }
+
+    /// Counts one entry whose name is `name_bytes` long and about `bytes` of sound, laying out
+    /// `events`.
+    fn count(&mut self, name_bytes: u64, bytes: f64, events: u64, all_events: &mut u64) {
+        let entry_bytes = ZIP_LOCAL_HEADER_BYTES
+            .saturating_add(ZIP_DIRECTORY_RECORD_BYTES)
+            .saturating_add(name_bytes.saturating_mul(2))
+            .saturating_add(WAV_HEADER_BYTES)
+            .saturating_add(bytes.max(0.0).ceil() as u64);
+        self.entries = self.entries.saturating_add(1);
+        self.archive_bytes = self.archive_bytes.saturating_add(entry_bytes);
+        *all_events = all_events.saturating_add(events);
+    }
+
+    /// Charges the worker for an entry rendered alone from the song's start to `bound_tick`,
+    /// keeping the sound from `kept_from_tick`: the WAV's terms, one track the longest and the
+    /// only one, no silence past it.
+    fn charge(
+        &mut self,
+        timing: &PreparedTiming,
+        kept_from_tick: u64,
+        bound_tick: u64,
+        events: u64,
+    ) {
+        let length = timing.minutes_to(bound_tick);
+        let kept = (length - timing.minutes_to(kept_from_tick)).max(0.0);
+        let mebibytes = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * length
+            + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
+            + ZIP_WORKER_BASE_MEBIBYTES;
+        self.costliest_entry_mebibytes = self.costliest_entry_mebibytes.max(mebibytes);
+        self.most_events = self.most_events.max(events);
+    }
+
+    /// Whether the batch fits `limits` and the worker, its request of `request_bytes` sent to
+    /// every entry's render.
+    pub(crate) fn judge(&self, limits: ZipLimits, request_bytes: usize) -> ZipJudgement {
+        let request_mebibytes = request_bytes as f64 / 1_048_576.0;
+        if self.entries > limits.entries {
+            ZipJudgement::TooManyEntries
+        } else if self.costliest_entry_mebibytes + REQUEST_TIMES_OVER * request_mebibytes
+            > ZIP_ENTRY_MEBIBYTES
+            || (!self.broken.events_unbounded && self.most_events > ZIP_LIMIT_EVENTS)
+            || (!self.broken.tempo_work_unbounded && self.tempo_work > ZIP_LIMIT_TEMPO_WORK)
+        {
+            ZipJudgement::TooMuchToRender
+        } else if self.archive_bytes > limits.bytes {
+            ZipJudgement::TooLarge
+        } else {
+            ZipJudgement::Fits
+        }
+    }
+}
+
+/// The byte length of a part's name when its pattern is missing: evil-render's fallback slug.
+const FALLBACK_PART_SLUG_BYTES: u64 = "part".len() as u64;
+/// What a name holds besides its slugs: `.wav` after them.
+const WAV_SUFFIX_BYTES: u64 = ".wav".len() as u64;
+
+/// A count shown with at least `width` digits, as a file name's `{:0width$}` writes it.
+fn digits(count: usize, width: u64) -> u64 {
+    (count.checked_ilog10().unwrap_or(0) as u64 + 1).max(width)
+}
+
+/// A track's stem's name's length and its slug's, the name made once by evil-render itself: a
+/// name of megabytes is read once a track, never once an entry.
+fn stem_name_bytes(track_index: usize, track_name: &str) -> (u64, u64) {
+    let stem = evil_render::stem_file_name(track_index, track_name).len() as u64;
+    // `{:02}-{slug}.wav`
+    (
+        stem,
+        stem - digits(track_index + 1, 2) - 1 - WAV_SUFFIX_BYTES,
+    )
+}
+
+/// A pattern's slug's length in a part's name, the name made once by evil-render itself.
+fn pattern_slug_bytes(pattern_name: &str) -> u64 {
+    // `01-track__part-0001-{slug}.wav`
+    let around = "01-track__part-0001-".len() as u64 + WAV_SUFFIX_BYTES;
+    evil_render::part_file_name(0, "", 0, pattern_name).len() as u64 - around
+}
+
+/// A part's name's length, `{:02}-{track}__part-{:04}-{pattern}.wav`, from its slugs' lengths.
+fn part_name_bytes(
+    track_index: usize,
+    track_slug: u64,
+    part_index: usize,
+    pattern_slug: u64,
+) -> u64 {
+    digits(track_index + 1, 2)
+        + 1
+        + track_slug
+        + "__part-".len() as u64
+        + digits(part_index + 1, 4)
+        + 1
+        + pattern_slug
+        + WAV_SUFFIX_BYTES
+}
+
+/// What a part lays out, without laying it out.
+struct PartFacts {
+    /// Where its sound may last ring: its end and its pattern's longest note past it, since a
+    /// note may begin at its last tick.
+    bound_tick: u64,
+    events: u64,
+}
+
+/// What a part needs of its pattern, read once a pattern.
+#[derive(Debug, Clone, Copy, Default)]
+struct PatternFacts {
+    longest_note_ticks: u64,
+    /// Every kind of event `expand_part` lays out for each repeat.
+    events: u64,
+}
+
+impl PatternFacts {
+    fn of(pattern: &Pattern) -> Self {
+        Self {
+            longest_note_ticks: pattern
+                .notes
+                .iter()
+                .map(|note| note.duration_ticks)
+                .max()
+                .unwrap_or(0),
+            events: [
+                pattern.notes.len(),
+                pattern.pitch_bends.len(),
+                pattern.aftertouch.len(),
+                pattern.controllers.len(),
+                pattern.mixer_automation.len(),
+            ]
+            .iter()
+            .map(|count| *count as u64)
+            .fold(0, u64::saturating_add),
+        }
+    }
+}
+
+/// The events a part lays out, counted by laying out every repeat of its pattern event by event:
+/// what the estimate must never do, the gate's control's mistake, costing the parts times their
+/// repeats times the pattern's events.
+fn laid_out_events(pattern: &Pattern, part: &Part) -> u64 {
+    let length_ticks = pattern.length_ticks.max(1);
+    let mut events: u64 = 0;
+    let mut repeat_tick: u64 = 0;
+    while repeat_tick < part.length_ticks {
+        let inside = |tick: u64| repeat_tick.saturating_add(tick) < part.length_ticks;
+        events += pattern
+            .notes
+            .iter()
+            .filter(|note| inside(note.start_tick))
+            .count() as u64
+            + pattern
+                .pitch_bends
+                .iter()
+                .filter(|event| inside(event.tick))
+                .count() as u64
+            + pattern
+                .aftertouch
+                .iter()
+                .filter(|event| inside(event.tick))
+                .count() as u64
+            + pattern
+                .controllers
+                .iter()
+                .filter(|event| inside(event.tick))
+                .count() as u64
+            + pattern
+                .mixer_automation
+                .iter()
+                .filter(|event| inside(event.tick))
+                .count() as u64;
+        repeat_tick = repeat_tick.saturating_add(length_ticks);
+    }
+    events
+}
+
+/// A track's own events, its parts apart.
+fn direct_events(track: &Track) -> u64 {
+    [
+        track.notes.len(),
+        track.pitch_bends.len(),
+        track.aftertouch.len(),
+        track.controllers.len(),
+        track.mixer_automation.len(),
+    ]
+    .iter()
+    .map(|count| *count as u64)
+    .fold(0, u64::saturating_add)
+}
+
+/// The project's tempo map turned to seconds once, so a tick is turned to minutes by a search
+/// rather than a walk: each change's tick, the seconds from the song's start to it, and the tempo
+/// from it on, summed in the order `Performance::seconds_at` sums them.
+struct PreparedTiming {
+    changes: Vec<(u64, f64, u32)>,
+    ticks_per_quarter: f64,
+    sample_rate: f64,
+}
+
+impl PreparedTiming {
+    /// The project's map; an invalid one counts nothing, which the render refuses and says why.
+    fn of(project: &Project) -> Self {
+        let mut changes = Vec::new();
+        let mut ticks_per_quarter = 1.0;
+        if let Ok(timing) = project.timing() {
+            ticks_per_quarter = f64::from(timing.ticks_per_quarter);
+            let mut elapsed = 0.0;
+            let mut previous_tick = 0;
+            let mut microseconds = 500_000;
+            changes.reserve(timing.tempo_changes.len());
+            for change in &timing.tempo_changes {
+                if change.tick != 0 {
+                    elapsed += (change.tick - previous_tick) as f64 * f64::from(microseconds)
+                        / (ticks_per_quarter * 1_000_000.0);
+                    previous_tick = change.tick;
+                }
+                microseconds = change.microseconds_per_quarter;
+                changes.push((previous_tick, elapsed, microseconds));
+            }
+        }
+        Self {
+            changes,
+            ticks_per_quarter,
+            sample_rate: f64::from(project.sample_rate),
+        }
+    }
+
+    /// The steps of one walk of the map, its first tempo among them.
+    fn changes(&self) -> u64 {
+        self.changes.len() as u64
+    }
+
+    /// As `platform::minutes_to`.
+    fn minutes_to(&self, tick: u64) -> f64 {
+        let after = self
+            .changes
+            .partition_point(|(change_tick, _, _)| *change_tick <= tick);
+        let Some((change_tick, elapsed, microseconds)) = after
+            .checked_sub(1)
+            .and_then(|index| self.changes.get(index))
+        else {
+            return 0.0;
+        };
+        let seconds = elapsed
+            + (tick - change_tick) as f64 * f64::from(*microseconds)
+                / (self.ticks_per_quarter * 1_000_000.0);
+        seconds * self.sample_rate / MEASURED_SAMPLE_RATE / 60.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evil_project::{ControllerEvent, Instrument, Note, PitchBend, TempoChange};
+
+    fn note(start_tick: u64, duration_ticks: u64) -> Note {
+        Note {
+            pitch: 60,
+            velocity: 100,
+            start_tick,
+            duration_ticks,
+        }
+    }
+
+    /// A project at 120 beats a minute, 48 kHz, so 480 ticks are half a second.
+    fn project() -> Project {
+        let mut project = Project::new("Zip");
+        project.sample_rate = 48_000;
+        project
+    }
+
+    fn add_track(project: &mut Project, name: &str, track: Track) -> usize {
+        let instrument = project
+            .add_instrument(Instrument::synth(name, "lead"))
+            .unwrap();
+        project
+            .add_track(Track {
+                name: name.to_owned(),
+                instrument,
+                ..track
+            })
+            .unwrap();
+        project.tracks.len() - 1
+    }
+
+    fn pattern(project: &mut Project, length_ticks: u64, notes: Vec<Note>) -> usize {
+        project
+            .add_pattern(Pattern {
+                name: "Pattern".to_owned(),
+                length_ticks,
+                notes,
+                ..Pattern::default()
+            })
+            .unwrap()
+    }
+
+    fn part(pattern: usize, start_tick: u64, length_ticks: u64) -> Part {
+        Part {
+            pattern,
+            start_tick,
+            length_ticks,
+        }
+    }
+
+    fn estimate(project: &Project, batch: ZipBatch) -> ZipEstimate {
+        ZipEstimate::of(project, batch, EstimateBroken::default()).unwrap()
+    }
+
+    /// Minutes at 120 beats a minute.
+    fn minutes(ticks: u64) -> f64 {
+        ticks as f64 / 480.0 / 2.0 / 60.0
+    }
+
+    #[test]
+    fn the_headers_counted_are_the_workers_own() {
+        use evil_render_worker::zip;
+        assert_eq!(ZIP_LOCAL_HEADER_BYTES, zip::LOCAL_HEADER_BYTES);
+        assert_eq!(ZIP_DIRECTORY_RECORD_BYTES, zip::DIRECTORY_RECORD_BYTES);
+        assert_eq!(ZIP_END_RECORD_BYTES, zip::END_RECORD_BYTES);
+        let sound = evil_synth::StereoSound {
+            left: vec![0.0; 100],
+            right: vec![0.0; 100],
+            sample_rate: 48_000,
+        };
+        assert_eq!(
+            sound.to_wav_bytes().unwrap().len() as u64,
+            WAV_HEADER_BYTES + 100 * 4
+        );
+    }
+
+    #[test]
+    fn nothing_to_export_is_no_track_with_a_note_or_a_part_and_for_parts_no_part() {
+        let mut empty = project();
+        add_track(&mut empty, "Silent", Track::default());
+        assert!(ZipEstimate::of(&empty, ZipBatch::Stems, EstimateBroken::default()).is_none());
+        let mut direct = project();
+        add_track(
+            &mut direct,
+            "Direct",
+            Track {
+                notes: vec![note(0, 480)],
+                ..Track::default()
+            },
+        );
+        assert!(ZipEstimate::of(&direct, ZipBatch::Stems, EstimateBroken::default()).is_some());
+        assert!(ZipEstimate::of(&direct, ZipBatch::Parts, EstimateBroken::default()).is_none());
+        // A part whose pattern has no note is still a part: the worker's plan finds it empty.
+        let mut empty_part = project();
+        let silent = pattern(&mut empty_part, 1_920, Vec::new());
+        add_track(
+            &mut empty_part,
+            "Parts",
+            Track {
+                parts: vec![part(silent, 0, 1_920)],
+                ..Track::default()
+            },
+        );
+        assert_eq!(estimate(&empty_part, ZipBatch::Parts).entries, 1);
+        assert_eq!(estimate(&empty_part, ZipBatch::Stems).entries, 1);
+    }
+
+    #[test]
+    fn a_parts_bound_is_its_end_and_its_patterns_longest_note_and_a_tracks_the_later_of_its_own() {
+        let mut project = project();
+        // A one-beat part whose pattern's note lasts a minute: it may ring a minute past the part.
+        let long_note = pattern(&mut project, 480, vec![note(0, 480), note(0, 57_600)]);
+        add_track(
+            &mut project,
+            "Short part",
+            Track {
+                notes: vec![note(0, 480)],
+                parts: vec![part(long_note, 960, 480)],
+                ..Track::default()
+            },
+        );
+        let parts = estimate(&project, ZipBatch::Parts);
+        let bound = 960 + 480 + 57_600;
+        let expected = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE)
+            * minutes(bound)
+            + WAV_BYTES_MEBIBYTES_A_MINUTE * (minutes(bound) - minutes(960))
+            + ZIP_WORKER_BASE_MEBIBYTES;
+        assert!(
+            (parts.costliest_entry_mebibytes - expected).abs() < 1e-9,
+            "{} {expected}",
+            parts.costliest_entry_mebibytes
+        );
+        let stems = estimate(&project, ZipBatch::Stems);
+        let expected = (LONGEST_TRACK_MEBIBYTES_A_MINUTE
+            + EACH_TRACK_MEBIBYTES_A_MINUTE
+            + WAV_BYTES_MEBIBYTES_A_MINUTE)
+            * minutes(bound)
+            + ZIP_WORKER_BASE_MEBIBYTES;
+        assert!((stems.costliest_entry_mebibytes - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_stem_is_refused_from_about_seven_minutes_of_its_track_muted_or_not() {
+        for muted in [false, true] {
+            for (minutes_long, fits) in [(7, true), (8, false)] {
+                let mut project = project();
+                add_track(
+                    &mut project,
+                    "Long",
+                    Track {
+                        muted,
+                        notes: vec![note(0, minutes_long * 60 * 2 * 480)],
+                        ..Track::default()
+                    },
+                );
+                add_track(
+                    &mut project,
+                    "Short",
+                    Track {
+                        notes: vec![note(0, 480)],
+                        ..Track::default()
+                    },
+                );
+                let judged = estimate(&project, ZipBatch::Stems).judge(ZipLimits::default(), 0);
+                assert_eq!(
+                    judged == ZipJudgement::Fits,
+                    fits,
+                    "{minutes_long} minutes, muted {muted}: {judged:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_request_is_charged_three_times_over_to_the_costliest_entry() {
+        let mut project = project();
+        add_track(
+            &mut project,
+            "Long",
+            Track {
+                notes: vec![note(0, 7 * 60 * 2 * 480)],
+                ..Track::default()
+            },
+        );
+        let estimate = estimate(&project, ZipBatch::Stems);
+        assert_eq!(estimate.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+        assert_eq!(
+            estimate.judge(ZipLimits::default(), 10 * 1_048_576),
+            ZipJudgement::TooMuchToRender
+        );
+    }
+
+    #[test]
+    fn a_parts_events_are_its_repeats_the_last_partial_one_whole_by_every_kind_of_its_patterns() {
+        let mut project = project();
+        let busy = project
+            .add_pattern(Pattern {
+                name: "Busy".to_owned(),
+                length_ticks: 100,
+                notes: vec![note(0, 10), note(50, 10)],
+                pitch_bends: vec![PitchBend { tick: 5, value: 1 }],
+                controllers: vec![
+                    ControllerEvent {
+                        tick: 5,
+                        controller: 1,
+                        value: 1,
+                    },
+                    ControllerEvent {
+                        tick: 99,
+                        controller: 11,
+                        value: 1,
+                    },
+                ],
+                ..Pattern::default()
+            })
+            .unwrap();
+        add_track(
+            &mut project,
+            "Parts",
+            Track {
+                notes: vec![note(0, 10)],
+                controllers: vec![ControllerEvent {
+                    tick: 0,
+                    controller: 1,
+                    value: 0,
+                }],
+                // Two and a half repeats, counted three; and one of exactly two.
+                parts: vec![part(busy, 0, 250), part(busy, 1_000, 200)],
+                ..Track::default()
+            },
+        );
+        assert_eq!(estimate(&project, ZipBatch::Parts).most_events, 3 * 5);
+        assert_eq!(
+            estimate(&project, ZipBatch::Stems).most_events,
+            2 + 3 * 5 + 2 * 5
+        );
+        let uncounted = ZipEstimate::of(
+            &project,
+            ZipBatch::Parts,
+            EstimateBroken {
+                repeats_uncounted: true,
+                ..EstimateBroken::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(uncounted.most_events, 5);
+    }
+
+    /// A muted track of `parts` parts, each repeating a one-tick pattern of one note over
+    /// `length_ticks`, in a short song.
+    fn repeated(parts: usize, length_ticks: u64) -> Project {
+        let mut project = project();
+        // Ticks as fine as a project has, so five million of them are well under a minute.
+        project.ticks_per_quarter = u16::MAX;
+        let tick = pattern(&mut project, 1, vec![note(0, 1)]);
+        add_track(
+            &mut project,
+            "Repeats",
+            Track {
+                muted: true,
+                parts: (0..parts).map(|_| part(tick, 0, length_ticks)).collect(),
+                ..Track::default()
+            },
+        );
+        project
+    }
+
+    #[test]
+    fn an_entry_over_the_events_limit_is_too_much_and_a_batch_is_judged_by_its_own_entries() {
+        let at = estimate(&repeated(1, ZIP_LIMIT_EVENTS), ZipBatch::Parts);
+        assert_eq!(at.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+        let over = estimate(&repeated(1, ZIP_LIMIT_EVENTS + 1), ZipBatch::Parts);
+        assert_eq!(
+            over.judge(ZipLimits::default(), 0),
+            ZipJudgement::TooMuchToRender
+        );
+        // Three parts each within the limit, whose track's sum is not: their parts are made, and
+        // their stem is not.
+        let three = repeated(3, ZIP_LIMIT_EVENTS / 2);
+        assert_eq!(
+            estimate(&three, ZipBatch::Parts).judge(ZipLimits::default(), 0),
+            ZipJudgement::Fits
+        );
+        assert_eq!(
+            estimate(&three, ZipBatch::Stems).judge(ZipLimits::default(), 0),
+            ZipJudgement::TooMuchToRender
+        );
+        let unbounded = ZipEstimate::of(
+            &repeated(1, ZIP_LIMIT_EVENTS + 1),
+            ZipBatch::Parts,
+            EstimateBroken {
+                events_unbounded: true,
+                ..EstimateBroken::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(unbounded.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+    }
+
+    /// `tracks` tracks of one note each over `changes` tempo changes, one every beat.
+    fn over_tempo_changes(tracks: usize, changes: u64) -> Project {
+        let mut project = project();
+        project.tempo_changes = (1..=changes)
+            .map(|change| TempoChange {
+                tick: change * 480,
+                bpm: if change % 2 == 0 { 120.0 } else { 121.0 },
+            })
+            .collect();
+        for track in 0..tracks {
+            add_track(
+                &mut project,
+                &format!("Track {track}"),
+                Track {
+                    notes: vec![note(0, 480)],
+                    ..Track::default()
+                },
+            );
+        }
+        project
+    }
+
+    #[test]
+    fn the_tempo_maps_work_is_its_changes_by_the_entries_changes_and_twice_their_events() {
+        let project = over_tempo_changes(3, 9);
+        let estimate = estimate(&project, ZipBatch::Stems);
+        // Ten steps a walk, the first tempo among them; three entries of one note each.
+        assert_eq!(estimate.tempo_work, 10 * (3 * 10 + 2 * 3));
+        let left_out = ZipEstimate::of(
+            &project,
+            ZipBatch::Stems,
+            EstimateBroken {
+                events_left_out_of_the_tempo_work: true,
+                ..EstimateBroken::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(left_out.tempo_work, 10 * (3 * 10));
+    }
+
+    #[test]
+    fn thirty_eight_stems_over_thirty_six_thousand_changes_pass_and_more_do_not() {
+        assert_eq!(
+            estimate(&over_tempo_changes(38, 36_000), ZipBatch::Stems)
+                .judge(ZipLimits::default(), 0),
+            ZipJudgement::Fits
+        );
+        let over = over_tempo_changes(39, 36_000);
+        assert_eq!(
+            estimate(&over, ZipBatch::Stems).judge(ZipLimits::default(), 0),
+            ZipJudgement::TooMuchToRender
+        );
+        let unbounded = ZipEstimate::of(
+            &over,
+            ZipBatch::Stems,
+            EstimateBroken {
+                tempo_work_unbounded: true,
+                ..EstimateBroken::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(unbounded.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+    }
+
+    #[test]
+    fn five_thousand_one_note_parts_over_three_thousand_changes_pass() {
+        let mut project = over_tempo_changes(0, 3_000);
+        let one = pattern(&mut project, 480, vec![note(0, 480)]);
+        add_track(
+            &mut project,
+            "Parts",
+            Track {
+                muted: true,
+                // Each at the song's start: a part is rendered from there, so a late one costs
+                // the worker the minutes before it.
+                parts: (0..5_000).map(|_| part(one, 0, 480)).collect(),
+                ..Track::default()
+            },
+        );
+        assert_eq!(
+            estimate(&project, ZipBatch::Parts).judge(ZipLimits::default(), 0),
+            ZipJudgement::Fits
+        );
+    }
+
+    #[test]
+    fn the_prepared_map_turns_ticks_to_the_minutes_the_walk_does() {
+        let project = over_tempo_changes(1, 200);
+        let timing = PreparedTiming::of(&project);
+        for tick in [0, 1, 479, 480, 481, 50_000, 96_000, 96_001, 1_000_000] {
+            assert_eq!(
+                timing.minutes_to(tick),
+                super::super::minutes_to(&project, tick)
+            );
+        }
+        let mut invalid = project.clone();
+        invalid.tempo_changes[0].tick = 0;
+        assert_eq!(PreparedTiming::of(&invalid).minutes_to(96_000), 0.0);
+    }
+
+    #[test]
+    fn the_archives_bytes_are_each_entrys_minutes_at_the_projects_rate_with_the_headers() {
+        let mut project = project();
+        project.sample_rate = 44_100;
+        let one = pattern(&mut project, 480, vec![note(0, 480)]);
+        add_track(
+            &mut project,
+            "A",
+            Track {
+                notes: vec![note(0, 480 * 120)],
+                parts: vec![part(one, 0, 480 * 2)],
+                ..Track::default()
+            },
+        );
+        add_track(
+            &mut project,
+            "B",
+            Track {
+                parts: vec![part(one, 480 * 4, 480)],
+                ..Track::default()
+            },
+        );
+        let sound = |seconds: f64| (seconds * 44_100.0 * 4.0) as u64;
+        let header = |name: &str| {
+            ZIP_LOCAL_HEADER_BYTES
+                + ZIP_DIRECTORY_RECORD_BYTES
+                + 2 * name.len() as u64
+                + WAV_HEADER_BYTES
+        };
+        // Each entry's sound is rounded up from the minutes: a byte or two over, never under.
+        let within_rounding = |estimated: u64, exact: u64| {
+            assert!(
+                (exact..=exact + 2).contains(&estimated),
+                "{estimated} for {exact}"
+            );
+        };
+        let stems = estimate(&project, ZipBatch::Stems);
+        // A stem runs from the song's start to its track's bound, the second track's its part's
+        // end and its pattern's longest note.
+        within_rounding(
+            stems.archive_bytes,
+            ZIP_END_RECORD_BYTES
+                + header("01-a.wav")
+                + sound(60.0)
+                + header("02-b.wav")
+                + sound(2.0 + 0.5 + 0.5),
+        );
+        // A part is its own length.
+        let parts = estimate(&project, ZipBatch::Parts);
+        within_rounding(
+            parts.archive_bytes,
+            ZIP_END_RECORD_BYTES
+                + header("01-a__part-0001-pattern.wav")
+                + sound(1.0)
+                + header("02-b__part-0001-pattern.wav")
+                + sound(0.5),
+        );
+        let limits = ZipLimits {
+            bytes: parts.archive_bytes,
+            entries: 2,
+        };
+        assert_eq!(parts.judge(limits, 0), ZipJudgement::Fits);
+        let smaller = ZipLimits {
+            bytes: parts.archive_bytes - 1,
+            entries: 2,
+        };
+        assert_eq!(parts.judge(smaller, 0), ZipJudgement::TooLarge);
+        let fewer = ZipLimits {
+            bytes: u64::MAX,
+            entries: 1,
+        };
+        assert_eq!(parts.judge(fewer, 0), ZipJudgement::TooManyEntries);
+    }
+
+    #[test]
+    fn a_muted_track_left_out_of_the_estimate_lets_its_long_stem_through() {
+        let mut project = project();
+        add_track(
+            &mut project,
+            "Long",
+            Track {
+                muted: true,
+                notes: vec![note(0, 10 * 60 * 2 * 480)],
+                ..Track::default()
+            },
+        );
+        assert_eq!(
+            estimate(&project, ZipBatch::Stems).judge(ZipLimits::default(), 0),
+            ZipJudgement::TooMuchToRender
+        );
+        let broken = EstimateBroken {
+            muted_tracks_left_out: true,
+            ..EstimateBroken::default()
+        };
+        assert_eq!(
+            ZipEstimate::of(&project, ZipBatch::Stems, broken)
+                .unwrap()
+                .judge(ZipLimits::default(), 0),
+            ZipJudgement::Fits
+        );
+    }
+
+    #[test]
+    fn the_estimate_reads_each_pattern_once_however_many_parts_share_it() {
+        // Twenty thousand parts of a pattern of twenty thousand notes: four hundred million
+        // notes, were each part to read its pattern. Read once a pattern, it is quick.
+        let mut project = project();
+        let notes = (0..20_000).map(|index| note(index, 1)).collect();
+        let dense = pattern(&mut project, 20_000, notes);
+        add_track(
+            &mut project,
+            "Dense",
+            Track {
+                parts: (0..20_000).map(|index| part(dense, index, 1)).collect(),
+                ..Track::default()
+            },
+        );
+        let started = std::time::Instant::now();
+        let estimate = estimate(&project, ZipBatch::Parts);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(estimate.entries, 20_000);
+    }
+
+    #[test]
+    fn the_controls_lay_out_counts_the_events_of_whole_repeats_and_never_more_than_the_estimate() {
+        // The gate's control is to cost what laying every part out costs, not to answer otherwise:
+        // a part of whole repeats lays out the events the estimate counts, and a part that cuts
+        // its last repeat short lays out fewer than the estimate's bound.
+        for (part_ticks, laid_out) in [(2_880, 2_880), (2_885, 2_885)] {
+            let mut project = project();
+            let packed = pattern(
+                &mut project,
+                10,
+                (0..10).map(|tick| note(tick, 1)).collect(),
+            );
+            add_track(
+                &mut project,
+                "Packed",
+                Track {
+                    parts: vec![part(packed, 0, part_ticks)],
+                    ..Track::default()
+                },
+            );
+            let counted = estimate(&project, ZipBatch::Parts).most_events;
+            let broken = EstimateBroken {
+                a_pattern_read_for_every_part: true,
+                ..EstimateBroken::default()
+            };
+            let by_laying_out = ZipEstimate::of(&project, ZipBatch::Parts, broken)
+                .unwrap()
+                .most_events;
+            assert_eq!(by_laying_out, laid_out);
+            assert_eq!(counted, part_ticks.div_ceil(10) * 10);
+            assert!(by_laying_out <= counted);
+        }
+    }
+
+    /// Names no slug reads well: empty, all separators, beyond ASCII, controls, over the slug's
+    /// bound, and the bound's edge where a separator falls at its last byte.
+    const HOSTILE_NAMES: [&str; 9] = [
+        "",
+        "///",
+        "a/b\\c:d",
+        "..",
+        "ctl\u{1}\u{1f}\u{7f}",
+        "éééé",
+        "Long xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstu x yz",
+        "Twin",
+    ];
+
+    #[test]
+    fn each_names_length_is_evil_renders_names_length() {
+        for track_index in [0, 8, 9, 98, 99, 999, 12_345] {
+            for track_name in HOSTILE_NAMES {
+                let (stem, track_slug) = stem_name_bytes(track_index, track_name);
+                assert_eq!(
+                    stem,
+                    evil_render::stem_file_name(track_index, track_name).len() as u64,
+                    "{track_index} {track_name:?}"
+                );
+                for part_index in [0, 8, 9, 998, 9_998, 9_999, 123_456] {
+                    for pattern_name in HOSTILE_NAMES {
+                        let name = evil_render::part_file_name(
+                            track_index,
+                            track_name,
+                            part_index,
+                            pattern_name,
+                        );
+                        assert_eq!(
+                            part_name_bytes(
+                                track_index,
+                                track_slug,
+                                part_index,
+                                pattern_slug_bytes(pattern_name)
+                            ),
+                            name.len() as u64,
+                            "{name}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_name_shared_by_every_part_is_slugged_once() {
+        // Five thousand parts of one pattern on one track, both named by four mebibytes of
+        // separators, which a slug reads to their end: twenty gigabytes read, were each entry
+        // slugged; read once a name, it is quick.
+        let mut project = project();
+        let long = "-".repeat(4 * 1_048_576);
+        let beat = pattern(&mut project, 480, vec![note(0, 480)]);
+        project.patterns[beat].name = long.clone();
+        add_track(
+            &mut project,
+            &long,
+            Track {
+                parts: (0..5_000).map(|_| part(beat, 0, 480)).collect(),
+                ..Track::default()
+            },
+        );
+        let started = std::time::Instant::now();
+        let estimate = estimate(&project, ZipBatch::Parts);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(estimate.entries, 5_000);
+    }
+
+    #[test]
+    fn names_slugged_once_count_the_bytes_names_slugged_for_every_entry_do() {
+        let mut project = project();
+        for (index, name) in HOSTILE_NAMES.iter().enumerate() {
+            let pattern = pattern(&mut project, 480, vec![note(0, 480)]);
+            project.patterns[pattern].name = (*name).to_owned();
+            add_track(
+                &mut project,
+                &format!("{name}."),
+                Track {
+                    notes: vec![note(0, 480)],
+                    parts: (0..=index).map(|_| part(pattern, 0, 480)).collect(),
+                    ..Track::default()
+                },
+            );
+        }
+        for batch in [ZipBatch::Stems, ZipBatch::Parts] {
+            let slugged = ZipEstimate::of(
+                &project,
+                batch,
+                EstimateBroken {
+                    names_slugged_for_every_entry: true,
+                    ..EstimateBroken::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                estimate(&project, batch).archive_bytes,
+                slugged.archive_bytes,
+                "{batch:?}"
+            );
+        }
+    }
+}

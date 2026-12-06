@@ -219,18 +219,23 @@ function openWith(probe, query) {
 }
 
 // The browser's resident memory sampled every fifth of a second until the returned function is
-// called, which gives the most it read, in mebibytes.
-function sampleResident() {
+// called, which gives the most it read, in mebibytes; its `soFar` gives the most read until then
+// and goes on sampling.
+export function sampleResident() {
   let most = browserResidentKibibytes();
   const timer = setInterval(() => {
     most = Math.max(most, browserResidentKibibytes());
   }, 200);
   // A row that stops before it reads the most must not keep the probe from ending.
   timer.unref();
-  return () => {
+  const mostSoFar = () => Math.round(Math.max(most, browserResidentKibibytes()) / 1024);
+  const stopped = () => {
     clearInterval(timer);
-    return Math.round(Math.max(most, browserResidentKibibytes()) / 1024);
+    return mostSoFar();
   };
+  // A mark along the way, the sampling going on.
+  stopped.soFar = mostSoFar;
+  return stopped;
 }
 
 function transportPhase(probe) {
@@ -1225,3 +1230,6 @@ async function expectNameAndPlace(probe, name) {
 }
 
 export const MADE_FILES_ROWS = ROWS;
+
+// What the zip group's rows share with these.
+export { expectPlayWorks, privateBytes, privateSize };
