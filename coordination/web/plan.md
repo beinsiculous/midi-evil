@@ -4118,7 +4118,7 @@ What the building changed in this section:
 - The gate's group is `recover`: eleven rows and six controls. Every WAV a row makes is read
   back from its own header, after the clicks at the limit were found written as mono.
 
-### W5b-3b — Track stems and arrangement parts as one zip — settled 2026-12-05, amended after its first run
+### W5b-3b — Track stems and arrangement parts as one zip — DONE 2026-12-06
 
 The second of W5b-3's three batches. Everything
 above in W5b's section stands, and the Landed records of W5b-1, W5b-2 and W5b-3a. Written
@@ -4617,6 +4617,50 @@ which is the synthesis's and filed: the events' rows use controllers of two numb
    first run found the memory road's limit to be 256 MiB.
 6. Where the browser keeps no such storage — a private window — the command refuses in a
    sentence; no second road is built.
+
+**Landed 2026-12-06** as `946b3e3`, merged into `jesse` as `0918495`. Built by an Opus
+executor in a worktree of its own, over three runs: the first two stopped it, as the section
+said they would, and are the amendment above. Reviewed in code mode by codex and deepseek (the
+product), then codex twice more, and by gemini (the gate), which could read only the diff.
+The whole web gate ran once on the tree committed, 130 negative controls: every row held but
+`export-midi-of-what-cannot-be` in Firefox, a frame of 54 ms against 50 some time after its
+worker had ended, which failed 2 runs of 6 on the build before this one. The native gate
+passed on the same tree. **The sitting passed** (Jesse, 2026-12-06, unitemised;
+`review/web-w5b3b/w5b3b-sitting.md`). Its sheet put three of the planner's choices to him to
+overrule, and none was: a stem's ceiling near seven minutes, a zip refused beside a WAV's
+unsettled write, and the last downloaded WAV let go when the next made file begins.
+
+What the building changed in this section:
+
+- At the limit, 39 stems of seven minutes, 3,145,864,414 bytes, whole in both browsers by a
+  write and by a download: 62 and 69 s in Chromium, 294 and 278 s in Firefox; the browser
+  grew by 506 to 568 MiB and the worker held 469 MiB against an estimate of 757. The
+  entries' limit, 5,000 with one at the worker's bound: 43 s and 211 s, growth 581 and
+  551 MiB.
+- The row of a dense pattern is two. The frame is judged on 1,000 parts each repeating 288
+  times a pattern of 10,000 notes, laid outside the opening view: 67 to 160 ms, and 1.5 to
+  9 s with every part laid out. The batch made whole is 500 parts of that pattern, its frame
+  printed and not judged: headless Chromium draws five hundred stacked parts in frames near
+  the bound by themselves. The first shape, 5,000 parts of 280,000 notes, was never the
+  command's cost but the drawing's.
+- Two controls were not built: the handle left open at a refusal is held by tests of the
+  handle's guard on every road instead, and the lock taken after the request is posted has
+  no row that could tell it from the lock taken before.
+- A download's file kept past a reload is found from the directory before each made file
+  begins, not only at start. A mark that cannot be read leaves its zip alone; only a mark
+  that is not there is no mark.
+- A store's errors are told apart: its quota is the room's refusal, `getDirectory`'s own
+  refusal is the window's and the only one kept for the session, anything else is a failure
+  in the browser's words.
+- The zip's beginning — the store, the lock — is under the start's deadline, and leaving
+  the page ends a zip at its beginning, at its worker's answer and at the taking of its
+  file, the private file removed.
+- A name's length is counted once a track and once a pattern: a long name shared by
+  thousands of parts was scanned for each.
+- The gate's group is `zip`: thirty-two rows, thirty-two controls, two hours allowed. Its
+  rows wait on counts the gate's bundle publishes — sweeps ended, places asked — never on a
+  time, and a stored zip is read by the same checks as a downloaded one. Firefox's profiles
+  and private files are put on disk, the machine's temporary directory being memory.
 
 ### W5b-3c — the sound files — constraints, its section to follow
 

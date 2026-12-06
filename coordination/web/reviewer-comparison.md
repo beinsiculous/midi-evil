@@ -202,6 +202,11 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 85 | W5b-3b amendment, answered (plan) | codex | 3 | 3 | 0 | 0 | a part's repeats of a one-tick pattern uncounted | — |
 | 85 | W5b-3b amendment, answered (plan) | deepseek | 7 | 6 | 0 | 1 | the events' bound by track refuses parts no render lays out | the entries' overcount accepted, its sentence made true |
 | 86 | W5b-3b amendment, the third run's numbers (plan) | codex | 3 | 3 | 0 | 0 | every event's time walks the tempo map, outside the bound on its work | the kept voices deferred with the events' bound, filed |
+| 87 | W5b-3b product diff (code) | codex | 2 | 2 | 0 | 0 | a download's file kept past a reload is never reclaimed in the new session | — |
+| 87 | W5b-3b product diff (code) | deepseek | 3 | 3 | 0 | 0 | every store error said as "no store", and one at start latched for the session | the long names shared with codex |
+| 88 | W5b-3b product diff, answered (code) | codex | 2 | 2 | 0 | 0 | a mark that could not be read taken for no mark, the download removed inside its hour | — |
+| 89 | W5b-3b product diff, third look (code) | codex | 0 | 0 | 0 | 0 | — | nothing found |
+| 89 | W5b-3b gate diff (code) | gemini | 6 | 6 | 0 | 0 | a blind wait for the start's sweep, under which a control could pass | its reading tools were refused; it read the diff alone |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
