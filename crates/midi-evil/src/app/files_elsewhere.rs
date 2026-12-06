@@ -33,6 +33,7 @@ use crate::files_elsewhere::{
     OPEN_LIMIT_BYTES, PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle,
     SavePlace, SaveTo, SaveWants, SavesBy, midi_has_more_tracks_than, project_file_name,
 };
+use crate::platform::ZipLimits;
 use crate::speech::files::{self as said, Reading, SaveEnding};
 
 mod making;
@@ -71,6 +72,28 @@ pub enum Broken {
     DraftAdoptsSaved,
     /// A recovered draft is adopted over unsaved work without asking.
     DraftAdoptsWithoutAsking,
+    /// A zip is made without its estimate judged before its place.
+    ZipEstimateSkipped,
+    /// A zip's request leaves out a muted track's files, as a mix's does.
+    MutedStemsFilesLeftOut,
+    /// A zip's estimate leaves out a muted track.
+    MutedTrackLeftOutOfTheEstimate,
+    /// A zip's time is read when its place is ready, not at its command.
+    TimeReadWhenThePlaceIsReady,
+    /// A zip's estimate reads a part's pattern for every part and lays every repeat of it out.
+    PatternReadForEveryPart,
+    /// A zip is let through beside an earlier write of a body held in memory.
+    ZipBesideAnUnsettledWrite,
+    /// A zip's entries are not bounded by their events.
+    EventsBoundSkipped,
+    /// A zip's estimate counts a part's pattern once, however often the part repeats it.
+    RepeatsUncounted,
+    /// A zip's walk of the tempo map is not bounded.
+    TempoBoundSkipped,
+    /// A zip's walk of the tempo map is counted without its entries' events.
+    EventsLeftOutOfTheTempoWork,
+    /// A zip's estimate makes every entry's name, slugging a shared name once an entry.
+    NamesSluggedForEveryEntry,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -105,6 +128,10 @@ pub(super) struct FilesKeptElsewhere {
     /// The recording chosen to recover a rhythm from, and the draft made of it.
     recovery: Recovery,
     pub(super) deadline: Duration,
+    /// The limits a zip is judged by before its place, and those its worker is told to hold it
+    /// to: the browser's own, or the gate's, shrunk.
+    pub(super) zip_limits: ZipLimits,
+    pub(super) worker_zip_limits: ZipLimits,
 }
 
 enum Operation {
@@ -234,6 +261,8 @@ struct Abandoned {
     name: String,
     /// A made file's write, which says "write" where a save's says "save".
     of_a_made_file: bool,
+    /// Its body is a file the browser keeps on its disk, a zip's, and costs no memory meanwhile.
+    body_on_disk: bool,
 }
 
 impl FilesKeptElsewhere {
@@ -251,6 +280,8 @@ impl FilesKeptElsewhere {
             new_after_the_completion: false,
             recovery: Recovery::default(),
             deadline: MACHINE_DEADLINE,
+            zip_limits: ZipLimits::default(),
+            worker_zip_limits: ZipLimits::default(),
         }
     }
 
@@ -1066,6 +1097,7 @@ impl StudioApp {
                 write: handle.abandon(),
                 name,
                 of_a_made_file: false,
+                body_on_disk: false,
             });
         }
         self.end_the_save_unwritten(SaveEnding::NotConfirmed);

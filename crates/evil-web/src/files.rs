@@ -14,9 +14,9 @@ use std::rc::Rc;
 
 use eframe::egui;
 use midi_evil::{
-    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, PickHandle, Picked, ReadAnswer,
-    ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy,
-    unchanged_since_chosen, unchanged_since_written,
+    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, LocalTime, PickHandle, Picked,
+    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
+    SavesBy, unchanged_since_chosen, unchanged_since_written,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -94,6 +94,9 @@ thread_local! {
     static PRIVATE_FILES_MADE: Cell<u64> = const { Cell::new(0) };
     /// The last name a save was asked to offer, which the gate's bundle publishes.
     static LAST_OFFERED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// How many places have been asked for, which the gate's bundle publishes.
+    #[cfg(feature = "gate")]
+    static PLACES_ASKED: Cell<u64> = const { Cell::new(0) };
     /// How the page saves as it was found when its files were made, before any refusal.
     static FOUND_TO_SAVE_BY: Cell<SavesBy> = const { Cell::new(SavesBy::Writing) };
     /// The pick waiting for a file, which the gate may answer with a `Blob` its row made.
@@ -167,7 +170,7 @@ fn has_a_save_picker() -> bool {
 
 /// The browser's name for what went wrong, and its words: "AbortError" and "The user aborted a
 /// request."
-fn error_name(error: &JsValue) -> String {
+pub(crate) fn error_name(error: &JsValue) -> String {
     Reflect::get(error, &"name".into())
         .ok()
         .and_then(|name| name.as_string())
@@ -226,6 +229,8 @@ impl FilesElsewhere for PageFiles {
 
     fn save(&mut self, to: SaveTo, name: &str, kind: FileKind) -> Box<dyn SaveHandle> {
         LAST_OFFERED.with(|offered| *offered.borrow_mut() = Some(name.to_owned()));
+        #[cfg(feature = "gate")]
+        PLACES_ASKED.with(|asked| asked.set(asked.get() + 1));
         let apart_from = match to {
             SaveTo::AskApartFrom(place) => Some(place.0),
             SaveTo::Ask | SaveTo::Kept(_) => None,
@@ -267,6 +272,20 @@ impl FilesElsewhere for PageFiles {
 
     fn saves_by(&self) -> SavesBy {
         saves_by_now()
+    }
+
+    /// The browser's local time, by the page's wall clock.
+    fn local_time(&self) -> LocalTime {
+        let date = web_sys::js_sys::Date::new(&crate::made_zips::wall_clock().into());
+        let part = |value: u32| u8::try_from(value).unwrap_or(u8::MAX);
+        LocalTime {
+            year: u16::try_from(date.get_full_year()).unwrap_or(u16::MAX),
+            month: part(date.get_month() + 1),
+            day: part(date.get_date()),
+            hour: part(date.get_hours()),
+            minute: part(date.get_minutes()),
+            second: part(date.get_seconds()),
+        }
     }
 }
 
@@ -912,8 +931,8 @@ impl SaveHandle for PageSave {
     fn give(&mut self, body: SaveBody) {
         let body = match body {
             SaveBody::Bytes(bytes) => Body::Bytes(bytes),
-            SaveBody::Held(file) => match held_files::get(file.number) {
-                Some(blob) => Body::Blob(Outliving::new(blob)),
+            SaveBody::Held(file) => match held_files::outliving(file.number) {
+                Some(outliving) => Body::Blob(outliving),
                 None => {
                     fail(
                         &self.state,
@@ -1239,6 +1258,20 @@ async fn download_it(
     wake: Wake,
 ) {
     let name = state.borrow().offered.clone();
+    // A zip's mark dates its handing over, and is written first: a zip handed over unmarked
+    // could be swept from under its download after a reload.
+    let zip = match &body {
+        Body::Blob(blob) => blob.zip().cloned(),
+        Body::Bytes(_) => None,
+    };
+    let marked_after = crate::made_zips::control_is("handed-before-mark");
+    if let Some(zip) = zip.as_ref().filter(|_| !marked_after)
+        && let Err(cause) = crate::made_zips::mark(zip).await
+    {
+        fail(&state, cause, &wake);
+        settle_abandoned(&state, false, &wake);
+        return;
+    }
     let handed = match &body {
         Body::Bytes(bytes) => hand_to_the_browser(bytes, &name),
         Body::Blob(blob) => {
@@ -1246,6 +1279,14 @@ async fn download_it(
         }
     };
     drop(body);
+    if let Some(zip) = zip {
+        if marked_after {
+            let _ = crate::made_zips::mark(&zip).await;
+        }
+        if handed.is_ok() {
+            crate::made_zips::keep_for_its_hour(zip);
+        }
+    }
     if let Err(error) = handed {
         fail(&state, cause(&error), &wake);
         settle_abandoned(&state, false, &wake);
@@ -1293,12 +1334,25 @@ fn click_a_download(url: &str, name: &str) -> Result<(), JsValue> {
 }
 
 /// Resolves once the gate's bundle is given `what` as its word; a visitor's bundle never waits.
-async fn word(what: &str) {
+pub(crate) async fn word(what: &str) {
     let what = what.to_owned();
     let promise = Promise::new(&mut |resolve, _reject| {
         WAITING_FOR_WORD.with(|waiting| waiting.borrow_mut().push((what.clone(), resolve)));
     });
     let _ = JsFuture::from(promise).await;
+}
+
+/// The words waited for now, in the order the waits began, by commas.
+#[cfg(feature = "gate")]
+pub fn words_waited() -> String {
+    WAITING_FOR_WORD.with(|waiting| {
+        waiting
+            .borrow()
+            .iter()
+            .map(|(word, _)| word.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    })
 }
 
 /// Gives the gate's word `what` to everything waiting for it.
@@ -1339,6 +1393,12 @@ pub fn give_file(blob: Blob, name: String, size: Option<f64>) -> bool {
 #[cfg(feature = "gate")]
 pub fn name_the_next_private_file(name: String) {
     NEXT_PRIVATE_NAME.with(|next| *next.borrow_mut() = Some(name));
+}
+
+/// How many places have been asked for.
+#[cfg(feature = "gate")]
+pub fn places_asked() -> u64 {
+    PLACES_ASKED.with(Cell::get)
 }
 
 /// The last name a save was asked to offer.

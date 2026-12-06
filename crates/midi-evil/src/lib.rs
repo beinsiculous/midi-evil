@@ -73,10 +73,12 @@ pub use preview_output::{
     HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
 };
 pub use render_elsewhere::{
-    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, Made, RenderElsewhere,
-    RenderHandle, RenderRequest, SentFile, TempoCandidate,
+    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, FileNotMade, LocalTime,
+    Made, RenderElsewhere, RenderHandle, RenderRequest, SentFile, TempoCandidate, ZipBatch,
+    ZipOrder, ZipRefusal,
 };
 pub use render_job::{RenderError, RenderStage, RenderSuccess};
+pub use speech::files::zip_not_taken;
 pub use speech::recovery::{draft_too_large, draft_worker_failure, recording_too_long};
 pub use speech::{PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};

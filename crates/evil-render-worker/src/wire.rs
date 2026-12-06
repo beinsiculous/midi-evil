@@ -9,13 +9,16 @@
 //! its script as one `Blob`, and the form names their length so the page can check what arrived.
 //! A draft's recording is the one buffer the page never sends: it posts the picked file, and the
 //! worker's script reads it and hands its bytes to the entry beside the form, which names the size
-//! it was picked at.
+//! it was picked at. A zip's bytes never travel at all: the worker writes them to a file of the
+//! origin's private file system the request names, and its answer names their count.
 
 use evil_render::{RenderOutput, SourceKind};
+
+pub use crate::zip::DosTime;
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
 /// The form's version. A form of another version is refused whole.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 // Every kind of request and of answer has a number of its own. The gate's are from a range the
 // others never use, so a visitor's build and the gate's never read one number two ways.
@@ -23,6 +26,7 @@ const RENDER_REQUEST: u32 = 1;
 const DRAFT_REQUEST: u32 = 2;
 const RENDER_WAV_REQUEST: u32 = 3;
 const EXPORT_MIDI_REQUEST: u32 = 4;
+const RENDER_ZIP_REQUEST: u32 = 5;
 #[cfg(feature = "gate")]
 const PANIC_REQUEST: u32 = 1001;
 #[cfg(feature = "gate")]
@@ -37,7 +41,8 @@ const DRAFTED_ANSWER: u32 = 2;
 const FAILED_ANSWER: u32 = 3;
 const MADE_ANSWER: u32 = 4;
 const DRAFT_REFUSED_ANSWER: u32 = 5;
-/// The gate's answers are the five above, each followed by the size of the worker's memory.
+const ZIP_REFUSED_ANSWER: u32 = 6;
+/// The gate's answers are the six above, each followed by the size of the worker's memory.
 #[cfg(feature = "gate")]
 const RENDERED_WITH_MEMORY_ANSWER: u32 = 1001;
 #[cfg(feature = "gate")]
@@ -48,12 +53,24 @@ const FAILED_WITH_MEMORY_ANSWER: u32 = 1003;
 const MADE_WITH_MEMORY_ANSWER: u32 = 1004;
 #[cfg(feature = "gate")]
 const DRAFT_REFUSED_WITH_MEMORY_ANSWER: u32 = 1005;
+#[cfg(feature = "gate")]
+const ZIP_REFUSED_WITH_MEMORY_ANSWER: u32 = 1006;
 
 const TOO_LONG: u8 = 1;
 const TEXT_TOO_LARGE: u8 = 2;
 
 const WAV_FILE: u8 = 1;
 const MIDI_FILE: u8 = 2;
+const ZIP_FILE: u8 = 3;
+
+const STEMS_BATCH: u8 = 1;
+const PARTS_BATCH: u8 = 2;
+
+const ZIP_TOO_LARGE: u8 = 1;
+const ZIP_TOO_MANY_ENTRIES: u8 = 2;
+const ZIP_NOTHING_TO_EXPORT: u8 = 3;
+const ZIP_NO_ROOM: u8 = 4;
+const ZIP_NO_STORE: u8 = 5;
 
 const PATCH_FILE: u8 = 1;
 const KIT_FILE: u8 = 2;
@@ -86,6 +103,19 @@ pub enum Request {
         end_tick: Option<u64>,
         files: Vec<GivenFile>,
     },
+    /// One zip of the track stems or the arrangement parts the desktop renders to a folder,
+    /// written to the file `file_name` of the origin's private file system kept for made zips,
+    /// every entry dated `modified`, refused when it would be more than `limit_bytes` or hold
+    /// more than `limit_entries` entries.
+    RenderZip {
+        project_text: String,
+        files: Vec<GivenFile>,
+        batch: ZipBatch,
+        modified: DosTime,
+        limit_bytes: u64,
+        limit_entries: u64,
+        file_name: String,
+    },
     /// A recovery draft of a recording's bytes, within the limits the page names.
     Draft {
         file_name: String,
@@ -104,6 +134,13 @@ pub enum Request {
 pub struct DraftLimits {
     pub frames: u64,
     pub text_bytes: u64,
+}
+
+/// Which of the desktop's two batches a zip holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipBatch {
+    Stems,
+    Parts,
 }
 
 /// A file a project names, as the page sends it.
@@ -144,7 +181,30 @@ pub enum Answer {
         figures: MadeFigures,
         bytes: Vec<u8>,
     },
+    /// A zip made in the file its request named: what its sentence needs, and the archive's
+    /// count of bytes, which the page checks the file against. No body travels.
+    MadeInStore {
+        figures: MadeFigures,
+        size: u64,
+    },
+    /// A zip refused, before or while it was made.
+    ZipRefused(ZipRefusal),
     Failed(Failure),
+}
+
+/// Why a zip's worker refused its batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipRefusal {
+    /// The archive would be more than `limit_bytes`.
+    TooLarge { limit_bytes: u64 },
+    /// The plan has more entries than `limit`.
+    TooManyEntries { limit: u64 },
+    /// No track or part of the batch has a note.
+    NothingToExport,
+    /// The store would not take the bytes: it is full.
+    NoRoom,
+    /// The browser keeps no private file system for this window.
+    NoStore,
 }
 
 /// What a draft's report says, apart from the project.
@@ -178,9 +238,15 @@ pub enum DraftRefusal {
 pub enum MadeKind {
     Wav,
     Midi,
+    /// A zip, and its entries made and the tracks or parts its plan skipped for having no notes.
+    Zip {
+        entries_made: usize,
+        entries_skipped: usize,
+    },
 }
 
-/// What a made file's sentence needs: for a WAV a render's figures, for a MIDI file the export's.
+/// What a made file's sentence needs: for a WAV a render's figures, for a MIDI file the export's,
+/// and for a zip its renders' summed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MadeFigures {
     pub kind: MadeKind,
@@ -258,11 +324,13 @@ pub enum AnswerForm {
         figures: DraftFigures,
     },
     DraftRefused(DraftRefusal),
-    /// A made file's figures and the length of the file that came beside the form.
+    /// A made file's figures and the length of the file that came beside the form, or for a zip
+    /// of the file the worker wrote.
     Made {
         figures: MadeFigures,
         size: usize,
     },
+    ZipRefused(ZipRefusal),
     Failed(Failure),
 }
 
@@ -390,6 +458,28 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
             (*start_tick, *end_tick),
             files,
         ),
+        Request::RenderZip {
+            project_text,
+            files,
+            batch,
+            modified,
+            limit_bytes,
+            limit_entries,
+            file_name,
+        } => {
+            form.u32(RENDER_ZIP_REQUEST);
+            form.text(project_text);
+            write_files(&mut form, &mut buffers, files);
+            form.u8(match batch {
+                ZipBatch::Stems => STEMS_BATCH,
+                ZipBatch::Parts => PARTS_BATCH,
+            });
+            form.u32(u32::from(modified.date));
+            form.u32(u32::from(modified.time));
+            form.u64(*limit_bytes);
+            form.u64(*limit_entries);
+            form.text(file_name);
+        }
         Request::Draft {
             file_name,
             recording,
@@ -478,6 +568,15 @@ fn write_render_fields<'request>(
     form.text(project_text);
     form.u64(start_tick);
     form.optional_u64(end_tick);
+    write_files(form, buffers, files);
+}
+
+/// Each file's kind and reference, its bytes a buffer beside the form.
+fn write_files<'request>(
+    form: &mut Writer,
+    buffers: &mut Vec<&'request [u8]>,
+    files: &'request [GivenFile],
+) {
     form.count(files.len());
     for file in files {
         form.u8(match file.kind {
@@ -512,22 +611,7 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
             let project_text = reader.text()?;
             let start_tick = reader.u64()?;
             let end_tick = reader.optional_u64()?;
-            let file_count = reader.count()?;
-            let mut files = Vec::new();
-            for _ in 0..file_count {
-                let kind = match reader.u8()? {
-                    PATCH_FILE => SourceKind::Patch,
-                    KIT_FILE => SourceKind::Kit,
-                    other => return Err(refused(format!("no file is of kind {other}"))),
-                };
-                let reference = reader.text()?;
-                let bytes = next_buffer(reader.count()?)?;
-                files.push(GivenFile {
-                    kind,
-                    reference,
-                    bytes,
-                });
-            }
+            let files = read_files(&mut reader, &mut next_buffer)?;
             match kind {
                 RENDER_REQUEST => Request::Render {
                     project_text,
@@ -547,6 +631,28 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
                     end_tick,
                     files,
                 },
+            }
+        }
+        RENDER_ZIP_REQUEST => {
+            let project_text = reader.text()?;
+            let files = read_files(&mut reader, &mut next_buffer)?;
+            let batch = match reader.u8()? {
+                STEMS_BATCH => ZipBatch::Stems,
+                PARTS_BATCH => ZipBatch::Parts,
+                other => return Err(refused(format!("no batch is numbered {other}"))),
+            };
+            let modified = DosTime {
+                date: reader.u16()?,
+                time: reader.u16()?,
+            };
+            Request::RenderZip {
+                project_text,
+                files,
+                batch,
+                modified,
+                limit_bytes: reader.u64()?,
+                limit_entries: reader.u64()?,
+                file_name: reader.text()?,
             }
         }
         DRAFT_REQUEST => {
@@ -585,6 +691,30 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
     Ok(request)
 }
 
+/// The files a form names, each kind and reference, its bytes the next buffer.
+fn read_files(
+    reader: &mut Reader<'_>,
+    next_buffer: &mut impl FnMut(usize) -> Result<Vec<u8>, WireError>,
+) -> Result<Vec<GivenFile>, WireError> {
+    let file_count = reader.count()?;
+    let mut files = Vec::new();
+    for _ in 0..file_count {
+        let kind = match reader.u8()? {
+            PATCH_FILE => SourceKind::Patch,
+            KIT_FILE => SourceKind::Kit,
+            other => return Err(refused(format!("no file is of kind {other}"))),
+        };
+        let reference = reader.text()?;
+        let bytes = next_buffer(reader.count()?)?;
+        files.push(GivenFile {
+            kind,
+            reference,
+            bytes,
+        });
+    }
+    Ok(files)
+}
+
 /// Whether a request's form asks the worker never to say it has started: what the gate's
 /// deadline is shown on. A form that cannot be read asks nothing of the kind.
 #[cfg(feature = "gate")]
@@ -617,9 +747,10 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
     let kind = match &answer {
         Answer::Rendered(_) => RENDERED_ANSWER,
         Answer::Drafted { .. } => DRAFTED_ANSWER,
-        Answer::Made { .. } => MADE_ANSWER,
+        Answer::Made { .. } | Answer::MadeInStore { .. } => MADE_ANSWER,
         Answer::Failed(_) => FAILED_ANSWER,
         Answer::DraftRefused(_) => DRAFT_REFUSED_ANSWER,
+        Answer::ZipRefused(_) => ZIP_REFUSED_ANSWER,
     };
     form.u32(with_memory(kind, worker_memory_bytes.is_some()));
     match answer {
@@ -718,33 +849,23 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             form.u64(limit_bytes);
         }
         Answer::Made { figures, bytes } => {
-            // Exhaustive, as a render's output is above.
-            let MadeFigures {
-                kind,
-                note_count,
-                track_count,
-                native_only_automation_events,
-                unsupported_controller_events,
-                unsupported_mixer_automation_events,
-                skipped_drum_notes,
-            } = figures;
-            form.u8(match kind {
-                MadeKind::Wav => WAV_FILE,
-                MadeKind::Midi => MIDI_FILE,
-            });
-            form.count(bytes.len());
-            for count in [
-                note_count,
-                track_count,
-                native_only_automation_events,
-                unsupported_controller_events,
-                unsupported_mixer_automation_events,
-                skipped_drum_notes,
-            ] {
-                form.count(count);
-            }
+            write_made_figures(&mut form, figures, bytes.len() as u64);
             encoded.file = bytes;
         }
+        Answer::MadeInStore { figures, size } => write_made_figures(&mut form, figures, size),
+        Answer::ZipRefused(refusal) => match refusal {
+            ZipRefusal::TooLarge { limit_bytes } => {
+                form.u8(ZIP_TOO_LARGE);
+                form.u64(limit_bytes);
+            }
+            ZipRefusal::TooManyEntries { limit } => {
+                form.u8(ZIP_TOO_MANY_ENTRIES);
+                form.u64(limit);
+            }
+            ZipRefusal::NothingToExport => form.u8(ZIP_NOTHING_TO_EXPORT),
+            ZipRefusal::NoRoom => form.u8(ZIP_NO_ROOM),
+            ZipRefusal::NoStore => form.u8(ZIP_NO_STORE),
+        },
         Answer::Failed(Failure {
             stage,
             message,
@@ -765,6 +886,43 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
     encoded
 }
 
+/// A made file's kind, its size, and its figures.
+fn write_made_figures(form: &mut Writer, figures: MadeFigures, size: u64) {
+    // Exhaustive, as a render's output is above.
+    let MadeFigures {
+        kind,
+        note_count,
+        track_count,
+        native_only_automation_events,
+        unsupported_controller_events,
+        unsupported_mixer_automation_events,
+        skipped_drum_notes,
+    } = figures;
+    match kind {
+        MadeKind::Wav => form.u8(WAV_FILE),
+        MadeKind::Midi => form.u8(MIDI_FILE),
+        MadeKind::Zip {
+            entries_made,
+            entries_skipped,
+        } => {
+            form.u8(ZIP_FILE);
+            form.count(entries_made);
+            form.count(entries_skipped);
+        }
+    }
+    form.u64(size);
+    for count in [
+        note_count,
+        track_count,
+        native_only_automation_events,
+        unsupported_controller_events,
+        unsupported_mixer_automation_events,
+        skipped_drum_notes,
+    ] {
+        form.count(count);
+    }
+}
+
 #[cfg(feature = "gate")]
 fn with_memory(kind: u32, carries_memory: bool) -> u32 {
     match (kind, carries_memory) {
@@ -773,6 +931,7 @@ fn with_memory(kind: u32, carries_memory: bool) -> u32 {
         (DRAFTED_ANSWER, true) => DRAFTED_WITH_MEMORY_ANSWER,
         (MADE_ANSWER, true) => MADE_WITH_MEMORY_ANSWER,
         (DRAFT_REFUSED_ANSWER, true) => DRAFT_REFUSED_WITH_MEMORY_ANSWER,
+        (ZIP_REFUSED_ANSWER, true) => ZIP_REFUSED_WITH_MEMORY_ANSWER,
         (_, true) => FAILED_WITH_MEMORY_ANSWER,
     }
 }
@@ -787,7 +946,7 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
     let mut reader = Reader::open(form)?;
     let (kind, carries_memory) = match reader.u32()? {
         kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | MADE_ANSWER | FAILED_ANSWER
-        | DRAFT_REFUSED_ANSWER) => (kind, false),
+        | DRAFT_REFUSED_ANSWER | ZIP_REFUSED_ANSWER) => (kind, false),
         #[cfg(feature = "gate")]
         RENDERED_WITH_MEMORY_ANSWER => (RENDERED_ANSWER, true),
         #[cfg(feature = "gate")]
@@ -798,6 +957,8 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
         MADE_WITH_MEMORY_ANSWER => (MADE_ANSWER, true),
         #[cfg(feature = "gate")]
         DRAFT_REFUSED_WITH_MEMORY_ANSWER => (DRAFT_REFUSED_ANSWER, true),
+        #[cfg(feature = "gate")]
+        ZIP_REFUSED_WITH_MEMORY_ANSWER => (ZIP_REFUSED_ANSWER, true),
         other => return Err(refused(format!("no answer is of kind {other}"))),
     };
     let answer = match kind {
@@ -876,10 +1037,26 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
             },
             other => return Err(refused(format!("no draft is refused for reason {other}"))),
         }),
+        ZIP_REFUSED_ANSWER => AnswerForm::ZipRefused(match reader.u8()? {
+            ZIP_TOO_LARGE => ZipRefusal::TooLarge {
+                limit_bytes: reader.u64()?,
+            },
+            ZIP_TOO_MANY_ENTRIES => ZipRefusal::TooManyEntries {
+                limit: reader.u64()?,
+            },
+            ZIP_NOTHING_TO_EXPORT => ZipRefusal::NothingToExport,
+            ZIP_NO_ROOM => ZipRefusal::NoRoom,
+            ZIP_NO_STORE => ZipRefusal::NoStore,
+            other => return Err(refused(format!("no zip is refused for reason {other}"))),
+        }),
         MADE_ANSWER => {
             let kind = match reader.u8()? {
                 WAV_FILE => MadeKind::Wav,
                 MIDI_FILE => MadeKind::Midi,
+                ZIP_FILE => MadeKind::Zip {
+                    entries_made: reader.count()?,
+                    entries_skipped: reader.count()?,
+                },
                 other => return Err(refused(format!("no file made is of kind {other}"))),
             };
             let size = reader.count()?;
@@ -1046,6 +1223,12 @@ impl<'form> Reader<'form> {
 
     fn u8(&mut self) -> Result<u8, WireError> {
         Ok(self.take::<1>()?[0])
+    }
+
+    /// Sixteen bits, which travel as thirty-two.
+    fn u16(&mut self) -> Result<u16, WireError> {
+        let value = self.u32()?;
+        u16::try_from(value).map_err(|_| refused(format!("{value} is more than sixteen bits")))
     }
 
     fn u32(&mut self) -> Result<u32, WireError> {

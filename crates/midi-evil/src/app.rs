@@ -42,6 +42,8 @@ mod patch_toolbar;
 mod question;
 #[cfg(test)]
 mod recover_elsewhere_tests;
+#[cfg(test)]
+mod zips_made_elsewhere_tests;
 pub(crate) use question::question_layer;
 mod recording;
 #[cfg(test)]

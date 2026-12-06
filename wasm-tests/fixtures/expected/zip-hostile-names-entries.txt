@@ -1,0 +1,16 @@
+stems 01-a-b-c-d.wav
+stems 02-track.wav
+stems 03-hidden.wav
+stems 04-ctl.wav
+stems 05-track.wav
+stems 06-long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.wav
+stems 07-twin.wav
+stems 08-twin.wav
+parts 01-a-b-c-d__part-0001-a-b-c-d.wav
+parts 02-track__part-0001-part.wav
+parts 03-hidden__part-0001-hidden.wav
+parts 04-ctl__part-0001-ctl.wav
+parts 05-track__part-0001-part.wav
+parts 06-long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx__part-0001-long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.wav
+parts 07-twin__part-0001-twin.wav
+parts 08-twin__part-0001-twin.wav

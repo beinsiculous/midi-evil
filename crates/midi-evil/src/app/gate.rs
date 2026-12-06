@@ -76,6 +76,26 @@ impl StudioApp {
         self.files.deadline = deadline;
     }
 
+    /// Judges a zip by these limits, where given, and has its worker hold it to them: so a row
+    /// reaches a limit with a small project.
+    pub fn limit_zips_for_the_gate(&mut self, bytes: Option<u64>, entries: Option<u64>) {
+        for limits in [
+            &mut self.files.zip_limits,
+            &mut self.files.worker_zip_limits,
+        ] {
+            limits.bytes = bytes.unwrap_or(limits.bytes);
+            limits.entries = entries.unwrap_or(limits.entries);
+        }
+    }
+
+    /// Has a zip's worker hold it to these limits, where given, while the application judges it
+    /// by its own: so a row shows the worker refusing what the application passed.
+    pub fn limit_the_zip_worker_for_the_gate(&mut self, bytes: Option<u64>, entries: Option<u64>) {
+        let limits = &mut self.files.worker_zip_limits;
+        limits.bytes = bytes.unwrap_or(limits.bytes);
+        limits.entries = entries.unwrap_or(limits.entries);
+    }
+
     pub(super) fn files_broken(&self, broken: super::files_elsewhere::Broken) -> bool {
         self.gate.files_broken == Some(broken)
     }

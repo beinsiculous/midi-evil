@@ -35,6 +35,8 @@
 // rather than failing it — and nothing was judged; a row that outlives its deadline fails, so a
 // hang never stands in for a result.
 
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { createRequire } from "node:module";
 
 import { installAudioTap } from "./web-app-audio-tap.mjs";
@@ -48,6 +50,7 @@ import { FILES_ROWS } from "./web-app-files-rows.mjs";
 import { MADE_FILES_ROWS } from "./web-app-made-files-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
 import { WORKER_ROWS } from "./web-app-worker-rows.mjs";
+import { ZIP_ROWS } from "./web-app-zip-rows.mjs";
 
 // Every row, each in the group it runs in. The groups run apart, each under its own deadline.
 const ROWS = Object.fromEntries(
@@ -61,6 +64,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
     ...Object.entries(MADE_FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
     ...Object.entries(RECOVER_ROWS).map(([name, row]) => [name, { group: "recover", bundle: "gate", ...row }]),
+    ...Object.entries(ZIP_ROWS).map(([name, row]) => [name, { group: "zip", bundle: "gate", ...row }]),
   ],
 );
 
@@ -227,12 +231,20 @@ class Probe {
   // bridge report there, and nothing the probe does to read it counts as a gesture.
   async open(url, { viewport = VIEWPORT, before = null, waitForEditor = true, untouched = false } = {}) {
     this.url = url;
-    // Closing a context runs no leave-page handler.
-    if (this.page) await this.page.context().close();
-    const context = await this.browser.newContext({
-      viewport,
-      ...(this.userAgent ? { userAgent: this.userAgent } : {}),
-    });
+    let context;
+    if (this.persistentContext) {
+      // The one context of a persistent profile outlives its pages, as its private file system
+      // must; closing a page runs no leave-page handler either.
+      for (const page of this.persistentContext.pages()) await page.close();
+      context = this.persistentContext;
+    } else {
+      // Closing a context runs no leave-page handler.
+      if (this.page) await this.page.context().close();
+      context = await this.browser.newContext({
+        viewport,
+        ...(this.userAgent ? { userAgent: this.userAgent } : {}),
+      });
+    }
     if (this.permissions && this.browserName === "chromium") {
       await context.grantPermissions(this.permissions, { origin: new URL(url).origin });
     }
@@ -466,24 +478,55 @@ async function howThePageSaves(engine, settings) {
 // Where a row's downloads land: under the repository's target/, never the machine's temporary
 // directory, since a download at the WAV's limit is hundreds of mebibytes.
 const DOWNLOADS = new URL("../../../target/web-files/downloads/", import.meta.url).pathname;
+// Where a row's persistent profile is kept while it runs, and removed after: on disk, as the
+// browser's private file system must be for a row of gibibytes.
+const PROFILES = new URL("../../../target/web-files/profiles/", import.meta.url).pathname;
+
+function launchOptions(settings, firefoxUserPrefs) {
+  return settings.browser === "firefox"
+    ? { headless: true, downloadsPath: DOWNLOADS, firefoxUserPrefs: { "webgl.force-enabled": true, ...firefoxUserPrefs } }
+    : { headless: true, downloadsPath: DOWNLOADS, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] };
+}
 
 function launch(engine, settings, firefoxUserPrefs) {
-  return engine
-    .launch(
-      settings.browser === "firefox"
-        ? { headless: true, downloadsPath: DOWNLOADS, firefoxUserPrefs: { "webgl.force-enabled": true, ...firefoxUserPrefs } }
-        : { headless: true, downloadsPath: DOWNLOADS, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
-    )
+  return engine.launch(launchOptions(settings, firefoxUserPrefs)).catch((error) => {
+    throw new ToolingFailure(`${settings.browser} did not launch: ${error.message.split("\n")[0]}`);
+  });
+}
+
+// Chromium's one persistent context, for a row whose files must be on disk: the gate's default
+// context is off the record there and keeps its private file system in memory. Firefox's
+// ordinary context keeps it in the profile, which the gate puts under target/.
+async function launchPersistent(engine, settings, name, definition) {
+  const profile = join(PROFILES, `${name}-${process.pid}`);
+  rmSync(profile, { recursive: true, force: true });
+  mkdirSync(profile, { recursive: true });
+  const context = await engine
+    .launchPersistentContext(profile, {
+      ...launchOptions(settings, definition.firefoxUserPrefs),
+      acceptDownloads: true,
+      viewport: VIEWPORT,
+      ...(definition.userAgent ? { userAgent: definition.userAgent } : {}),
+    })
     .catch((error) => {
-      throw new ToolingFailure(`${settings.browser} did not launch: ${error.message.split("\n")[0]}`);
+      throw new ToolingFailure(`${settings.browser} did not launch a persistent context: ${error.message.split("\n")[0]}`);
     });
+  return {
+    context,
+    async close() {
+      await context.close();
+      rmSync(profile, { recursive: true, force: true });
+    },
+  };
 }
 
 async function runRow(engine, settings, name, log) {
   const definition = ROWS[name];
-  const browser = await launch(engine, settings, definition.firefoxUserPrefs);
+  const persistent = definition.persistent && settings.browser === "chromium" ? await launchPersistent(engine, settings, name, definition) : null;
+  const browser = persistent ?? (await launch(engine, settings, definition.firefoxUserPrefs));
   try {
-    const probe = new Probe(browser, settings.browser, ROWS[name].userAgent, log);
+    const probe = new Probe(persistent ? null : browser, settings.browser, ROWS[name].userAgent, log);
+    probe.persistentContext = persistent?.context ?? null;
     probe.settings = settings;
     probe.savesBy = settings.savesBy;
     // A row of the midi group plays the browser's MIDI with the stand-in, unless it names the
@@ -544,7 +587,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi", "worker", "files", "recover"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["playing", "midi", "worker", "files", "recover", "zip"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

@@ -10,6 +10,11 @@
 //! asks for it, when it is held among the page's files; an answer never read goes with its job. A
 //! draft's recording is never copied: the picked file itself is posted, and the worker reads it,
 //! within a deadline that grows with the size it was picked at.
+//!
+//! A zip is written by its worker into a file of the origin's private file system, which
+//! `made_zips` names and locks before the request is posted; the answer carries the figures and no
+//! body, and the page then takes the file as the `Blob` the disk backs. Every made file's beginning
+//! lets go of the last download, a whole command after it was handed over.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -17,9 +22,10 @@ use std::rc::{Rc, Weak};
 
 use evil_render_worker::wire;
 use midi_evil::{
-    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, HeldFile, HeldSound,
-    Made, PreviewSound, RenderError, RenderHandle, RenderRequest, RenderStage, RenderSuccess,
-    RenderWorkerFailure, TempoCandidate, WorkerConversation, WorkerEvent, WorkerStep,
+    DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, FileNotMade, HeldFile,
+    HeldSound, Made, PreviewSound, RenderError, RenderHandle, RenderRequest, RenderStage,
+    RenderSuccess, RenderWorkerFailure, TempoCandidate, WorkerConversation, WorkerEvent,
+    WorkerStep, ZipBatch, ZipOrder, ZipRefusal,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
@@ -30,6 +36,7 @@ use eframe::egui;
 use crate::describe;
 use crate::held::{self, Channels};
 use crate::held_files::{self, Outliving};
+use crate::made_zips::{self, PrivateZip};
 
 /// How long a worker has to say it is ready once it is made, and to say it has started once it
 /// is sent its request. Once started it has no deadline: a slow machine is not a broken one.
@@ -38,6 +45,8 @@ pub const START_DEADLINE_MILLISECONDS: i32 = 30_000;
 thread_local! {
     /// Every render begun, so the page's leaving can end the ones still running.
     static RENDERS: RefCell<Vec<Weak<RefCell<Job>>>> = const { RefCell::new(Vec::new()) };
+    /// Every zip begun, so the page's leaving can end the ones between their worker's phases.
+    static ZIPS: RefCell<Vec<Weak<RefCell<ZipMaking>>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Renders in the page's workers, waking the application's context when each render ends.
@@ -57,10 +66,24 @@ impl midi_evil::RenderElsewhere for PageWorkers {
     }
 
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
-        Box::new(PageFile(WorkerJob::begin(
-            &file_request(request, made),
-            self.0.clone(),
-        )))
+        if !made_zips::control_is("last-download-kept") {
+            held_files::let_go_of_the_last_download();
+        }
+        match made {
+            FileMade::Zip(order) => PageZip::begin(request, order, self.0.clone()),
+            FileMade::Wav | FileMade::Midi => {
+                // A WAV's or a MIDI file's request does not wait for the zips' removals.
+                wasm_bindgen_futures::spawn_local(made_zips::remove_what_is_due());
+                Box::new(PageFile(WorkerJob::begin(
+                    &file_request(request, made, String::new()),
+                    self.0.clone(),
+                )))
+            }
+        }
+    }
+
+    fn keeps_zips(&self) -> Option<bool> {
+        made_zips::keeps_zips()
     }
 
     /// The recording's file as the page holds it, posted to a worker of its own; a file the page
@@ -120,11 +143,36 @@ pub fn render_request(request: RenderRequest) -> wire::Request {
     request
 }
 
-/// The wire's form of the application's request to make a file of `made`. The gate's request
-/// stands in for a render's alone, so a row can keep a made file's download before it.
-pub fn file_request(request: RenderRequest, made: FileMade) -> wire::Request {
+/// The wire's form of the application's request to make a file of `made`; a zip's is written to
+/// the private file `zip_name`. The gate's request stands in for a render's alone, so a row can
+/// keep a made file's download before it.
+pub fn file_request(request: RenderRequest, made: FileMade, zip_name: String) -> wire::Request {
     let (project_text, start_tick, end_tick, files) = wire_fields(request);
+    #[cfg(feature = "gate")]
+    crate::gate::heard_given_files(&files);
     match made {
+        FileMade::Zip(order) => {
+            let time = order.modified;
+            wire::Request::RenderZip {
+                project_text,
+                files,
+                batch: match order.batch {
+                    ZipBatch::Stems => wire::ZipBatch::Stems,
+                    ZipBatch::Parts => wire::ZipBatch::Parts,
+                },
+                modified: wire::DosTime::of(
+                    time.year,
+                    time.month,
+                    time.day,
+                    time.hour,
+                    time.minute,
+                    time.second,
+                ),
+                limit_bytes: order.limit_bytes,
+                limit_entries: order.limit_entries,
+                file_name: zip_name,
+            }
+        }
         FileMade::Wav => wire::Request::RenderWav {
             project_text,
             start_tick,
@@ -168,9 +216,7 @@ impl RenderHandle for PageRender {
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
         Some(match self.0.outcome()? {
             Ok(Answered::Rendered(success)) => Ok(success),
-            Ok(Answered::Drafted(_) | Answered::DraftRefused(_) | Answered::Made(_)) => {
-                Err(failure(&RenderWorkerFailure::CouldNotRead))
-            }
+            Ok(_) => Err(failure(&RenderWorkerFailure::CouldNotRead)),
             Err(error) => Err(error),
         })
     }
@@ -184,18 +230,248 @@ impl RenderHandle for PageRender {
 pub struct PageFile(pub WorkerJob);
 
 impl FileHandle for PageFile {
-    fn answer(&mut self) -> Option<Result<Made, RenderError>> {
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>> {
         Some(match self.0.outcome()? {
             Ok(Answered::Made(unread)) => Ok(held_made(unread.figures, unread.file.blob().clone())),
-            Ok(Answered::Rendered(_) | Answered::Drafted(_) | Answered::DraftRefused(_)) => {
-                Err(failure(&RenderWorkerFailure::CouldNotRead))
-            }
-            Err(error) => Err(error),
+            Ok(_) => Err(failure(&RenderWorkerFailure::CouldNotRead).into()),
+            Err(error) => Err(error.into()),
         })
     }
 
     fn cancel(&mut self) {
         self.0.end();
+    }
+}
+
+/// A zip being made, from its private file's lock to its taking, as the application asks after
+/// it. Its file is held here until it is taken, and removed when it is let go of before then.
+pub struct PageZip(Rc<RefCell<ZipMaking>>);
+
+struct ZipMaking {
+    job: Option<WorkerJob>,
+    zip: Option<Rc<PrivateZip>>,
+    outcome: Option<Result<Made, FileNotMade>>,
+    cancelled: bool,
+    /// The worker's answer is in and its file is being taken.
+    taking: bool,
+    /// Failed while its beginning or its taking was unsettled, as its start's deadline passed or
+    /// its page was left; what either settles after is let go.
+    failed_early: bool,
+    wake: egui::Context,
+}
+
+impl PageZip {
+    /// Removes what is due, takes the new file's lock, and only then posts the request; all of it
+    /// within the start's deadline, as a worker's start is, or the zip fails as a worker that
+    /// never started does. A beginning that settles after it is let go, its file removed.
+    fn begin(request: RenderRequest, order: ZipOrder, wake: egui::Context) -> Box<dyn FileHandle> {
+        let making = Rc::new(RefCell::new(ZipMaking {
+            job: None,
+            zip: None,
+            outcome: None,
+            cancelled: false,
+            taking: false,
+            failed_early: false,
+            wake: wake.clone(),
+        }));
+        ZIPS.with(|zips| {
+            let mut zips = zips.borrow_mut();
+            zips.retain(|zip| zip.strong_count() > 0);
+            zips.push(Rc::downgrade(&making));
+        });
+        if !made_zips::control_is("begin-without-deadline") {
+            let weak = Rc::downgrade(&making);
+            let wake = wake.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                made_zips::sleep(start_deadline_milliseconds()).await;
+                let Some(making) = weak.upgrade() else { return };
+                let waiting = {
+                    let making = making.borrow();
+                    making.job.is_none() && making.outcome.is_none() && !making.cancelled
+                };
+                if waiting {
+                    making.borrow_mut().failed_early = true;
+                    let failed = failure(&RenderWorkerFailure::DidNotStartInTime);
+                    PageZip::settle(&making, Err(failed.into()), &wake);
+                }
+            });
+        }
+        let weak = Rc::downgrade(&making);
+        wasm_bindgen_futures::spawn_local(async move {
+            let begun = made_zips::begin().await;
+            let Some(making) = weak.upgrade() else { return };
+            if making.borrow().failed_early {
+                return;
+            }
+            let zip = match begun {
+                Ok(zip) => zip,
+                Err(made_zips::Beginning::NoStore) => {
+                    return PageZip::settle(
+                        &making,
+                        Err(FileNotMade::Refused(ZipRefusal::NoStore)),
+                        &wake,
+                    );
+                }
+                Err(made_zips::Beginning::NoRoom) => {
+                    return PageZip::settle(
+                        &making,
+                        Err(FileNotMade::Refused(ZipRefusal::NoRoom)),
+                        &wake,
+                    );
+                }
+                Err(made_zips::Beginning::Failed(cause)) => {
+                    let failed = failure(&RenderWorkerFailure::CouldNotLoad(Some(cause)));
+                    return PageZip::settle(&making, Err(failed.into()), &wake);
+                }
+            };
+            if making.borrow().cancelled {
+                return;
+            }
+            let job = PageZip::post(request, order, &zip, wake.clone());
+            let mut making = making.borrow_mut();
+            making.job = Some(job);
+            making.zip = Some(Rc::new(zip));
+        });
+        Box::new(Self(making))
+    }
+
+    fn post(
+        request: RenderRequest,
+        order: ZipOrder,
+        zip: &PrivateZip,
+        wake: egui::Context,
+    ) -> WorkerJob {
+        let wire_request = file_request(request, FileMade::Zip(order), zip.name().to_owned());
+        let beside = made_zips::posted_beside(zip).unwrap_or_default();
+        WorkerJob::begin_beside(&wire_request, beside, wake)
+    }
+
+    fn settle(
+        making: &Rc<RefCell<ZipMaking>>,
+        outcome: Result<Made, FileNotMade>,
+        wake: &egui::Context,
+    ) {
+        let mut making = making.borrow_mut();
+        making.outcome = Some(outcome);
+        making.job = None;
+        wake.request_repaint();
+    }
+
+    /// The made zip's file taken, once the worker has answered; a take refused, or of another
+    /// size than the worker counted, a failure.
+    fn take(&self, figures: wire::MadeFigures, size: u64) {
+        let weak = Rc::downgrade(&self.0);
+        self.0.borrow_mut().taking = true;
+        wasm_bindgen_futures::spawn_local(async move {
+            let Some(zip) = PageZip::its_file(&weak).await else {
+                if let Some(making) = weak.upgrade() {
+                    making.borrow_mut().outcome =
+                        Some(Err(failure(&RenderWorkerFailure::CouldNotRead).into()));
+                }
+                return;
+            };
+            let taken = made_zips::take(&zip, size).await;
+            let Some(making) = weak.upgrade() else { return };
+            if making.borrow().failed_early {
+                return;
+            }
+            let outcome = match taken {
+                Ok(blob) => Ok(held_zip(figures, blob, zip)),
+                Err(cause) => Err(FileNotMade::Failed(RenderError {
+                    stage: RenderStage::Render,
+                    message: midi_evil::zip_not_taken(&cause),
+                    cancelled: false,
+                })),
+            };
+            let mut making = making.borrow_mut();
+            making.outcome = Some(outcome);
+            making.wake.request_repaint();
+        });
+    }
+
+    /// Ends the zip as its page leaves where its worker's job does not: while it begins, while its
+    /// file is taken, and once taken and not yet asked for; its file is let go, so removed, and
+    /// nothing is handed over when the page comes back. A job still running, or answered and not
+    /// yet asked after, ends as its own worker's job leaves.
+    fn leave(making: &Rc<RefCell<ZipMaking>>) {
+        let mut making = making.borrow_mut();
+        if making.job.is_some() && !making.taking {
+            return;
+        }
+        match &making.outcome {
+            Some(Ok(made)) => held_files::let_go(made.file.number),
+            Some(Err(_)) => return,
+            None => making.failed_early = true,
+        }
+        making.outcome = Some(Err(failure(&RenderWorkerFailure::PageLeft).into()));
+        making.job = None;
+        making.zip = None;
+        making.wake.request_repaint();
+    }
+
+    /// The zip's file, which is held from before its request is posted; only the gate's control
+    /// that locks it late has it arrive after the answer, within a second.
+    async fn its_file(making: &Weak<RefCell<ZipMaking>>) -> Option<Rc<PrivateZip>> {
+        for _ in 0..20 {
+            let zip = making.upgrade()?.borrow_mut().zip.take();
+            if zip.is_some() {
+                return zip;
+            }
+            made_zips::sleep(50).await;
+        }
+        None
+    }
+}
+
+impl FileHandle for PageZip {
+    fn answer(&mut self) -> Option<Result<Made, FileNotMade>> {
+        if let Some(outcome) = self.0.borrow_mut().outcome.take() {
+            return Some(outcome);
+        }
+        let answered = self.0.borrow_mut().job.as_mut()?.outcome()?;
+        match answered {
+            Ok(Answered::MadeInStore { figures, size }) => {
+                self.take(figures, size);
+                None
+            }
+            Ok(Answered::ZipRefused(refusal)) => {
+                self.0.borrow_mut().zip = None;
+                Some(Err(FileNotMade::Refused(zip_refusal(refusal))))
+            }
+            Ok(_) => {
+                self.0.borrow_mut().zip = None;
+                Some(Err(failure(&RenderWorkerFailure::CouldNotRead).into()))
+            }
+            Err(error) => {
+                self.0.borrow_mut().zip = None;
+                Some(Err(error.into()))
+            }
+        }
+    }
+
+    fn cancel(&mut self) {
+        let mut making = self.0.borrow_mut();
+        making.cancelled = true;
+        if let Some(mut job) = making.job.take() {
+            #[cfg(feature = "gate")]
+            if made_zips::control_is("batch-not-cancelled") {
+                crate::gate::keep_alive(Box::new(job));
+                making.zip = None;
+                return;
+            }
+            job.end();
+        }
+        making.zip = None;
+    }
+}
+
+fn zip_refusal(refusal: wire::ZipRefusal) -> ZipRefusal {
+    match refusal {
+        wire::ZipRefusal::TooLarge { limit_bytes } => ZipRefusal::TooLarge { limit_bytes },
+        wire::ZipRefusal::TooManyEntries { limit } => ZipRefusal::TooManyEntries { limit },
+        wire::ZipRefusal::NothingToExport => ZipRefusal::NothingToExport,
+        wire::ZipRefusal::NoRoom => ZipRefusal::NoRoom,
+        wire::ZipRefusal::NoStore => ZipRefusal::NoStore,
     }
 }
 
@@ -240,9 +516,7 @@ impl DraftHandle for PageDraft {
             Ok(Answered::DraftRefused(refusal)) => {
                 Err(draft_refused(&self.recording_name, refusal))
             }
-            Ok(Answered::Rendered(_) | Answered::Made(_)) => {
-                Err(failure(&RenderWorkerFailure::CouldNotRead))
-            }
+            Ok(_) => Err(failure(&RenderWorkerFailure::CouldNotRead)),
             Err(error) => Err(error),
         })
     }
@@ -270,6 +544,12 @@ pub enum Answered {
     DraftRefused(wire::DraftRefusal),
     /// A file, not yet read: held among the page's files only once the application asks for it.
     Made(UnreadFile),
+    /// A zip written to its private file, of `size` bytes, not yet taken.
+    MadeInStore {
+        figures: wire::MadeFigures,
+        size: u64,
+    },
+    ZipRefused(wire::ZipRefusal),
 }
 
 /// A made file's answer as it arrived: what its sentence needs, and its `Blob`.
@@ -287,6 +567,8 @@ struct Job {
     worker: Option<Worker>,
     /// The request's form and buffers, copied out of the application's memory, until posted.
     request: Option<(Uint8Array, Array)>,
+    /// What is posted beside the request: a zip's private file, and the gate's asks of it.
+    beside: Vec<(&'static str, JsValue)>,
     /// A draft's recording: the picked file, posted beside the request and never copied, until
     /// posted; and its name and the size it was picked at for as long as the job lasts.
     recording: Option<Blob>,
@@ -329,18 +611,29 @@ impl WorkerJob {
     /// asked for a frame when it has an outcome. A worker the browser will not make is the
     /// render's failure at once.
     pub fn begin(request: &wire::Request, wake: egui::Context) -> Self {
+        Self::begin_beside(request, Vec::new(), wake)
+    }
+
+    /// As `begin`, with `beside` posted beside the request.
+    pub fn begin_beside(
+        request: &wire::Request,
+        beside: Vec<(&'static str, JsValue)>,
+        wake: egui::Context,
+    ) -> Self {
         let encoded = wire::encode_request(request);
         let buffers = Array::new();
         for buffer in &encoded.buffers {
             buffers.push(&Uint8Array::from(*buffer));
         }
-        Self::start(
+        let job = Self::start(
             Uint8Array::from(encoded.form.as_slice()),
             buffers,
             None,
             WorkerConversation::new(evil_render_worker::BUILD_IDENTITY),
             wake,
-        )
+        );
+        job.0.borrow_mut().beside = beside;
+        job
     }
 
     /// Makes a draft's worker, to be posted `file`, held as `recording`, beside a request that
@@ -383,6 +676,7 @@ impl WorkerJob {
             conversation,
             worker: None,
             request: Some((form, buffers)),
+            beside: Vec::new(),
             recording: file,
             recording_name,
             recording_size,
@@ -510,6 +804,9 @@ impl Job {
         let mut posted = Reflect::set(&message, &"kind".into(), &"request".into())
             .and_then(|_| Reflect::set(&message, &"form".into(), &form))
             .and_then(|_| Reflect::set(&message, &"buffers".into(), &buffers));
+        for (name, value) in std::mem::take(&mut self.beside) {
+            posted = posted.and_then(|_| Reflect::set(&message, &name.into(), &value));
+        }
         // A `Blob` is posted as it is, not transferred: it crosses without its bytes being copied.
         if let Some(file) = self.recording.take() {
             posted = posted
@@ -754,6 +1051,15 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
             figures,
         } => Ok(Answered::Drafted(drafted(project_text, &figures))),
         wire::AnswerForm::DraftRefused(refusal) => Ok(Answered::DraftRefused(refusal)),
+        wire::AnswerForm::Made { figures, size }
+            if matches!(figures.kind, wire::MadeKind::Zip { .. }) =>
+        {
+            Ok(Answered::MadeInStore {
+                figures,
+                size: size as u64,
+            })
+        }
+        wire::AnswerForm::ZipRefused(refusal) => Ok(Answered::ZipRefused(refusal)),
         wire::AnswerForm::Made { figures, size } => {
             let file = arrays
                 .file
@@ -798,12 +1104,33 @@ pub fn drafted(project_text: String, figures: &wire::DraftFigures) -> Drafted {
 
 /// A made file's answer, its file held among the page's files from now.
 pub fn held_made(figures: wire::MadeFigures, file: Blob) -> Made {
+    let size = file.size() as u64;
+    made(figures, size, held_files::hold(file))
+}
+
+/// A made zip's answer, its file held among the page's files from now with the private file it
+/// is backed by.
+fn held_zip(figures: wire::MadeFigures, file: Blob, zip: Rc<PrivateZip>) -> Made {
+    let size = file.size() as u64;
+    made(figures, size, held_files::hold_zip(file, zip))
+}
+
+fn made(figures: wire::MadeFigures, size: u64, number: u64) -> Made {
+    let (entries_made, entries_skipped) = match figures.kind {
+        wire::MadeKind::Zip {
+            entries_made,
+            entries_skipped,
+        } => (entries_made, entries_skipped),
+        wire::MadeKind::Wav | wire::MadeKind::Midi => (0, 0),
+    };
     Made {
         file: HeldFile {
             name: String::new(),
-            size: file.size() as u64,
-            number: held_files::hold(file),
+            size,
+            number,
         },
+        entries_made,
+        entries_skipped,
         note_count: figures.note_count,
         track_count: figures.track_count,
         native_only_automation_events: figures.native_only_automation_events,
@@ -875,12 +1202,19 @@ fn start_deadline_milliseconds() -> i32 {
 
 /// Ends every render as the page leaves, and lets go of the sound it holds. A page kept for going
 /// back comes back to its application, so each render it ended answers that it stopped: one still
-/// running, and one whose sound or file arrived but was not yet asked for, which is let go here.
+/// running, and one whose sound or file arrived but was not yet asked for, which is let go here;
+/// and a zip still beginning or being taken, whose file is removed.
 pub fn end_every_render() {
     let renders = RENDERS.with(|renders| std::mem::take(&mut *renders.borrow_mut()));
     for render in renders.iter().filter_map(Weak::upgrade) {
         if let Ok(mut job) = render.try_borrow_mut() {
             job.leave();
+        }
+    }
+    let zips = ZIPS.with(|zips| std::mem::take(&mut *zips.borrow_mut()));
+    if !made_zips::control_is("zip-making-unheard-at-leave") {
+        for zip in zips.iter().filter_map(Weak::upgrade) {
+            PageZip::leave(&zip);
         }
     }
     held::let_go_any();
@@ -893,10 +1227,13 @@ impl Job {
                 WorkerStep::Fail(why) => self.settle(Err(failure(&why))),
                 _ => self.end(),
             }
-        } else if matches!(
-            self.outcome,
-            Some(Ok(Answered::Rendered(_) | Answered::Made(_)))
-        ) {
+        } else if match &self.outcome {
+            Some(Ok(Answered::Rendered(_) | Answered::Made(_))) => true,
+            Some(Ok(Answered::MadeInStore { .. })) => {
+                !made_zips::control_is("made-in-store-kept-at-leave")
+            }
+            _ => false,
+        } {
             self.settle(Err(failure(&RenderWorkerFailure::PageLeft)));
         }
     }

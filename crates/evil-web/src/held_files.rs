@@ -10,14 +10,26 @@
 //! last download, which
 //! the page keeps with its object URL until the next is handed over or the page is left, since a
 //! browser may copy a `Blob` to download it and says nothing when it has.
+//!
+//! A zip's `Blob` is backed by a file of the private file system, which each of these holds
+//! beside it: the file is removed when the last of them lets go.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use web_sys::Blob;
 
+use crate::made_zips::PrivateZip;
+
+/// A held `Blob`, and the private file a zip's is backed by.
+struct Held {
+    blob: Blob,
+    zip: Option<Rc<PrivateZip>>,
+}
+
 thread_local! {
-    static HELD: RefCell<HashMap<u64, Blob>> = RefCell::new(HashMap::new());
+    static HELD: RefCell<HashMap<u64, Held>> = RefCell::new(HashMap::new());
     static NEXT_NUMBER: Cell<u64> = const { Cell::new(1) };
     /// Answers not yet read and writes not yet settled, each holding its own `Blob`.
     static OUTLIVING: Cell<usize> = const { Cell::new(0) };
@@ -27,14 +39,34 @@ thread_local! {
 
 /// Holds `blob` and gives the number it is held by; numbers are never reused.
 pub fn hold(blob: Blob) -> u64 {
+    hold_with(blob, None)
+}
+
+/// Holds a zip's `blob` with the private file it is backed by.
+pub fn hold_zip(blob: Blob, zip: Rc<PrivateZip>) -> u64 {
+    hold_with(blob, Some(zip))
+}
+
+fn hold_with(blob: Blob, zip: Option<Rc<PrivateZip>>) -> u64 {
     let number = NEXT_NUMBER.with(|next| next.replace(next.get() + 1));
-    HELD.with(|held| held.borrow_mut().insert(number, blob));
+    HELD.with(|held| held.borrow_mut().insert(number, Held { blob, zip }));
     number
 }
 
 /// The file held under `number`, still held; none when it was let go.
 pub fn get(number: u64) -> Option<Blob> {
-    HELD.with(|held| held.borrow().get(&number).cloned())
+    HELD.with(|held| held.borrow().get(&number).map(|held| held.blob.clone()))
+}
+
+/// The file held under `number` as something that outlives the table's letting go of it.
+pub fn outliving(number: u64) -> Option<Outliving> {
+    HELD.with(|held| {
+        held.borrow().get(&number).map(|held| Outliving {
+            blob: held.blob.clone(),
+            zip: held.zip.clone(),
+        })
+    })
+    .inspect(|_| OUTLIVING.with(|count| count.set(count.get() + 1)))
 }
 
 /// Lets go of the file held under `number`, if it is still held.
@@ -43,17 +75,24 @@ pub fn let_go(number: u64) {
 }
 
 /// A `Blob` kept outside the table — an answer not yet read, a write not yet settled — and
-/// counted while it is.
-pub struct Outliving(Blob);
+/// counted while it is; with a zip's private file, which it keeps from removal.
+pub struct Outliving {
+    blob: Blob,
+    zip: Option<Rc<PrivateZip>>,
+}
 
 impl Outliving {
     pub fn new(blob: Blob) -> Self {
         OUTLIVING.with(|count| count.set(count.get() + 1));
-        Self(blob)
+        Self { blob, zip: None }
     }
 
     pub fn blob(&self) -> &Blob {
-        &self.0
+        &self.blob
+    }
+
+    pub fn zip(&self) -> Option<&Rc<PrivateZip>> {
+        self.zip.as_ref()
     }
 }
 

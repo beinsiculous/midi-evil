@@ -1,7 +1,8 @@
 //! What a worker does with a request it has read: a render resolved and rendered exactly as the
 //! application's own render job does it on the desktop, a WAV of that render's mix as the desktop
 //! writes one, a Standard MIDI File as the desktop exports one, or a recovery draft made exactly as
-//! the desktop makes one from a file, within the limits the page names. It holds nothing between
+//! the desktop makes one from a file, within the limits the page names; and a zip of the track
+//! stems or the arrangement parts, written to a sink as it is made. It holds nothing between
 //! requests.
 
 use evil_project::Project;
@@ -12,9 +13,45 @@ use crate::wire::{
     MadeKind, Request, TempoCandidate,
 };
 
-/// The answer to `request`.
+mod zip_batch;
+
+pub use zip_batch::{Concatenating, Sink, SinkError, ZipBreakage, ZipOrder, make_zip};
+
+/// The answer to `request`, a zip's written to `sink`: a zip is made only where it has somewhere
+/// to go, and every other request ignores the sink.
+pub fn answer_into(request: Request, sink: &mut dyn Sink, breakage: ZipBreakage) -> Answer {
+    match request {
+        Request::RenderZip {
+            project_text,
+            files,
+            batch,
+            modified,
+            limit_bytes,
+            limit_entries,
+            file_name: _,
+        } => make_zip(
+            ZipOrder {
+                project_text,
+                files,
+                batch,
+                modified,
+                limit_bytes,
+                limit_entries,
+            },
+            sink,
+            breakage,
+        ),
+        other => answer(other),
+    }
+}
+
+/// The answer to `request`; a zip's, which needs a sink, fails.
 pub fn answer(request: Request) -> Answer {
     match request {
+        Request::RenderZip { .. } => Answer::Failed(failure(
+            FailureStage::Resolution,
+            "a zip is made only into a file of the browser's storage",
+        )),
         Request::Render {
             project_text,
             start_tick,

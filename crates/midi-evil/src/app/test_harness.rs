@@ -327,6 +327,28 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
                 end_tick: request.end_tick,
                 files,
             },
+            crate::render_elsewhere::FileMade::Zip(order) => {
+                let time = order.modified;
+                wire::Request::RenderZip {
+                    project_text: request.project_text,
+                    files,
+                    batch: match order.batch {
+                        crate::render_elsewhere::ZipBatch::Stems => wire::ZipBatch::Stems,
+                        crate::render_elsewhere::ZipBatch::Parts => wire::ZipBatch::Parts,
+                    },
+                    modified: wire::DosTime::of(
+                        time.year,
+                        time.month,
+                        time.day,
+                        time.hour,
+                        time.minute,
+                        time.second,
+                    ),
+                    limit_bytes: order.limit_bytes,
+                    limit_entries: order.limit_entries,
+                    file_name: "made-in-this-process.zip".to_owned(),
+                }
+            }
         };
         let encoded = wire::encode_request(&request);
         let form = encoded.form.clone();
@@ -336,11 +358,21 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
             .map(|buffer| buffer.to_vec())
             .collect();
         let (sender, receiver) = std::sync::mpsc::channel();
+        // A zip's bytes are kept as the sink concatenates them, as the page's private file holds
+        // them, and handed back where a made file's bytes travel.
         std::thread::spawn(move || {
             let request = wire::decode_request(&form, buffers).expect("the request reads back");
-            let _ = sender.send(wire::encode_answer(evil_render_worker::work::answer(
+            let mut sink = evil_render_worker::work::Concatenating::default();
+            let answer = evil_render_worker::work::answer_into(
                 request,
-            )));
+                &mut sink,
+                evil_render_worker::work::ZipBreakage::default(),
+            );
+            let mut encoded = wire::encode_answer(answer);
+            if encoded.file.is_empty() {
+                encoded.file = sink.0;
+            }
+            let _ = sender.send(encoded);
         });
         Box::new(FileInThisProcess {
             receiver,
@@ -514,7 +546,7 @@ struct FileInThisProcess {
 impl crate::render_elsewhere::FileHandle for FileInThisProcess {
     fn answer(
         &mut self,
-    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>> {
+    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_elsewhere::FileNotMade>> {
         use evil_render_worker::wire;
         if !std::mem::replace(&mut self.asked, true) {
             return None;
@@ -538,6 +570,13 @@ impl crate::render_elsewhere::FileHandle for FileInThisProcess {
                     made.push((number, encoded.file));
                     number
                 });
+                let (entries_made, entries_skipped) = match figures.kind {
+                    wire::MadeKind::Zip {
+                        entries_made,
+                        entries_skipped,
+                    } => (entries_made, entries_skipped),
+                    wire::MadeKind::Wav | wire::MadeKind::Midi => (0, 0),
+                };
                 Ok(crate::render_elsewhere::Made {
                     file: crate::files_elsewhere::HeldFile {
                         number,
@@ -551,13 +590,33 @@ impl crate::render_elsewhere::FileHandle for FileInThisProcess {
                     unsupported_mixer_automation_events: figures
                         .unsupported_mixer_automation_events,
                     skipped_drum_notes: figures.skipped_drum_notes,
+                    entries_made,
+                    entries_skipped,
                 })
             }
-            wire::AnswerForm::Failed(failure) => Err(crate::render_job::RenderError {
-                stage: crate::render_job::RenderStage::Render,
-                message: failure.message,
-                cancelled: failure.cancelled,
-            }),
+            wire::AnswerForm::ZipRefused(refusal) => {
+                use crate::render_elsewhere::ZipRefusal;
+                Err(crate::render_elsewhere::FileNotMade::Refused(
+                    match refusal {
+                        wire::ZipRefusal::TooLarge { limit_bytes } => {
+                            ZipRefusal::TooLarge { limit_bytes }
+                        }
+                        wire::ZipRefusal::TooManyEntries { limit } => {
+                            ZipRefusal::TooManyEntries { limit }
+                        }
+                        wire::ZipRefusal::NothingToExport => ZipRefusal::NothingToExport,
+                        wire::ZipRefusal::NoRoom => ZipRefusal::NoRoom,
+                        wire::ZipRefusal::NoStore => ZipRefusal::NoStore,
+                    },
+                ))
+            }
+            wire::AnswerForm::Failed(failure) => Err(crate::render_elsewhere::FileNotMade::Failed(
+                crate::render_job::RenderError {
+                    stage: crate::render_job::RenderStage::Render,
+                    message: failure.message,
+                    cancelled: failure.cancelled,
+                },
+            )),
             other => panic!("a file was answered with {other:?}"),
         })
     }
@@ -577,8 +636,12 @@ pub(super) struct MakerScript {
         crate::render_elsewhere::RenderRequest,
         crate::render_elsewhere::FileMade,
     )>,
-    answer: Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>>,
+    answer: Option<Result<crate::render_elsewhere::Made, crate::render_elsewhere::FileNotMade>>,
     pub(super) cancelled: usize,
+    /// The page has found it keeps no store for zips, or, with `store_unknown`, has not yet
+    /// found out.
+    pub(super) no_store: bool,
+    pub(super) store_unknown: bool,
     pub(super) renders: usize,
     /// Each draft begun: its recording, its tempo and its grid.
     pub(super) drafts: Vec<(crate::files_elsewhere::HeldFile, Option<f64>, u8)>,
@@ -606,15 +669,52 @@ impl ScriptedMaker {
             unsupported_controller_events: 0,
             unsupported_mixer_automation_events: 0,
             skipped_drum_notes: 0,
+            entries_made: 0,
+            entries_skipped: 0,
+        }));
+    }
+
+    /// The zip being made answers with a file held as `number`, of `size` bytes, of
+    /// `entries_made` entries and `entries_skipped` skipped, and `unsupported_controller_events`
+    /// its renders left out.
+    pub(super) fn zipped(
+        &self,
+        number: u64,
+        size: u64,
+        entries_made: usize,
+        entries_skipped: usize,
+        unsupported_controller_events: usize,
+    ) {
+        self.script().answer = Some(Ok(crate::render_elsewhere::Made {
+            file: crate::files_elsewhere::HeldFile {
+                number,
+                name: String::new(),
+                size,
+            },
+            note_count: 0,
+            track_count: 0,
+            native_only_automation_events: 0,
+            unsupported_controller_events,
+            unsupported_mixer_automation_events: 0,
+            skipped_drum_notes: 0,
+            entries_made,
+            entries_skipped,
         }));
     }
 
     pub(super) fn fail(&self, message: &str) {
-        self.script().answer = Some(Err(crate::render_job::RenderError {
-            stage: crate::render_job::RenderStage::Render,
-            message: message.to_owned(),
-            cancelled: false,
-        }));
+        self.script().answer = Some(Err(crate::render_elsewhere::FileNotMade::Failed(
+            crate::render_job::RenderError {
+                stage: crate::render_job::RenderStage::Render,
+                message: message.to_owned(),
+                cancelled: false,
+            },
+        )));
+    }
+
+    /// The zip being made is refused by its worker.
+    pub(super) fn refuse(&self, refusal: crate::render_elsewhere::ZipRefusal) {
+        self.script().answer = Some(Err(crate::render_elsewhere::FileNotMade::Refused(refusal)));
     }
 
     /// The draft being made answers with `project` and `note_count` notes at
@@ -679,6 +779,11 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedMaker {
             .push((recording.clone(), beats_per_minute, grid));
         Box::new(ScriptedDraft(self.clone()))
     }
+
+    fn keeps_zips(&self) -> Option<bool> {
+        let script = self.0.borrow();
+        (!script.store_unknown).then_some(!script.no_store)
+    }
 }
 
 struct ScriptedDraft(ScriptedMaker);
@@ -700,7 +805,7 @@ struct ScriptedMade(ScriptedMaker);
 impl crate::render_elsewhere::FileHandle for ScriptedMade {
     fn answer(
         &mut self,
-    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_job::RenderError>> {
+    ) -> Option<Result<crate::render_elsewhere::Made, crate::render_elsewhere::FileNotMade>> {
         self.0.script().answer.take()
     }
 
@@ -759,6 +864,7 @@ impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
             }),
             wire::AnswerForm::Drafted { .. }
             | wire::AnswerForm::DraftRefused(_)
+            | wire::AnswerForm::ZipRefused(_)
             | wire::AnswerForm::Made { .. } => panic!("a render answered something else"),
         })
     }
@@ -1182,6 +1288,8 @@ impl Harness {
 #[derive(Default)]
 pub(super) struct FilesScript {
     pub(super) writes: bool,
+    /// The front end's clock, which a test moves.
+    pub(super) local_time: crate::render_elsewhere::LocalTime,
     /// A picker refused to open: a new file is downloaded, one already chosen still written.
     pub(super) picker_refused: bool,
     /// Each pick begun: the extensions it was for.
@@ -1390,6 +1498,10 @@ impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
 
     fn forget(&mut self, place: crate::files_elsewhere::SavePlace) {
         self.script().forgotten.push(place);
+    }
+
+    fn local_time(&self) -> crate::render_elsewhere::LocalTime {
+        self.0.borrow().local_time
     }
 
     fn saves_by(&self) -> crate::files_elsewhere::SavesBy {

@@ -12,6 +12,7 @@ mod gate;
 mod held;
 mod held_files;
 mod keyboard;
+mod made_zips;
 mod midi;
 mod settle;
 mod shell;
@@ -118,6 +119,8 @@ async fn start_on_canvas() -> Result<(), JsValue> {
                 // The frame's own accessibility tree is what the page is told from; with no
                 // adapter attached, eframe builds none unless asked.
                 creation.egui_ctx.enable_accesskit();
+                #[cfg(not(feature = "gate"))]
+                made_zips::ask_and_sweep_at_start();
                 #[cfg(not(feature = "gate"))]
                 let app = midi_evil::StudioApp::new(
                     creation,
