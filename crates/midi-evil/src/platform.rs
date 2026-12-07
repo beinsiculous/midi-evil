@@ -6,7 +6,7 @@
 //! that view may be shown. So is how much a platform renders before it plays.
 
 use eframe::egui;
-use evil_project::{ControllerEvent, InstrumentSource, Part, Pattern, Project, Track};
+use evil_project::{ControllerEvent, InstrumentSource, Pattern, Project, Track};
 
 use crate::workspace::View;
 
@@ -481,33 +481,8 @@ fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option
         .parts
         .iter()
         .filter(|part| part.start_tick < end_tick)
-        .filter_map(|part| last_tick_of_a_part(project, part, end_tick));
+        .filter_map(|part| project.part_note_end(*part, end_tick));
     own_notes.chain(part_notes).max()
-}
-
-/// Where the last of a part's notes ends, of those that start before `end_tick` and before the
-/// part's own end. The part's repeats are not walked: each note of the pattern is placed in the
-/// last repeat in which it still starts in time, which is where it ends latest.
-fn last_tick_of_a_part(project: &Project, part: &Part, end_tick: u64) -> Option<u64> {
-    let pattern = project.patterns.get(part.pattern)?;
-    let last_start = part
-        .start_tick
-        .saturating_add(part.length_ticks)
-        .min(end_tick)
-        .checked_sub(1)?;
-    pattern
-        .notes
-        .iter()
-        .filter_map(|note| {
-            let first_start = part.start_tick.checked_add(note.start_tick)?;
-            let repeats_before = last_start.checked_sub(first_start)? / pattern.length_ticks.max(1);
-            Some(
-                first_start
-                    .saturating_add(repeats_before.saturating_mul(pattern.length_ticks))
-                    .saturating_add(note.duration_ticks),
-            )
-        })
-        .max()
 }
 
 fn memory_id() -> egui::Id {
@@ -547,7 +522,7 @@ pub fn shows(context: &egui::Context, thing: Shown) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evil_project::{Instrument, Note, Pattern};
+    use evil_project::{Instrument, Note, Part, Pattern};
 
     fn repository() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
