@@ -5235,8 +5235,8 @@ evil-beats are the desktop's), compat on Iroh on the pushed branch.
 in a worktree of its own; reviewed in code mode by codex and deepseek, one round. **No browser
 gate row and no native gate was run**, by Jesse's rulings of 2026-12-07: both run once after
 W6, with the rows below that are not yet written. On the tree committed: the workspace's
-tests, clippy, the audit and the wasm checks. The branch was pushed before the merge for
-compat on Iroh. No sitting: nothing a person is shown changed but refusals already worded.
+tests, clippy, the audit and the wasm checks. Compat passed on Iroh on the pushed branch
+(Jesse, 2026-12-07). No sitting: nothing a person is shown changed but refusals already worded.
 
 What the building changed in this section:
 
