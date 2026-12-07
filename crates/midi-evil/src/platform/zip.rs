@@ -32,8 +32,8 @@ const ZIP_LIMIT_ENTRIES: u64 = 5_000;
 /// kept the worker within its bound.
 const ZIP_LIMIT_EVENTS: u64 = 5_000_000;
 
-/// The most steps of the tempo map's walk a batch may take, about two minutes of the slower
-/// browser's: each change, for every entry's changes and every event's ends.
+/// The most steps of the tempo-map walks a batch may take, about two minutes of the slower
+/// browser's: one pass per entry, a crop lookup for parts, and the remaining event lookups.
 const ZIP_LIMIT_TEMPO_WORK: u64 = 50_000_000_000;
 
 /// The most an entry's render is estimated to cost the worker, in mebibytes: under the WAV's
@@ -263,19 +263,19 @@ impl ZipEstimate {
                 }
             }
         }
-        // Each change walked again for every entry's own changes, and for both ends of each
-        // event: the render turns each to seconds from the map's start.
-        let changes = timing.changes();
-        let walked = if broken.events_left_out_of_the_tempo_work {
+        // The table is built in one pass. A part also looks up its crop start. A note can
+        // walk the map for its start, end and start beat; other events need at most one walk.
+        let walks_per_entry = if batch == ZipBatch::Parts { 2 } else { 1 };
+        let event_walks = if broken.events_left_out_of_the_tempo_work {
             0
         } else {
-            all_events.saturating_mul(2)
+            all_events.saturating_mul(3)
         };
-        estimate.tempo_work = changes.saturating_mul(
+        estimate.tempo_work = timing.changes().saturating_mul(
             estimate
                 .entries
-                .saturating_mul(changes)
-                .saturating_add(walked),
+                .saturating_mul(walks_per_entry)
+                .saturating_add(event_walks),
         );
         Some(estimate)
     }
@@ -490,19 +490,10 @@ impl PreparedTiming {
         let mut ticks_per_quarter = 1.0;
         if let Ok(timing) = project.timing() {
             ticks_per_quarter = f64::from(timing.ticks_per_quarter);
-            let mut elapsed = 0.0;
-            let mut previous_tick = 0;
-            let mut microseconds = 500_000;
-            changes.reserve(timing.tempo_changes.len());
-            for change in &timing.tempo_changes {
-                if change.tick != 0 {
-                    elapsed += (change.tick - previous_tick) as f64 * f64::from(microseconds)
-                        / (ticks_per_quarter * 1_000_000.0);
-                    previous_tick = change.tick;
-                }
-                microseconds = change.microseconds_per_quarter;
-                changes.push((previous_tick, elapsed, microseconds));
-            }
+            changes = timing
+                .timed_tempo_changes()
+                .map(|(change, elapsed)| (change.tick, elapsed, change.microseconds_per_quarter))
+                .collect();
         }
         Self {
             changes,
@@ -905,11 +896,11 @@ mod tests {
     }
 
     #[test]
-    fn the_tempo_maps_work_is_its_changes_by_the_entries_changes_and_twice_their_events() {
+    fn the_tempo_budget_counts_table_passes_and_event_walks() {
         let project = over_tempo_changes(3, 9);
         let estimate = estimate(&project, ZipBatch::Stems);
         // Ten steps a walk, the first tempo among them; three entries of one note each.
-        assert_eq!(estimate.tempo_work, 10 * (3 * 10 + 2 * 3));
+        assert_eq!(estimate.tempo_work, 10 * (3 + 3 * 3));
         let left_out = ZipEstimate::of(
             &project,
             ZipBatch::Stems,
@@ -919,31 +910,46 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(left_out.tempo_work, 10 * (3 * 10));
+        assert_eq!(left_out.tempo_work, 10 * 3);
     }
 
     #[test]
-    fn thirty_eight_stems_over_thirty_six_thousand_changes_pass_and_more_do_not() {
+    fn the_tempo_budget_admits_dense_maps_but_still_bounds_event_walks() {
         assert_eq!(
-            estimate(&over_tempo_changes(38, 36_000), ZipBatch::Stems)
+            estimate(&over_tempo_changes(39, 36_000), ZipBatch::Stems)
                 .judge(ZipLimits::default(), 0),
             ZipJudgement::Fits
         );
-        let over = over_tempo_changes(39, 36_000);
-        assert_eq!(
-            estimate(&over, ZipBatch::Stems).judge(ZipLimits::default(), 0),
-            ZipJudgement::TooMuchToRender
-        );
-        let unbounded = ZipEstimate::of(
-            &over,
-            ZipBatch::Stems,
-            EstimateBroken {
-                tempo_work_unbounded: true,
-                ..EstimateBroken::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(unbounded.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+
+        let mut over = over_tempo_changes(1, 20_000);
+        let repeated = pattern(&mut over, 1, vec![note(0, 1); 20]);
+        over.tracks[0].parts.push(part(repeated, 0, 65_000));
+        for batch in [ZipBatch::Stems, ZipBatch::Parts] {
+            assert_eq!(
+                estimate(&over, batch).judge(ZipLimits::default(), 0),
+                ZipJudgement::TooMuchToRender
+            );
+            let unbounded = ZipEstimate::of(
+                &over,
+                batch,
+                EstimateBroken {
+                    tempo_work_unbounded: true,
+                    ..EstimateBroken::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(unbounded.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+            let left_out = ZipEstimate::of(
+                &over,
+                batch,
+                EstimateBroken {
+                    events_left_out_of_the_tempo_work: true,
+                    ..EstimateBroken::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(left_out.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
+        }
     }
 
     #[test]

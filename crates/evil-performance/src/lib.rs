@@ -118,23 +118,24 @@ impl Performance {
             .map_or(0.0, |tick| self.seconds_at(tick))
     }
 
+    /// Pairs each time-ordered tempo change with the seconds elapsed at its tick in one pass.
+    pub fn timed_tempo_changes(&self) -> impl ExactSizeIterator<Item = (&TempoChange, f64)> {
+        let mut walk = TempoWalk::new(self);
+        self.tempo_changes.iter().map(move |change| {
+            walk.advance(change);
+            (change, walk.elapsed)
+        })
+    }
+
     pub fn seconds_at(&self, tick: u64) -> f64 {
-        let mut elapsed = 0.0;
-        let mut previous_tick = 0;
-        let mut microseconds = 500_000;
+        let mut walk = TempoWalk::new(self);
         for change in &self.tempo_changes {
             if change.tick > tick {
                 break;
             }
-            if change.tick == 0 {
-                microseconds = change.microseconds_per_quarter;
-                continue;
-            }
-            elapsed += self.seconds_between(previous_tick, change.tick, microseconds);
-            previous_tick = change.tick;
-            microseconds = change.microseconds_per_quarter;
+            walk.advance(change);
         }
-        elapsed + self.seconds_between(previous_tick, tick, microseconds)
+        walk.elapsed + self.seconds_between(walk.tick, tick, walk.microseconds)
     }
 
     pub fn tick_at_seconds(&self, seconds: f64) -> u64 {
@@ -173,6 +174,34 @@ impl Performance {
     }
 }
 
+struct TempoWalk<'a> {
+    performance: &'a Performance,
+    elapsed: f64,
+    tick: u64,
+    microseconds: u32,
+}
+
+impl<'a> TempoWalk<'a> {
+    fn new(performance: &'a Performance) -> Self {
+        Self {
+            performance,
+            elapsed: 0.0,
+            tick: 0,
+            microseconds: 500_000,
+        }
+    }
+
+    fn advance(&mut self, change: &TempoChange) {
+        if change.tick != 0 {
+            self.elapsed +=
+                self.performance
+                    .seconds_between(self.tick, change.tick, self.microseconds);
+            self.tick = change.tick;
+        }
+        self.microseconds = change.microseconds_per_quarter;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +226,13 @@ mod tests {
             tracks: Vec::new(),
         };
         assert_eq!(performance.seconds_at(960), 0.75);
+        assert_eq!(
+            performance
+                .timed_tempo_changes()
+                .map(|(change, seconds)| (change.tick, seconds))
+                .collect::<Vec<_>>(),
+            [(0, 0.0), (480, 0.5)]
+        );
         assert_eq!(performance.tick_at_seconds(0.75), 960);
         assert_eq!(performance.tick_at_seconds(0.25), 240);
         assert_eq!(performance.tick_at_seconds(-1.0), 0);

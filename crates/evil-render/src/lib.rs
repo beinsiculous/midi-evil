@@ -622,10 +622,9 @@ fn render_project_with_analysis_range(
     let mut skipped_drum_notes = 0;
     let mut unsupported_controller_events = 0;
     let tempo_changes: Vec<_> = performance
-        .tempo_changes
-        .iter()
-        .map(|change| SynthTempoChange {
-            time_seconds: performance.seconds_at(change.tick),
+        .timed_tempo_changes()
+        .map(|(change, time_seconds)| SynthTempoChange {
+            time_seconds,
             bpm: 60_000_000.0 / change.microseconds_per_quarter as f32,
         })
         .collect();
@@ -932,6 +931,35 @@ mod tests {
         .unwrap();
         assert_eq!(stem_range.sound.left, expected_range.sound.left);
         assert_eq!(stem_range.sound.right, expected_range.sound.right);
+    }
+
+    #[test]
+    fn a_hundred_thousand_tempo_changes_after_a_short_note_preserve_the_audio() {
+        let mut project = Project::new("Dense tempo map");
+        let click = project
+            .add_instrument(evil_project::Instrument::synth("Click", "click"))
+            .unwrap();
+        project
+            .add_track(Track {
+                instrument: click,
+                notes: vec![Note {
+                    duration_ticks: 24,
+                    ..Note::default()
+                }],
+                ..Track::default()
+            })
+            .unwrap();
+        let plain = render_project(&project, Path::new(".")).unwrap();
+
+        project.tempo_changes = (1..=100_000)
+            .map(|index| evil_project::TempoChange {
+                tick: 480 + index,
+                bpm: if index % 2 == 0 { 112.5 } else { 120.0 },
+            })
+            .collect();
+        let dense = render_project(&project, Path::new(".")).unwrap();
+        assert_eq!(dense.sound.left, plain.sound.left);
+        assert_eq!(dense.sound.right, plain.sound.right);
     }
 
     #[test]
