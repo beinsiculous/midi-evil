@@ -19,6 +19,7 @@ use thiserror::Error;
 
 mod export;
 mod sources;
+mod tails;
 
 pub use export::{
     ExportPlan, ExportSpec, part_export_plan, part_file_name, stem_export_plan, stem_file_name,
@@ -28,6 +29,7 @@ pub use sources::{
     InstrumentSources, MemorySources, SourceBytes, SourceError, SourceKind, instrument_reference,
     is_built_in, required_sources,
 };
+pub use tails::{built_in_tail_seconds, channel_tail_seconds, send_tail_seconds};
 
 /// Selects the original project material included in a render.
 /// Track and timeline-part indices are zero-based positions in the original project.

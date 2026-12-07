@@ -17,7 +17,6 @@ use crate::files_elsewhere::{
     SavePlace, SaveTo, SaveWants, SavesBy, midi_has_more_tracks_than,
 };
 use crate::render_elsewhere::FileMade;
-use evil_project::{Note, Part, Pattern};
 
 const BACH_MIDI: &[u8] =
     include_bytes!("../../../../examples/public-domain/bach-invention-02/bach-invention-02.mid");
@@ -729,36 +728,41 @@ fn a_file_is_refused_while_the_transport_renders_or_records_and_a_wav_when_too_m
 }
 
 #[test]
-fn a_midi_export_over_the_expanded_event_bound_is_refused_before_the_worker() {
-    let mut project = Project::new("Dense export");
-    let pattern = project
-        .add_pattern(Pattern {
-            length_ticks: 1,
-            notes: vec![Note::default()],
-            ..Pattern::default()
-        })
-        .unwrap();
-    project.add_track(Track::default()).unwrap();
-    project
-        .add_part(
-            0,
-            Part {
+fn an_export_over_the_laid_out_work_is_refused_before_a_place_and_at_it_is_asked_for_one() {
+    // A pattern of a thousand notes in parts of one repeat each: the ceiling's parts, then one
+    // part more, every track counted, the muted ones too.
+    let with_parts = |parts: u64| {
+        let mut project = three_notes();
+        project.tracks.truncate(1);
+        project.tracks[0].notes.clear();
+        project.tracks[0].muted = true;
+        let pattern = project
+            .add_pattern(evil_project::Pattern {
+                name: "Dense".to_owned(),
+                length_ticks: 480,
+                notes: vec![note_at(60, 0, 1); 1_000],
+                ..evil_project::Pattern::default()
+            })
+            .unwrap();
+        project.tracks[0].parts = (0..parts)
+            .map(|_| evil_project::Part {
                 pattern,
                 start_tick: 0,
-                length_ticks: crate::platform::RENDER_LIMIT_EVENTS + 1,
-            },
-        )
-        .unwrap();
-    let (mut harness, files, maker) = making(project, true);
-
+                length_ticks: 480,
+            })
+            .collect();
+        project
+    };
+    let (mut harness, files, _maker) = making(with_parts(4_001), true);
     export(&mut harness);
-
     assert_eq!(
         harness.app.status,
         "Too much to render in the browser build yet."
     );
     assert!(files.script().saves.is_empty(), "no place was asked for");
-    assert!(maker.script().begun.is_empty(), "no worker was started");
+    let (mut harness, files, _maker) = making(with_parts(4_000), true);
+    export(&mut harness);
+    assert_eq!(files.script().saves.len(), 1, "no place was asked for");
 }
 
 #[test]
@@ -770,7 +774,13 @@ fn a_wav_its_own_request_makes_too_much_is_refused_once_its_place_is_chosen() {
     let too_much = |project: &Project, ticks: u64| {
         let mut longer = project.clone();
         longer.tracks[0].notes[0].duration_ticks = ticks;
-        crate::platform::Platform::Browser.wav_renders_too_much(&longer, 0, None, 0)
+        crate::platform::Platform::Browser.wav_renders_too_much(
+            &longer,
+            &crate::platform::NoSoundFiles,
+            0,
+            None,
+            0,
+        )
     };
     let (mut admitted, mut refused) = (480_u64, 480 * 2 * 60 * 40);
     while refused - admitted > 1 {

@@ -177,8 +177,8 @@ fn write_deadline(machine: Duration, size: u64, mebibytes_a_second: u64) -> Dura
 impl StudioApp {
     /// Export MIDI, Render WAV, Render section WAV, Track stems or Arrangement parts, where files
     /// are kept elsewhere: refused while a file operation, a render, a hand-over or a take is under
-    /// way, a WAV or MIDI export refused when it is more than the worker holds, and a zip when it
-    /// is judged too much before its place; otherwise playback stopped, the place asked for here, and
+    /// way, a WAV refused when it is more than the worker holds, and a zip when it is judged too
+    /// much before its place; otherwise playback stopped, the place asked for in this frame, and
     /// the request gathered from the project as it is now.
     pub(in crate::app) fn make_a_file_elsewhere(&mut self, to_make: FileToMake) {
         if self.question_holds_the_application() {
@@ -208,9 +208,18 @@ impl StudioApp {
         // only once it is gathered, and judged again then.
         let platform = self.platform();
         let is_a_wav = matches!(to_make, FileToMake::Wav | FileToMake::SectionWav);
-        if (is_a_wav && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0))
-            || (to_make == FileToMake::Midi && platform.exports_too_much(&self.project, 0))
-        {
+        let too_much_before_its_place = if is_a_wav {
+            platform.wav_renders_too_much(
+                &self.project,
+                self.sound_files_judged(),
+                start_tick,
+                end_tick,
+                0,
+            )
+        } else {
+            to_make == FileToMake::Midi && platform.exports_too_much(&self.project, 0)
+        };
+        if too_much_before_its_place {
             self.report(crate::speech::TOO_MUCH_TO_RENDER);
             return;
         }
@@ -274,9 +283,13 @@ impl StudioApp {
                 estimate.judge(self.files.zip_limits, request_bytes) != ZipJudgement::Fits
             }
             Some((_, None)) => false,
-            None if is_a_wav => {
-                platform.wav_renders_too_much(&self.project, start_tick, end_tick, request_bytes)
-            }
+            None if is_a_wav => platform.wav_renders_too_much(
+                &self.project,
+                self.sound_files_judged(),
+                start_tick,
+                end_tick,
+                request_bytes,
+            ),
             None => platform.exports_too_much(&self.project, request_bytes),
         };
         let made = match zip {
@@ -333,7 +346,9 @@ impl StudioApp {
                 .files_broken(Broken::EventsLeftOutOfTheTempoWork),
             names_slugged_for_every_entry: self.files_broken(Broken::NamesSluggedForEveryEntry),
         };
-        let Some(estimate) = ZipEstimate::of(&self.project, batch, broken) else {
+        let Some(estimate) =
+            ZipEstimate::of(&self.project, self.sound_files_judged(), batch, broken)
+        else {
             return Err(said::NOTHING_TO_EXPORT.to_owned());
         };
         let limits = self.files.zip_limits;

@@ -40,22 +40,14 @@ pub struct Part {
     pub length_ticks: u64,
 }
 
-/// The most events a project's arrangement parts may lay out across its sounding tracks.
-pub const EXPANSION_LIMIT_EVENTS: u64 = 5_000_000;
-
 impl Pattern {
-    /// Every kind of event one repeat of this pattern lays out.
+    /// Every kind of event the pattern lays out in one repeat.
     pub fn event_count(&self) -> u64 {
-        [
-            self.notes.len(),
-            self.pitch_bends.len(),
-            self.aftertouch.len(),
-            self.controllers.len(),
-            self.mixer_automation.len(),
-        ]
-        .iter()
-        .map(|count| *count as u64)
-        .fold(0, u64::saturating_add)
+        (self.notes.len()
+            + self.pitch_bends.len()
+            + self.aftertouch.len()
+            + self.controllers.len()
+            + self.mixer_automation.len()) as u64
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
@@ -98,7 +90,7 @@ pub(crate) struct ExpansionBudget(u64);
 
 impl Default for ExpansionBudget {
     fn default() -> Self {
-        Self(EXPANSION_LIMIT_EVENTS)
+        Self(5_000_000)
     }
 }
 
@@ -426,6 +418,10 @@ impl Project {
             },
         );
         updated.validate()?;
+        // A split must preserve the ability to play the edited track after unmuting it.
+        if !splits_at_boundary && self.check_expansion_budget(Some(track_index)).is_ok() {
+            updated.check_expansion_budget(Some(track_index))?;
+        }
         *self = updated;
         Ok((part_index, part_index + 1))
     }
@@ -797,6 +793,52 @@ mod tests {
                 .to_string()
                 .contains("arrangement parts expand to too many events")
         );
+    }
+
+    #[test]
+    fn split_cannot_push_a_playable_arrangement_over_the_budget() {
+        let mut project = Project::new("Split at the limit");
+        project.add_track(Track::default()).unwrap();
+        let pattern = project
+            .add_pattern(Pattern {
+                length_ticks: 2,
+                notes: vec![Note {
+                    start_tick: 1,
+                    ..Note::default()
+                }],
+                ..Pattern::default()
+            })
+            .unwrap();
+        let part = Part {
+            pattern,
+            start_tick: 0,
+            length_ticks: 2,
+        };
+        project.add_part(0, part).unwrap();
+        let remaining_occurrences = ExpansionBudget::default().0 - 1;
+        project
+            .add_part(
+                0,
+                Part {
+                    length_ticks: remaining_occurrences * 2,
+                    ..part
+                },
+            )
+            .unwrap();
+        for muted in [false, true] {
+            project.tracks[0].muted = muted;
+            assert!(project.check_expansion_budget(Some(0)).is_ok());
+            let original = project.clone();
+            let error = project.split_part(0, 0, 1).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("arrangement parts expand to too many events")
+            );
+            assert_eq!(project, original);
+            project.tracks[0].muted = false;
+            assert!(project.check_expansion_budget(None).is_ok());
+        }
     }
 
     #[test]

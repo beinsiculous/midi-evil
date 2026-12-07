@@ -23,7 +23,7 @@ mod pattern;
 mod sequence;
 
 pub use instrument::{DEFAULT_DRUM_BASE_NOTE, DRUM_PAD_COUNT, Instrument, InstrumentSource};
-pub use pattern::{EXPANSION_LIMIT_EVENTS, Part, Pattern};
+pub use pattern::{Part, Pattern};
 pub use sequence::{
     EventSequence, GridModifier, QuantizeSettings, clean_identical_events, clean_overlaps,
     clear_controller_events, clear_midi_controller, invert_note_selection, quantize_notes,
@@ -274,9 +274,8 @@ impl Project {
             }
             for part in &track.parts {
                 let part_end = part.start_tick.saturating_add(part.length_ticks);
-                end = end
-                    .max(part_end)
-                    .max(self.part_note_end(*part, part_end).unwrap_or(0));
+                end = end.max(self.part_note_end(*part, part_end).unwrap_or(part_end));
+                end = end.max(part_end);
             }
         }
         end
@@ -601,14 +600,22 @@ impl Project {
             .ok_or_else(|| invalid(&format!("track {track_index} does not exist")))
     }
 
-    pub fn to_performance(&self) -> Result<Performance, Error> {
-        self.validate()?;
+    fn check_expansion_budget(&self, include_muted_track: Option<usize>) -> Result<(), Error> {
         let mut budget = pattern::ExpansionBudget::default();
-        for track in self.tracks.iter().filter(|track| !track.muted) {
+        for (track_index, track) in self.tracks.iter().enumerate() {
+            if track.muted && include_muted_track != Some(track_index) {
+                continue;
+            }
             for part in &track.parts {
                 budget.reserve(&self.patterns[part.pattern], *part)?;
             }
         }
+        Ok(())
+    }
+
+    pub fn to_performance(&self) -> Result<Performance, Error> {
+        self.validate()?;
+        self.check_expansion_budget(None)?;
         let tracks = self
             .tracks
             .iter()

@@ -15,7 +15,8 @@
 //! - `give=large-kit`: the application given a kit of about 32 MiB, loaded as `large.evilkit`;
 //!   `generate=`, a project in place of a fixture: `notes-N`, N notes in one minute;
 //!   `parts-20000-of-20000-notes`, a pattern of 20,000 notes in 20,000 parts;
-//!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it; and
+//!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it;
+//!   `parts-200-too-short`, that pattern in 200 such parts, the laid-out work's bound; and
 //!   `sixteen-melodic-tracks`, more melodic instruments than MIDI has channels for; the zips'
 //!   shapes, each said where it is made, `zip-dense-P-N-C`, P parts of one N-note pattern over C
 //!   changes of tempo, `zip-repeats-P-N-T-L`, P parts L ticks long from bar 101 of one N-note
@@ -78,8 +79,8 @@
 //!   `files-control=` the application's, `zip-estimate-skipped`, `muted-stems-files-left-out`,
 //!   `muted-track-left-out-of-the-estimate`, `time-read-when-the-place-is-ready`,
 //!   `pattern-read-for-every-part`, `zip-beside-an-unsettled-write`, `events-bound-skipped`,
-//!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work` and
-//!   `names-slugged-for-every-entry`; the sound files' `files-control=` the application's
+//!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work`,
+//!   `take-judged-once`, `tails-uncharged` and `names-slugged-for-every-entry`; the sound files' `files-control=` the application's
 //!   `files-sizes-ignored`, `file-counted-once`, `posted-file-left-out`,
 //!   `reference-compared-whole`, `reference-split-on-slash-alone`, `loaded-emptied-at-adoption`,
 //!   `reference-rewritten-where-satisfied`, `assigned-to-the-selected`,
@@ -605,6 +606,8 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "pattern-read-for-every-part" => FilesBroken::PatternReadForEveryPart,
         "zip-beside-an-unsettled-write" => FilesBroken::ZipBesideAnUnsettledWrite,
         "events-bound-skipped" => FilesBroken::EventsBoundSkipped,
+        "take-judged-once" => FilesBroken::TakeJudgedOnce,
+        "tails-uncharged" => FilesBroken::TailsUncharged,
         "repeats-uncounted" => FilesBroken::RepeatsUncounted,
         "tempo-bound-skipped" => FilesBroken::TempoBoundSkipped,
         "events-left-out-of-the-tempo-work" => FilesBroken::EventsLeftOutOfTheTempoWork,
@@ -1018,6 +1021,9 @@ fn generated(name: &str) -> Result<String, JsValue> {
     let project = match name {
         "parts-20000-of-20000-notes" => parts_of_one_pattern(name, 20_000, 20_000, false),
         "parts-100000-too-short" => parts_of_one_pattern(name, 20_000, 100_000, true),
+        // Two hundred parts of a pattern of twenty thousand notes: the laid-out work's bound
+        // exactly, every repeat too short to keep a note.
+        "parts-200-too-short" => parts_of_one_pattern(name, 20_000, 200, true),
         "sixteen-melodic-tracks" => melodic_tracks(name, 16),
         "zip-silent" => zip_project(name, &[ZipTrack::silent()]),
         "zip-empty-parts" => zip_project(name, &[ZipTrack::silent().with_empty_part()]),
@@ -1035,7 +1041,7 @@ fn generated(name: &str) -> Result<String, JsValue> {
         // Long enough to stop, or to open a second page beside, and small enough that its zip and
         // its place's copy stay well inside a private window's storage, which memory bounds.
         "zip-slow" => zip_project(name, &[ZipTrack::sounding(2 * TICKS_A_MINUTE); 10]),
-        // Six million events in a minute's part: over the events' bound, under every other.
+        // Six million events in a minute's part: over the laid-out work's bound, under every other.
         "zip-repeating-pattern" => repeating_pattern(name, 100, TICKS_A_MINUTE + 2_400, 0),
         // 1.3 million events over twenty thousand tempo changes: under the events' bound, over
         // the tempo map's work.
@@ -1523,16 +1529,7 @@ fn give_loaded(
         bytes,
     }) {
         wire::Answer::Inspected(inspection) => {
-            app.give_loaded_file_for_the_gate(
-                kind,
-                held,
-                midi_evil::Inspected {
-                    name: inspection.name,
-                    midi_program: inspection.midi_program,
-                    send_gains: inspection.send_gains,
-                    crc: inspection.crc,
-                },
-            );
+            app.give_loaded_file_for_the_gate(kind, held, crate::worker::inspected(inspection));
             Ok(())
         }
         _ => Err(format!("the gate's {name} is no sound file").into()),

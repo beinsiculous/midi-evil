@@ -860,7 +860,15 @@ impl StudioApp {
                 }
                 if ends_a_take && self.recorder.is_some() {
                     self.finish_recording();
-                    self.accept_render(judged.action)
+                    // The project gathered now holds the take, which the first judgement did not
+                    // see: it is judged again, and over, refused with the take kept.
+                    let rejudged = self.accept_render(judged.action);
+                    if !self.files_broken(files_elsewhere::Broken::TakeJudgedOnce)
+                        && self.is_too_much(&rejudged, platform)
+                    {
+                        return false;
+                    }
+                    rejudged
                 } else {
                     judged
                 }
@@ -899,7 +907,7 @@ impl StudioApp {
         let PendingRender::Preview { end_tick, .. } = action else {
             return false;
         };
-        platform.renders_too_much(&self.project, *end_tick, 0)
+        platform.renders_too_much(&self.project, self.sound_files_judged(), *end_tick, 0)
     }
 
     /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
@@ -912,7 +920,12 @@ impl StudioApp {
             WorkerPlace::Elsewhere(Ok(request)) => self.request_bytes(request),
             _ => 0,
         };
-        platform.renders_too_much(&self.project, end_tick, request_bytes)
+        platform.renders_too_much(
+            &self.project,
+            self.sound_files_judged(),
+            end_tick,
+            request_bytes,
+        )
     }
 
     fn start_render_now(&mut self, accepted: AcceptedRender) {

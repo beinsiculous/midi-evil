@@ -846,6 +846,7 @@ fn inspected_sound(crc: u32) -> crate::files_elsewhere::Inspected {
         midi_program: None,
         send_gains: [0.0; evil_synth::SEND_COUNT],
         crc,
+        tail_seconds: 0.0,
     }
 }
 
@@ -1096,7 +1097,13 @@ fn files_used_only_after_the_section_are_neither_sent_nor_charged_and_one_within
     assert_eq!(sent(&section), ["within.json"]);
     let platform = crate::platform::Platform::Browser;
     assert!(
-        !platform.wav_renders_too_much(&project, 0, section_end, section.bytes()),
+        !platform.wav_renders_too_much(
+            &project,
+            &crate::platform::NoSoundFiles,
+            0,
+            section_end,
+            section.bytes()
+        ),
         "two files at the limit after the section refuse it"
     );
     let whole = crate::render_elsewhere::gather(&project, &loaded, 0, None, false).unwrap();
@@ -1110,7 +1117,13 @@ fn files_used_only_after_the_section_are_neither_sent_nor_charged_and_one_within
         3,
         "the negative control sends all three"
     );
-    assert!(platform.wav_renders_too_much(&project, 0, section_end, by_mute.bytes()));
+    assert!(platform.wav_renders_too_much(
+        &project,
+        &crate::platform::NoSoundFiles,
+        0,
+        section_end,
+        by_mute.bytes()
+    ));
 }
 
 /// Sources that hold every file and can read none of them.
@@ -1482,4 +1495,37 @@ fn play_within_the_bound_without_its_files_but_over_it_with_them_is_still_refuse
         "the files were gathered and judged"
     );
     assert_eq!(workers.count(), 0);
+}
+
+#[test]
+fn a_take_that_carries_the_project_over_the_limit_is_refused_at_play_and_kept() {
+    // Five minutes on eight tracks plays; a note taken a minute and a half past the song's end
+    // on one of them does not.
+    let (mut harness, workers, _output) =
+        elsewhere(super::front_end_browser_tests::lines(8, 5 * 120));
+    let late_tick = 13 * 60 * 480;
+    let mut recorder = crate::recording::Recorder::new(
+        crate::recording::RecordingTarget::Track(0),
+        0,
+        8 * 120 * 480,
+        None,
+    );
+    recorder.hit(72, 100, late_tick, &harness.app.project);
+    harness.app.recorder = Some(recorder);
+    harness.app.recording_started_at = Some(std::time::Instant::now());
+    harness.app.play(crate::platform::Platform::Browser);
+    assert_eq!(
+        harness.app.status,
+        "Too much to play in the browser build yet."
+    );
+    assert!(harness.app.recorder.is_none(), "the take goes on");
+    assert!(
+        harness.app.project.tracks[0]
+            .notes
+            .iter()
+            .any(|note| note.pitch == 72 && note.start_tick == late_tick),
+        "the take was not kept"
+    );
+    assert_eq!(workers.count(), 0, "a render began");
+    assert!(harness.app.render_job.is_none() && harness.app.preview.is_none());
 }

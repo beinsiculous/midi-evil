@@ -97,6 +97,10 @@ pub enum Broken {
     TempoBoundSkipped,
     /// A zip's walk of the tempo map is counted without its entries' events.
     EventsLeftOutOfTheTempoWork,
+    /// The estimate reads no loaded sound file's tail.
+    TailsUncharged,
+    /// A preview that ends a take is judged before the take is in the project, and not again.
+    TakeJudgedOnce,
     /// A zip's estimate makes every entry's name, slugging a shared name once an entry.
     NamesSluggedForEveryEntry,
     /// A render's estimate leaves out the sizes of the files it is given.
@@ -436,6 +440,16 @@ impl StudioApp {
     /// Whether the library's user sounds are written to storage when the application is saved.
     pub(super) fn remembers_sounds(&self) -> bool {
         self.platform().remembers_sounds() || self.files_broken(Broken::StorageWritten)
+    }
+
+    /// The loaded sound files as the platform's estimate reads their tails: none read, where a
+    /// negative control of the gate's asks.
+    pub(super) fn sound_files_judged(&self) -> &dyn crate::platform::SoundFiles {
+        if self.files_broken(Broken::TailsUncharged) {
+            &crate::platform::NoSoundFiles
+        } else {
+            self.files.loaded()
+        }
     }
 
     /// A request's bytes as the platform's estimate charges them, counted wrongly where a negative

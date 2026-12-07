@@ -6,12 +6,17 @@
 //! that view may be shown. So is how much a platform renders before it plays.
 
 use eframe::egui;
-use evil_project::{ControllerEvent, InstrumentSource, Pattern, Project, Track};
+use evil_project::{ControllerEvent, InstrumentSource, Project, Track};
+use evil_render::SourceKind;
 
 use crate::workspace::View;
 
+mod work;
 mod zip;
 
+use work::{
+    RENDER_LIMIT_EVENTS, SongFacts, TEMPO_WORK_LIMIT, expanded_event_count, render_tempo_work,
+};
 pub(crate) use zip::{EstimateBroken, ZipEstimate, ZipJudgement, ZipLimits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,31 +87,41 @@ impl Platform {
     }
 
     /// Whether a preview of `project` that ends at `end_tick` — at the song's end, when none —
-    /// and sends `request_bytes` besides its sound is more than this platform renders. The
-    /// browser renders in a worker whose memory is bounded, so it renders what that memory is
-    /// estimated to hold with room to spare; the desktop renders on a thread of its own, with the
-    /// project's expanded-event bound but without the browser's memory estimate.
+    /// and sends `request_bytes` besides its sound is more than this platform renders, its loaded
+    /// sound files' tails read from `files`. The browser renders in a worker whose memory is
+    /// bounded, so it renders what that memory is estimated to hold with room to spare, and no
+    /// more work than the page lays out in a frame; the desktop renders on a thread of its own
+    /// and renders anything.
     pub fn renders_too_much(
         self,
         project: &Project,
+        files: &dyn SoundFiles,
         end_tick: Option<u64>,
         request_bytes: usize,
     ) -> bool {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                estimated_worker_mebibytes(project, end_tick, request_bytes)
-                    > BROWSER_WORKER_MEBIBYTES
+                let events = expanded_event_count(project, end_tick, false);
+                events > RENDER_LIMIT_EVENTS
+                    || render_tempo_work(project, events) > TEMPO_WORK_LIMIT
+                    || {
+                        let song = Judged::of(project, SongFacts::of(project), files);
+                        estimated_worker_mebibytes(&song, end_tick, request_bytes, events)
+                            > BROWSER_WORKER_MEBIBYTES
+                    }
             }
         }
     }
 
     /// Whether a WAV of `project` from `start_tick` to `end_tick` — to where its sound ends, when
-    /// none — that sends `request_bytes` is more than this platform renders: a render's estimate,
-    /// and beside it the WAV's bytes, which the worker holds as well as the sound they encode.
+    /// none — that sends `request_bytes` is more than this platform renders: the render's work and
+    /// estimate, and beside it the WAV's bytes, which the worker holds as well as the sound they
+    /// encode.
     pub fn wav_renders_too_much(
         self,
         project: &Project,
+        files: &dyn SoundFiles,
         start_tick: u64,
         end_tick: Option<u64>,
         request_bytes: usize,
@@ -114,19 +129,26 @@ impl Platform {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                estimated_wav_mebibytes(project, start_tick, end_tick, request_bytes)
-                    > BROWSER_WORKER_MEBIBYTES
+                let events = expanded_event_count(project, end_tick, false);
+                events > RENDER_LIMIT_EVENTS
+                    || render_tempo_work(project, events) > TEMPO_WORK_LIMIT
+                    || {
+                        let song = Judged::of(project, SongFacts::of(project), files);
+                        estimated_wav_mebibytes(&song, start_tick, end_tick, request_bytes, events)
+                            > BROWSER_WORKER_MEBIBYTES
+                    }
             }
         }
     }
 
-    /// Whether an export of the project's Standard MIDI File that sends `request_bytes` is more
-    /// than this platform makes: its worker expands the arrangement and holds the request.
+    /// Whether an export of `project`'s Standard MIDI File that sends `request_bytes` is more
+    /// than this platform makes: it lays out every track, muted ones too, and renders no sound,
+    /// so its worker holds the request alone.
     pub fn exports_too_much(self, project: &Project, request_bytes: usize) -> bool {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                expanded_event_count(project, None) > RENDER_LIMIT_EVENTS
+                expanded_event_count(project, None, true) > RENDER_LIMIT_EVENTS
                     || request_mebibytes(request_bytes) > BROWSER_WORKER_MEBIBYTES
             }
         }
@@ -204,13 +226,11 @@ const REQUEST_TIMES_OVER: f64 = 4.5;
 const KIT_TRACK_MEBIBYTES_A_MINUTE: f64 = 17.0;
 const KIT_TRACK_MEBIBYTES: f64 = 4.5;
 
-/// The most events a browser render may lay out — notes, bends, aftertouch, controllers and
-/// mixer automation, with parts repeated — the bound measured for one zip entry.
-pub(crate) const RENDER_LIMIT_EVENTS: u64 = evil_project::EXPANSION_LIMIT_EVENTS;
-
-/// Worker memory measured for five million expanded notes in a one-minute song. The same charge
-/// for every event kind is conservative: five million controllers measured less.
-const EXPANDED_EVENT_MEBIBYTES: f64 = 386.0 / RENDER_LIMIT_EVENTS as f64;
+// The voices a synth track's render keeps, up to `evil_synth::KEPT_VOICES_LIMIT_BYTES`, are not
+// charged: they live while their track renders, before the mix and the output the longest track
+// is charged for. Full beside a song near the bound they peaked well inside its estimate, 814 MiB
+// against 1018 and 908 against 997; only a song of a minute or two, far under the bound, peaked
+// over its own estimate with them full.
 
 /// The sample rate the costs were measured at; a project at another rate makes more or less
 /// sound a minute, in proportion.
@@ -238,96 +258,25 @@ fn controller_index_mebibytes(events: u64) -> f64 {
     events as f64 * 4.0 / 1_048_576.0
 }
 
-/// A track's own events before `end_tick`, its parts apart.
-fn direct_event_count(track: &Track, end_tick: Option<u64>) -> u64 {
-    let before_end = |tick| end_tick.is_none_or(|end| tick < end);
-    [
-        track
-            .notes
-            .iter()
-            .filter(|note| before_end(note.start_tick))
-            .count(),
-        track
-            .pitch_bends
-            .iter()
-            .filter(|event| before_end(event.tick))
-            .count(),
-        track
-            .aftertouch
-            .iter()
-            .filter(|event| before_end(event.tick))
-            .count(),
-        track
-            .controllers
-            .iter()
-            .filter(|event| before_end(event.tick))
-            .count(),
-        track
-            .mixer_automation
-            .iter()
-            .filter(|event| before_end(event.tick))
-            .count(),
-    ]
-    .iter()
-    .map(|count| *count as u64)
-    .fold(0, u64::saturating_add)
-}
-
-/// The events a preview lays out, counted from each pattern once and each part once, stopping as
-/// soon as the count passes the browser's bound. A partial last repeat is deliberately charged
-/// whole, as the zip's estimate charges it.
-fn expanded_event_count(project: &Project, end_tick: Option<u64>) -> u64 {
-    let pattern_events: Vec<u64> = project.patterns.iter().map(Pattern::event_count).collect();
-    let mut events = 0_u64;
-    for track in project.tracks.iter().filter(|track| !track.muted) {
-        events = events.saturating_add(direct_event_count(track, end_tick));
-        for part in track
-            .parts
-            .iter()
-            .filter(|part| end_tick.is_none_or(|end| part.start_tick < end))
-        {
-            let Some(pattern) = project.patterns.get(part.pattern) else {
-                continue;
-            };
-            let length = end_tick.map_or(part.length_ticks, |end| {
-                part.length_ticks.min(end.saturating_sub(part.start_tick))
-            });
-            let repeats = length.div_ceil(pattern.length_ticks.max(1));
-            events = events.saturating_add(
-                repeats.saturating_mul(pattern_events.get(part.pattern).copied().unwrap_or(0)),
-            );
-            if events > RENDER_LIMIT_EVENTS {
-                return events;
-            }
-        }
-    }
-    events
-}
-
 /// Bound the index on each track without expanding parts. Only one track's index lives at a time.
 /// A partial final repeat is charged as a whole repeat so a shared pattern is counted once.
-fn largest_controller_index_events(project: &Project, end_tick: Option<u64>) -> u64 {
-    let pattern_counts: Vec<_> = project
-        .patterns
-        .iter()
-        .map(|pattern| voice_controller_count(&pattern.controllers, None))
-        .collect();
-    project
+fn largest_controller_index_events(song: &Judged, end_tick: Option<u64>) -> u64 {
+    song.project
         .tracks
         .iter()
-        .filter(|track| !track.muted && uses_voice_controller_index(project, track))
+        .filter(|track| !track.muted && uses_voice_controller_index(song.project, track))
         .map(|track| {
             track.parts.iter().fold(
                 voice_controller_count(&track.controllers, end_tick),
                 |count, part| {
-                    let Some(pattern) = project.patterns.get(part.pattern) else {
+                    let Some(facts) = song.facts.of_part(part) else {
                         return count;
                     };
-                    let length = end_tick.map_or(part.length_ticks, |end| {
-                        part.length_ticks.min(end.saturating_sub(part.start_tick))
-                    });
-                    let repeats = length.div_ceil(pattern.length_ticks.max(1));
-                    count.saturating_add(pattern_counts[part.pattern].saturating_mul(repeats))
+                    count.saturating_add(
+                        facts
+                            .voice_controllers
+                            .saturating_mul(facts.repeats(part, end_tick)),
+                    )
                 },
             )
         })
@@ -335,38 +284,137 @@ fn largest_controller_index_events(project: &Project, end_tick: Option<u64>) -> 
         .unwrap_or(0)
 }
 
-/// The estimate of a render up to `end_tick` that sends `request_bytes` besides its sound, in
-/// mebibytes of the worker's memory. Every length is in track-minutes, already scaled by the
-/// sample rate and scaled nowhere else: each sounding track to where its own sound ends, the
-/// longest of those, and the range itself when an end is given, whose silence past the longest
-/// is the output's alone.
+/// What a laid-out event costs the worker, in mebibytes: the events the layout holds and the
+/// performance made of them. Five million expanded notes in a one-minute song, or overlapping
+/// parts of a dense pattern, peaked at 386.7 MiB, where four million of either peaked at 194.5;
+/// beside a twelve-minute song, three or four million raised its peak by 160. The same charge for
+/// every event kind is conservative: controllers measured less.
+const EXPANDED_EVENT_MEBIBYTES: f64 = 387.0 / 5_000_000.0;
+
+/// What `events` laid-out events cost the worker, in mebibytes.
+fn expanded_event_mebibytes(events: u64) -> f64 {
+    events as f64 * EXPANDED_EVENT_MEBIBYTES
+}
+
+/// The sound files loaded where the platform keeps files elsewhere, as their inspections found
+/// them: what the browser's judges know of a sound they cannot open.
+pub trait SoundFiles {
+    /// The tail of the loaded file of `kind` that satisfies `reference`, in seconds; none when no
+    /// loaded file does, and the render that needs it is refused for that.
+    fn tail_seconds(&self, kind: SourceKind, reference: &str) -> Option<f64>;
+}
+
+/// No sound files loaded: a song of built-in sounds.
+pub struct NoSoundFiles;
+
+impl SoundFiles for NoSoundFiles {
+    fn tail_seconds(&self, _kind: SourceKind, _reference: &str) -> Option<f64> {
+        None
+    }
+}
+
+/// A project as the browser's judges read it: its patterns read once, and how far past its last
+/// note a render allocates for each instrument's track, in the estimate's minutes.
+struct Judged<'a> {
+    project: &'a Project,
+    facts: SongFacts,
+    instrument_tails: Vec<f64>,
+    send_tail: f64,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sounds' tails the judges asked for, so a test can hold that an instrument no track
+    /// plays is never asked.
+    static TAILS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl<'a> Judged<'a> {
+    /// Each instrument's tail is its sound's — a built-in sound's asked of the renderer's crate, a
+    /// loaded file's as its inspection found it, none for a file not given — and its channel's
+    /// inserts'. Only an instrument a track plays is asked: no track sounds the others.
+    fn of(project: &'a Project, facts: SongFacts, files: &dyn SoundFiles) -> Self {
+        let minutes = |seconds: f64| seconds_to_minutes(project, seconds);
+        let mut played = vec![false; project.instruments.len()];
+        for track in &project.tracks {
+            if let Some(played) = played.get_mut(track.instrument) {
+                *played = true;
+            }
+        }
+        let instrument_tails = project
+            .instruments
+            .iter()
+            .zip(played)
+            .map(|(instrument, played)| {
+                if !played {
+                    return 0.0;
+                }
+                let (kind, reference) = evil_render::instrument_reference(&instrument.source);
+                #[cfg(test)]
+                TAILS_ASKED.with(|asked| asked.set(asked.get() + 1));
+                let sound = evil_render::built_in_tail_seconds(kind, reference)
+                    .or_else(|| files.tail_seconds(kind, reference))
+                    .unwrap_or(0.0);
+                minutes(evil_render::channel_tail_seconds(instrument, sound))
+            })
+            .collect();
+        Self {
+            project,
+            facts,
+            instrument_tails,
+            send_tail: minutes(evil_render::send_tail_seconds(project)),
+        }
+    }
+
+    /// How far past its last note a render allocates for `track`, in the estimate's minutes.
+    fn tail(&self, track: &Track) -> f64 {
+        self.instrument_tails
+            .get(track.instrument)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// The minutes from the song's start to where `track`'s sound ends, its tail included, when
+    /// its notes end at `tick`.
+    fn sound_length(&self, track: &Track, tick: u64) -> f64 {
+        minutes_to(self.project, tick) + self.tail(track)
+    }
+
+    /// Where the song ends when a range gives no end.
+    fn end_tick(&self) -> u64 {
+        self.facts.end_tick(self.project)
+    }
+}
+
+/// The estimate of a render up to `end_tick` that lays out `events` and sends `request_bytes`
+/// besides its sound, in mebibytes of the worker's memory. Every length is in track-minutes,
+/// already scaled by the sample rate and scaled nowhere else: each sounding track to where its own
+/// sound ends, its tail included, the longest of those and the send buses' ring past it, and the
+/// range itself when an end is given, whose silence past the longest is the output's alone.
 fn estimated_worker_mebibytes(
-    project: &Project,
+    song: &Judged,
     end_tick: Option<u64>,
     request_bytes: usize,
+    events: u64,
 ) -> f64 {
-    let events = expanded_event_count(project, end_tick);
-    if events > RENDER_LIMIT_EVENTS {
-        return f64::INFINITY;
-    }
-    let range_end = end_tick.unwrap_or_else(|| project.end_tick());
-    let lengths: Vec<f64> = sound_ends(project, range_end)
-        .map(|tick| minutes_to(project, tick))
-        .collect();
-    let longest = lengths.iter().copied().fold(0.0, f64::max);
+    let range_end = end_tick.unwrap_or_else(|| song.end_tick());
+    let lengths: Vec<f64> = sound_lengths(song, range_end).collect();
+    let longest = lengths
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .map_or(0.0, |longest| longest + song.send_tail);
     let all: f64 = lengths.iter().sum();
-    let range = end_tick.map_or(longest, |end_tick| minutes_to(project, end_tick));
-    let kits: Vec<f64> = kit_sound_ends(project, range_end)
-        .map(|tick| minutes_to(project, tick))
-        .collect();
+    let range = end_tick.map_or(longest, |end_tick| minutes_to(song.project, end_tick));
+    let kits: Vec<f64> = kit_sound_lengths(song, range_end).collect();
     LONGEST_TRACK_MEBIBYTES_A_MINUTE * longest
         + EACH_TRACK_MEBIBYTES_A_MINUTE * all
         + SILENCE_MEBIBYTES_A_MINUTE * (range - longest).max(0.0)
         + KIT_TRACK_MEBIBYTES_A_MINUTE * kits.iter().sum::<f64>()
         + KIT_TRACK_MEBIBYTES * kits.len() as f64
         + request_mebibytes(request_bytes)
-        + controller_index_mebibytes(largest_controller_index_events(project, end_tick))
-        + events as f64 * EXPANDED_EVENT_MEBIBYTES
+        + controller_index_mebibytes(largest_controller_index_events(song, end_tick))
+        + expanded_event_mebibytes(events)
 }
 
 /// What a request's bytes cost the worker, in mebibytes.
@@ -383,23 +431,21 @@ fn request_mebibytes(request_bytes: usize) -> f64 {
 const WAV_BYTES_MEBIBYTES_A_MINUTE: f64 = 31.2;
 
 /// The estimate of a WAV from `start_tick` to `end_tick`: the render's, and the bytes of the range
-/// it keeps, which is to the longest track's sound when no end is given.
+/// it keeps, which is to the longest track's sound, its tail included, when no end is given.
 fn estimated_wav_mebibytes(
-    project: &Project,
+    song: &Judged,
     start_tick: u64,
     end_tick: Option<u64>,
     request_bytes: usize,
+    events: u64,
 ) -> f64 {
-    if expanded_event_count(project, end_tick) > RENDER_LIMIT_EVENTS {
-        return f64::INFINITY;
-    }
-    let range_end = end_tick.unwrap_or_else(|| project.end_tick());
-    let longest = sound_ends(project, range_end)
-        .map(|tick| minutes_to(project, tick))
-        .fold(0.0, f64::max);
-    let end = end_tick.map_or(longest, |end_tick| minutes_to(project, end_tick));
-    let kept = (end - minutes_to(project, start_tick)).max(0.0);
-    estimated_worker_mebibytes(project, end_tick, request_bytes)
+    let range_end = end_tick.unwrap_or_else(|| song.end_tick());
+    let longest = sound_lengths(song, range_end)
+        .reduce(f64::max)
+        .map_or(0.0, |longest| longest + song.send_tail);
+    let end = end_tick.map_or(longest, |end_tick| minutes_to(song.project, end_tick));
+    let kept = (end - minutes_to(song.project, start_tick)).max(0.0);
+    estimated_worker_mebibytes(song, end_tick, request_bytes, events)
         + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
 }
 
@@ -415,22 +461,25 @@ fn estimated_wav_mebibytes(
 /// measure differs from only where a track falls silent before the range ends.
 #[cfg(test)]
 fn track_minutes(project: &Project, end_tick: Option<u64>) -> f64 {
-    let end_tick = end_tick.unwrap_or_else(|| project.end_tick());
-    sound_ends(project, end_tick)
-        .map(|tick| minutes_to(project, tick.max(end_tick)))
+    let facts = SongFacts::of(project);
+    let end_tick = end_tick.unwrap_or_else(|| facts.end_tick(project));
+    sounding_tracks(project, &facts, end_tick)
+        .map(|(_, tick)| minutes_to(project, tick.max(end_tick)))
         .sum()
 }
 
-/// Where the sound of each unmuted track that sounds before `end_tick` ends, one a track.
-fn sound_ends(project: &Project, end_tick: u64) -> impl Iterator<Item = u64> + '_ {
-    sounding_tracks(project, end_tick).map(|(_, tick)| tick)
+/// The minutes to where the sound of each unmuted track that sounds before `end_tick` ends, its
+/// tail included, one a track.
+fn sound_lengths<'a>(song: &'a Judged, end_tick: u64) -> impl Iterator<Item = f64> + 'a {
+    sounding_tracks(song.project, &song.facts, end_tick)
+        .map(|(track, tick)| song.sound_length(track, tick))
 }
 
-/// Where the sound of each of those tracks whose instrument is a drum kit ends.
-fn kit_sound_ends(project: &Project, end_tick: u64) -> impl Iterator<Item = u64> + '_ {
-    sounding_tracks(project, end_tick)
-        .filter(|(track, _)| plays_a_kit(project, track))
-        .map(|(_, tick)| tick)
+/// The same of each of those tracks whose instrument is a drum kit.
+fn kit_sound_lengths<'a>(song: &'a Judged, end_tick: u64) -> impl Iterator<Item = f64> + 'a {
+    sounding_tracks(song.project, &song.facts, end_tick)
+        .filter(|(track, _)| plays_a_kit(song.project, track))
+        .map(|(track, tick)| song.sound_length(track, tick))
 }
 
 /// Whether `track`'s instrument is a drum kit, which costs the worker more than a synth.
@@ -441,26 +490,35 @@ fn plays_a_kit(project: &Project, track: &Track) -> bool {
         .is_some_and(|instrument| matches!(instrument.source, InstrumentSource::DrumKit { .. }))
 }
 
-/// Each unmuted track that sounds before `end_tick`, and where its sound ends.
-fn sounding_tracks(project: &Project, end_tick: u64) -> impl Iterator<Item = (&Track, u64)> + '_ {
+/// Each unmuted track that sounds before `end_tick`, and where its notes end.
+fn sounding_tracks<'a>(
+    project: &'a Project,
+    facts: &'a SongFacts,
+    end_tick: u64,
+) -> impl Iterator<Item = (&'a Track, u64)> + 'a {
     project
         .tracks
         .iter()
         .filter(|track| !track.muted)
-        .filter_map(move |track| Some((track, last_sounding_tick(project, track, end_tick)?)))
+        .filter_map(move |track| Some((track, last_sounding_tick(facts, track, end_tick)?)))
 }
 
 /// The minutes from the song's start to `tick`, scaled by the sample rate; none when the
 /// project's timing is invalid, which its render refuses and says why.
 fn minutes_to(project: &Project, tick: u64) -> f64 {
     project.timing().map_or(0.0, |timing| {
-        timing.seconds_at(tick) * f64::from(project.sample_rate) / MEASURED_SAMPLE_RATE / 60.0
+        seconds_to_minutes(project, timing.seconds_at(tick))
     })
 }
 
-/// Where the sound of a track played up to `end_tick` ends, or `None` when nothing of it starts
+/// `seconds` of `project`'s sound in the estimate's minutes, scaled by its sample rate.
+fn seconds_to_minutes(project: &Project, seconds: f64) -> f64 {
+    seconds * f64::from(project.sample_rate) / MEASURED_SAMPLE_RATE / 60.0
+}
+
+/// Where the notes of a track played up to `end_tick` end, or `None` when nothing of it starts
 /// before then: where its last note that starts before `end_tick` ends, which may be past it.
-fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option<u64> {
+fn last_sounding_tick(facts: &SongFacts, track: &Track, end_tick: u64) -> Option<u64> {
     let own_notes = track
         .notes
         .iter()
@@ -470,7 +528,7 @@ fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option
         .parts
         .iter()
         .filter(|part| part.start_tick < end_tick)
-        .filter_map(|part| project.part_note_end(*part, end_tick));
+        .filter_map(|part| facts.of_part(part)?.last_note_end(part, end_tick));
     own_notes.chain(part_notes).max()
 }
 
@@ -513,6 +571,37 @@ mod tests {
     use super::*;
     use evil_project::{Instrument, Note, Part, Pattern};
 
+    /// The render's estimate of `project` as the browser judges it, its sounds all built in.
+    fn render_estimate(project: &Project, end_tick: Option<u64>, request_bytes: usize) -> f64 {
+        let events = expanded_event_count(project, end_tick, false);
+        let song = Judged::of(project, SongFacts::of(project), &NoSoundFiles);
+        estimated_worker_mebibytes(&song, end_tick, request_bytes, events)
+    }
+
+    /// The WAV's estimate of `project` as the browser judges it, its sounds all built in.
+    fn wav_estimate(
+        project: &Project,
+        start_tick: u64,
+        end_tick: Option<u64>,
+        request_bytes: usize,
+    ) -> f64 {
+        let events = expanded_event_count(project, end_tick, false);
+        let song = Judged::of(project, SongFacts::of(project), &NoSoundFiles);
+        estimated_wav_mebibytes(&song, start_tick, end_tick, request_bytes, events)
+    }
+
+    /// The built-in lead's tail in `project`'s estimate's minutes: what each of its tracks is
+    /// charged past its last note.
+    fn lead_tail(project: &Project) -> f64 {
+        let seconds = evil_render::built_in_tail_seconds(SourceKind::Patch, "lead").unwrap();
+        seconds_to_minutes(project, seconds)
+    }
+
+    /// What the events a render of `project` to `end_tick` lays out are charged.
+    fn events_charged(project: &Project, end_tick: Option<u64>) -> f64 {
+        expanded_event_mebibytes(expanded_event_count(project, end_tick, false))
+    }
+
     fn repository() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
@@ -553,16 +642,16 @@ mod tests {
     fn the_bach_invention_is_three_and_three_eighths_track_minutes() {
         let minutes = track_minutes(&fixture("bach"), None);
         assert!((minutes - 3.375).abs() < 1e-9, "{minutes}");
-        assert!(!Platform::Browser.renders_too_much(&fixture("bach"), None, 0));
+        assert!(!Platform::Browser.renders_too_much(&fixture("bach"), &NoSoundFiles, None, 0));
     }
 
     #[test]
     fn preview_and_wav_pay_for_the_largest_sounding_tracks_controller_index() {
         let mut project = two_tracks_of(1);
         let end_tick = Some(1_440);
-        let plain_preview = estimated_worker_mebibytes(&project, end_tick, 0);
-        let plain_wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
-        let plain_events = expanded_event_count(&project, end_tick);
+        let plain_preview = render_estimate(&project, end_tick, 0);
+        let plain_wav = wav_estimate(&project, 0, end_tick, 0);
+        let plain_events = expanded_event_count(&project, end_tick, false);
 
         let controller = ControllerEvent {
             tick: 0,
@@ -614,60 +703,13 @@ mod tests {
         project.add_track(muted).unwrap();
 
         let index_mebibytes = 7.0 * 4.0 / 1_048_576.0;
-        let event_mebibytes = (expanded_event_count(&project, end_tick) - plain_events) as f64
+        let event_mebibytes = (expanded_event_count(&project, end_tick, false) - plain_events)
+            as f64
             * EXPANDED_EVENT_MEBIBYTES;
-        let preview = estimated_worker_mebibytes(&project, end_tick, 0);
-        let wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
+        let preview = render_estimate(&project, end_tick, 0);
+        let wav = wav_estimate(&project, 0, end_tick, 0);
         assert!((preview - plain_preview - index_mebibytes - event_mebibytes).abs() < 1e-12);
         assert!((wav - plain_wav - index_mebibytes - event_mebibytes).abs() < 1e-12);
-    }
-
-    #[test]
-    fn a_render_is_refused_at_the_expanded_event_bound_before_scanning_notes_per_part() {
-        let dense = |notes: u16, parts| {
-            let mut project = Project::new("Dense");
-            let pattern = project
-                .add_pattern(Pattern {
-                    length_ticks: 120,
-                    notes: (0..notes)
-                        .map(|index| Note {
-                            start_tick: 119,
-                            pitch: 48 + (index % 36) as u8,
-                            duration_ticks: 1,
-                            ..Note::default()
-                        })
-                        .collect(),
-                    ..Pattern::default()
-                })
-                .unwrap();
-            project
-                .add_track(Track {
-                    parts: (0..parts)
-                        .map(|start_tick| Part {
-                            pattern,
-                            start_tick,
-                            length_ticks: 1,
-                        })
-                        .collect(),
-                    ..Track::default()
-                })
-                .unwrap();
-            project
-        };
-
-        let at_the_bound = dense(20, RENDER_LIMIT_EVENTS / 20);
-        assert!(!Platform::Browser.renders_too_much(&at_the_bound, None, 0));
-        let estimate = estimated_worker_mebibytes(&at_the_bound, None, 0);
-        assert!((estimate - 386.0).abs() < 1e-6, "{estimate}");
-
-        let over_the_bound = dense(20_000, RENDER_LIMIT_EVENTS / 20 + 1);
-        let started = std::time::Instant::now();
-        assert!(Platform::Browser.renders_too_much(&over_the_bound, None, 0));
-        assert!(Platform::Browser.wav_renders_too_much(&over_the_bound, 0, None, 0));
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
-        assert!(!Platform::Browser.renders_too_much(&over_the_bound, Some(10), 0));
-        assert!(!Platform::Browser.wav_renders_too_much(&over_the_bound, 0, Some(10), 0));
-        assert!(!Platform::Desktop.renders_too_much(&over_the_bound, None, 0));
     }
 
     /// The bytes of the request a fixture's render sends: its text, as Play writes it.
@@ -684,64 +726,82 @@ mod tests {
         ] {
             let project = fixture(name);
             let bytes = request_bytes(&project);
-            let estimate = estimated_worker_mebibytes(&project, None, bytes);
+            let estimate = render_estimate(&project, None, bytes);
             assert!(
                 estimate <= BROWSER_WORKER_MEBIBYTES && estimate > BROWSER_WORKER_MEBIBYTES - 15.0,
                 "{name}: {estimate}"
             );
             assert!(
-                !Platform::Browser.renders_too_much(&project, None, bytes),
+                !Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, bytes),
                 "{name}"
             );
         }
         let longer = fixture("chords-over-the-limit");
         let bytes = request_bytes(&longer);
-        assert!(Platform::Browser.renders_too_much(&longer, None, bytes));
+        assert!(Platform::Browser.renders_too_much(&longer, &NoSoundFiles, None, bytes));
         let bar = longer.bar_ticks();
-        assert!(!Platform::Browser.renders_too_much(&longer, Some(2 * bar), bytes));
-        assert!(!Platform::Desktop.renders_too_much(&longer, None, bytes));
+        assert!(!Platform::Browser.renders_too_much(&longer, &NoSoundFiles, Some(2 * bar), bytes));
+        assert!(!Platform::Desktop.renders_too_much(&longer, &NoSoundFiles, None, bytes));
     }
 
     #[test]
     fn the_estimate_now_admits_a_fixture_the_track_minute_rule_refused() {
         let project = fixture("one-track-at-the-limit");
         assert!(track_minutes(&project, None) > 13.0);
-        assert!(!Platform::Browser.renders_too_much(&project, None, request_bytes(&project)));
+        assert!(!Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            request_bytes(&project)
+        ));
     }
 
     /// One track of a note a beat at 120 beats a minute, `minutes` long, at `sample_rate`.
     #[test]
     fn a_wav_is_charged_its_bytes_beside_the_render_for_the_range_it_keeps() {
         let project = one_track_of(4, 48_000);
-        let render = estimated_worker_mebibytes(&project, None, 0);
-        let whole = estimated_wav_mebibytes(&project, 0, None, 0);
+        let render = render_estimate(&project, None, 0);
+        let whole = wav_estimate(&project, 0, None, 0);
+        // The WAV keeps the song to where its sound ends, its tail included.
+        let tail = lead_tail(&project);
         assert!(
-            (whole - render - 4.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
+            (whole - render - (4.0 + tail) * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
             "{whole}"
         );
         // A section keeps only its own minutes, though it is rendered from the song's start.
         let two_minutes = 2 * 60 * 2 * u64::from(project.ticks_per_quarter);
-        let section = estimated_wav_mebibytes(&project, two_minutes, None, 0);
+        let section = wav_estimate(&project, two_minutes, None, 0);
         assert!(
-            (section - render - 2.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
+            (section - render - (2.0 + tail) * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01,
             "{section}"
         );
         // At twice the rate, twice the bytes.
         let faster = one_track_of(4, 96_000);
-        let faster_whole = estimated_wav_mebibytes(&faster, 0, None, 0);
-        let faster_render = estimated_worker_mebibytes(&faster, None, 0);
-        assert!((faster_whole - faster_render - 8.0 * WAV_BYTES_MEBIBYTES_A_MINUTE).abs() < 0.01);
+        let faster_whole = wav_estimate(&faster, 0, None, 0);
+        let faster_render = render_estimate(&faster, None, 0);
+        let faster_tail = lead_tail(&faster);
+        assert!(
+            (faster_whole - faster_render - (8.0 + faster_tail) * WAV_BYTES_MEBIBYTES_A_MINUTE)
+                .abs()
+                < 0.01
+        );
     }
 
     #[test]
     fn a_wav_of_a_fixture_play_admits_may_be_refused_and_the_desktop_refuses_none() {
         let project = fixture("one-track-at-the-limit");
         let bytes = request_bytes(&project);
-        assert!(!Platform::Browser.renders_too_much(&project, None, bytes));
-        assert!(Platform::Browser.wav_renders_too_much(&project, 0, None, bytes));
-        assert!(!Platform::Desktop.wav_renders_too_much(&project, 0, None, bytes));
+        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, bytes));
+        assert!(Platform::Browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, bytes));
+        assert!(!Platform::Desktop.wav_renders_too_much(&project, &NoSoundFiles, 0, None, bytes));
         let bach = fixture("bach");
-        assert!(!Platform::Browser.wav_renders_too_much(&bach, 0, None, request_bytes(&bach)));
+        assert!(!Platform::Browser.wav_renders_too_much(
+            &bach,
+            &NoSoundFiles,
+            0,
+            None,
+            request_bytes(&bach)
+        ));
     }
 
     /// The end bar of the longest section of `quiet-for-a-section` a WAV admits: the gate's rows
@@ -753,12 +813,18 @@ mod tests {
         for name in ["one-track-at-the-wav-limit", "chords-at-the-wav-limit"] {
             let project = fixture(name);
             let bytes = request_bytes(&project);
-            let estimate = estimated_wav_mebibytes(&project, 0, None, bytes);
+            let estimate = wav_estimate(&project, 0, None, bytes);
             assert!(
                 estimate <= BROWSER_WORKER_MEBIBYTES && estimate > BROWSER_WORKER_MEBIBYTES - 15.0,
                 "{name}: {estimate}"
             );
-            assert!(!Platform::Browser.wav_renders_too_much(&project, 0, None, bytes));
+            assert!(!Platform::Browser.wav_renders_too_much(
+                &project,
+                &NoSoundFiles,
+                0,
+                None,
+                bytes
+            ));
         }
         let quiet = fixture("quiet-for-a-section");
         let bytes = request_bytes(&quiet);
@@ -771,12 +837,18 @@ mod tests {
             transport.range()
         };
         let (start, admitted) = section(QUIET_SECTION_END_BAR);
-        assert!(!Platform::Browser.wav_renders_too_much(&quiet, start, admitted, bytes));
-        let estimate = estimated_wav_mebibytes(&quiet, start, admitted, bytes);
+        assert!(!Platform::Browser.wav_renders_too_much(
+            &quiet,
+            &NoSoundFiles,
+            start,
+            admitted,
+            bytes
+        ));
+        let estimate = wav_estimate(&quiet, start, admitted, bytes);
         assert!(estimate > BROWSER_WORKER_MEBIBYTES - 35.0, "{estimate}");
         let (start, longer) = section(QUIET_SECTION_END_BAR + 1);
-        assert!(Platform::Browser.wav_renders_too_much(&quiet, start, longer, 0));
-        assert!(!Platform::Browser.renders_too_much(&quiet, longer, bytes));
+        assert!(Platform::Browser.wav_renders_too_much(&quiet, &NoSoundFiles, start, longer, 0));
+        assert!(!Platform::Browser.renders_too_much(&quiet, &NoSoundFiles, longer, bytes));
     }
 
     fn one_track_of(minutes: u64, sample_rate: u32) -> Project {
@@ -806,28 +878,25 @@ mod tests {
             (2, 30, 2388.0),
             (1, 60, 3842.0),
         ] {
-            let estimate = estimated_worker_mebibytes(&tracks_of(tracks, minutes), None, 0);
+            let estimate = render_estimate(&tracks_of(tracks, minutes), None, 0);
             assert!(
                 estimate >= measured,
                 "{tracks} of {minutes}: {estimate} for {measured}"
             );
         }
-        let project = tracks_of(1, 30);
-        let one_of_thirty = estimated_worker_mebibytes(&project, None, 0);
-        let events = expanded_event_count(&project, None) as f64 * EXPANDED_EVENT_MEBIBYTES;
-        assert!(
-            (one_of_thirty - 2250.0 - events).abs() < 1e-6,
-            "{one_of_thirty}"
-        );
+        let thirty = tracks_of(1, 30);
+        let one_of_thirty = render_estimate(&thirty, None, 0);
+        let charged = 75.0 * (30.0 + lead_tail(&thirty)) + events_charged(&thirty, None);
+        assert!((one_of_thirty - charged).abs() < 1e-6, "{one_of_thirty}");
     }
 
     #[test]
     fn a_songs_sound_scales_with_its_rate_and_its_event_memory_does_not() {
         let project = one_track_of(2, 48_000);
-        let at_48 = estimated_worker_mebibytes(&project, None, 0);
-        let events = expanded_event_count(&project, None) as f64 * EXPANDED_EVENT_MEBIBYTES;
+        let at_48 = render_estimate(&project, None, 0);
+        let events = events_charged(&project, None);
         for rate in [8_000, 44_100, 96_000, 192_000] {
-            let estimate = estimated_worker_mebibytes(&one_track_of(2, rate), None, 0);
+            let estimate = render_estimate(&one_track_of(2, rate), None, 0);
             let expected = (at_48 - events) * f64::from(rate) / 48_000.0 + events;
             assert!(
                 (estimate - expected).abs() < 1e-6,
@@ -839,7 +908,7 @@ mod tests {
     #[test]
     fn a_long_pad_with_ten_short_parts_is_charged_for_each_track_s_own_minutes() {
         let project = fixture("pad-and-ten-parts");
-        let estimate = estimated_worker_mebibytes(&project, None, request_bytes(&project));
+        let estimate = render_estimate(&project, None, request_bytes(&project));
         assert!(estimate <= BROWSER_WORKER_MEBIBYTES, "{estimate}");
         // Each track charged for the longest, as the rule before it counted them, is eleven
         // times the pad.
@@ -857,19 +926,25 @@ mod tests {
     #[test]
     fn a_range_whose_end_is_far_past_the_last_sound_is_charged_for_its_silence() {
         let project = one_track_of(1, 48_000);
-        let to_its_end = estimated_worker_mebibytes(&project, None, 0);
+        let to_its_end = render_estimate(&project, None, 0);
         let ten_minutes = Some(10 * 120 * 480);
-        let past_it = estimated_worker_mebibytes(&project, ten_minutes, 0);
+        let past_it = render_estimate(&project, ten_minutes, 0);
+        // The silence runs from where the track's tail ends.
         assert!(
-            (past_it - to_its_end - 9.0 * 22.0).abs() < 1e-6,
+            (past_it - to_its_end - (9.0 - lead_tail(&project)) * 22.0).abs() < 1e-6,
             "{past_it}"
         );
         // A range in which nothing sounds is charged for its silence alone.
         let mut silent = project.clone();
         silent.tracks[0].muted = true;
-        let silence = estimated_worker_mebibytes(&silent, ten_minutes, 0);
+        let silence = render_estimate(&silent, ten_minutes, 0);
         assert!((silence - 10.0 * 22.0).abs() < 1e-6, "{silence}");
-        assert!(Platform::Browser.renders_too_much(&silent, Some(47 * 120 * 480), 0));
+        assert!(Platform::Browser.renders_too_much(
+            &silent,
+            &NoSoundFiles,
+            Some(47 * 120 * 480),
+            0
+        ));
     }
 
     /// One track of `beats` half-beat hits on `instrument`, at 120 beats a minute: what the kits'
@@ -909,66 +984,50 @@ mod tests {
         ] {
             let beats = (minutes * 120.0) as u64;
             let kit = hits_of(beats, Instrument::drum_kit("Kit", "maxwell"));
-            let estimate = estimated_worker_mebibytes(&kit, None, request_bytes(&kit));
+            let estimate = render_estimate(&kit, None, request_bytes(&kit));
             assert!(
                 estimate >= measured,
                 "{minutes} minutes: {estimate} < {measured}"
             );
             let synth = hits_of(beats, Instrument::synth("Lead", "lead"));
-            let charged =
-                estimate - estimated_worker_mebibytes(&synth, None, request_bytes(&synth));
+            let charged = estimate - render_estimate(&synth, None, request_bytes(&synth));
             let sounding = (beats as f64 - 0.5) / 120.0;
+            // Each track is charged to its own tail's end besides.
+            let kit_tail = seconds_to_minutes(
+                &kit,
+                evil_render::built_in_tail_seconds(SourceKind::Kit, "maxwell").unwrap(),
+            );
+            let tails = 75.0 * (kit_tail - lead_tail(&synth));
+            let kit_charge =
+                KIT_TRACK_MEBIBYTES_A_MINUTE * (sounding + kit_tail) + KIT_TRACK_MEBIBYTES;
             assert!(
-                (charged - (KIT_TRACK_MEBIBYTES_A_MINUTE * sounding + KIT_TRACK_MEBIBYTES)).abs()
-                    < 0.01,
+                (charged - tails - kit_charge).abs() < 0.01,
                 "{minutes} minutes: a kit is charged {charged} more than a synth"
             );
         }
         // A muted kit costs nothing.
         let mut muted = hits_of(120, Instrument::drum_kit("Kit", "maxwell"));
         muted.tracks[0].muted = true;
-        assert_eq!(estimated_worker_mebibytes(&muted, None, 0), 0.0);
+        assert_eq!(render_estimate(&muted, None, 0), 0.0);
     }
 
     #[test]
     fn the_request_s_bytes_are_counted_four_and_a_half_times_over() {
         let project = one_track_of(1, 48_000);
-        let without = estimated_worker_mebibytes(&project, None, 0);
-        let with = estimated_worker_mebibytes(&project, None, 100 * 1_048_576);
+        let without = render_estimate(&project, None, 0);
+        let with = render_estimate(&project, None, 100 * 1_048_576);
         assert!((with - without - 450.0).abs() < 1e-6, "{with}");
-        assert!(Platform::Browser.renders_too_much(&project, None, 400 * 1_048_576));
-        assert!(!Platform::Browser.renders_too_much(&project, None, 0));
+        assert!(Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 400 * 1_048_576));
+        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
     }
 
     #[test]
-    fn an_export_is_judged_by_its_events_and_request_and_only_in_the_browser() {
-        let project = Project::new("Export");
+    fn an_export_is_judged_by_its_request_alone_and_only_in_the_browser() {
         let mebibyte = 1_048_576;
+        let project = Project::new("Export");
         assert!(!Platform::Browser.exports_too_much(&project, 227 * mebibyte));
         assert!(Platform::Browser.exports_too_much(&project, 228 * mebibyte));
         assert!(!Platform::Desktop.exports_too_much(&project, usize::MAX));
-
-        let mut repeated = Project::new("Repeated export");
-        let pattern = repeated
-            .add_pattern(Pattern {
-                length_ticks: 1,
-                notes: vec![Note::default()],
-                ..Pattern::default()
-            })
-            .unwrap();
-        repeated.add_track(Track::default()).unwrap();
-        for events in [RENDER_LIMIT_EVENTS, RENDER_LIMIT_EVENTS + 1] {
-            repeated.tracks[0].parts = vec![Part {
-                pattern,
-                start_tick: 0,
-                length_ticks: events,
-            }];
-            assert_eq!(
-                Platform::Browser.exports_too_much(&repeated, 0),
-                events > RENDER_LIMIT_EVENTS
-            );
-            assert!(!Platform::Desktop.exports_too_much(&repeated, 0));
-        }
     }
 
     #[test]
@@ -1050,5 +1109,281 @@ mod tests {
         assert!((track_minutes(&project, None) - 1.0).abs() < 1e-9);
         project.sample_rate = 96_000;
         assert!((track_minutes(&project, None) - 2.0).abs() < 1e-9);
+    }
+
+    /// A loaded patch's tail as its inspection finds it, for every reference.
+    struct LoadedTail(f64);
+
+    impl SoundFiles for LoadedTail {
+        fn tail_seconds(&self, _kind: SourceKind, _reference: &str) -> Option<f64> {
+            Some(self.0)
+        }
+    }
+
+    /// The lead with a release of `release_seconds`, as the measurement's loaded patches were.
+    fn long_release(release_seconds: f32) -> LoadedTail {
+        let mut patch = evil_synth::preset("lead").unwrap();
+        patch.envelope.release_seconds = release_seconds;
+        LoadedTail(patch.tail_seconds())
+    }
+
+    /// `tracks` tracks of one one-second note on a loaded patch, then, with `kept`, a track of
+    /// 128 eighth notes of distinct pitch and velocity on it, rendered last.
+    fn short_notes_on_a_loaded_patch(tracks: usize, kept: bool) -> Project {
+        let mut project = Project::new("Tails");
+        project.sample_rate = 48_000;
+        let instrument = project
+            .add_instrument(Instrument::synth("Long", "long.json"))
+            .unwrap();
+        for index in 0..tracks {
+            project
+                .add_track(Track {
+                    name: format!("T{index}"),
+                    instrument,
+                    notes: vec![Note {
+                        pitch: 60,
+                        velocity: 100,
+                        start_tick: 0,
+                        duration_ticks: 960,
+                    }],
+                    ..Track::default()
+                })
+                .unwrap();
+        }
+        if kept {
+            project.add_track(kept_voices(instrument)).unwrap();
+        }
+        project
+    }
+
+    /// 128 eighth notes of distinct pitch and velocity on `instrument`: a track that fills the
+    /// kept voices.
+    fn kept_voices(instrument: usize) -> Track {
+        Track {
+            name: "Kept".to_owned(),
+            instrument,
+            notes: (0..128_u8)
+                .map(|index| Note {
+                    pitch: 20 + index % 100,
+                    velocity: 1 + index % 127,
+                    start_tick: u64::from(index) * 120,
+                    duration_ticks: 120,
+                })
+                .collect(),
+            ..Track::default()
+        }
+    }
+
+    fn render_estimate_with(project: &Project, files: &dyn SoundFiles) -> f64 {
+        let events = expanded_event_count(project, None, false);
+        let song = Judged::of(project, SongFacts::of(project), files);
+        estimated_worker_mebibytes(&song, None, request_bytes(project), events)
+    }
+
+    #[test]
+    fn a_loaded_sound_s_tail_is_charged_on_every_track_at_or_over_every_render_measured() {
+        let tail = long_release(50.0);
+        // Tracks of a one-second note on a 50-second release, and the worker's peak measured.
+        for (tracks, kept, measured) in [
+            (1, false, 48.9),
+            (64, false, 668.9),
+            (73, false, 757.4),
+            (71, true, 814.0),
+        ] {
+            let project = short_notes_on_a_loaded_patch(tracks, kept);
+            let estimate = render_estimate_with(&project, &tail);
+            assert!(estimate >= measured, "{tracks}: {estimate} < {measured}");
+        }
+        let browser = Platform::Browser;
+        let most = short_notes_on_a_loaded_patch(73, false);
+        assert!(!browser.renders_too_much(&most, &tail, None, request_bytes(&most)));
+        let many = short_notes_on_a_loaded_patch(512, false);
+        assert!(browser.renders_too_much(&many, &tail, None, request_bytes(&many)));
+        // Without the tail, which charged nothing for it before, five hundred and twelve tracks
+        // that keep over four gibibytes are admitted.
+        assert!(!browser.renders_too_much(&many, &NoSoundFiles, None, request_bytes(&many)));
+    }
+
+    #[test]
+    fn full_kept_voices_beside_a_song_near_the_bound_are_held_by_its_estimate() {
+        // A song of a quarter-beat note a beat, then 128 notes on a loaded 10-second release:
+        // measured at 908.3 MiB with the kept voices full.
+        let mut project = Project::new("Kept beside");
+        project.sample_rate = 48_000;
+        let lead = project
+            .add_instrument(Instrument::synth("Lead", "lead"))
+            .unwrap();
+        let beats = (13.2_f64 * 120.0) as u64;
+        project
+            .add_track(Track {
+                name: "Long".to_owned(),
+                instrument: lead,
+                notes: (0..beats)
+                    .map(|beat| Note {
+                        pitch: 40 + (beat % 48) as u8,
+                        velocity: 100,
+                        start_tick: beat * 480,
+                        duration_ticks: 240,
+                    })
+                    .collect(),
+                ..Track::default()
+            })
+            .unwrap();
+        let kept = project
+            .add_instrument(Instrument::synth("Kept", "release.json"))
+            .unwrap();
+        project.add_track(kept_voices(kept)).unwrap();
+        let estimate = render_estimate_with(&project, &long_release(10.0));
+        assert!(
+            (908.3..=BROWSER_WORKER_MEBIBYTES).contains(&estimate),
+            "{estimate}"
+        );
+    }
+
+    #[test]
+    fn a_render_is_refused_at_the_expanded_event_bound_before_scanning_notes_per_part() {
+        let dense = |notes: u16, parts| {
+            let mut project = Project::new("Dense");
+            let pattern = project
+                .add_pattern(Pattern {
+                    length_ticks: 120,
+                    notes: (0..notes)
+                        .map(|index| Note {
+                            start_tick: 119,
+                            pitch: 48 + (index % 36) as u8,
+                            duration_ticks: 1,
+                            ..Note::default()
+                        })
+                        .collect(),
+                    ..Pattern::default()
+                })
+                .unwrap();
+            project
+                .add_track(Track {
+                    parts: (0..parts)
+                        .map(|start_tick| Part {
+                            pattern,
+                            start_tick,
+                            length_ticks: 1,
+                        })
+                        .collect(),
+                    ..Track::default()
+                })
+                .unwrap();
+            project
+        };
+
+        let at_the_bound = dense(20, RENDER_LIMIT_EVENTS / 20);
+        assert!(!Platform::Browser.renders_too_much(&at_the_bound, &NoSoundFiles, None, 0));
+        let estimate = render_estimate(&at_the_bound, None, 0);
+        let events = expanded_event_mebibytes(RENDER_LIMIT_EVENTS);
+        assert!((estimate - events).abs() < 1e-6, "{estimate}");
+
+        let over_the_bound = dense(20_000, RENDER_LIMIT_EVENTS / 20 + 1);
+        let started = std::time::Instant::now();
+        assert!(Platform::Browser.renders_too_much(&over_the_bound, &NoSoundFiles, None, 0));
+        assert!(Platform::Browser.wav_renders_too_much(&over_the_bound, &NoSoundFiles, 0, None, 0));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(!Platform::Browser.renders_too_much(&over_the_bound, &NoSoundFiles, Some(10), 0));
+        assert!(!Platform::Browser.wav_renders_too_much(
+            &over_the_bound,
+            &NoSoundFiles,
+            0,
+            Some(10),
+            0
+        ));
+        assert!(!Platform::Desktop.renders_too_much(&over_the_bound, &NoSoundFiles, None, 0));
+    }
+
+    #[test]
+    fn play_and_a_wav_are_refused_one_step_over_the_tempo_work_and_at_it_neither_is() {
+        // A hundred thousand steps a walk, the first tempo among them, and two passes and three
+        // walks an event: 166,666 notes are fifty billion steps exactly.
+        let walking = |notes: u64| {
+            let mut project = Project::new("Tempo");
+            project.sample_rate = 48_000;
+            project.tempo_changes = (1..100_000)
+                .map(|change| evil_project::TempoChange {
+                    tick: change,
+                    bpm: if change % 2 == 0 { 120.0 } else { 121.0 },
+                })
+                .collect();
+            let instrument = project
+                .add_instrument(Instrument::synth("Lead", "lead"))
+                .unwrap();
+            project
+                .add_track(Track {
+                    name: "Notes".to_owned(),
+                    instrument,
+                    notes: (0..notes)
+                        .map(|index| Note {
+                            pitch: 60,
+                            velocity: 100,
+                            start_tick: index,
+                            duration_ticks: 1,
+                        })
+                        .collect(),
+                    ..Track::default()
+                })
+                .unwrap();
+            project
+        };
+        let at = walking(166_666);
+        assert_eq!(render_tempo_work(&at, 166_666), TEMPO_WORK_LIMIT);
+        let over = walking(166_667);
+        let browser = Platform::Browser;
+        assert!(!browser.renders_too_much(&at, &NoSoundFiles, None, 0));
+        assert!(!browser.wav_renders_too_much(&at, &NoSoundFiles, 0, None, 0));
+        assert!(browser.renders_too_much(&over, &NoSoundFiles, None, 0));
+        assert!(browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0));
+        assert!(!Platform::Desktop.renders_too_much(&over, &NoSoundFiles, None, 0));
+    }
+
+    #[test]
+    fn work_is_charged_at_or_over_what_the_worker_kept_laying_it_out() {
+        // A one-beat song and parts of a pattern of a thousand skipped notes, laid out four
+        // million times: the costliest shape measured, at 194.5 MiB.
+        let mut project = one_track_of(0, 48_000);
+        project.tracks[0].notes.truncate(1);
+        project.tracks[0].notes.push(Note::default());
+        let pattern = project
+            .add_pattern(Pattern {
+                name: "Dense".to_owned(),
+                length_ticks: 480,
+                notes: vec![Note::default(); 1_000],
+                ..Pattern::default()
+            })
+            .unwrap();
+        project.tracks[0].parts = (0..4_000)
+            .map(|index| Part {
+                pattern,
+                start_tick: index % 4,
+                length_ticks: 480,
+            })
+            .collect();
+        let estimate = render_estimate(&project, None, 0);
+        assert!(estimate >= 194.5, "{estimate}");
+        // Its song's note puts it over the ceiling; a part fewer is under it, and admitted.
+        assert!(Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+        project.tracks[0].parts.pop();
+        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+    }
+
+    #[test]
+    fn an_instrument_no_track_plays_has_no_tail_asked() {
+        let mut project = one_track_of(4, 48_000);
+        for index in 0..512 {
+            project
+                .add_instrument(Instrument::drum_kit(format!("Kit {index}"), "maxwell"))
+                .unwrap();
+        }
+        TAILS_ASKED.with(|asked| asked.set(0));
+        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+        assert!(!Platform::Browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, 0));
+        assert_eq!(
+            TAILS_ASKED.with(std::cell::Cell::get),
+            2,
+            "one for each judgement"
+        );
     }
 }

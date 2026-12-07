@@ -260,14 +260,16 @@ pub enum Picked {
 }
 
 /// What an inspection learned of a picked patch or kit: the name inside it, what assigning a
-/// patch copies to its instrument — nothing, for a kit — and the CRC-32 of the bytes it read,
-/// which every render it is given to checks its bytes against.
+/// patch copies to its instrument — nothing, for a kit — the CRC-32 of the bytes it read, which
+/// every render it is given to checks its bytes against, and its sound's tail in seconds, which
+/// every estimate of a render that plays it charges.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inspected {
     pub name: String,
     pub midi_program: Option<u8>,
     pub send_gains: [f32; evil_synth::SEND_COUNT],
     pub crc: u32,
+    pub tail_seconds: f64,
 }
 
 /// One inspection begun.

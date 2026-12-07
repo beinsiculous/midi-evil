@@ -21,7 +21,7 @@ pub use crate::zip::DosTime;
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
 /// The form's version. A form of another version is refused whole.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 // Every kind of request and of answer has a number of its own. The gate's are from a range the
 // others never use, so a visitor's build and the gate's never read one number two ways.
@@ -236,13 +236,15 @@ pub enum Answer {
 }
 
 /// What an inspection learned of a picked patch or kit: the name inside it, what assigning a
-/// patch copies to its instrument — none of it for a kit — and the CRC-32 of the bytes read.
+/// patch copies to its instrument — none of it for a kit — the CRC-32 of the bytes read, and the
+/// sound's tail: the most its render allocates past the last note, in seconds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inspection {
     pub name: String,
     pub midi_program: Option<u8>,
     pub send_gains: [f32; evil_synth::SEND_COUNT],
     pub crc: u32,
+    pub tail_seconds: f64,
 }
 
 /// Why a zip's worker refused its batch.
@@ -998,6 +1000,7 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             midi_program,
             send_gains,
             crc,
+            tail_seconds,
         }) => {
             form.text(&name);
             form.u8(u8::from(midi_program.is_some()));
@@ -1006,6 +1009,7 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
                 form.f32(send);
             }
             form.u32(crc);
+            form.f64(tail_seconds);
         }
         Answer::FileChanged { place } => form.count(place),
         Answer::Failed(Failure {
@@ -1211,6 +1215,7 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
                 midi_program: has_program.then_some(program),
                 send_gains,
                 crc: reader.u32()?,
+                tail_seconds: reader.f64()?,
             })
         }
         FILE_CHANGED_ANSWER => AnswerForm::FileChanged {
