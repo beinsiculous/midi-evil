@@ -62,7 +62,7 @@ struct VoiceAutomation<'a> {
     glide_from_pitch: Option<u8>,
     pitch_bends: &'a [SynthPitchBend],
     aftertouch: &'a [SynthAftertouch],
-    controllers: VoiceControllers<'a>,
+    controllers: &'a VoiceControllers<'a>,
     tempo_changes: &'a [SynthTempoChange],
 }
 
@@ -83,7 +83,7 @@ pub fn render(patch: &Patch) -> Result<RenderedSound, Error> {
             glide_from_pitch: None,
             pitch_bends: &[],
             aftertouch: &[],
-            controllers: VoiceControllers::default(),
+            controllers: &VoiceControllers::default(),
             tempo_changes: &[],
         },
     );
@@ -505,7 +505,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
             notes,
             pitch_bends,
             aftertouch,
-            voice_controllers,
+            &voice_controllers,
             tempo_changes,
             cancellation,
         );
@@ -597,7 +597,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                             glide_from_pitch: None,
                             pitch_bends: &[],
                             aftertouch: &[],
-                            controllers: VoiceControllers::default(),
+                            controllers: &VoiceControllers::default(),
                             tempo_changes: &[],
                         },
                         gate_seconds,
@@ -625,7 +625,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                         .map(|previous| previous.pitch),
                     pitch_bends,
                     aftertouch,
-                    controllers: voice_controllers,
+                    controllers: &voice_controllers,
                     tempo_changes,
                 },
                 gate_seconds,
@@ -649,7 +649,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                         .map(|previous| previous.pitch),
                     pitch_bends,
                     aftertouch,
-                    controllers: voice_controllers,
+                    controllers: &voice_controllers,
                     tempo_changes,
                 },
                 cancellation,
@@ -769,7 +769,7 @@ fn render_single_voice<const STEREO: bool>(
     notes: &[SynthNote],
     pitch_bends: &[SynthPitchBend],
     aftertouch: &[SynthAftertouch],
-    controllers: VoiceControllers<'_>,
+    controllers: &VoiceControllers<'_>,
     tempo_changes: &[SynthTempoChange],
     cancellation: &RenderCancellation,
 ) -> Result<RenderBuffers, Error> {
@@ -950,19 +950,25 @@ fn aftertouch_gain(aftertouch: &[SynthAftertouch], pitch: u8, time_seconds: f64)
         .map_or(1.0, |pressure| f32::from(pressure.value) / 127.0)
 }
 
-#[derive(Clone, Copy, Default)]
+const MODULATION_WHEEL: u8 = 1;
+const EXPRESSION: u8 = 11;
+
+/// Whether an event contributes to the per-track index used by voice rendering.
+pub fn controller_is_voice_automation(controller: u8) -> bool {
+    matches!(controller, MODULATION_WHEEL | EXPRESSION)
+}
+
+#[derive(Default)]
 struct VoiceControllers<'a> {
     events: &'a [SynthController],
-    has_modulation: bool,
-    has_expression: bool,
+    modulation: Vec<usize>,
+    expression: Vec<usize>,
 }
 
 fn validate_controllers(events: &[SynthController]) -> Result<VoiceControllers<'_>, Error> {
-    let mut controllers = VoiceControllers {
-        events,
-        ..VoiceControllers::default()
-    };
     let mut previous_time = 0.0;
+    let mut modulation_count = 0;
+    let mut expression_count = 0;
     for event in events {
         if !event.time_seconds.is_finite()
             || event.time_seconds < previous_time
@@ -974,8 +980,30 @@ fn validate_controllers(events: &[SynthController]) -> Result<VoiceControllers<'
             ));
         }
         previous_time = event.time_seconds;
-        controllers.has_modulation |= event.controller == 1;
-        controllers.has_expression |= event.controller == 11;
+        modulation_count += usize::from(event.controller == MODULATION_WHEEL);
+        expression_count += usize::from(event.controller == EXPRESSION);
+    }
+    let mut controllers = VoiceControllers {
+        events,
+        ..VoiceControllers::default()
+    };
+    if modulation_count == 0 && expression_count == 0 {
+        return Ok(controllers);
+    }
+    controllers
+        .modulation
+        .try_reserve_exact(modulation_count)
+        .map_err(Error::ControllerIndexAllocation)?;
+    controllers
+        .expression
+        .try_reserve_exact(expression_count)
+        .map_err(Error::ControllerIndexAllocation)?;
+    for (index, event) in events.iter().enumerate() {
+        match event.controller {
+            MODULATION_WHEEL => controllers.modulation.push(index),
+            EXPRESSION => controllers.expression.push(index),
+            _ => {}
+        }
     }
     Ok(controllers)
 }
@@ -1012,34 +1040,38 @@ fn beats_at(tempo_changes: &[SynthTempoChange], time_seconds: f64) -> f64 {
     beats + (time_seconds - previous_time) * f64::from(bpm) / 60.0
 }
 
-fn modulation_depth(controllers: VoiceControllers<'_>, time_seconds: f64) -> f32 {
-    if controllers.has_modulation {
-        controller_gain(controllers.events, 1, time_seconds, 0.0)
-    } else {
+fn modulation_depth(controllers: &VoiceControllers<'_>, time_seconds: f64) -> f32 {
+    if controllers.modulation.is_empty() {
         1.0
+    } else {
+        controller_gain(
+            controllers.events,
+            &controllers.modulation,
+            time_seconds,
+            0.0,
+        )
     }
 }
 
-fn expression_gain(controllers: VoiceControllers<'_>, time_seconds: f64) -> f32 {
-    if controllers.has_expression {
-        controller_gain(controllers.events, 11, time_seconds, 1.0)
-    } else {
-        1.0
-    }
+fn expression_gain(controllers: &VoiceControllers<'_>, time_seconds: f64) -> f32 {
+    controller_gain(
+        controllers.events,
+        &controllers.expression,
+        time_seconds,
+        1.0,
+    )
 }
 
 fn controller_gain(
-    controllers: &[SynthController],
-    controller: u8,
+    events: &[SynthController],
+    indices: &[usize],
     time_seconds: f64,
     default: f32,
 ) -> f32 {
-    let index = controllers.partition_point(|event| event.time_seconds <= time_seconds);
-    controllers[..index]
-        .iter()
-        .rev()
-        .find(|event| event.controller == controller)
-        .map_or(default, |event| f32::from(event.value) / 127.0)
+    let after = indices.partition_point(|&index| events[index].time_seconds <= time_seconds);
+    after.checked_sub(1).map_or(default, |index| {
+        f32::from(events[indices[index]].value) / 127.0
+    })
 }
 
 fn validate_note(note: &SynthNote, index: usize) -> Result<(), Error> {
@@ -3856,6 +3888,77 @@ mod tests {
                     render_notes_with_full_automation(&patch, &notes, &[], &[], &dense).unwrap();
                 assert_eq!(rendered.samples, sparse.samples);
             }
+        }
+    }
+
+    #[test]
+    fn mixed_controller_lanes_preserve_audio_across_long_gaps_and_ties() {
+        let notes = [SynthNote {
+            duration_seconds: 0.25,
+            ..note(69)
+        }];
+        let expression = SynthController {
+            time_seconds: 0.0625,
+            controller: 11,
+            value: 64,
+        };
+        let modulation = SynthController {
+            time_seconds: 0.125_01,
+            controller: 1,
+            value: 127,
+        };
+        let mut dense = vec![
+            SynthController {
+                value: 0,
+                ..expression
+            },
+            SynthController {
+                value: 32,
+                ..expression
+            },
+            expression,
+            SynthController {
+                value: 0,
+                ..modulation
+            },
+            SynthController {
+                value: 64,
+                ..modulation
+            },
+        ];
+        dense.extend((0..25_000).map(|event| SynthController {
+            time_seconds: modulation.time_seconds + f64::from(event) / 400_000.0,
+            ..modulation
+        }));
+
+        for voice_mode in [VoiceMode::Mono, VoiceMode::Poly] {
+            let mut patch = Patch {
+                voice_mode,
+                ..Patch::default()
+            };
+            let unmodulated = render_notes(&patch, &notes).unwrap();
+            patch.lfo = Some(Lfo {
+                destination: LfoDestination::Amplitude,
+                amplitude_depth: 0.5,
+                ..Lfo::default()
+            });
+            let sparse = render_notes_with_full_automation(
+                &patch,
+                &notes,
+                &[],
+                &[],
+                &[expression, modulation],
+            )
+            .unwrap();
+            let mixed =
+                render_notes_with_full_automation(&patch, &notes, &[], &[], &dense).unwrap();
+            let before_expression =
+                (expression.time_seconds * f64::from(patch.sample_rate)) as usize;
+            assert_eq!(
+                mixed.samples[..before_expression],
+                unmodulated.samples[..before_expression]
+            );
+            assert_eq!(mixed.samples, sparse.samples);
         }
     }
 

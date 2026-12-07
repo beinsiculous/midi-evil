@@ -13,7 +13,8 @@ use evil_project::{Part, Pattern, Project, Track};
 
 use super::{
     EACH_TRACK_MEBIBYTES_A_MINUTE, LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE,
-    REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE,
+    REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes,
+    uses_voice_controller_index, voice_controller_count,
 };
 use crate::render_elsewhere::ZipBatch;
 
@@ -162,6 +163,7 @@ impl ZipEstimate {
         };
         for (track_index, track) in candidates {
             let estimated = !(broken.muted_tracks_left_out && track.muted);
+            let uses_controller_index = uses_voice_controller_index(project, track);
             let (stem_bytes, track_slug) = stem_name_bytes(track_index, &track.name);
             let parts = track.parts.iter().map(|part| {
                 let (facts, laid_out) = facts_of(part);
@@ -183,6 +185,11 @@ impl ZipEstimate {
                             .saturating_add(part.length_ticks)
                             .saturating_add(facts.longest_note_ticks),
                         events: laid_out.unwrap_or(repeats.saturating_mul(facts.events)),
+                        voice_controllers: if uses_controller_index {
+                            repeats.saturating_mul(facts.voice_controllers)
+                        } else {
+                            0
+                        },
                     },
                 )
             });
@@ -195,9 +202,16 @@ impl ZipEstimate {
                         .max()
                         .unwrap_or(0);
                     let mut events = direct_events(track);
+                    let mut voice_controllers = if uses_controller_index {
+                        voice_controller_count(&track.controllers, None)
+                    } else {
+                        0
+                    };
                     for (_, part) in parts {
                         bound_tick = bound_tick.max(part.bound_tick);
                         events = events.saturating_add(part.events);
+                        voice_controllers =
+                            voice_controllers.saturating_add(part.voice_controllers);
                     }
                     let name_bytes = if broken.names_slugged_for_every_entry {
                         evil_render::stem_file_name(track_index, &track.name).len() as u64
@@ -207,7 +221,7 @@ impl ZipEstimate {
                     let bytes = timing.minutes_to(bound_tick) * WAV_BYTES_A_MINUTE;
                     estimate.count(name_bytes, bytes, events, &mut all_events);
                     if estimated {
-                        estimate.charge(&timing, 0, bound_tick, events);
+                        estimate.charge(&timing, 0, bound_tick, events, voice_controllers);
                     }
                 }
                 ZipBatch::Parts => {
@@ -242,6 +256,7 @@ impl ZipEstimate {
                                 part.start_tick,
                                 facts.bound_tick,
                                 facts.events,
+                                facts.voice_controllers,
                             );
                         }
                     }
@@ -287,12 +302,14 @@ impl ZipEstimate {
         kept_from_tick: u64,
         bound_tick: u64,
         events: u64,
+        voice_controllers: u64,
     ) {
         let length = timing.minutes_to(bound_tick);
         let kept = (length - timing.minutes_to(kept_from_tick)).max(0.0);
         let mebibytes = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * length
             + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
-            + ZIP_WORKER_BASE_MEBIBYTES;
+            + ZIP_WORKER_BASE_MEBIBYTES
+            + controller_index_mebibytes(voice_controllers);
         self.costliest_entry_mebibytes = self.costliest_entry_mebibytes.max(mebibytes);
         self.most_events = self.most_events.max(events);
     }
@@ -368,6 +385,7 @@ struct PartFacts {
     /// note may begin at its last tick.
     bound_tick: u64,
     events: u64,
+    voice_controllers: u64,
 }
 
 /// What a part needs of its pattern, read once a pattern.
@@ -376,6 +394,7 @@ struct PatternFacts {
     longest_note_ticks: u64,
     /// Every kind of event `expand_part` lays out for each repeat.
     events: u64,
+    voice_controllers: u64,
 }
 
 impl PatternFacts {
@@ -387,6 +406,7 @@ impl PatternFacts {
                 .map(|note| note.duration_ticks)
                 .max()
                 .unwrap_or(0),
+            voice_controllers: voice_controller_count(&pattern.controllers, None),
             events: [
                 pattern.notes.len(),
                 pattern.pitch_bends.len(),
@@ -707,6 +727,51 @@ mod tests {
         assert_eq!(
             estimate.judge(ZipLimits::default(), 10 * 1_048_576),
             ZipJudgement::TooMuchToRender
+        );
+    }
+
+    #[test]
+    fn zip_charges_the_scoped_controller_index_for_stems_and_parts() {
+        let mut project = project();
+        let pattern = pattern(&mut project, 100, vec![note(0, 10)]);
+        let track = add_track(
+            &mut project,
+            "Muted",
+            Track {
+                muted: true,
+                notes: vec![note(0, 10)],
+                parts: vec![part(pattern, 0, 250)],
+                ..Track::default()
+            },
+        );
+        let plain_stem = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
+        let plain_part = estimate(&project, ZipBatch::Parts).costliest_entry_mebibytes;
+        let controller = ControllerEvent {
+            tick: 0,
+            controller: 1,
+            value: 64,
+        };
+        project.tracks[track].controllers = vec![controller; 2];
+        project.patterns[pattern].controllers.push(ControllerEvent {
+            controller: 11,
+            ..controller
+        });
+
+        let stem = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
+        let part = estimate(&project, ZipBatch::Parts).costliest_entry_mebibytes;
+        assert!((stem - plain_stem - 5.0 * 4.0 / 1_048_576.0).abs() < 1e-12);
+        assert!((part - plain_part - 3.0 * 4.0 / 1_048_576.0).abs() < 1e-12);
+
+        project.tracks[track].instrument = project
+            .add_instrument(Instrument::drum_kit("Drums", "maxwell"))
+            .unwrap();
+        assert_eq!(
+            estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes,
+            plain_stem
+        );
+        assert_eq!(
+            estimate(&project, ZipBatch::Parts).costliest_entry_mebibytes,
+            plain_part
         );
     }
 

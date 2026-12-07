@@ -70,9 +70,9 @@ pub use performance::{
 pub use presets::{PRESET_NAMES, preset};
 pub use render::{
     RenderedSound, SynthAftertouch, SynthController, SynthNote, SynthPitchBend, SynthTempoChange,
-    render, render_notes, render_notes_dry, render_notes_dry_with_automation,
-    render_notes_dry_with_full_automation, render_notes_dry_with_pitch_bend,
-    render_notes_dry_with_tempo_and_full_automation,
+    controller_is_voice_automation, render, render_notes, render_notes_dry,
+    render_notes_dry_with_automation, render_notes_dry_with_full_automation,
+    render_notes_dry_with_pitch_bend, render_notes_dry_with_tempo_and_full_automation,
     render_notes_dry_with_tempo_and_full_automation_and_cancellation, render_notes_stereo_dry,
     render_notes_stereo_dry_with_tempo_and_full_automation,
     render_notes_stereo_dry_with_tempo_and_full_automation_and_cancellation,
@@ -177,6 +177,8 @@ pub enum Error {
     InvalidAutomation(String),
     #[error("performance exceeds the maximum render length of one hour")]
     PerformanceTooLong,
+    #[error("could not allocate the synth controller index: {0}")]
+    ControllerIndexAllocation(#[source] std::collections::TryReserveError),
     #[error("invalid stereo mix: {0}")]
     InvalidMix(String),
     #[error("unknown synth preset: {0}")]

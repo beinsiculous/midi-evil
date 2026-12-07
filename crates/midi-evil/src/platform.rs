@@ -6,7 +6,7 @@
 //! that view may be shown. So is how much a platform renders before it plays.
 
 use eframe::egui;
-use evil_project::{Part, Project, Track};
+use evil_project::{ControllerEvent, InstrumentSource, Part, Project, Track};
 
 use crate::workspace::View;
 
@@ -181,6 +181,59 @@ const REQUEST_TIMES_OVER: f64 = 3.0;
 /// sound a minute, in proportion.
 const MEASURED_SAMPLE_RATE: f64 = 48_000.0;
 
+fn uses_voice_controller_index(project: &Project, track: &Track) -> bool {
+    project
+        .instruments
+        .get(track.instrument)
+        .is_some_and(|instrument| matches!(instrument.source, InstrumentSource::Synth { .. }))
+}
+
+fn voice_controller_count(events: &[ControllerEvent], end_tick: Option<u64>) -> u64 {
+    events
+        .iter()
+        .filter(|event| {
+            end_tick.is_none_or(|end| event.tick < end)
+                && evil_synth::controller_is_voice_automation(event.controller)
+        })
+        .count() as u64
+}
+
+/// Voice rendering keeps one wasm32 index per CC 1 or CC 11 event on the current track.
+fn controller_index_mebibytes(events: u64) -> f64 {
+    events as f64 * 4.0 / 1_048_576.0
+}
+
+/// Bound the index on each track without expanding parts. Only one track's index lives at a time.
+/// A partial final repeat is charged as a whole repeat so a shared pattern is counted once.
+fn largest_controller_index_events(project: &Project, end_tick: Option<u64>) -> u64 {
+    let pattern_counts: Vec<_> = project
+        .patterns
+        .iter()
+        .map(|pattern| voice_controller_count(&pattern.controllers, None))
+        .collect();
+    project
+        .tracks
+        .iter()
+        .filter(|track| !track.muted && uses_voice_controller_index(project, track))
+        .map(|track| {
+            track.parts.iter().fold(
+                voice_controller_count(&track.controllers, end_tick),
+                |count, part| {
+                    let Some(pattern) = project.patterns.get(part.pattern) else {
+                        return count;
+                    };
+                    let length = end_tick.map_or(part.length_ticks, |end| {
+                        part.length_ticks.min(end.saturating_sub(part.start_tick))
+                    });
+                    let repeats = length.div_ceil(pattern.length_ticks.max(1));
+                    count.saturating_add(pattern_counts[part.pattern].saturating_mul(repeats))
+                },
+            )
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The estimate of a render up to `end_tick` that sends `request_bytes` besides its sound, in
 /// mebibytes of the worker's memory. Every length is in track-minutes, already scaled by the
 /// sample rate and scaled nowhere else: each sounding track to where its own sound ends, the
@@ -203,6 +256,7 @@ fn estimated_worker_mebibytes(
         + EACH_TRACK_MEBIBYTES_A_MINUTE * all
         + SILENCE_MEBIBYTES_A_MINUTE * (range - longest).max(0.0)
         + REQUEST_TIMES_OVER * request_mebibytes
+        + controller_index_mebibytes(largest_controller_index_events(project, end_tick))
 }
 
 /// What a WAV costs the worker beside the render's estimate, a minute of the range it keeps. Its
@@ -387,6 +441,69 @@ mod tests {
         let minutes = track_minutes(&fixture("bach"), None);
         assert!((minutes - 3.375).abs() < 1e-9, "{minutes}");
         assert!(!Platform::Browser.renders_too_much(&fixture("bach"), None, 0));
+    }
+
+    #[test]
+    fn preview_and_wav_pay_for_the_largest_sounding_tracks_controller_index() {
+        let mut project = two_tracks_of(1);
+        let end_tick = Some(1_440);
+        let plain_preview = estimated_worker_mebibytes(&project, end_tick, 0);
+        let plain_wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
+
+        let controller = ControllerEvent {
+            tick: 0,
+            controller: 1,
+            value: 64,
+        };
+        let pattern = project
+            .add_pattern(Pattern {
+                length_ticks: 480,
+                controllers: vec![
+                    controller,
+                    ControllerEvent {
+                        controller: 11,
+                        ..controller
+                    },
+                    ControllerEvent {
+                        controller: 7,
+                        ..controller
+                    },
+                ],
+                ..Pattern::default()
+            })
+            .unwrap();
+        project.tracks[0].controllers.extend([
+            controller,
+            ControllerEvent {
+                tick: 1_440,
+                ..controller
+            },
+        ]);
+        project.tracks[0].parts.push(Part {
+            pattern,
+            start_tick: 0,
+            length_ticks: 1_920,
+        });
+        project.tracks[0].parts.push(Part {
+            pattern,
+            start_tick: 1_440,
+            length_ticks: 48_000,
+        });
+        project.tracks[1].controllers = vec![controller; 2];
+        let muted = Track {
+            name: "Muted".into(),
+            instrument: project.tracks[0].instrument,
+            muted: true,
+            controllers: vec![controller; 20],
+            ..Track::default()
+        };
+        project.add_track(muted).unwrap();
+
+        let index_mebibytes = 7.0 * 4.0 / 1_048_576.0;
+        let preview = estimated_worker_mebibytes(&project, end_tick, 0);
+        let wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
+        assert!((preview - plain_preview - index_mebibytes).abs() < 1e-12);
+        assert!((wav - plain_wav - index_mebibytes).abs() < 1e-12);
     }
 
     /// The bytes of the request a fixture's render sends: its text, as Play writes it.
