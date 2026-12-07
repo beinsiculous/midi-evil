@@ -691,6 +691,46 @@ fn a_take_waits_for_its_song_takes_nothing_meanwhile_and_begins_on_its_clock() {
 }
 
 #[test]
+fn a_desktop_take_uses_the_previews_playback_clock() {
+    let mut harness = Harness::new(project_with(&[&[note_at(69, 0, 1_920)]]));
+    let output = HandOverOutput::default();
+    harness.app.preview_output = Box::new(output.clone());
+    harness.app.transport.end_tick = 3_840;
+
+    harness
+        .app
+        .toggle_recording(crate::platform::Platform::Desktop);
+    assert!(harness.app.recording_started_at.is_none());
+    harness
+        .app
+        .record_note_events(&[crate::keyboard::NoteEvent::On(60, 100)]);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 0);
+
+    harness
+        .app
+        .render_job
+        .as_mut()
+        .unwrap()
+        .join_worker_for_test();
+    frame(&mut harness);
+    assert_eq!(output.played(), [None]);
+    assert!(harness.app.recording_started_at.is_none());
+
+    let position = Duration::from_millis(1_500);
+    output.0.borrow_mut().position = position;
+    let before = web_time::Instant::now();
+    output.set(PreviewStart::Started);
+    frame(&mut harness);
+    let after = web_time::Instant::now();
+    let recording_start = harness.app.recording_started_at.unwrap();
+    assert!((before..=after).contains(&(recording_start + position)));
+    harness
+        .app
+        .record_note_events(&[crate::keyboard::NoteEvent::On(64, 100)]);
+    assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
+}
+
+#[test]
 fn a_take_whose_render_fails_begins_at_once_and_says_it_goes_on() {
     let (mut harness, workers, _output, midi) = take_elsewhere();
     record(&mut harness);

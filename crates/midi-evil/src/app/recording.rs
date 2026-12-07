@@ -49,8 +49,12 @@ impl StudioApp {
             ));
             return;
         }
-        if platform.renders_elsewhere()
-            && self.render_job.is_some()
+        let next_render = self
+            .queued_render
+            .as_ref()
+            .map(|queued| &queued.action)
+            .or(self.pending_render.as_ref());
+        if matches!(next_render, Some(PendingRender::Preview { .. }))
             && !self.begins_takes_at_the_press()
         {
             self.take_waits_for_its_song = true;

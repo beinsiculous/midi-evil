@@ -141,10 +141,16 @@ fn the_rolls_transport_chord_and_the_readout_say_the_same_thing() {
 fn during_a_take_with_no_preview_the_bar_and_the_time_come_from_one_clock() {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
     harness.app.transport.set_bars(1, 9, 1_920);
+    harness
+        .play_on_a_scripted_output()
+        .refuse_with(Some("no device"));
     harness.click("Record");
+    if let Some(job) = harness.app.render_job.as_mut() {
+        job.join_worker_for_test();
+    }
+    harness.run(vec![]);
     assert!(harness.app.recorder.is_some());
-    harness.app.render_job = None;
-    harness.app.pending_render = None;
+    assert!(harness.app.recording_started_at.is_some());
     assert!(harness.app.preview.is_none(), "no device, so no preview");
     harness.app.recording_started_at =
         Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
