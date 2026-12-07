@@ -81,7 +81,43 @@ impl KitPad {
     }
 }
 
+impl KitPad {
+    /// The seconds a hit on this pad sounds with no held gate: its gate, or its source at its
+    /// tuning, and its release. A looped pad with no gate sounds for no render, which refuses it.
+    fn sounding_seconds(&self) -> f64 {
+        let gate = self
+            .gate_seconds
+            .or_else(|| (!self.voice.loop_enabled).then(|| self.voice.tuned_source_seconds()));
+        gate.map_or(0.0, |gate| {
+            gate + f64::from(self.voice.envelope.release_seconds)
+        })
+    }
+}
+
+/// Two frames at the lowest rate a kit renders at: no less than what rounding a hit's start and
+/// its end to frames adds at any rate.
+const ROUNDING_SECONDS: f64 = 2.0 / crate::render::LOWEST_SAMPLE_RATE as f64;
+
 impl DrumKit {
+    /// The most a render of this kit's hits may allocate past the last hit's start, in seconds,
+    /// at any rate: the longest a pad that sounds plays for, and the bus filters' ring when any
+    /// bus has a filter.
+    pub fn tail_seconds(&self) -> f64 {
+        let longest_pad = self
+            .pads
+            .iter()
+            .flatten()
+            .filter(|pad| !pad.muted)
+            .map(KitPad::sounding_seconds)
+            .fold(0.0, f64::max);
+        let bus_ring = if self.buses.iter().any(|bus| bus.filter.is_some()) {
+            f64::from(crate::render::MAX_BUS_TAIL_SECONDS)
+        } else {
+            0.0
+        };
+        longest_pad + bus_ring + ROUNDING_SECONDS
+    }
+
     pub fn empty(name: impl Into<String>) -> Self {
         Self {
             format: "midi-evil-drumkit".into(),

@@ -388,6 +388,111 @@ impl RenderBuffers {
             _ => unreachable!("mismatched mono/stereo render buffers"),
         }
     }
+
+    /// The bytes the buffers hold.
+    fn bytes(&self) -> usize {
+        let channels = match self {
+            Self::Mono(_) => 1,
+            Self::Stereo { .. } => 2,
+        };
+        self.len()
+            .saturating_mul(channels)
+            .saturating_mul(std::mem::size_of::<f32>())
+    }
+}
+
+/// The most bytes of rendered voices one track's render keeps to mix again where a note repeats.
+/// A voice whose buffer would pass it is mixed and let go, and rendered again each time its note
+/// repeats; one track renders at a time, so a render keeps no more than this at once. At half of
+/// it, songs of long notes repeated over 16 to 64 keys rendered five to nine times slower than
+/// with no bound; at it, within three hundredths.
+pub const KEPT_VOICES_LIMIT_BYTES: usize = 128 * 1_048_576;
+
+/// The most voices a track's render looks up: past it, every note renders its own voice.
+const KEPT_VOICES_LIMIT: usize = 128;
+
+/// What a voice is kept by: its pitch, its frames rendered and gated, its length and velocity.
+type VoiceKey = (u8, u32, u32, u32, u8);
+
+/// A voice a render has met: the note whose voice it was first rendered as, and its buffers while
+/// the budget held them.
+struct KeptVoice {
+    first_index: usize,
+    buffers: Option<RenderBuffers>,
+}
+
+/// The voices one track's render has met, and the bytes of those it keeps.
+struct KeptVoices {
+    voices: HashMap<VoiceKey, KeptVoice>,
+    kept_bytes: usize,
+    limit_bytes: usize,
+}
+
+impl KeptVoices {
+    fn within(limit_bytes: usize) -> Self {
+        Self {
+            voices: HashMap::new(),
+            kept_bytes: 0,
+            limit_bytes,
+        }
+    }
+
+    /// Whether a note's voice is looked up at all: only while fewer voices than the limit have
+    /// been met, kept or not.
+    fn looks_up(&self) -> bool {
+        self.voices.len() < KEPT_VOICES_LIMIT
+    }
+
+    /// Records the voice first rendered for note `index`, keeping its buffers if they fit.
+    fn keep(&mut self, key: VoiceKey, index: usize, rendered: RenderBuffers) {
+        let bytes = rendered.bytes();
+        let fits = self
+            .kept_bytes
+            .checked_add(bytes)
+            .is_some_and(|total| total <= self.limit_bytes);
+        if fits {
+            self.kept_bytes += bytes;
+        }
+        self.voices.insert(
+            key,
+            KeptVoice {
+                first_index: index,
+                buffers: fits.then_some(rendered),
+            },
+        );
+    }
+}
+
+/// One voice rendered from its own start, as a kept voice is: no automation, its LFOs from the
+/// note's own start.
+fn render_voice_alone<const STEREO: bool>(
+    voice: &Patch,
+    pitch: u8,
+    lfo_seed: u32,
+    gate_seconds: f32,
+    frame_count: usize,
+    cancellation: &RenderCancellation,
+) -> Result<RenderBuffers, Error> {
+    let mut rendered = RenderBuffers::with_len(STEREO, frame_count);
+    render_voice_into_with_timing::<STEREO>(
+        voice,
+        0,
+        &mut rendered,
+        VoiceAutomation {
+            note_start_seconds: 0.0,
+            note_pitch: pitch,
+            lfo_seed,
+            glide_from_pitch: None,
+            pitch_bends: &[],
+            aftertouch: &[],
+            controllers: &VoiceControllers::default(),
+            tempo_changes: &[],
+        },
+        gate_seconds,
+        frame_count,
+        cancellation,
+    )?;
+    Ok(rendered)
 }
 
 #[derive(Clone, Copy)]
@@ -503,6 +608,31 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
     tempo_changes: &[SynthTempoChange],
     cancellation: &RenderCancellation,
 ) -> Result<RenderBuffers, Error> {
+    render_notes_channels_keeping_within::<STEREO>(
+        patch,
+        notes,
+        pitch_bends,
+        aftertouch,
+        controllers,
+        tempo_changes,
+        cancellation,
+        KEPT_VOICES_LIMIT_BYTES,
+    )
+}
+
+/// As `render_notes_channels_with_cancellation`, keeping no more than `kept_limit_bytes` of
+/// rendered voices.
+#[allow(clippy::too_many_arguments)]
+fn render_notes_channels_keeping_within<const STEREO: bool>(
+    patch: &Patch,
+    notes: &[SynthNote],
+    pitch_bends: &[SynthPitchBend],
+    aftertouch: &[SynthAftertouch],
+    controllers: &[SynthController],
+    tempo_changes: &[SynthTempoChange],
+    cancellation: &RenderCancellation,
+    kept_limit_bytes: usize,
+) -> Result<RenderBuffers, Error> {
     cancellation.check()?;
     patch.validate()?;
     let patch = patch.with_applied_performance();
@@ -544,7 +674,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
             .oscillators
             .iter()
             .all(|oscillator| !matches!(oscillator.waveform, Waveform::Noise));
-    let mut cache = HashMap::<(u8, u32, u32, u32, u8), RenderBuffers>::new();
+    let mut kept = KeptVoices::within(kept_limit_bytes);
     let mut buffers = RenderBuffers::new(STEREO);
     for (index, note) in notes.iter().enumerate() {
         cancellation.check()?;
@@ -589,7 +719,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
         if buffers.len() < end_frame {
             buffers.resize(end_frame);
         }
-        if cacheable && cache.len() < 128 {
+        if cacheable && kept.looks_up() {
             let key = (
                 note.pitch,
                 render_frame_count as u32,
@@ -597,32 +727,36 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                 voice.duration_seconds.to_bits(),
                 note.velocity,
             );
-            let rendered = match cache.entry(key) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let mut rendered = RenderBuffers::with_len(STEREO, render_frame_count);
-                    render_voice_into_with_timing::<STEREO>(
-                        &voice,
-                        0,
-                        &mut rendered,
-                        VoiceAutomation {
-                            note_start_seconds: 0.0,
-                            note_pitch: note.pitch,
-                            lfo_seed: patch.seed,
-                            glide_from_pitch: None,
-                            pitch_bends: &[],
-                            aftertouch: &[],
-                            controllers: &VoiceControllers::default(),
-                            tempo_changes: &[],
-                        },
-                        gate_seconds,
-                        render_frame_count,
-                        cancellation,
-                    )?;
-                    entry.insert(rendered)
-                }
+            let alone = |voice: &Patch| {
+                render_voice_alone::<STEREO>(
+                    voice,
+                    note.pitch,
+                    patch.seed,
+                    gate_seconds,
+                    render_frame_count,
+                    cancellation,
+                )
             };
-            buffers.add_slice(start_frame, mix_frame_count(rendered), rendered);
+            match kept.voices.get(&key) {
+                Some(KeptVoice {
+                    buffers: Some(rendered),
+                    ..
+                }) => buffers.add_slice(start_frame, mix_frame_count(rendered), rendered),
+                Some(KeptVoice {
+                    first_index,
+                    buffers: None,
+                }) => {
+                    // Rendered again as the voice it would have been kept as, so a voice the
+                    // budget passed sounds as a kept one does, sample for sample.
+                    let rendered = alone(&voice_patch(patch, note, *first_index)?)?;
+                    buffers.add_slice(start_frame, mix_frame_count(&rendered), &rendered);
+                }
+                None => {
+                    let rendered = alone(&voice)?;
+                    buffers.add_slice(start_frame, mix_frame_count(&rendered), &rendered);
+                    kept.keep(key, index, rendered);
+                }
+            }
         } else if timing.is_some() {
             let mut rendered = RenderBuffers::with_len(STEREO, render_frame_count);
             render_voice_into_with_timing::<STEREO>(
@@ -4038,6 +4172,206 @@ mod tests {
         .unwrap()
         .samples;
         assert_eq!(cached, uncached);
+    }
+
+    /// The frames a render of one half-second note on `patch` makes, with its inserts, against
+    /// those its tail allows.
+    fn frames_and_allowed(patch: &Patch) -> (usize, f64) {
+        let note = SynthNote {
+            start_seconds: 0.0,
+            duration_seconds: 0.5,
+            pitch: 60,
+            velocity: 100,
+        };
+        let rendered = render_notes(patch, &[note]).unwrap().samples.len();
+        (
+            rendered,
+            (0.5 + patch.tail_seconds()) * f64::from(patch.sample_rate),
+        )
+    }
+
+    #[test]
+    fn no_presets_render_runs_past_its_tail() {
+        for name in PRESET_NAMES {
+            let patch = preset(name).unwrap();
+            let (rendered, allowed) = frames_and_allowed(&patch);
+            assert!(rendered as f64 <= allowed, "{name}: {rendered} > {allowed}");
+        }
+    }
+
+    #[test]
+    fn a_tail_is_the_release_a_route_makes_and_the_delays_longest() {
+        let mut patch = Patch {
+            sample_rate: 8_000,
+            ..Patch::default()
+        };
+        patch.envelope.release_seconds = 1.0;
+        let plain = patch.tail_seconds();
+        assert!((plain - 1.0).abs() < 0.001, "{plain}");
+        // A route raising the release, at the value the patch keeps, is what renders.
+        patch.performance = Some(crate::PerformancePatchbay {
+            values: [1.0; crate::PERFORMANCE_SOURCE_COUNT],
+            routes: vec![crate::PerformanceRoute {
+                source: crate::PerformanceSource::Knob,
+                destination: crate::PerformanceDestination::AmpRelease,
+                depth: 10.0,
+            }],
+        });
+        let raised = patch.tail_seconds();
+        assert!((raised - 11.0).abs() < 0.001, "{raised}");
+        let (rendered, allowed) = frames_and_allowed(&patch);
+        assert!(rendered as f64 <= allowed && rendered as f64 >= allowed - 2.0);
+        // A delay that names its tail adds it; one that does not, its taps at two seconds.
+        patch.delay = Some(crate::Delay {
+            time_seconds: 0.1,
+            tail_seconds: 60.0,
+            ..crate::Delay::default()
+        });
+        assert!((patch.tail_seconds() - 71.0).abs() < 0.001);
+        let (rendered, allowed) = frames_and_allowed(&patch);
+        assert!(rendered as f64 <= allowed && rendered as f64 >= allowed - 2.0);
+        patch.delay = Some(crate::Delay {
+            time_seconds: 0.1,
+            ..crate::Delay::default()
+        });
+        assert!((patch.tail_seconds() - 43.0).abs() < 0.001);
+        let (rendered, allowed) = frames_and_allowed(&patch);
+        assert!(rendered as f64 <= allowed);
+    }
+
+    #[test]
+    fn an_envelope_other_than_the_amplitudes_rings_no_further() {
+        let mut patch = Patch {
+            sample_rate: 8_000,
+            ..Patch::default()
+        };
+        patch.envelope.release_seconds = 0.1;
+        let short = frames_and_allowed(&patch).0;
+        let mut long = crate::AuxEnvelope::default();
+        long.envelope.release_seconds = 50.0;
+        long.amplitude_depth = 1.0;
+        patch.aux_envelope = Some(long);
+        patch.filter_envelope = Some(crate::Envelope {
+            release_seconds: 50.0,
+            ..crate::Envelope::default()
+        });
+        assert_eq!(frames_and_allowed(&patch).0, short);
+        assert!((patch.tail_seconds() - 0.1).abs() < 0.001);
+    }
+
+    /// Renders `notes` keeping no more than `limit_bytes` of voices, mono.
+    fn rendered_keeping_within(patch: &Patch, notes: &[SynthNote], limit_bytes: usize) -> Vec<f32> {
+        let RenderBuffers::Mono(samples) = render_notes_channels_keeping_within::<false>(
+            patch,
+            notes,
+            &[],
+            &[],
+            &[],
+            &[],
+            &RenderCancellation::default(),
+            limit_bytes,
+        )
+        .unwrap() else {
+            unreachable!("mono render returns mono buffers");
+        };
+        samples
+    }
+
+    /// Each of three voices repeated twice.
+    fn repeated_voices() -> Vec<SynthNote> {
+        (0..6)
+            .map(|index| SynthNote {
+                start_seconds: f64::from(index) * 0.1,
+                duration_seconds: 0.25,
+                pitch: 60 + (index % 3) as u8,
+                velocity: 100,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn voices_past_the_kept_budget_sound_as_kept_ones_sample_for_sample() {
+        // A random lane at the note's own phase is seeded by the note's place, so a voice
+        // rendered again for a later note must be rendered as the note it was first kept for.
+        for lfo in [
+            None,
+            Some(Lfo {
+                rate_hz: 20.0,
+                waveform: LfoWaveform::RandomStep,
+                destination: LfoDestination::Amplitude,
+                amplitude_depth: 1.0,
+                ..Lfo::default()
+            }),
+        ] {
+            let patch = Patch {
+                sample_rate: 8_000,
+                lfo,
+                ..Patch::default()
+            };
+            let notes = repeated_voices();
+            let voice_bytes = voice_frame_count(&voice_patch(&patch, &notes[0], 0).unwrap())
+                * std::mem::size_of::<f32>();
+            let unbounded = rendered_keeping_within(&patch, &notes, usize::MAX);
+            assert_eq!(rendered_keeping_within(&patch, &notes, 0), unbounded);
+            // At the budget's edge: one voice kept exactly, then one byte short of it.
+            assert_eq!(
+                rendered_keeping_within(&patch, &notes, voice_bytes),
+                unbounded
+            );
+            assert_eq!(
+                rendered_keeping_within(&patch, &notes, voice_bytes - 1),
+                unbounded
+            );
+            assert_eq!(
+                rendered_keeping_within(&patch, &notes, 2 * voice_bytes + 1),
+                unbounded
+            );
+        }
+    }
+
+    #[test]
+    fn the_kept_voices_hold_no_more_bytes_than_their_budget() {
+        let patch = Patch {
+            sample_rate: 8_000,
+            ..Patch::default()
+        };
+        let notes = repeated_voices();
+        let voice_bytes = voice_frame_count(&voice_patch(&patch, &notes[0], 0).unwrap())
+            * std::mem::size_of::<f32>();
+        for (limit_bytes, kept) in [
+            (0, 0),
+            (voice_bytes - 1, 0),
+            (voice_bytes, 1),
+            (2 * voice_bytes + 1, 2),
+            (usize::MAX, 3),
+        ] {
+            let mut voices = KeptVoices::within(limit_bytes);
+            for (index, note) in notes.iter().enumerate() {
+                let voice = voice_patch(&patch, note, index).unwrap();
+                let key = (
+                    note.pitch,
+                    0,
+                    0,
+                    voice.duration_seconds.to_bits(),
+                    note.velocity,
+                );
+                if !voices.voices.contains_key(&key) {
+                    voices.keep(
+                        key,
+                        index,
+                        RenderBuffers::with_len(false, voice_frame_count(&voice)),
+                    );
+                }
+            }
+            let held = voices
+                .voices
+                .values()
+                .filter(|voice| voice.buffers.is_some())
+                .count();
+            assert_eq!(held, kept, "{limit_bytes}");
+            assert!(voices.kept_bytes <= limit_bytes);
+            assert_eq!(voices.voices.len(), 3);
+        }
     }
 
     fn sample_test_patch(loop_enabled: bool) -> Patch {

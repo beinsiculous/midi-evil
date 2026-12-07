@@ -94,6 +94,17 @@ impl DrumPad {
         self.playback_start_frame..self.playback_end_frame.unwrap_or(self.samples.len())
     }
 
+    /// How fast the source is read for the pad's tuning: two at an octave up.
+    pub(crate) fn tuning_rate(&self) -> f64 {
+        2.0_f64.powf(f64::from(self.tuning_semitones) / 12.0)
+    }
+
+    /// The seconds the playback range lasts at the pad's tuning.
+    pub(crate) fn tuned_source_seconds(&self) -> f64 {
+        let playback = self.playback_range();
+        (playback.end - playback.start) as f64 / f64::from(self.sample_rate) / self.tuning_rate()
+    }
+
     /// Destructively crop the embedded audio to the non-destructive trim range.
     /// Returns `false` when the range already covers the complete source.
     pub fn crop_to_playback_range(&mut self) -> Result<bool, Error> {

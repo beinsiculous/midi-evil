@@ -217,7 +217,7 @@ export const WORKER_ROWS = {
       probe.check(played.longest <= FRAME_BOUND_MILLISECONDS, `a frame from Play to the first sound took ${Math.round(played.longest)} ms`);
       expectNotPlayingBeforeHeard(probe, played, "the long track");
       const { workerMemory } = await published(probe);
-      probe.log(`    MEASURED: the long track heard ${((played.heardAt - played.playedAt) / 1000).toFixed(2)} s after Play; the worker's memory ${mebibytes(workerMemory)} MiB against an estimate of 1012.5 MiB and its request`);
+      probe.log(`    MEASURED: the long track heard ${((played.heardAt - played.playedAt) / 1000).toFixed(2)} s after Play; the worker's memory ${mebibytes(workerMemory)} MiB against an estimate of 1013.3 MiB with its request`);
       const said = (await probe.read()).writes.map(plain);
       probe.check(!said.some((write) => write.includes("Too much to play")), `the long track was refused: ${JSON.stringify(said)}`);
       await stopAndSilence(probe, "Space, to stop the long track");

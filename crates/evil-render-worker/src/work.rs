@@ -158,8 +158,9 @@ fn sources_of(files: Vec<GivenFile>) -> Result<MemorySources, usize> {
 }
 
 /// What a picked file is, read as a render's loader reads it: its name and, for a patch, what
-/// assigning it copies, with the CRC-32 of its bytes; or the loader's refusal in its own words,
-/// cut at `INSPECTION_REFUSAL_LIMIT_BYTES`. The bytes are let go before the name is answered.
+/// assigning it copies, with the CRC-32 of its bytes and its sound's tail; or the loader's
+/// refusal in its own words, cut at `INSPECTION_REFUSAL_LIMIT_BYTES`. The bytes are let go before
+/// the name is answered.
 fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
     // The loaders read through the sources, so the file is given under its own name, which their
     // refusals quote; a name that would be read as a built-in sound's is given as no file's.
@@ -175,21 +176,31 @@ fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
     };
     sources.insert(kind, reference, bytes);
     let loaded = match kind {
-        SourceKind::Patch => evil_render::load_patch(reference, &sources)
-            .map(|patch| (patch.name, patch.midi_program, patch.send_gains)),
-        SourceKind::Kit => evil_render::load_drum_kit(reference, &sources)
-            .map(|kit| (kit.name, None, [0.0; evil_synth::SEND_COUNT])),
+        SourceKind::Patch => evil_render::load_patch(reference, &sources).map(|patch| {
+            let tail_seconds = patch.tail_seconds();
+            (
+                patch.name,
+                patch.midi_program,
+                patch.send_gains,
+                tail_seconds,
+            )
+        }),
+        SourceKind::Kit => evil_render::load_drum_kit(reference, &sources).map(|kit| {
+            let tail_seconds = kit.tail_seconds();
+            (kit.name, None, [0.0; evil_synth::SEND_COUNT], tail_seconds)
+        }),
     };
     drop(sources);
     match loaded {
-        Ok((name, _, _)) if name.len() > INSPECTED_NAME_LIMIT_BYTES => {
+        Ok((name, ..)) if name.len() > INSPECTED_NAME_LIMIT_BYTES => {
             Answer::Failed(failure(FailureStage::Resolution, NAME_TOO_LONG))
         }
-        Ok((name, midi_program, send_gains)) => Answer::Inspected(Inspection {
+        Ok((name, midi_program, send_gains, tail_seconds)) => Answer::Inspected(Inspection {
             name,
             midi_program,
             send_gains,
             crc,
+            tail_seconds,
         }),
         Err(error) => {
             let mut message = error.to_string();
