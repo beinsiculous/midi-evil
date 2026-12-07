@@ -223,6 +223,10 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 97 | Tails, kept voices and laid-out work, draft 2, the last look (plan) | codex | 5 | 5 | 0 | 0 | a route raises the rendered release past the stored one; delays and inserts extend it further | the exporter's own limits make a dense success row unattainable |
 | 98 | Tails, kept voices and laid-out work (code) | codex | 2 | 2 | 0 | 0 | the tempo limit removed on a measurement that had its notes before the changes | a kit synthesized on the page to learn its tail |
 | 98 | Tails, kept voices and laid-out work (code) | deepseek | 4 | 2 | 0 | 2 | a part naming a missing pattern divides by zero | a control with no row deferred and filed; a row said unhearable had been heard |
+| 99 | W6 draft 1 (plan) | codex | 5 | 5 | 0 | 0 | the loader's await never sees the start's failure, which a spawned task logs | a version made immutable before the sitting that may change it |
+| 99 | W6 draft 1 (plan) | deepseek | 13 | 12 | 1 | 0 | the gate's rows re-aimed at the site read a 404 as no marker found | a stale shell: the second copy was removed rather than checked |
+| 99 | W6 draft 1 (plan) | gemini | 9 | 9 | 0 | 0 | the fragment's contract contradicted itself: an attribute inside a cut that had to stay byte for byte | shipped claims committed before the sitting |
+| 100 | W6 draft 2, the last look (plan) | codex | 3 | 3 | 0 | 0 | a start that finishes after the loader's deadline runs behind the failure screen | the site's bundle not bound to the tree the gate froze |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
