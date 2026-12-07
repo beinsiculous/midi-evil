@@ -6,7 +6,7 @@
 //! that view may be shown. So is how much a platform renders before it plays.
 
 use eframe::egui;
-use evil_project::{ControllerEvent, InstrumentSource, Part, Project, Track};
+use evil_project::{ControllerEvent, InstrumentSource, Part, Pattern, Project, Track};
 
 use crate::workspace::View;
 
@@ -201,6 +201,14 @@ const REQUEST_TIMES_OVER: f64 = 4.5;
 const KIT_TRACK_MEBIBYTES_A_MINUTE: f64 = 17.0;
 const KIT_TRACK_MEBIBYTES: f64 = 4.5;
 
+/// The most events a browser render may lay out — notes, bends, aftertouch, controllers and
+/// mixer automation, with parts repeated — the bound measured for one zip entry.
+const RENDER_LIMIT_EVENTS: u64 = 5_000_000;
+
+/// Worker memory measured for five million expanded notes in a one-minute song. The same charge
+/// for every event kind is conservative: five million controllers measured less.
+const EXPANDED_EVENT_MEBIBYTES: f64 = 386.0 / RENDER_LIMIT_EVENTS as f64;
+
 /// The sample rate the costs were measured at; a project at another rate makes more or less
 /// sound a minute, in proportion.
 const MEASURED_SAMPLE_RATE: f64 = 48_000.0;
@@ -225,6 +233,86 @@ fn voice_controller_count(events: &[ControllerEvent], end_tick: Option<u64>) -> 
 /// Voice rendering keeps one wasm32 index per CC 1 or CC 11 event on the current track.
 fn controller_index_mebibytes(events: u64) -> f64 {
     events as f64 * 4.0 / 1_048_576.0
+}
+
+/// Every kind of event a pattern lays out in one repeat.
+fn pattern_event_count(pattern: &Pattern) -> u64 {
+    [
+        pattern.notes.len(),
+        pattern.pitch_bends.len(),
+        pattern.aftertouch.len(),
+        pattern.controllers.len(),
+        pattern.mixer_automation.len(),
+    ]
+    .iter()
+    .map(|count| *count as u64)
+    .fold(0, u64::saturating_add)
+}
+
+/// A track's own events before `end_tick`, its parts apart.
+fn direct_event_count(track: &Track, end_tick: Option<u64>) -> u64 {
+    let before_end = |tick| end_tick.is_none_or(|end| tick < end);
+    [
+        track
+            .notes
+            .iter()
+            .filter(|note| before_end(note.start_tick))
+            .count(),
+        track
+            .pitch_bends
+            .iter()
+            .filter(|event| before_end(event.tick))
+            .count(),
+        track
+            .aftertouch
+            .iter()
+            .filter(|event| before_end(event.tick))
+            .count(),
+        track
+            .controllers
+            .iter()
+            .filter(|event| before_end(event.tick))
+            .count(),
+        track
+            .mixer_automation
+            .iter()
+            .filter(|event| before_end(event.tick))
+            .count(),
+    ]
+    .iter()
+    .map(|count| *count as u64)
+    .fold(0, u64::saturating_add)
+}
+
+/// The events a preview lays out, counted from each pattern once and each part once, stopping as
+/// soon as the count passes the browser's bound. A partial last repeat is deliberately charged
+/// whole, as the zip's estimate charges it.
+fn expanded_event_count(project: &Project, end_tick: Option<u64>) -> u64 {
+    let pattern_events: Vec<u64> = project.patterns.iter().map(pattern_event_count).collect();
+    let mut events = 0_u64;
+    for track in project.tracks.iter().filter(|track| !track.muted) {
+        events = events.saturating_add(direct_event_count(track, end_tick));
+        for part in track
+            .parts
+            .iter()
+            .filter(|part| end_tick.is_none_or(|end| part.start_tick < end))
+        {
+            let Some(pattern) = project.patterns.get(part.pattern) else {
+                continue;
+            };
+            let length = end_tick.map_or(part.length_ticks, |end| {
+                part.length_ticks.min(end.saturating_sub(part.start_tick))
+            });
+            let repeats = length.div_ceil(pattern.length_ticks.max(1));
+            events = events.saturating_add(
+                repeats.saturating_mul(pattern_events.get(part.pattern).copied().unwrap_or(0)),
+            );
+            if events > RENDER_LIMIT_EVENTS {
+                return events;
+            }
+        }
+    }
+    events
 }
 
 /// Bound the index on each track without expanding parts. Only one track's index lives at a time.
@@ -268,6 +356,10 @@ fn estimated_worker_mebibytes(
     end_tick: Option<u64>,
     request_bytes: usize,
 ) -> f64 {
+    let events = expanded_event_count(project, end_tick);
+    if events > RENDER_LIMIT_EVENTS {
+        return f64::INFINITY;
+    }
     let range_end = end_tick.unwrap_or_else(|| project.end_tick());
     let lengths: Vec<f64> = sound_ends(project, range_end)
         .map(|tick| minutes_to(project, tick))
@@ -285,6 +377,7 @@ fn estimated_worker_mebibytes(
         + KIT_TRACK_MEBIBYTES * kits.len() as f64
         + request_mebibytes(request_bytes)
         + controller_index_mebibytes(largest_controller_index_events(project, end_tick))
+        + events as f64 * EXPANDED_EVENT_MEBIBYTES
 }
 
 /// What a request's bytes cost the worker, in mebibytes.
@@ -308,6 +401,9 @@ fn estimated_wav_mebibytes(
     end_tick: Option<u64>,
     request_bytes: usize,
 ) -> f64 {
+    if expanded_event_count(project, end_tick) > RENDER_LIMIT_EVENTS {
+        return f64::INFINITY;
+    }
     let range_end = end_tick.unwrap_or_else(|| project.end_tick());
     let longest = sound_ends(project, range_end)
         .map(|tick| minutes_to(project, tick))
@@ -502,6 +598,7 @@ mod tests {
         let end_tick = Some(1_440);
         let plain_preview = estimated_worker_mebibytes(&project, end_tick, 0);
         let plain_wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
+        let plain_events = expanded_event_count(&project, end_tick);
 
         let controller = ControllerEvent {
             tick: 0,
@@ -553,10 +650,60 @@ mod tests {
         project.add_track(muted).unwrap();
 
         let index_mebibytes = 7.0 * 4.0 / 1_048_576.0;
+        let event_mebibytes = (expanded_event_count(&project, end_tick) - plain_events) as f64
+            * EXPANDED_EVENT_MEBIBYTES;
         let preview = estimated_worker_mebibytes(&project, end_tick, 0);
         let wav = estimated_wav_mebibytes(&project, 0, end_tick, 0);
-        assert!((preview - plain_preview - index_mebibytes).abs() < 1e-12);
-        assert!((wav - plain_wav - index_mebibytes).abs() < 1e-12);
+        assert!((preview - plain_preview - index_mebibytes - event_mebibytes).abs() < 1e-12);
+        assert!((wav - plain_wav - index_mebibytes - event_mebibytes).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_render_is_refused_at_the_expanded_event_bound_before_scanning_notes_per_part() {
+        let dense = |notes: u16, parts| {
+            let mut project = Project::new("Dense");
+            let pattern = project
+                .add_pattern(Pattern {
+                    length_ticks: 120,
+                    notes: (0..notes)
+                        .map(|index| Note {
+                            start_tick: 119,
+                            pitch: 48 + (index % 36) as u8,
+                            duration_ticks: 1,
+                            ..Note::default()
+                        })
+                        .collect(),
+                    ..Pattern::default()
+                })
+                .unwrap();
+            project
+                .add_track(Track {
+                    parts: (0..parts)
+                        .map(|start_tick| Part {
+                            pattern,
+                            start_tick,
+                            length_ticks: 1,
+                        })
+                        .collect(),
+                    ..Track::default()
+                })
+                .unwrap();
+            project
+        };
+
+        let at_the_bound = dense(20, RENDER_LIMIT_EVENTS / 20);
+        assert!(!Platform::Browser.renders_too_much(&at_the_bound, None, 0));
+        let estimate = estimated_worker_mebibytes(&at_the_bound, None, 0);
+        assert!((estimate - 386.0).abs() < 1e-6, "{estimate}");
+
+        let over_the_bound = dense(20_000, RENDER_LIMIT_EVENTS / 20 + 1);
+        let started = std::time::Instant::now();
+        assert!(Platform::Browser.renders_too_much(&over_the_bound, None, 0));
+        assert!(Platform::Browser.wav_renders_too_much(&over_the_bound, 0, None, 0));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(!Platform::Browser.renders_too_much(&over_the_bound, Some(10), 0));
+        assert!(!Platform::Browser.wav_renders_too_much(&over_the_bound, 0, Some(10), 0));
+        assert!(!Platform::Desktop.renders_too_much(&over_the_bound, None, 0));
     }
 
     /// The bytes of the request a fixture's render sends: its text, as Play writes it.
@@ -701,16 +848,23 @@ mod tests {
                 "{tracks} of {minutes}: {estimate} for {measured}"
             );
         }
-        let one_of_thirty = estimated_worker_mebibytes(&tracks_of(1, 30), None, 0);
-        assert!((one_of_thirty - 2250.0).abs() < 1e-6, "{one_of_thirty}");
+        let project = tracks_of(1, 30);
+        let one_of_thirty = estimated_worker_mebibytes(&project, None, 0);
+        let events = expanded_event_count(&project, None) as f64 * EXPANDED_EVENT_MEBIBYTES;
+        assert!(
+            (one_of_thirty - 2250.0 - events).abs() < 1e-6,
+            "{one_of_thirty}"
+        );
     }
 
     #[test]
-    fn a_song_at_another_rate_is_estimated_in_proportion_to_its_rate_and_no_more() {
-        let at_48 = estimated_worker_mebibytes(&one_track_of(2, 48_000), None, 0);
+    fn a_songs_sound_scales_with_its_rate_and_its_event_memory_does_not() {
+        let project = one_track_of(2, 48_000);
+        let at_48 = estimated_worker_mebibytes(&project, None, 0);
+        let events = expanded_event_count(&project, None) as f64 * EXPANDED_EVENT_MEBIBYTES;
         for rate in [8_000, 44_100, 96_000, 192_000] {
             let estimate = estimated_worker_mebibytes(&one_track_of(2, rate), None, 0);
-            let expected = at_48 * f64::from(rate) / 48_000.0;
+            let expected = (at_48 - events) * f64::from(rate) / 48_000.0 + events;
             assert!(
                 (estimate - expected).abs() < 1e-6,
                 "{rate}: {estimate}, not {expected}"
