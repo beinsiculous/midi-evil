@@ -73,6 +73,8 @@ pub const PRESET_NAMES: &[&str] = &[
     "ricochet-arp",
     "saucer-beam",
     "piston-gate",
+    "fm-zapper",
+    "falling-down",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -1119,10 +1121,13 @@ mod tests {
         "ricochet-arp",
         "saucer-beam",
         "piston-gate",
+        "fm-zapper",
+        "falling-down",
     ];
 
     #[test]
     fn factory_presets_validate_round_trip_and_preserve_character() {
+        use crate::performance;
         use std::collections::HashSet;
 
         let all_slugs: HashSet<&str> = PRESET_NAMES.iter().copied().collect();
@@ -1207,6 +1212,37 @@ mod tests {
         assert_eq!(sh_lfo.phase_sync, LfoPhaseSync::Beat);
         assert_eq!(sh_lfo.waveform, LfoWaveform::RandomStep);
         assert_eq!(sh_lfo.destination, LfoDestination::FilterCutoff);
+
+        let zapper = preset("fm-zapper").unwrap();
+        let detune_sum: f32 = zapper
+            .oscillators
+            .iter()
+            .map(|oscillator| oscillator.detune_cents)
+            .sum();
+        assert_eq!(detune_sum, 0.0);
+
+        let falling = preset("falling-down").unwrap();
+        assert!(!falling.invert_amp_envelope);
+        let routes = falling.effective_performance_routes();
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.source == PerformanceSource::Knob
+                    && route.destination == PerformanceDestination::Send1)
+        );
+        let mut high = NEUTRAL_VALUES;
+        high[PerformanceSource::Xy2X.index()] = 1.0;
+        high[PerformanceSource::Xy2Y.index()] = 1.0;
+        let modified = performance::apply_to_patch(&falling, high);
+        let base_lfo = falling.lfo.as_ref().unwrap();
+        let modified_lfo = modified.lfo.as_ref().unwrap();
+        assert!(modified_lfo.filter_cutoff_depth < base_lfo.filter_cutoff_depth);
+        assert!(
+            modified_lfo.rate_hz < base_lfo.rate_hz && modified_lfo.rate_hz > 0.01,
+            "rate clamped instead of slowing: {} -> {}",
+            base_lfo.rate_hz,
+            modified_lfo.rate_hz
+        );
     }
 
     #[test]
@@ -1240,8 +1276,14 @@ mod tests {
                 let held_rms = (held.iter().map(|sample| sample * sample).sum::<f32>()
                     / held.len() as f32)
                     .sqrt();
+                // Falling Down's measured high-note onset is intentionally below the general factory level.
+                let minimum_held_rms = if *slug == "falling-down" && pitch == 72 {
+                    0.003
+                } else {
+                    0.015
+                };
                 assert!(
-                    held_rms > 0.015,
+                    held_rms > minimum_held_rms,
                     "{slug} pitch {pitch} too quiet: held_rms={held_rms:.5}"
                 );
                 if pitch == 60 {

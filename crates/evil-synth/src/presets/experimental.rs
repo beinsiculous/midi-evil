@@ -535,6 +535,122 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        "fm-zapper" => Patch {
+            name: "FM Zapper".to_owned(),
+            duration_seconds: 0.4,
+            gain: 0.18,
+            send_gains: [0.0, 0.13],
+            pitch_gain_per_octave: 0.635,
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.65, -5.5),
+                detuned_osc(Waveform::SawEven, 0.45, 5.5),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.06,
+                decay_seconds: 0.20,
+                sustain_level: 0.75,
+                release_seconds: 0.10,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_800.0,
+                envelope_amount: 1.0,
+                resonance: 0.50,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.25,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.0,
+                decay_seconds: 0.50,
+                sustain_level: 0.31,
+                release_seconds: 0.92,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 5.243,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 120.0,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.50,
+                feedback: 0.57,
+                mix: 0.10,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 6.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
+                (PerformanceDestination::LfoRate { lane: 0 }, -2.5),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        "falling-down" => Patch {
+            name: "Falling Down".to_owned(),
+            duration_seconds: 0.6,
+            gain: 0.021,
+            send_gains: [0.0, 0.28],
+            pitch_gain_per_octave: 0.20,
+            oscillators: vec![
+                detuned_osc(Waveform::Noise, 0.60, 0.0),
+                detuned_osc(Waveform::Noise, 0.40, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.075,
+                decay_seconds: 0.30,
+                sustain_level: 0.20,
+                release_seconds: 0.08,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_800.0,
+                envelope_amount: 2.0,
+                resonance: 0.54,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 1.1,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.0,
+                decay_seconds: 0.50,
+                sustain_level: 0.89,
+                release_seconds: 0.10,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 0.483443,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Triangle,
+                filter_cutoff_depth: -2.0,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.50,
+                feedback: 0.79,
+                mix: 0.35,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.50,
+                tail_seconds: 9.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, -0.7),
+                (PerformanceDestination::LfoRate { lane: 0 }, -0.4),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
         _ => return None,
     };
     Some(patch)
