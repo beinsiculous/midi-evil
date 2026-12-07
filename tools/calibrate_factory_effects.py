@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare FM Zapper and Falling Down with user-owned NanoStudio references.
+"""Compare selected factory sounds with user-owned NanoStudio references.
 
 Render the built-in presets first:
     cargo run -p evil-synth --example phase6_render -- \
@@ -7,6 +7,12 @@ Render the built-in presets first:
       --cases c2,c3,c4,c5
     cargo run -p evil-synth --example phase6_render -- \
       --preset falling-down --output-dir target/factory-effects/native/falling-down \
+      --cases c2,c3,c4,c5
+    cargo run -p evil-synth --example phase6_render -- \
+      --preset congregation --output-dir target/factory-effects/native/congregation \
+      --cases c2,c3,c4,c5
+    cargo run -p evil-synth --example phase6_render -- \
+      --preset unoffensive --output-dir target/factory-effects/native/unoffensive \
       --cases c2,c3,c4,c5
 
 Then write the reproducible report:
@@ -30,7 +36,7 @@ from calibrate_phase6_audio import (
 
 SCHEMA = "midi-evil-factory-effects-comparison-v1"
 PITCH_HZ = {"c2": 65.406391, "c3": 130.812783, "c4": 261.625565, "c5": 523.251131}
-PRESETS = ("fm-zapper", "falling-down")
+PRESETS = ("fm-zapper", "falling-down", "congregation", "unoffensive")
 SHORT_GATE_SECONDS = {"0p05": 26 / 512, "0p125": 64 / 512, "0p25": 128 / 512}
 
 
@@ -120,7 +126,7 @@ def main() -> int:
         )
     report = {
         "schema": SCHEMA,
-        "provenance": "Original synthesis compared with user-owned local NanoStudio 1.42 B51/B59 captures; no copied reference audio in public assets.",
+        "provenance": "Original synthesis compared with user-owned local NanoStudio 1.42 B51/B52/B53/B59 captures; no copied reference audio in public assets.",
         "method": common_method(args.sample_rate, args.note_seconds, args.tail_windows),
         "notes": "Falling Down uses noise oscillators, so pitch estimates are intentionally omitted.",
         "comparisons": comparisons,

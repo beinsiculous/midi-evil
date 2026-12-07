@@ -651,6 +651,109 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        "congregation" => Patch {
+            name: "Congregation".to_owned(),
+            duration_seconds: 0.4,
+            gain: 0.84,
+            send_gains: [0.495, 0.0],
+            pitch_gain_per_octave: 0.60,
+            oscillators: vec![
+                detuned_osc(Waveform::SawEven, 0.65, 1_211.0),
+                detuned_osc(Waveform::SawEven, 0.65, -1_189.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.40,
+                sustain_level: 0.75,
+                release_seconds: 0.005,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 20_000.0,
+                envelope_amount: 0.0,
+                resonance: 0.0,
+                stages: 1,
+                key_tracking: false,
+                key_tracking_ratio: 1.0,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.41,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::RandomStep,
+                filter_cutoff_depth: 0.0,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.047,
+                feedback: 0.95,
+                mix: 0.19,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 6.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
+                (PerformanceDestination::LfoRate { lane: 0 }, 0.4),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        "unoffensive" => Patch {
+            name: "Unoffensive".to_owned(),
+            duration_seconds: 0.6,
+            gain: 0.743,
+            pitch_gain_per_octave: 0.40,
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.72, 0.0),
+                detuned_osc(Waveform::Sine3, 0.48, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.020,
+                decay_seconds: 0.50,
+                sustain_level: 0.75,
+                release_seconds: 5.50,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 3_000.0,
+                envelope_amount: 0.0,
+                resonance: 0.30,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.0,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.41,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::RandomStep,
+                filter_cutoff_depth: 0.20,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.020,
+                feedback: 0.0,
+                mix: 0.10,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 0.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, -0.7),
+                (PerformanceDestination::LfoRate { lane: 0 }, -0.4),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
         _ => return None,
     };
     Some(patch)

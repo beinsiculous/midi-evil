@@ -75,6 +75,8 @@ pub const PRESET_NAMES: &[&str] = &[
     "piston-gate",
     "fm-zapper",
     "falling-down",
+    "congregation",
+    "unoffensive",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -1123,6 +1125,8 @@ mod tests {
         "piston-gate",
         "fm-zapper",
         "falling-down",
+        "congregation",
+        "unoffensive",
     ];
 
     #[test]
@@ -1243,6 +1247,28 @@ mod tests {
             base_lfo.rate_hz,
             modified_lfo.rate_hz
         );
+
+        let congregation = preset("congregation").unwrap();
+        assert_eq!(congregation.send_gains, [0.495, 0.0]);
+        assert_eq!(congregation.filter.as_ref().unwrap().cutoff_hz, 20_000.0);
+        assert_eq!(congregation.lfo.as_ref().unwrap().filter_cutoff_depth, 0.0);
+        let detunes: Vec<f32> = congregation
+            .oscillators
+            .iter()
+            .map(|oscillator| oscillator.detune_cents)
+            .collect();
+        assert_eq!(detunes, [1_211.0, -1_189.0]);
+
+        let unoffensive = preset("unoffensive").unwrap();
+        let filter = unoffensive.filter.as_ref().unwrap();
+        assert_eq!(filter.envelope_amount, 0.0);
+        assert_eq!(filter.key_tracking_ratio, 0.0);
+        assert!(unoffensive.filter_envelope.is_none());
+        assert_eq!(
+            unoffensive.lfo.as_ref().unwrap().waveform,
+            LfoWaveform::RandomStep
+        );
+        assert_eq!(unoffensive.delay.as_ref().unwrap().feedback, 0.0);
     }
 
     #[test]
@@ -1290,6 +1316,37 @@ mod tests {
                     assert!(held_rms < 0.65, "{slug} C4 too hot: held_rms={held_rms:.5}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn new_factory_presets_render_at_44100_hz() {
+        use crate::{SynthNote, render_notes};
+
+        for slug in ["congregation", "unoffensive"] {
+            let mut patch = preset(slug).unwrap();
+            patch.sample_rate = 44_100;
+            patch.validate().unwrap();
+            let notes = [SynthNote {
+                start_seconds: 0.0,
+                duration_seconds: 0.5,
+                pitch: 60,
+                velocity: 110,
+            }];
+            let sound = render_notes(&patch, &notes).unwrap();
+            assert_eq!(sound.sample_rate, 44_100);
+            assert!(!sound.samples.is_empty());
+            assert!(
+                sound
+                    .samples
+                    .iter()
+                    .all(|sample| sample.is_finite() && sample.abs() <= 1.0),
+                "{slug} produced invalid samples at 44.1 kHz"
+            );
+            assert!(
+                sound.samples.iter().any(|sample| *sample != 0.0),
+                "{slug} rendered silence at 44.1 kHz"
+            );
         }
     }
 
