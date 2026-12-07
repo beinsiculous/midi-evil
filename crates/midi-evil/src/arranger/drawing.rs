@@ -84,8 +84,11 @@ pub fn draw_ruler(
         FontId::monospace(10.0),
         theme::MUTED,
     );
-    let lane_width = ruler.width() - LABEL_WIDTH;
-    for index in (0..bars).step_by(label_stride(bars, lane_width)) {
+    let lane = Rect::from_min_max(
+        Pos2::new(ruler.left() + LABEL_WIDTH, ruler.top()),
+        ruler.max,
+    );
+    for index in bars_to_draw(bars, bar_ticks, lane, ruler, pixels_per_tick) {
         painter.text(
             Pos2::new(x(index * bar_ticks) + 6.0, ruler.center().y),
             Align2::LEFT_CENTER,
@@ -97,8 +100,50 @@ pub fn draw_ruler(
 }
 
 /// Every how many bars a bar line and number are drawn, so the numbers never overlap.
-pub fn label_stride(bars: u64, lane_width: f32) -> usize {
-    ((bars as f32 * 48.0 / lane_width.max(1.0)).ceil() as usize).max(1)
+pub fn label_stride(bars: u64, lane_width: f32) -> u64 {
+    ((bars as f32 * 48.0 / lane_width.max(1.0)).ceil() as u64).max(1)
+}
+
+/// The bar lines that reach into the clip, at the labels' stride. Counting them rather than
+/// walking every bar keeps a long song's frame bounded by the lane's width, on a 32-bit target too.
+fn bars_to_draw(
+    bars: u64,
+    bar_ticks: u64,
+    lane: Rect,
+    clip: Rect,
+    pixels_per_tick: f32,
+) -> impl Iterator<Item = u64> {
+    let stride = label_stride(bars, lane.width());
+    let valid = bars > 0
+        && bar_ticks > 0
+        && pixels_per_tick.is_finite()
+        && pixels_per_tick > 0.0
+        && clip.left() <= lane.right()
+        && clip.right() >= lane.left();
+    let first_tick = if valid {
+        ((clip.left().max(lane.left()) - lane.left()) / pixels_per_tick) as u64
+    } else {
+        0
+    };
+    let last_tick = if valid {
+        ((clip.right().min(lane.right()) - lane.left()) / pixels_per_tick) as u64
+    } else {
+        0
+    };
+    let first = (first_tick / bar_ticks.max(1))
+        .div_ceil(stride)
+        .saturating_mul(stride);
+    let last = if valid {
+        (last_tick / bar_ticks).min(bars - 1)
+    } else {
+        0
+    };
+    let count = if valid && first <= last {
+        (last - first) / stride + 1
+    } else {
+        0
+    };
+    (0..count).map(move |index| first + index * stride)
 }
 
 /// One track's row: its label, its lane, the bar lines and every part on it.
@@ -166,7 +211,13 @@ pub fn draw_track(
     }
     draw_playhead(painter, lane, 0.0, playhead_tick, layout.pixels_per_tick);
     let (bar_count, bar_ticks) = bars;
-    for index in (0..bar_count).step_by(label_stride(bar_count, lane.width())) {
+    for index in bars_to_draw(
+        bar_count,
+        bar_ticks,
+        lane,
+        painter.clip_rect(),
+        layout.pixels_per_tick,
+    ) {
         let x = lane.left() + (index * bar_ticks) as f32 * layout.pixels_per_tick;
         painter.line_segment(
             [Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())],
@@ -186,6 +237,20 @@ pub fn draw_track(
         painter.clip_rect(),
         selected_part,
     );
+    // Every visible part keeps its fill; only the detailed parts need a shape of their own.
+    let fills = part_fills(
+        track
+            .parts
+            .iter()
+            .map(|part| layout.part_rect(track_index, *part)),
+        painter.clip_rect(),
+        &drawn,
+        painter.pixels_per_point(),
+        color.gamma_multiply(0.2),
+    );
+    if !fills.is_empty() {
+        painter.add(fills);
+    }
     // The selected part's notes are looked at first, so that it is the last to go unmarked
     // in a lane with more notes than the lane may look at.
     let mut marks_of_selected = selected_part.map(|part_index| {
@@ -260,13 +325,13 @@ const NOTE_MARK: f32 = 2.0;
 /// writes is far inside it — two hundred bars of sixteen notes are 3,232 — and past it the
 /// rest of the lane's notes are not marked, so that a file of one long pattern used by
 /// thousands of parts, or of one short pattern repeated a billion times, costs a frame no more
-/// than this.
-const NOTES_LOOKED_AT_IN_A_LANE: usize = 200_000;
+/// than this. Fifty thousand keeps the dense browser fixtures at 17 ms in Firefox; two hundred
+/// thousand measured 50 ms.
+const NOTES_LOOKED_AT_IN_A_LANE: usize = 50_000;
 
-/// How many parts of one lane are drawn in a frame, besides the selected one: far more than
-/// can be told apart across a lane, and a bound on the shapes a file of a hundred thousand
-/// parts makes in a frame.
-const PARTS_DRAWN_IN_A_LANE: usize = 2_000;
+/// How many parts of one lane receive strokes, labels and note marks in a frame, besides the
+/// selected one. Every other part in view keeps its fill in a shared mesh.
+const PARTS_DRAWN_IN_A_LANE: usize = 500;
 
 /// How much of a pattern's name a part shows: a name is as long as its file made it.
 const PATTERN_NAME_SHOWN: usize = 64;
@@ -299,6 +364,86 @@ fn parts_to_draw(
         .collect();
     drawn.reverse();
     drawn
+}
+
+/// One mesh holding the occupied screen-pixel runs of every part in view that is not drawn in
+/// detail, so the detail budget never makes occupied time look empty. A difference array merges
+/// any number of overlapping parts into at most one run per visible gap.
+fn part_fills(
+    parts: impl ExactSizeIterator<Item = Rect>,
+    clip: Rect,
+    detailed: &[usize],
+    pixels_per_point: f32,
+    color: Color32,
+) -> egui::Mesh {
+    let mut is_detailed = vec![false; parts.len()];
+    for index in detailed {
+        if let Some(flag) = is_detailed.get_mut(*index) {
+            *flag = true;
+        }
+    }
+    let first_pixel = (clip.left() * pixels_per_point).floor() as i32;
+    let pixel_count = ((clip.right() * pixels_per_point).ceil() as i32 - first_pixel).max(0);
+    let mut coverage = vec![0_i64; pixel_count as usize + 1];
+    let mut vertical = None;
+    for (index, rect) in parts.enumerate() {
+        if is_detailed[index] || !rect.intersects(clip) {
+            continue;
+        }
+        vertical.get_or_insert((rect.top(), rect.bottom()));
+        let start = ((rect.left().max(clip.left()) * pixels_per_point).floor() as i32
+            - first_pixel)
+            .clamp(0, pixel_count);
+        let end = ((rect.right().min(clip.right()) * pixels_per_point).ceil() as i32 - first_pixel)
+            .clamp(0, pixel_count);
+        if start < end {
+            coverage[start as usize] += 1;
+            coverage[end as usize] -= 1;
+        }
+    }
+    let mut fills = egui::Mesh::default();
+    let mut active = 0_i64;
+    let mut run_start = 0;
+    for (pixel, difference) in coverage.iter().enumerate().take(pixel_count as usize) {
+        let was_occupied = active > 0;
+        active += *difference;
+        if !was_occupied && active > 0 {
+            run_start = pixel;
+        }
+        if was_occupied && active == 0 {
+            fills.add_colored_rect(
+                occupied_rect(first_pixel, run_start, pixel, vertical, pixels_per_point),
+                color,
+            );
+        }
+    }
+    if active > 0 {
+        fills.add_colored_rect(
+            occupied_rect(
+                first_pixel,
+                run_start,
+                pixel_count as usize,
+                vertical,
+                pixels_per_point,
+            ),
+            color,
+        );
+    }
+    fills
+}
+
+fn occupied_rect(
+    first_pixel: i32,
+    start: usize,
+    end: usize,
+    vertical: Option<(f32, f32)>,
+    pixels_per_point: f32,
+) -> Rect {
+    let (top, bottom) = vertical.unwrap_or((0.0, 0.0));
+    Rect::from_min_max(
+        Pos2::new((first_pixel + start as i32) as f32 / pixels_per_point, top),
+        Pos2::new((first_pixel + end as i32) as f32 / pixels_per_point, bottom),
+    )
 }
 
 /// A part's rectangle and the mark of a note at its very end. A short part far along a long
@@ -580,22 +725,22 @@ mod tests {
         for _ in 0..20_000 {
             made += corners(&mut marks, rect, &pattern, part_of(60_000)).len();
         }
-        // The pattern costs a look at each note once, and each part another: nine parts are
-        // marked, a mark for each pixel from the part's left edge to its right, both included.
-        assert_eq!(made, 9 * 801);
+        // The pattern costs a look at each note once. One whole part and half of another are
+        // marked, a mark for each pixel from each marked note's left edge, both ends included.
+        assert_eq!(made, 801 + 401);
         assert_eq!(marks.notes_left, 0);
     }
 
     #[test]
     fn a_part_past_what_the_lane_may_look_at_is_marked_as_far_as_that() {
         // A note a pixel, a hundred to a repeat, and three thousand repeats: the lane looks at
-        // the pattern's hundred notes and then at 199,900 of the part's.
+        // the pattern's hundred notes and then at what is left of its budget in the part's.
         let notes: Vec<(u64, u8)> = (0..100).map(|step| (step, 60)).collect();
         let pattern = pattern_of(&notes, 100);
         let rect = Rect::from_min_size(Pos2::new(0.0, 10.0), vec2(300_000.0, 78.0));
         let mut marks = lane(rect);
         let made = marks.of_part(rect, &pattern, part_of(300_000), 1.0);
-        assert_eq!(made.vertices.len() / 4, 199_900);
+        assert_eq!(made.vertices.len() / 4, NOTES_LOOKED_AT_IN_A_LANE - 100);
         assert_eq!(marks.notes_left, 0);
     }
 
@@ -682,6 +827,53 @@ mod tests {
             );
         }
         assert_eq!(marks.notes_left, NOTES_LOOKED_AT_IN_A_LANE - 2 - 2 * 2);
+    }
+
+    #[test]
+    fn bar_lines_keep_the_global_stride_and_only_the_visible_ones_are_walked() {
+        let lane = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 100.0));
+        let all: Vec<u64> = bars_to_draw(1_000, 10, lane, lane, 0.08).collect();
+        assert_eq!(all.len(), 17);
+        assert_eq!(all.first(), Some(&0));
+        assert_eq!(all.last(), Some(&960));
+        let clip = Rect::from_min_size(Pos2::new(40.0, 0.0), vec2(40.0, 100.0));
+        assert_eq!(
+            bars_to_draw(1_000, 10, lane, clip, 0.08).collect::<Vec<_>>(),
+            [60]
+        );
+    }
+
+    #[test]
+    fn a_songs_bar_walk_does_not_truncate_its_stride_to_32_bits() {
+        let lane = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 100.0));
+        let bars = u64::MAX;
+        let bar_ticks = 1_920;
+        let pixels_per_tick = lane.width() / (bars as f32 * bar_ticks as f32);
+        assert!(label_stride(bars, lane.width()) > u32::MAX as u64);
+        let drawn: Vec<u64> = bars_to_draw(bars, bar_ticks, lane, lane, pixels_per_tick).collect();
+        assert!(drawn.len() <= 18, "{} bar lines", drawn.len());
+        assert!(drawn.iter().all(|bar| *bar < bars));
+    }
+
+    #[test]
+    fn parts_past_the_detail_budget_keep_their_fills_in_one_mesh() {
+        let clip = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 100.0));
+        let mut parts = vec![Rect::from_min_size(Pos2::ZERO, vec2(200.0, 78.0))];
+        parts.extend((0..500).map(|index| {
+            Rect::from_min_size(Pos2::new(300.0 + index as f32, 10.0), vec2(1.0, 78.0))
+        }));
+        let detailed = parts_to_draw(parts.iter().copied(), clip, None);
+        assert_eq!(detailed.len(), PARTS_DRAWN_IN_A_LANE);
+        let fills = part_fills(parts.iter().copied(), clip, &detailed, 1.0, Color32::WHITE);
+        assert_eq!(fills.vertices.len(), 4);
+        assert_eq!(fills.vertices[0].pos, Pos2::ZERO);
+        assert_eq!(fills.vertices[1].pos, Pos2::new(200.0, 0.0));
+        assert_eq!(fills.vertices[2].pos, Pos2::new(0.0, 78.0));
+
+        let merged = part_fills(parts[1..].iter().copied(), clip, &[], 1.0, Color32::WHITE);
+        assert_eq!(merged.vertices.len(), 4, "contiguous parts become one run");
+        assert_eq!(merged.vertices[0].pos, Pos2::new(300.0, 10.0));
+        assert_eq!(merged.vertices[1].pos, Pos2::new(800.0, 10.0));
     }
 
     #[test]
