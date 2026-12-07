@@ -1003,6 +1003,55 @@ mod tests {
     }
 
     #[test]
+    fn long_empty_repeats_preserve_the_render_and_sparse_repeats_are_refused() {
+        use evil_project::{Part, Pattern};
+
+        let mut project = Project::new("Repeats");
+        project
+            .add_track(Track {
+                notes: vec![Note::default()],
+                ..Track::default()
+            })
+            .unwrap();
+        let sources = MemorySources::default();
+        let expected = render_project(&project, &sources).unwrap();
+        let pattern = project
+            .add_pattern(Pattern {
+                length_ticks: 480,
+                ..Pattern::default()
+            })
+            .unwrap();
+        let part_length = 1_000_000_000_000;
+        project
+            .add_part(
+                0,
+                Part {
+                    pattern,
+                    start_tick: 0,
+                    length_ticks: part_length,
+                },
+            )
+            .unwrap();
+
+        let rendered = render_project(&project, &sources).unwrap();
+        assert_eq!(rendered.note_count, 1);
+        assert_eq!(rendered.sound.left, expected.sound.left);
+        assert_eq!(rendered.sound.right, expected.sound.right);
+
+        project.patterns[pattern].notes.push(Note {
+            duration_ticks: 300,
+            ..Note::default()
+        });
+        assert_eq!(project.end_tick(), part_length + 140);
+        let error = render_project(&project, &sources).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("arrangement parts expand to too many events")
+        );
+    }
+
+    #[test]
     fn audition_uses_current_synthesis_parameters() {
         use evil_synth::{Delay, Filter, Lfo};
 

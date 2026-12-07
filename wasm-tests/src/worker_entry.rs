@@ -6,6 +6,7 @@
 //! page gives them, a form without their bytes and each file's bytes after the form's own buffers
 //! in its order, one rewritten at its own length named by its place.
 
+use evil_project::{Note, Part, Pattern, Project};
 use evil_render::SourceKind;
 use evil_render_worker::wire::{
     self, AnswerBuffers, AnswerForm, Failure, FailureStage, GivenFile, Request,
@@ -158,13 +159,49 @@ fn the_entry_reads_a_renders_files_after_its_form_in_order_and_names_a_changed_o
 
 #[wasm_bindgen_test]
 fn the_entry_renders_the_fixture_within_a_step_of_the_desktops_render() {
-    let (form, [left, right, meter_blocks]) = answer(&song(vec![lead(), drums()]));
+    let mut project = Project::from_json(SONG).unwrap();
+    let pattern = project
+        .add_pattern(Pattern {
+            length_ticks: 1,
+            ..Pattern::default()
+        })
+        .unwrap();
+    project
+        .add_part(
+            0,
+            Part {
+                pattern,
+                start_tick: 0,
+                length_ticks: 1_000_000_000_000,
+            },
+        )
+        .unwrap();
+    let render = |project: &Project| {
+        answer(&Request::Render {
+            project_text: project.to_json_pretty().unwrap(),
+            start_tick: 0,
+            end_tick: None,
+            files: vec![lead(), drums()],
+        })
+    };
+    let (form, [left, right, meter_blocks]) = render(&project);
     let AnswerForm::Rendered(rendered) = form else {
         panic!("the render answered {form:?}");
     };
     let output = rendered.into_output(left, right, &meter_blocks).unwrap();
     let wav = output.sound.to_wav_bytes().unwrap();
     crate::recorded_render::assert_matches_the_recorded_render(&wav, SONG_RENDER);
+
+    project.patterns[pattern].notes.push(Note::default());
+    let (form, _) = render(&project);
+    let AnswerForm::Failed(failure) = form else {
+        panic!("the worker accepted oversized sparse repeats");
+    };
+    assert!(
+        failure
+            .message
+            .contains("arrangement parts expand to too many events")
+    );
 }
 
 #[wasm_bindgen_test]
