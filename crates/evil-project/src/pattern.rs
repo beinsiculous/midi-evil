@@ -41,6 +41,14 @@ pub struct Part {
 }
 
 impl Pattern {
+    fn event_count(&self) -> u64 {
+        (self.notes.len()
+            + self.pitch_bends.len()
+            + self.aftertouch.len()
+            + self.controllers.len()
+            + self.mixer_automation.len()) as u64
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         validate_events(
             self.length_ticks,
@@ -73,6 +81,27 @@ impl Pattern {
         {
             return Err(invalid("pattern events must start inside the pattern"));
         }
+        Ok(())
+    }
+}
+
+pub(crate) struct ExpansionBudget(u64);
+
+impl Default for ExpansionBudget {
+    fn default() -> Self {
+        Self(5_000_000)
+    }
+}
+
+impl ExpansionBudget {
+    pub(crate) fn reserve(&mut self, pattern: &Pattern, part: Part) -> Result<(), Error> {
+        // Expansion examines the whole pattern at each occurrence, even at a clipped end.
+        let occurrences = part.length_ticks.div_ceil(pattern.length_ticks);
+        let events = occurrences.saturating_mul(pattern.event_count());
+        self.0 = self
+            .0
+            .checked_sub(events)
+            .ok_or_else(|| invalid("arrangement parts expand to too many events"))?;
         Ok(())
     }
 }
@@ -188,6 +217,7 @@ impl Project {
     ) -> Result<(), Error> {
         let part = self.part(track_index, part_index)?;
         let pattern = &self.patterns[part.pattern];
+        ExpansionBudget::default().reserve(pattern, part)?;
         let track = self
             .tracks
             .get_mut(track_index)
@@ -321,11 +351,15 @@ impl Project {
             ));
         }
 
-        let mut updated = self.clone();
         let left_length = split_tick - part.start_tick;
         let right_length = part_end - split_tick;
         let pattern = &self.patterns[part.pattern];
-        let right_pattern = if left_length.is_multiple_of(pattern.length_ticks) {
+        let splits_at_boundary = left_length.is_multiple_of(pattern.length_ticks);
+        if !splits_at_boundary {
+            ExpansionBudget::default().reserve(pattern, part)?;
+        }
+        let mut updated = self.clone();
+        let right_pattern = if splits_at_boundary {
             part.pattern
         } else {
             let mut notes = Vec::new();
@@ -383,6 +417,10 @@ impl Project {
             },
         );
         updated.validate()?;
+        // A split must preserve the ability to play the edited track after unmuting it.
+        if !splits_at_boundary && self.check_expansion_budget(Some(track_index)).is_ok() {
+            updated.check_expansion_budget(Some(track_index))?;
+        }
         *self = updated;
         Ok((part_index, part_index + 1))
     }
@@ -415,6 +453,10 @@ impl Project {
             .ok_or_else(|| invalid("part end tick exceeds the supported range"))?;
         let joined_start = earlier.start_tick;
         let joined_length = earlier_end.max(later_end) - joined_start;
+        let mut budget = ExpansionBudget::default();
+        for part in [earlier, later] {
+            budget.reserve(&self.patterns[part.pattern], part)?;
+        }
 
         let mut notes = Vec::new();
         let mut pitch_bends = Vec::new();
@@ -679,10 +721,14 @@ pub(crate) fn expand_part(
     controllers: &mut Vec<ControllerEvent>,
     mixer_automation: &mut Vec<MixerAutomationEvent>,
 ) {
+    if pattern.event_count() == 0 {
+        return;
+    }
     let part_end = part.start_tick + part.length_ticks;
-    for occurrence_start in (part.start_tick..part_end).step_by(pattern.length_ticks as usize) {
+    for occurrence in 0..part.length_ticks.div_ceil(pattern.length_ticks) {
+        let occurrence_start = part.start_tick + occurrence * pattern.length_ticks;
         for note in &pattern.notes {
-            let start_tick = occurrence_start + note.start_tick;
+            let start_tick = occurrence_start.saturating_add(note.start_tick);
             if start_tick < part_end {
                 notes.push(Note {
                     start_tick,
@@ -691,25 +737,25 @@ pub(crate) fn expand_part(
             }
         }
         for bend in &pattern.pitch_bends {
-            let tick = occurrence_start + bend.tick;
+            let tick = occurrence_start.saturating_add(bend.tick);
             if tick < part_end {
                 pitch_bends.push(PitchBend { tick, ..*bend });
             }
         }
         for pressure in &pattern.aftertouch {
-            let tick = occurrence_start + pressure.tick;
+            let tick = occurrence_start.saturating_add(pressure.tick);
             if tick < part_end {
                 aftertouch.push(Aftertouch { tick, ..*pressure });
             }
         }
         for event in &pattern.controllers {
-            let tick = occurrence_start + event.tick;
+            let tick = occurrence_start.saturating_add(event.tick);
             if tick < part_end {
                 controllers.push(ControllerEvent { tick, ..*event });
             }
         }
         for event in &pattern.mixer_automation {
-            let tick = occurrence_start + event.tick;
+            let tick = occurrence_start.saturating_add(event.tick);
             if tick < part_end {
                 mixer_automation.push(MixerAutomationEvent { tick, ..*event });
             }
@@ -721,6 +767,99 @@ pub(crate) fn expand_part(
 mod tests {
     use super::*;
     use crate::Track;
+
+    #[test]
+    fn expansion_budget_counts_the_first_occurrence_of_every_part() {
+        let mut project = Project::new("Shared arrangement");
+        project.add_track(Track::default()).unwrap();
+        let pattern = project
+            .add_pattern(Pattern {
+                notes: vec![Note::default(); 5_000],
+                ..Pattern::default()
+            })
+            .unwrap();
+        project.tracks[0].parts = vec![
+            Part {
+                pattern,
+                start_tick: 0,
+                length_ticks: 1
+            };
+            1_001
+        ];
+        let error = project.to_performance().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("arrangement parts expand to too many events")
+        );
+    }
+
+    #[test]
+    fn split_cannot_push_a_playable_arrangement_over_the_budget() {
+        let mut project = Project::new("Split at the limit");
+        project.add_track(Track::default()).unwrap();
+        let pattern = project
+            .add_pattern(Pattern {
+                length_ticks: 2,
+                notes: vec![Note {
+                    start_tick: 1,
+                    ..Note::default()
+                }],
+                ..Pattern::default()
+            })
+            .unwrap();
+        let part = Part {
+            pattern,
+            start_tick: 0,
+            length_ticks: 2,
+        };
+        project.add_part(0, part).unwrap();
+        let remaining_occurrences = ExpansionBudget::default().0 - 1;
+        project
+            .add_part(
+                0,
+                Part {
+                    length_ticks: remaining_occurrences * 2,
+                    ..part
+                },
+            )
+            .unwrap();
+        for muted in [false, true] {
+            project.tracks[0].muted = muted;
+            assert!(project.check_expansion_budget(Some(0)).is_ok());
+            let original = project.clone();
+            let error = project.split_part(0, 0, 1).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("arrangement parts expand to too many events")
+            );
+            assert_eq!(project, original);
+            project.tracks[0].muted = false;
+            assert!(project.check_expansion_budget(None).is_ok());
+        }
+    }
+
+    #[test]
+    fn oversized_part_edits_preserve_the_project() {
+        let mut project = project_with_part();
+        project.tracks[0].parts[0].length_ticks = 1_000_000_000_000;
+        let small_part = Part {
+            start_tick: 0,
+            length_ticks: 1,
+            ..project.tracks[0].parts[0]
+        };
+        project.add_part(0, small_part).unwrap();
+        let original = project.clone();
+
+        assert!(project.merge_part_into_track(0, 0).is_err());
+        assert_eq!(project, original);
+        let split_tick = project.tracks[0].parts[0].start_tick + 1;
+        assert!(project.split_part(0, 0, split_tick).is_err());
+        assert_eq!(project, original);
+        assert!(project.join_parts(0, 0, 1).is_err());
+        assert_eq!(project, original);
+    }
 
     fn project_with_part() -> Project {
         let mut project = Project::new("Parts");
