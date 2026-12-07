@@ -62,7 +62,7 @@ struct VoiceAutomation<'a> {
     glide_from_pitch: Option<u8>,
     pitch_bends: &'a [SynthPitchBend],
     aftertouch: &'a [SynthAftertouch],
-    controllers: &'a [SynthController],
+    controllers: VoiceControllers<'a>,
     tempo_changes: &'a [SynthTempoChange],
 }
 
@@ -83,7 +83,7 @@ pub fn render(patch: &Patch) -> Result<RenderedSound, Error> {
             glide_from_pitch: None,
             pitch_bends: &[],
             aftertouch: &[],
-            controllers: &[],
+            controllers: VoiceControllers::default(),
             tempo_changes: &[],
         },
     );
@@ -494,7 +494,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
     let patch = patch.as_ref();
     validate_pitch_bends(pitch_bends)?;
     validate_aftertouch(aftertouch)?;
-    validate_controllers(controllers)?;
+    let voice_controllers = validate_controllers(controllers)?;
     validate_tempo_changes(tempo_changes)?;
     if patch.voice_mode != VoiceMode::Poly {
         for (index, note) in notes.iter().enumerate() {
@@ -505,7 +505,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
             notes,
             pitch_bends,
             aftertouch,
-            controllers,
+            voice_controllers,
             tempo_changes,
             cancellation,
         );
@@ -597,7 +597,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                             glide_from_pitch: None,
                             pitch_bends: &[],
                             aftertouch: &[],
-                            controllers: &[],
+                            controllers: VoiceControllers::default(),
                             tempo_changes: &[],
                         },
                         gate_seconds,
@@ -625,7 +625,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                         .map(|previous| previous.pitch),
                     pitch_bends,
                     aftertouch,
-                    controllers,
+                    controllers: voice_controllers,
                     tempo_changes,
                 },
                 gate_seconds,
@@ -649,7 +649,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
                         .map(|previous| previous.pitch),
                     pitch_bends,
                     aftertouch,
-                    controllers,
+                    controllers: voice_controllers,
                     tempo_changes,
                 },
                 cancellation,
@@ -769,7 +769,7 @@ fn render_single_voice<const STEREO: bool>(
     notes: &[SynthNote],
     pitch_bends: &[SynthPitchBend],
     aftertouch: &[SynthAftertouch],
-    controllers: &[SynthController],
+    controllers: VoiceControllers<'_>,
     tempo_changes: &[SynthTempoChange],
     cancellation: &RenderCancellation,
 ) -> Result<RenderBuffers, Error> {
@@ -950,9 +950,20 @@ fn aftertouch_gain(aftertouch: &[SynthAftertouch], pitch: u8, time_seconds: f64)
         .map_or(1.0, |pressure| f32::from(pressure.value) / 127.0)
 }
 
-fn validate_controllers(controllers: &[SynthController]) -> Result<(), Error> {
+#[derive(Clone, Copy, Default)]
+struct VoiceControllers<'a> {
+    events: &'a [SynthController],
+    has_modulation: bool,
+    has_expression: bool,
+}
+
+fn validate_controllers(events: &[SynthController]) -> Result<VoiceControllers<'_>, Error> {
+    let mut controllers = VoiceControllers {
+        events,
+        ..VoiceControllers::default()
+    };
     let mut previous_time = 0.0;
-    for event in controllers {
+    for event in events {
         if !event.time_seconds.is_finite()
             || event.time_seconds < previous_time
             || event.controller > 127
@@ -963,8 +974,10 @@ fn validate_controllers(controllers: &[SynthController]) -> Result<(), Error> {
             ));
         }
         previous_time = event.time_seconds;
+        controllers.has_modulation |= event.controller == 1;
+        controllers.has_expression |= event.controller == 11;
     }
-    Ok(())
+    Ok(controllers)
 }
 
 fn validate_tempo_changes(tempo_changes: &[SynthTempoChange]) -> Result<(), Error> {
@@ -999,17 +1012,17 @@ fn beats_at(tempo_changes: &[SynthTempoChange], time_seconds: f64) -> f64 {
     beats + (time_seconds - previous_time) * f64::from(bpm) / 60.0
 }
 
-fn modulation_depth(controllers: &[SynthController], time_seconds: f64) -> f32 {
-    if controllers.iter().any(|event| event.controller == 1) {
-        controller_gain(controllers, 1, time_seconds, 0.0)
+fn modulation_depth(controllers: VoiceControllers<'_>, time_seconds: f64) -> f32 {
+    if controllers.has_modulation {
+        controller_gain(controllers.events, 1, time_seconds, 0.0)
     } else {
         1.0
     }
 }
 
-fn expression_gain(controllers: &[SynthController], time_seconds: f64) -> f32 {
-    if controllers.iter().any(|event| event.controller == 11) {
-        controller_gain(controllers, 11, time_seconds, 1.0)
+fn expression_gain(controllers: VoiceControllers<'_>, time_seconds: f64) -> f32 {
+    if controllers.has_expression {
+        controller_gain(controllers.events, 11, time_seconds, 1.0)
     } else {
         1.0
     }
@@ -3806,6 +3819,44 @@ mod tests {
                 .unwrap();
         assert_eq!(plain.samples[..12_000], expressed.samples[..12_000]);
         assert_ne!(plain.samples[12_000..], expressed.samples[12_000..]);
+    }
+
+    #[test]
+    fn dense_single_controller_tracks_render_like_sparse_tracks() {
+        let notes = [SynthNote {
+            duration_seconds: 0.25,
+            ..note(69)
+        }];
+        for (controller, voice_mode) in [(1, VoiceMode::Poly), (11, VoiceMode::Mono)] {
+            let patch = Patch {
+                voice_mode,
+                lfo: Some(Lfo {
+                    destination: LfoDestination::Amplitude,
+                    amplitude_depth: 0.5,
+                    ..Lfo::default()
+                }),
+                ..Patch::default()
+            };
+            let event = SynthController {
+                time_seconds: 0.0625,
+                controller,
+                value: 64,
+            };
+            let sparse =
+                render_notes_with_full_automation(&patch, &notes, &[], &[], &[event]).unwrap();
+            for event_count in [250_000, 1_000_000] {
+                let dense: Vec<_> = (0..event_count)
+                    .map(|index| SynthController {
+                        time_seconds: event.time_seconds
+                            + 0.125 * f64::from(index) / f64::from(event_count),
+                        ..event
+                    })
+                    .collect();
+                let rendered =
+                    render_notes_with_full_automation(&patch, &notes, &[], &[], &dense).unwrap();
+                assert_eq!(rendered.samples, sparse.samples);
+            }
+        }
     }
 
     #[test]
