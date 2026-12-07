@@ -14,6 +14,12 @@ Render the built-in presets first:
     cargo run -p evil-synth --example phase6_render -- \
       --preset unoffensive --output-dir target/factory-effects/native/unoffensive \
       --cases c2,c3,c4,c5
+    cargo run -p evil-synth --example phase6_render -- \
+      --preset gremlins --output-dir target/factory-effects/native/gremlins \
+      --cases c2,c3,c4,c5
+    cargo run -p evil-synth --example phase6_render -- \
+      --preset plucky-loop --output-dir target/factory-effects/native/plucky-loop \
+      --cases c2,c3,c4,c5
 
 Then write the reproducible report:
     python3 -I tools/calibrate_factory_effects.py
@@ -36,7 +42,7 @@ from calibrate_phase6_audio import (
 
 SCHEMA = "midi-evil-factory-effects-comparison-v1"
 PITCH_HZ = {"c2": 65.406391, "c3": 130.812783, "c4": 261.625565, "c5": 523.251131}
-PRESETS = ("fm-zapper", "falling-down", "congregation", "unoffensive")
+PRESETS = ("fm-zapper", "falling-down", "congregation", "unoffensive", "gremlins", "plucky-loop")
 SHORT_GATE_SECONDS = {"0p05": 26 / 512, "0p125": 64 / 512, "0p25": 128 / 512}
 
 
@@ -47,11 +53,19 @@ def parse_window(value: str) -> tuple[float, float]:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
+def parse_presets(value: str) -> tuple[str, ...]:
+    presets = tuple(value.split(","))
+    if not value or any(preset not in PRESETS for preset in presets) or len(set(presets)) != len(presets):
+        raise argparse.ArgumentTypeError(f"choose unique comma-separated presets from {', '.join(PRESETS)}")
+    return presets
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--reference-dir", type=Path, default=Path("target/factory-effects/references"))
     parser.add_argument("--native-root", type=Path, default=Path("target/factory-effects/native"))
     parser.add_argument("--output", type=Path, default=Path("target/factory-effects/comparison.json"))
+    parser.add_argument("--presets", type=parse_presets, default=PRESETS, help="comma-separated subset of available presets")
     parser.add_argument("--sample-rate", type=int, default=48_000)
     parser.add_argument("--note-seconds", type=float, default=2.0)
     parser.add_argument("--release-tail", type=parse_window, default=parse_window("2:2.5"))
@@ -70,7 +84,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     comparisons = []
-    for slug in PRESETS:
+    for slug in args.presets:
         for label, expected in PITCH_HZ.items():
             reference_path = args.reference_dir / f"{slug}-{label}.wav"
             native_path = args.native_root / slug / f"{label}.wav"
@@ -80,7 +94,7 @@ def main() -> int:
             native, native_audio = measure(
                 native_path, args.sample_rate, args.note_seconds, expected, args.tail_windows,
             )
-            if slug == "falling-down":
+            if slug in ("falling-down", "gremlins", "plucky-loop"):
                 reference["tuning"] = None
                 native["tuning"] = None
             comparison = compare(reference_audio, native_audio, args.sample_rate, args.note_seconds)
@@ -99,7 +113,8 @@ def main() -> int:
                 f"{comparison['full_tail_10ms_envelope_correlation']:.4f}"
             )
     short_gates = []
-    for label, gate_seconds in SHORT_GATE_SECONDS.items():
+    short_gate_cases = SHORT_GATE_SECONDS.items() if "falling-down" in args.presets else ()
+    for label, gate_seconds in short_gate_cases:
         reference_path = args.reference_dir / f"falling-down-c4-gate-{label}.wav"
         native_path = args.native_root / f"falling-down-gate-{label}.wav"
         if not reference_path.exists() or not native_path.exists():
@@ -126,9 +141,10 @@ def main() -> int:
         )
     report = {
         "schema": SCHEMA,
-        "provenance": "Original synthesis compared with user-owned local NanoStudio 1.42 B51/B52/B53/B59 captures; no copied reference audio in public assets.",
+        "provenance": "Original synthesis compared with user-owned local NanoStudio 1.42 B51/B52/B53/B54/B55/B59 captures; no copied reference audio in public assets.",
         "method": common_method(args.sample_rate, args.note_seconds, args.tail_windows),
-        "notes": "Falling Down uses noise oscillators, so pitch estimates are intentionally omitted.",
+        "notes": "Falling Down uses noise oscillators; Gremlins has independently transposed oscillators and Plucky Loop has strong sub-octave content, so their single-fundamental pitch estimates are intentionally omitted.",
+        "presets": args.presets,
         "comparisons": comparisons,
         "short_gates": short_gates,
     }

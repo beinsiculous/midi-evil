@@ -1,16 +1,18 @@
 # NanoStudio factory-effect reference comparisons
 
-Local compatibility research only. NanoStudio-derived projects and reference WAVs remain under `target/`; all four native presets use original deterministic synthesis and contain no copied reference audio.
+Local compatibility research only. NanoStudio-derived projects and reference WAVs remain under `target/`; all six native presets use original deterministic synthesis and contain no copied reference audio.
 
 ## Fixtures and bank observations
 
-References are user-owned NanoStudio 1.42 stereo PCM16 mixdowns at 44,100 Hz, with instrument/master gain 1, master effects disabled, and **Entire Song** plus **Render tail**. Each case is one velocity-110 note at 120 BPM with a two-second gate. The projects were cloned from the verified clean B14 fixtures, changing only Eden 1's preset selector: Global B uses `256 + zero-based preset index`, giving 307 for B51, 308 for B52, 309 for B53, and 315 for B59. NanoStudio displayed `B51.FM Zapper`, `B52.Congregation`, `B53.Unoffensive`, and `B59.Falling Down` when each fixture opened.
+References are user-owned NanoStudio 1.42 stereo PCM16 mixdowns at 44,100 Hz, with instrument/master gain 1, master effects disabled, and **Entire Song** plus **Render tail**. Each case is one velocity-110 note at 120 BPM with a two-second gate. The projects were cloned from the verified clean B14 fixtures, changing only Eden 1's preset selector: Global B uses `256 + zero-based preset index`, giving 307 for B51, 308 for B52, 309 for B53, 310 for B54, 311 for B55, and 315 for B59. NanoStudio displayed `B51.FM Zapper`, `B52.Congregation`, `B53.Unoffensive`, `B54.Gremlins`, `B55.Plucky Loop`, and `B59.Falling Down` when each fixture opened.
 
 `GlobalB.bnk` SHA-256 is `b82084ffc5ac82565d5861113ee1216fd1a99a1a9bc34fd34ab68f853c26adbf`. The bank has 64 named 636-byte records after a 12-byte header, followed by an empty-slot record and sample-name table. Each preset record has a 32-byte name followed by 151 little-endian 32-bit fields. For these records, fields 31/32/33/34/35 carry attack, decay, release, sustain, and envelope amount; field 36 carries amplitude inversion. Release precedes sustain in the binary record, unlike the page's control order. Native envelope seconds are calibrated values, not direct copies of source rates.
 
 FM Zapper uses oscillator waveform IDs 24 and 22, mapped to native SawSoft and SawEven approximations, a 5.243 Hz sine pitch lane, and insert chorus. Its reference shows approximately 120-cent vibrato; the raw transpose/fine-tune fields are zero and the detune field is 0.11, so the native oscillators use a centered -5.5/+5.5-cent split rather than a shared flat offset. Falling Down uses noise for both oscillator IDs, a source inversion mark, and a 0.483443 Hz triangle lane routed into the filter. The native patches retain the source Send 2 defaults of 0.13 and 0.28 respectively, although the clean reference renders bypass mixer sends; both source performance pages route the knob independently to Send 1.
 
 Congregation's source page displays Organ 4 at +12 semitones and Organ 2 at -12 semitones, filter off, and chorus enabled. Its approximately 11-cent measured tuning offset is centered as +1211/-1189 cents in the native octave-split oscillators. Unoffensive selects the factory Pad7 sample oscillator, a 24 dB low-pass with key tracking, and a 4.41 Hz random-step lane routed to filter-envelope amount; its chorus is disabled. Native Unoffensive uses original SawSoft/Sine3 synthesis rather than the source sample. Both source pages route the knob independently to Send 1. Congregation retains its source Send 1 default of 0.495; Unoffensive's source sends are zero.
+
+Gremlins uses FM 2 at +22 semitones and VintSqr 3 at +16 semitones, a resonant 24 dB low-pass with key tracking, a beat-synced triangle lane routed to filter-envelope amount, and chorus. Its C4 reference confirms the transpositions with strong components near 655 and 928 Hz. Native Gremlins uses Sine3/SquareTriangle at +2200/+1600 cents. Plucky Loop selects the looped factory Pluck2 sample with a 24 dB low-pass, a zero-depth random-step lane, and no chorus. Native Plucky Loop uses original SawEven/Sine synthesis instead of the sample; its short zero-feedback stereo delay approximates the source sample's stereo width, not a source insert. Both source pages route the performance controls and knob like the other factory patches, and their sends are zero.
 
 | Case | Reference SHA-256 |
 | --- | --- |
@@ -30,6 +32,14 @@ Congregation's source page displays Organ 4 at +12 semitones and Organ 2 at -12 
 | Unoffensive C3 | `881908bbb664604715761819dfcf2d1e10704be9c23cf5c3c3f0ccf62d545d90` |
 | Unoffensive C4 | `84d740c79a37ddec2453dd2672de93da51637b59781249ef29c3994ba7f0f575` |
 | Unoffensive C5 | `74e233f4c34849c5274ca27d562aa27ddb9953d579ccbb460b16d9be30027c60` |
+| Gremlins C2 | `79d79f78f90675ea0a07e10876640fc8a0cebb31e9b209145cb75c36960e5fc7` |
+| Gremlins C3 | `71b2bfb198a00c89fb096b52df31f641ee284fc8190e684e03c64b4103ec7db6` |
+| Gremlins C4 | `b620ee900d042a250af21a5e2b42617e68d2ab215bd04e5e3d3343155fa23440` |
+| Gremlins C5 | `14e2373ca6ca71303a517a8e2ba763ce28cc48f8ed9a7ad1abdd42c71fb6f0bc` |
+| Plucky Loop C2 | `535baf6c5259dabdb929bc1fcc830c505e5897ea7563ddb75ef538cc7acd8fda` |
+| Plucky Loop C3 | `0c4dcf315429a2b449bb3c1d773e6850c51739248f758d4e6c8a74c66bbb6bf5` |
+| Plucky Loop C4 | `667d0350746661c84001035492cc18e35ff5bc4c56640705f3ffc2db4fe7d919` |
+| Plucky Loop C5 | `aa481ac665e4a2799126439f3b529f85a660905a348ff29a0912ff247a2818dd` |
 
 ## Reproduction
 
@@ -56,21 +66,33 @@ cargo run -p evil-synth --example phase6_render -- \
   --output-dir target/factory-effects/native/unoffensive \
   --dump-patch target/factory-effects/native/unoffensive.json \
   --cases c2,c3,c4,c5
+cargo run -p evil-synth --example phase6_render -- \
+  --preset gremlins \
+  --output-dir target/factory-effects/native/gremlins \
+  --dump-patch target/factory-effects/native/gremlins.json \
+  --cases c2,c3,c4,c5
+cargo run -p evil-synth --example phase6_render -- \
+  --preset plucky-loop \
+  --output-dir target/factory-effects/native/plucky-loop \
+  --dump-patch target/factory-effects/native/plucky-loop.json \
+  --cases c2,c3,c4,c5
 python3 -I tools/calibrate_factory_effects.py
 ```
 
-The renderer uses the built-in preset at 48 kHz, the shared stereo mixer, track/master gain 1, center pan, and no channel inserts or sends. Instrument delay remains enabled. Place the local captures at `target/factory-effects/references/{slug}-{label}.wav`, where `slug` is `fm-zapper`, `falling-down`, `congregation`, or `unoffensive` and `label` is `c2`, `c3`, `c4`, or `c5`; this flat reference layout intentionally differs from the per-preset native directories. `tools/calibrate_factory_effects.py` and its shared `calibrate_phase6_audio.py` helper require only NumPy and the standard library. Custom tail windows must begin at or after the two-second note gate.
+The renderer uses the built-in preset at 48 kHz, the shared stereo mixer, track/master gain 1, center pan, and no channel inserts or sends. Instrument delay remains enabled. Place the local captures at `target/factory-effects/references/{slug}-{label}.wav`, where `slug` is `fm-zapper`, `falling-down`, `congregation`, `unoffensive`, `gremlins`, or `plucky-loop` and `label` is `c2`, `c3`, `c4`, or `c5`; this flat reference layout intentionally differs from the per-preset native directories. `tools/calibrate_factory_effects.py` and its shared `calibrate_phase6_audio.py` helper require only NumPy and the standard library. Custom tail windows must begin at or after the two-second note gate. Use `--presets=fm-zapper,falling-down` (or another comma-separated subset) to compare only locally available captures; Falling Down's short gates are included only when that preset is selected.
 
-References are linearly resampled per channel and averaged to mono for level/spectrum/envelope measurements; stereo difference is measured separately before averaging. The report includes checksums/source format, RMS, peaks, onset and active duration, spectral centroid and six bands, five time windows, release/early/late RMS, stereo difference, waveform correlation, and held/full-tail 10 ms RMS-envelope correlation and log-envelope RMSE. Full tails zero-pad the shorter file. Pitch estimates are omitted for Falling Down because its oscillators are noise. JSON contains basenames and measurements, not audio, timestamps, or absolute paths.
+References are linearly resampled per channel and averaged to mono for level/spectrum/envelope measurements; stereo difference is measured separately before averaging. The report includes checksums/source format, RMS, peaks, onset and active duration, spectral centroid and six bands, five time windows, release/early/late RMS, stereo difference, waveform correlation, and held/full-tail 10 ms RMS-envelope correlation and log-envelope RMSE. Full tails zero-pad the shorter file. Pitch estimates are omitted for Falling Down because its oscillators are noise, for Gremlins because its independently transposed components confound a single-fundamental estimate, and for Plucky Loop because its strong sub-octave content does the same. JSON contains basenames and measurements, not audio, timestamps, or absolute paths.
 
 ## Selected native synthesis
 
-NanoStudio's B51/B52 effects pages display **Chorus** for the second insert; B53's chorus is disabled. The native stereo-cross delays below are fixed-time approximations chosen by measured stereo width and tails, not decoded source delay settings or claims of tempo synchronization.
+NanoStudio's B51/B52/B54 effects pages display **Chorus** for the second insert; B53's and B55's choruses are disabled. The native stereo-cross delays below are fixed-time approximations chosen by measured stereo width and tails, not decoded source delay settings or claims of tempo synchronization.
 
 - **FM Zapper:** SawSoft/SawEven oscillators at -5.5/+5.5 cents, 120-cent key-reset 5.243 Hz sine vibrato, a resonant 1.8 kHz low-pass with 0.25-per-octave key tracking, calibrated amplitude/filter envelopes, and 500 ms stereo-cross delay at 0.57 feedback, 0.10 wet mix, 0.75 right-time ratio, and a six-second allocated tail. Gain 0.18 and pitch gain 0.635 per octave balance the four measured levels. The high-drive waveshaper and shared -11-cent candidates were rejected: one was too bright, while the other put both oscillators flat despite the centered source detune evidence.
 - **Falling Down:** two deterministic noise oscillators, a non-inverted 75 ms attack/300 ms decay/0.20-sustain envelope, a resonant 2.8 kHz low-pass with 1.1-per-octave key tracking and a -2-octave key-reset triangle filter lane, plus 500 ms stereo-cross delay at 0.79 feedback, 0.35 wet mix, 0.50 right-time ratio, and a nine-second allocated tail. Gain 0.021 and pitch gain 0.20 per octave balance the measured pitches. The source inversion mark was not copied blindly: short-gate references showed that the shared native inversion produced large level swings and a release swell that the source does not have. The selected non-inverted envelope matches the 50 ms and two-second C4 levels, while longer short gates remain too loud.
-- **Congregation:** two SawEven oscillators at +1211/-1189 cents approximate the source's bright octave-split organs. A 3 ms attack, 400 ms decay, 0.75 sustain and 5 ms release match the abrupt dry note-off. A 47 ms stereo-cross delay at the maximum 0.95 feedback, 0.19 wet mix and 0.75 right-time ratio approximates the dense measured tail. Gain 0.84 and low-note-favoring pitch gain 0.60 per octave balance C2–C5. The native 20 kHz low-pass and zero-depth random-step lane keep all performance axes usable with negligible change to the calibrated neutral render; the source filter itself is off.
+- **Congregation:** two SawEven oscillators at +1211/-1189 cents approximate the source's bright octave-split organs. A 3 ms attack, 400 ms decay, 0.75 sustain and 5 ms release match the abrupt dry note-off. A 47 ms stereo-cross delay at the maximum 0.95 feedback, 0.19 wet mix and 0.75 right-time ratio approximates the dense measured tail. Gain 0.84 and low-note-favoring pitch gain 0.60 per octave balance C2–C5. The native 20 kHz low-pass and zero-depth random-step lane keep the performance routes valid with negligible change to the calibrated neutral render; XY2 Y changes LFO rate but is audible only after XY2 X introduces modulation depth. The source filter itself is off.
 - **Unoffensive:** SawSoft/Sine3 oscillators replace the source Pad7 sample with original synthesis. A 20 ms attack, 500 ms decay, 0.75 sustain and 5.5-second linear release approximate the held note and long decay. A fixed 3 kHz resonant low-pass avoids the release swell produced by a decreasing native filter envelope; a 4.41 Hz key-reset random-step lane adds 0.2-octave filter movement. A zero-feedback 20 ms stereo-cross delay at 0.10 wet mix approximates stereo width without extending the tail. Gain 0.743 and pitch gain 0.40 per octave balance the measured levels under the renderer's per-note gain cap.
+- **Gremlins:** Sine3 at +2200 cents and SquareTriangle at +1600 cents approximate the source's FM 2/VintSqr 3 transpositions. A 20 ms attack, 280 ms decay, 0.75 sustain and 4.5-second release drive a resonant 1.25 kHz low-pass with full key tracking and a 0.5-beat triangle filter lane. A 47 ms stereo-cross delay at 0.85 feedback, 0.15 wet mix and 0.73 right-time ratio approximates the chorus and dense tail while bounding chromatic resonances. Gain 0.32 and pitch gain 0.185 per octave balance C2–C5; the native delay is not the source chorus circuit.
+- **Plucky Loop:** SawEven at -1200 cents plus a fundamental Sine replace the looped Pluck2 sample with original synthesis. A 500 ms decay, 0.75 sustain and 4.5-second linear release approximate the loop and tail. A resonant 1.8 kHz low-pass with 0.75-per-octave key tracking balances the measured spectra. A zero-feedback 20 ms stereo-cross delay at 0.10 wet mix approximates the source sample's stereo width without the strong combing of higher-wet candidates; the source chorus is disabled. Gain 0.65 and pitch gain 0.10 per octave balance the four levels. XY2 Y changes LFO rate but depends on XY2 X introducing modulation depth. No Pluck2 audio is embedded or copied.
 
 ## Measured results
 
@@ -94,8 +116,16 @@ Each cell is **native (reference)**. RMS and centroid cover the two-second held 
 | Unoffensive | C3 | 0.239810 (0.239919) | 1,184 (1,845) | 0.8450 | 7.494 (7.403) |
 | Unoffensive | C4 | 0.202448 (0.210791) | 1,738 (2,314) | 0.8521 | 7.493 (8.048) |
 | Unoffensive | C5 | 0.188370 (0.196461) | 2,383 (2,189) | 0.7803 | 7.492 (7.777) |
+| Gremlins | C2 | 0.112089 (0.108377) | 274 (275) | 0.7914 | 6.486 (8.337) |
+| Gremlins | C3 | 0.098569 (0.106893) | 503 (521) | 0.8019 | 6.489 (8.183) |
+| Gremlins | C4 | 0.087866 (0.087874) | 973 (1,034) | 0.8427 | 6.573 (8.042) |
+| Gremlins | C5 | 0.081100 (0.070685) | 1,866 (1,928) | 0.8547 | 6.673 (7.974) |
+| Plucky Loop | C2 | 0.228259 (0.262577) | 611 (603) | 0.8136 | 6.491 (8.465) |
+| Plucky Loop | C3 | 0.233703 (0.285313) | 1,032 (856) | 0.8688 | 6.493 (8.282) |
+| Plucky Loop | C4 | 0.218711 (0.239638) | 1,703 (1,731) | 0.9090 | 6.492 (8.305) |
+| Plucky Loop | C5 | 0.234154 (0.211104) | 2,870 (2,448) | 0.9134 | 6.495 (8.289) |
 
-FM Zapper's centroid error is within approximately 6% at every pitch, and C4's active duration is within 0.32 seconds. Falling Down's C4 held RMS is within 7% and its C5 centroid is effectively equal; C3's level and spectrum remain explicit outliers. Congregation's held RMS is within 10% at every pitch, with 0.9726–0.9799 full-tail correlations and C4 active duration within 0.01 seconds. Unoffensive's C3/C4/C5 held RMS is within 5%, C2 remains 11% low, and full-tail correlations are 0.7803–0.8521. These are calibrated original-synthesis approximations, not sample equivalence.
+FM Zapper's centroid error is within approximately 6% at every pitch, and C4's active duration is within 0.32 seconds. Falling Down's C4 held RMS is within 7% and its C5 centroid is effectively equal; C3's level and spectrum remain explicit outliers. Congregation's held RMS is within 10% at every pitch, with 0.9726–0.9799 full-tail correlations and C4 active duration within 0.01 seconds. Unoffensive's C3/C4/C5 held RMS is within 5%, C2 remains 11% low, and full-tail correlations are 0.7803–0.8521. Gremlins' centroid error is within 6% at every pitch, held RMS is within 15%, and full-tail correlations are 0.7914–0.8547. Plucky Loop's centroid error is within 21%, held RMS is within 18%, and full-tail correlations are 0.8136–0.9134. These are calibrated original-synthesis approximations, not sample equivalence.
 
 ### Short gates
 
@@ -118,5 +148,11 @@ Falling Down's C3 held RMS is 23% high and its centroid is 49% high. Early and r
 Congregation's centroid remains 63% high at C2, 19% high at C3 and 10% high at C5 despite a close C4 match. Its native tail is 0.46–0.49 seconds short at C2/C3 and 0.58 seconds short at C5. C5 stereo difference is low, and the feedback-delay approximation is not the source chorus circuit or its exact spectrum. The 20 kHz native filter and zero-depth lane are native performance conveniences, not claims that the source filter was enabled. The per-note gain cap flattens approximately velocity 66–127 at C2 and 100–127 at C3, so low-note accents are not preserved.
 
 Unoffensive's C2 level is 11% low and its C3/C4 centroids are 36%/25% low. The fixed native filter cannot reproduce the source sample's non-monotonic pitch/spectrum response, and the shared linear release leaves native/reference release-window RMS at 0.2550/0.2019 for C2, 0.1867/0.1637 for C4, and 0.1609/0.1633 for C5. Native active duration is 7.493 seconds at C4 versus 8.048 seconds. Stereo difference is below the source at C2/C3/C5, and the deterministic random-step sequence is not the source sequence. The per-note gain cap flattens approximately velocity 98–127 at C2, limiting low-note accents. No Pad7 sample audio is embedded or copied.
+
+Gremlins' C3 held RMS is 8% low and C5 is 15% high. Its native active durations are 1.30–1.85 seconds short, early/late tail windows are loud, and stereo difference is substantially below the source at every pitch. The source's independently transposed wavetables, exact detuning, filter-envelope modulation and chorus remain approximations. The native 0.5-beat LFO follows project tempo, with deterministic 90/180 BPM and XY2 boundary tests, but only the 120 BPM neutral reference is measured.
+
+Plucky Loop's C2/C3/C4 held RMS is 13%/18%/9% low and C5 is 11% high. Its linear release ends about 1.8–2.0 seconds early; early and late tail windows are loud, while the C2/C3/C5 release windows are quiet. C3 and C5 centroids are 21% and 17% high. The native oscillators cannot reproduce the looped sample's exact sub-octave/harmonic structure, non-linear release, or stereo spectrum. The zero-feedback delay is a stereo approximation, not a claim that the source chorus was enabled. No Pluck2 sample audio is embedded or copied.
+
+Chromatic wet/dry regression renders cover every MIDI pitch from 60 through 75 at velocity 110. Gremlins stays within -0.64/+1.48 dB of its dry held level, within 2.55 dB L/R balance, and at or below 0.216 peak; Plucky Loop stays within -0.59/+0.61 dB and within 1.20 dB L/R balance. Regression bounds are automated in `new_factory_delays_avoid_chromatic_level_and_pan_spikes`. These checks reject the earlier high-wet candidates' resonant level spikes and combing; chords and pitch bends remain unmeasured against NanoStudio.
 
 The long references cover C2–C5 at velocity 110, two-second gates, and 120 BPM; additional Falling Down C4 references cover 50/125/250 ms gates. Other pitches, velocities, gates, performance gestures, and tempo-dependent behavior remain unverified.

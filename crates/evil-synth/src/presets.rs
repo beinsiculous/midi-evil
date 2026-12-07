@@ -77,6 +77,8 @@ pub const PRESET_NAMES: &[&str] = &[
     "falling-down",
     "congregation",
     "unoffensive",
+    "gremlins",
+    "plucky-loop",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -1127,6 +1129,8 @@ mod tests {
         "falling-down",
         "congregation",
         "unoffensive",
+        "gremlins",
+        "plucky-loop",
     ];
 
     #[test]
@@ -1269,6 +1273,39 @@ mod tests {
             LfoWaveform::RandomStep
         );
         assert_eq!(unoffensive.delay.as_ref().unwrap().feedback, 0.0);
+
+        let gremlins = preset("gremlins").unwrap();
+        let detunes: Vec<f32> = gremlins
+            .oscillators
+            .iter()
+            .map(|oscillator| oscillator.detune_cents)
+            .collect();
+        assert_eq!(detunes, [2_200.0, 1_600.0]);
+        let gremlins_lfo = gremlins.lfo.as_ref().unwrap();
+        assert_eq!(gremlins_lfo.waveform, LfoWaveform::Triangle);
+        assert_eq!(gremlins_lfo.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(gremlins_lfo.beats_per_cycle, Some(0.5));
+        assert_eq!(gremlins.filter.as_ref().unwrap().key_tracking_ratio, 1.0);
+        let mut low_values = NEUTRAL_VALUES;
+        low_values[PerformanceSource::Xy2Y.index()] = 0.0;
+        let low = performance::apply_to_patch(&gremlins, low_values);
+        assert_eq!(low.lfo.as_ref().unwrap().beats_per_cycle, Some(0.125));
+        let mut high_values = NEUTRAL_VALUES;
+        high_values[PerformanceSource::Xy2Y.index()] = 1.0;
+        let high = performance::apply_to_patch(&gremlins, high_values);
+        assert_eq!(high.lfo.as_ref().unwrap().beats_per_cycle, Some(0.875));
+
+        let plucky = preset("plucky-loop").unwrap();
+        assert_eq!(plucky.envelope.release_seconds, 4.5);
+        assert_eq!(plucky.filter.as_ref().unwrap().key_tracking_ratio, 0.75);
+        assert_eq!(plucky.lfo.as_ref().unwrap().filter_cutoff_depth, 0.0);
+        assert_eq!(plucky.delay.as_ref().unwrap().feedback, 0.0);
+        assert!(
+            plucky
+                .oscillators
+                .iter()
+                .all(|oscillator| oscillator.sample.is_none())
+        );
     }
 
     #[test]
@@ -1323,7 +1360,7 @@ mod tests {
     fn new_factory_presets_render_at_44100_hz() {
         use crate::{SynthNote, render_notes};
 
-        for slug in ["congregation", "unoffensive"] {
+        for slug in ["congregation", "unoffensive", "gremlins", "plucky-loop"] {
             let mut patch = preset(slug).unwrap();
             patch.sample_rate = 44_100;
             patch.validate().unwrap();
@@ -1347,6 +1384,125 @@ mod tests {
                 sound.samples.iter().any(|sample| *sample != 0.0),
                 "{slug} rendered silence at 44.1 kHz"
             );
+        }
+    }
+
+    #[test]
+    fn gremlins_lfo_follows_non_default_project_tempos() {
+        use crate::{SynthNote, SynthTempoChange, render_notes_with_tempo};
+
+        let mut patch = preset("gremlins").unwrap();
+        patch.delay = None;
+        let notes = [SynthNote {
+            start_seconds: 0.0,
+            duration_seconds: 0.5,
+            pitch: 60,
+            velocity: 110,
+        }];
+        let render_at = |bpm| {
+            render_notes_with_tempo(
+                &patch,
+                &notes,
+                &[SynthTempoChange {
+                    time_seconds: 0.0,
+                    bpm,
+                }],
+            )
+            .unwrap()
+            .samples
+        };
+        assert_ne!(render_at(90.0), render_at(180.0));
+    }
+
+    #[test]
+    fn new_factory_delays_avoid_chromatic_level_and_pan_spikes() {
+        use crate::{MonoTrack, StereoSound, SynthNote, mix_stereo, render_notes_dry};
+
+        fn render(patch: &crate::Patch, notes: &[SynthNote]) -> StereoSound {
+            let sound = render_notes_dry(patch, notes).unwrap();
+            mix_stereo(
+                &[MonoTrack {
+                    sound: &sound,
+                    gain: 1.0,
+                    pan: 0.0,
+                    waveshaper: patch.waveshaper.as_ref(),
+                    delay: patch.delay.as_ref(),
+                    controllers: &[],
+                    automation: &[],
+                    inserts: &[],
+                    send_gains: [0.0; crate::SEND_COUNT],
+                    dc_block: patch.uses_output_dc_block(),
+                }],
+                1.0,
+            )
+            .unwrap()
+        }
+
+        fn rms(sound: &StereoSound, start: usize, end: usize) -> f32 {
+            let sum = sound.left[start..end]
+                .iter()
+                .chain(&sound.right[start..end])
+                .map(|sample| sample * sample)
+                .sum::<f32>();
+            (sum / ((end - start) * 2) as f32).sqrt()
+        }
+
+        let notes: Vec<SynthNote> = (60..=75)
+            .enumerate()
+            .map(|(index, pitch)| SynthNote {
+                start_seconds: index as f64 * 10.0,
+                duration_seconds: 2.0,
+                pitch,
+                velocity: 110,
+            })
+            .collect();
+        for (slug, maximum_change_db, maximum_balance_db, maximum_peak) in [
+            ("gremlins", 2.0, 3.0, 0.25),
+            ("plucky-loop", 1.0, 1.5, 0.60),
+        ] {
+            let patch = preset(slug).unwrap();
+            let mut dry_patch = patch.clone();
+            dry_patch.delay = None;
+            let wet = render(&patch, &notes);
+            let dry = render(&dry_patch, &notes);
+            for (index, pitch) in (60..=75).enumerate() {
+                let note_start = index * patch.sample_rate as usize * 10;
+                let held_start = note_start + patch.sample_rate as usize / 2;
+                let held_end = held_start + patch.sample_rate as usize;
+                let wet_rms = rms(&wet, held_start, held_end);
+                let dry_rms = rms(&dry, held_start, held_end);
+                let change_db = 20.0 * (wet_rms / dry_rms).log10();
+                assert!(
+                    change_db.abs() <= maximum_change_db,
+                    "{slug} pitch {pitch} changed by {change_db:.2} dB"
+                );
+                let left_rms = (wet.left[held_start..held_end]
+                    .iter()
+                    .map(|sample| sample * sample)
+                    .sum::<f32>()
+                    / (held_end - held_start) as f32)
+                    .sqrt();
+                let right_rms = (wet.right[held_start..held_end]
+                    .iter()
+                    .map(|sample| sample * sample)
+                    .sum::<f32>()
+                    / (held_end - held_start) as f32)
+                    .sqrt();
+                let balance_db = 20.0 * (left_rms / right_rms).log10();
+                assert!(
+                    balance_db.abs() <= maximum_balance_db,
+                    "{slug} pitch {pitch} panned by {balance_db:.2} dB"
+                );
+                let tail_end = (note_start + patch.sample_rate as usize * 9).min(wet.left.len());
+                let peak = wet.left[note_start..tail_end]
+                    .iter()
+                    .chain(&wet.right[note_start..tail_end])
+                    .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+                assert!(
+                    peak <= maximum_peak,
+                    "{slug} pitch {pitch} peaked at {peak:.3}"
+                );
+            }
         }
     }
 

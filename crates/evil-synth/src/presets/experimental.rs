@@ -754,6 +754,109 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        "gremlins" => Patch {
+            name: "Gremlins".to_owned(),
+            duration_seconds: 0.6,
+            gain: 0.32,
+            pitch_gain_per_octave: 0.185,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine3, 0.20, 2_200.0),
+                detuned_osc(Waveform::SquareTriangle, 0.65, 1_600.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.020,
+                decay_seconds: 0.28,
+                sustain_level: 0.75,
+                release_seconds: 4.50,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_250.0,
+                envelope_amount: 0.0,
+                resonance: 0.60,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 1.0,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.0,
+                beats_per_cycle: Some(0.5),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Triangle,
+                filter_cutoff_depth: 0.20,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.047,
+                feedback: 0.85,
+                mix: 0.15,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.73,
+                tail_seconds: 6.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
+                (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 0.375),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        "plucky-loop" => Patch {
+            name: "Plucky Loop".to_owned(),
+            duration_seconds: 0.6,
+            gain: 0.65,
+            pitch_gain_per_octave: 0.10,
+            oscillators: vec![
+                detuned_osc(Waveform::SawEven, 0.60, -1_200.0),
+                detuned_osc(Waveform::Sine, 0.20, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.0,
+                decay_seconds: 0.50,
+                sustain_level: 0.75,
+                release_seconds: 4.50,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_800.0,
+                envelope_amount: 0.0,
+                resonance: 0.35,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.75,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.41,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::RandomStep,
+                filter_cutoff_depth: 0.0,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.020,
+                feedback: 0.0,
+                mix: 0.10,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 0.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.65,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
+                (PerformanceDestination::LfoRate { lane: 0 }, 0.4),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
         _ => return None,
     };
     Some(patch)
