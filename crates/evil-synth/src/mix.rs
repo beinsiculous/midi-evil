@@ -33,6 +33,7 @@ pub struct MonoTrack<'a> {
     pub pan: f32,
     pub waveshaper: Option<&'a Waveshaper>,
     pub delay: Option<&'a Delay>,
+    /// MIDI controller events with finite, nonnegative, nondecreasing timestamps.
     pub controllers: &'a [SynthController],
     pub automation: &'a [SynthMixerAutomation],
     /// Additional ordered channel inserts, after the legacy instrument inserts.
@@ -85,6 +86,7 @@ pub struct StereoTrack<'a> {
     pub pan: f32,
     pub waveshaper: Option<&'a Waveshaper>,
     pub delay: Option<&'a Delay>,
+    /// MIDI controller events with finite, nonnegative, nondecreasing timestamps.
     pub controllers: &'a [SynthController],
     pub automation: &'a [SynthMixerAutomation],
     pub inserts: &'a [InsertEffect],
@@ -658,9 +660,20 @@ fn apply_instrument_inserts(
 ) -> Result<(), Error> {
     let controllers = options.controllers;
     let cancellation = options.cancellation;
+    let automate_waveshaper =
+        options.waveshaper.is_some() && has_waveshaper_automation(controllers);
+    let automate_delay = options.delay.is_some() && has_delay_automation(controllers);
+    if automate_waveshaper || automate_delay {
+        let mut previous_time = 0.0;
+        for (index, event) in controllers.iter().enumerate() {
+            cancellation.check_frame(index)?;
+            event.validate_after(previous_time)?;
+            previous_time = event.time_seconds;
+        }
+    }
     if let Some(waveshaper) = options.waveshaper {
         waveshaper.validate()?;
-        if has_waveshaper_automation(controllers) {
+        if automate_waveshaper {
             apply_stereo_waveshaper_automation_with_cancellation(
                 left,
                 right,
@@ -675,7 +688,7 @@ fn apply_instrument_inserts(
     }
     if let Some(delay) = options.delay {
         delay.validate()?;
-        if has_delay_automation(controllers) {
+        if automate_delay {
             apply_stereo_delay_automation_with_tempo_and_cancellation(
                 left,
                 right,
@@ -926,6 +939,45 @@ mod tests {
         assert!(stereo.left[50].abs() < 0.001);
         assert!(stereo.left[100] > 0.2);
         assert!(stereo.right[100].abs() < 0.001);
+    }
+
+    #[test]
+    fn mixer_rejects_an_early_insert_event_behind_a_later_event() {
+        let sound = StereoSound {
+            left: vec![0.25],
+            right: vec![0.25],
+            sample_rate: 48_000,
+        };
+        let future = SynthController {
+            time_seconds: 1.0,
+            controller: 1,
+            value: 127,
+        };
+        let controllers = [
+            future,
+            SynthController {
+                time_seconds: 0.0,
+                controller: crate::WAVESHAPER_DRIVE_CC,
+                ..future
+            },
+        ];
+        let result = mix_stereo_with_tracks(
+            &[],
+            &[StereoTrack {
+                sound: &sound,
+                gain: 1.0,
+                pan: 0.0,
+                waveshaper: Some(&Waveshaper::default()),
+                delay: None,
+                controllers: &controllers,
+                automation: &[],
+                inserts: &[],
+                send_gains: [0.0; SEND_COUNT],
+                dc_block: false,
+            }],
+            1.0,
+        );
+        assert!(matches!(result, Err(Error::InvalidAutomation(_))));
     }
 
     #[test]

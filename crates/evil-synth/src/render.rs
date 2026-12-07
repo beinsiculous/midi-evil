@@ -48,6 +48,21 @@ pub struct SynthController {
     pub value: u8,
 }
 
+impl SynthController {
+    pub(crate) fn validate_after(&self, previous_time: f64) -> Result<(), Error> {
+        if !self.time_seconds.is_finite()
+            || self.time_seconds < previous_time
+            || self.controller > 127
+            || self.value > 127
+        {
+            return Err(Error::InvalidAutomation(
+                "controllers need ordered times and 7-bit numbers/values".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct SynthTempoChange {
     pub time_seconds: f64,
@@ -970,15 +985,7 @@ fn validate_controllers(events: &[SynthController]) -> Result<VoiceControllers<'
     let mut modulation_count = 0;
     let mut expression_count = 0;
     for event in events {
-        if !event.time_seconds.is_finite()
-            || event.time_seconds < previous_time
-            || event.controller > 127
-            || event.value > 127
-        {
-            return Err(Error::InvalidAutomation(
-                "controllers need ordered times and 7-bit numbers/values".to_owned(),
-            ));
-        }
+        event.validate_after(previous_time)?;
         previous_time = event.time_seconds;
         modulation_count += usize::from(event.controller == MODULATION_WHEEL);
         expression_count += usize::from(event.controller == EXPRESSION);

@@ -34,10 +34,12 @@ pub(crate) fn apply_waveshaper_automation_with_cancellation(
     controllers: &[SynthController],
     cancellation: &RenderCancellation,
 ) -> Result<(), Error> {
+    let mut automation = InsertAutomation::new(controllers);
     for (frame, sample) in samples.iter_mut().enumerate() {
         cancellation.check_frame(frame)?;
         let time = frame as f64 / f64::from(sample_rate);
-        *sample = automated_waveshaper(base, controllers, time).process(*sample);
+        automation.advance_to(time, cancellation)?;
+        *sample = automated_waveshaper(base, &automation).process(*sample);
     }
     Ok(())
 }
@@ -51,10 +53,12 @@ pub(crate) fn apply_stereo_waveshaper_automation_with_cancellation(
     cancellation: &RenderCancellation,
 ) -> Result<(), Error> {
     debug_assert_eq!(left.len(), right.len());
+    let mut automation = InsertAutomation::new(controllers);
     for (frame, (left, right)) in left.iter_mut().zip(right).enumerate() {
         cancellation.check_frame(frame)?;
         let time = frame as f64 / f64::from(sample_rate);
-        let waveshaper = automated_waveshaper(base, controllers, time);
+        automation.advance_to(time, cancellation)?;
+        let waveshaper = automated_waveshaper(base, &automation);
         *left = waveshaper.process(*left);
         *right = waveshaper.process(*right);
     }
@@ -78,10 +82,12 @@ pub(crate) fn apply_delay_automation_with_cancellation(
     );
     let mut delay_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;
+    let mut automation = InsertAutomation::new(controllers);
     for (frame, sample) in samples.iter_mut().enumerate() {
         cancellation.check_frame(frame)?;
         let time = frame as f64 / f64::from(sample_rate);
-        let delay = automated_delay(base, controllers, time);
+        automation.advance_to(time, cancellation)?;
+        let delay = automated_delay(base, &automation);
         let delay_frames =
             delay_frame_count(sample_rate, &delay, tempo_bpm_at(tempo_changes, time));
         let read = (position + delay_line.len() - delay_frames) % delay_line.len();
@@ -133,10 +139,12 @@ pub(crate) fn apply_stereo_delay_automation_with_tempo_and_cancellation(
     let mut left_line = vec![0.0; maximum_delay + 1];
     let mut right_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;
+    let mut automation = InsertAutomation::new(controllers);
     for frame in 0..left.len() {
         cancellation.check_frame(frame)?;
         let time = frame as f64 / f64::from(sample_rate);
-        let delay = automated_delay(base, controllers, time);
+        automation.advance_to(time, cancellation)?;
+        let delay = automated_delay(base, &automation);
         let [left_frames, right_frames] =
             stereo_delay_frame_counts(sample_rate, &delay, tempo_bpm_at(tempo_changes, time));
         let read_left = (position + left_line.len() - left_frames) % left_line.len();
@@ -160,34 +168,30 @@ pub(crate) fn apply_stereo_delay_automation_with_tempo_and_cancellation(
     Ok(())
 }
 
-fn automated_waveshaper(
-    base: &Waveshaper,
-    controllers: &[SynthController],
-    time_seconds: f64,
-) -> Waveshaper {
+fn automated_waveshaper(base: &Waveshaper, automation: &InsertAutomation<'_>) -> Waveshaper {
     let mut waveshaper = base.clone();
-    if let Some(value) = controller_value(controllers, WAVESHAPER_DRIVE_CC, time_seconds) {
+    if let Some(value) = automation.value(WAVESHAPER_DRIVE_CC) {
         waveshaper.drive = 1.0 + value * 31.0;
     }
-    if let Some(value) = controller_value(controllers, WAVESHAPER_CONTOUR_CC, time_seconds) {
+    if let Some(value) = automation.value(WAVESHAPER_CONTOUR_CC) {
         waveshaper.contour = value * 2.0 - 1.0;
     }
-    if let Some(value) = controller_value(controllers, WAVESHAPER_LEVEL_CC, time_seconds) {
+    if let Some(value) = automation.value(WAVESHAPER_LEVEL_CC) {
         waveshaper.level = value;
     }
     waveshaper
 }
 
-fn automated_delay(base: &Delay, controllers: &[SynthController], time_seconds: f64) -> Delay {
+fn automated_delay(base: &Delay, automation: &InsertAutomation<'_>) -> Delay {
     let mut delay = base.clone();
-    if let Some(value) = controller_value(controllers, DELAY_TIME_CC, time_seconds) {
+    if let Some(value) = automation.value(DELAY_TIME_CC) {
         delay.time_seconds = 0.001 + value * 1.999;
         delay.beats_per_cycle = None;
     }
-    if let Some(value) = controller_value(controllers, DELAY_FEEDBACK_CC, time_seconds) {
+    if let Some(value) = automation.value(DELAY_FEEDBACK_CC) {
         delay.feedback = value * 0.95;
     }
-    if let Some(value) = controller_value(controllers, DELAY_MIX_CC, time_seconds) {
+    if let Some(value) = automation.value(DELAY_MIX_CC) {
         delay.mix = value;
     }
     delay
@@ -209,22 +213,135 @@ fn maximum_automated_delay_frames(
     automated_frames.max(maximum_delay_frames(sample_rate, base, tempo_changes))
 }
 
-fn controller_value(
-    controllers: &[SynthController],
-    controller: u8,
-    time_seconds: f64,
-) -> Option<f32> {
-    let index = controllers.partition_point(|event| event.time_seconds <= time_seconds);
-    controllers[..index]
-        .iter()
-        .rev()
-        .find(|event| event.controller == controller)
-        .map(|event| f32::from(event.value) / 127.0)
+/// The latest insert values as a render moves forward through time-ordered controller events.
+struct InsertAutomation<'a> {
+    remaining: &'a [SynthController],
+    values: [Option<f32>; (DELAY_MIX_CC - WAVESHAPER_DRIVE_CC + 1) as usize],
+}
+
+impl<'a> InsertAutomation<'a> {
+    fn new(controllers: &'a [SynthController]) -> Self {
+        Self {
+            remaining: controllers,
+            values: Default::default(),
+        }
+    }
+
+    fn advance_to(
+        &mut self,
+        time_seconds: f64,
+        cancellation: &RenderCancellation,
+    ) -> Result<(), Error> {
+        while let Some((event, later)) = self.remaining.split_first()
+            && event.time_seconds <= time_seconds
+        {
+            cancellation.check_frame(self.remaining.len())?;
+            if controller_is_insert_automation(event.controller) {
+                self.values[usize::from(event.controller - WAVESHAPER_DRIVE_CC)] =
+                    Some(f32::from(event.value) / 127.0);
+            }
+            self.remaining = later;
+        }
+        Ok(())
+    }
+
+    fn value(&self, controller: u8) -> Option<f32> {
+        self.values[usize::from(controller - WAVESHAPER_DRIVE_CC)]
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_insert_events_keep_their_timing_with_dense_unrelated_controllers() {
+        let mut controllers: Vec<_> = (0..40_000)
+            .map(|event| SynthController {
+                time_seconds: f64::from(event) / 40_000_000.0,
+                controller: 1,
+                value: 64,
+            })
+            .collect();
+        for controller in [WAVESHAPER_DRIVE_CC, DELAY_MIX_CC] {
+            controllers.extend([0, 64, 127].map(|value| SynthController {
+                time_seconds: 0.002,
+                controller,
+                value,
+            }));
+        }
+
+        let cancellation = RenderCancellation::default();
+        let input = [0.0625, 0.125, 0.25, 0.5];
+        let waveshaper = Waveshaper::default();
+        let saturated = Waveshaper {
+            drive: 32.0,
+            ..waveshaper.clone()
+        };
+        let expected = [
+            waveshaper.process(input[0]),
+            waveshaper.process(input[1]),
+            saturated.process(input[2]),
+            saturated.process(input[3]),
+        ];
+        let (mut mono, mut left, mut right) = (input, input, input.map(|sample| -sample));
+        apply_waveshaper_automation_with_cancellation(
+            &mut mono,
+            1_000,
+            &waveshaper,
+            &controllers,
+            &cancellation,
+        )
+        .unwrap();
+        apply_stereo_waveshaper_automation_with_cancellation(
+            &mut left,
+            &mut right,
+            1_000,
+            &waveshaper,
+            &controllers,
+            &cancellation,
+        )
+        .unwrap();
+        assert_eq!(mono, expected);
+        assert_eq!(left, expected);
+        assert_eq!(right, expected.map(|sample| -sample));
+
+        let delay = Delay {
+            time_seconds: 0.001,
+            feedback: 0.0,
+            mix: 0.0,
+            ..Delay::default()
+        };
+        let (mut mono, mut left, mut right) = (
+            input.to_vec(),
+            input.to_vec(),
+            input.map(|sample| -sample).to_vec(),
+        );
+        apply_delay_automation_with_cancellation(
+            &mut mono,
+            1_000,
+            &delay,
+            &controllers,
+            &[],
+            &cancellation,
+        )
+        .unwrap();
+        apply_stereo_delay_automation_with_tempo(
+            &mut left,
+            &mut right,
+            1_000,
+            &delay,
+            &controllers,
+            &[],
+        );
+        assert_eq!(
+            mono[..4],
+            [input[0], input[1], input[2] + input[1], input[3] + input[2]]
+        );
+        assert_eq!(left, mono);
+        assert_eq!(right.len(), mono.len());
+        assert!(right.iter().zip(mono).all(|(&right, mono)| right == -mono));
+    }
 
     #[test]
     fn time_automation_overrides_beat_sync() {
