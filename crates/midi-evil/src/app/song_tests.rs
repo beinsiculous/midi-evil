@@ -37,6 +37,16 @@ pub(super) fn song_harness() -> Harness {
 }
 
 impl Harness {
+    fn start_song_take(&mut self) {
+        self.play_on_a_scripted_output();
+        self.click("Record");
+        if let Some(job) = self.app.render_job.as_mut() {
+            job.join_worker_for_test();
+        }
+        self.run(vec![]);
+        assert!(self.app.recording_started_at.is_some());
+    }
+
     fn song_focused(&self) -> bool {
         self.app.song.widget_id.is_some() && self.focused() == self.app.song.widget_id
     }
@@ -185,8 +195,7 @@ fn during_a_take_delete_on_a_part_removes_nothing_says_why_and_leaves_the_takes_
     let mut harness = song_harness();
     harness.focus_song();
     harness.key(plain(egui::Key::ArrowRight));
-    harness.click("Record");
-    assert!(harness.app.recorder.is_some());
+    harness.start_song_take();
     let target = harness
         .app
         .recorder
@@ -317,8 +326,7 @@ fn the_arranger_describes_every_chord_of_its_table_and_the_help_window_lists_eac
 fn during_a_take_the_arranger_cannot_change_the_track_and_says_why() {
     let mut harness = song_harness();
     harness.focus_song();
-    harness.click("Record");
-    assert!(harness.app.recorder.is_some());
+    harness.start_song_take();
     harness.focus_song();
     harness.run(vec![plain(egui::Key::ArrowDown)]);
     assert_eq!(harness.announcements(), ["Not while recording."]);
