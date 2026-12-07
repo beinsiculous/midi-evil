@@ -825,6 +825,11 @@ impl RenderJob {
     }
 
     #[cfg(test)]
+    pub(crate) fn join_worker_for_test(&mut self) {
+        self.join_worker().unwrap();
+    }
+
+    #[cfg(test)]
     fn wait(mut self) -> Result<RenderSuccess, RenderError> {
         let Work::Here { receiver, .. } = &self.work else {
             panic!("only work in this process can be waited for");

@@ -3007,32 +3007,25 @@ mod tests {
         app.project
             .add_track(Track {
                 name: "Second".to_owned(),
-                notes: vec![evil_project::Note {
-                    duration_ticks: 50_000,
-                    ..evil_project::Note::default()
-                }],
+                notes: vec![evil_project::Note::default()],
                 ..Track::default()
             })
             .unwrap();
         let plan = evil_render::stem_export_plan(&app.project, None).unwrap();
         app.start_wav_export_plan(directory.path().to_path_buf(), plan);
         let first = directory.path().join("01-track-1.wav");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !first.exists() && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
-        }
+        // Polling would start the second stem before we can cancel the batch.
+        app.render_job.as_mut().unwrap().join_worker_for_test();
         assert!(first.exists());
         app.cancel_active_render();
         app.stop_preview();
         app.preview_project();
         assert!(app.cancelled_render.is_some());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while (app.render_job.is_some() || app.draining_render.is_some())
-            && std::time::Instant::now() < deadline
-        {
-            app.poll_render();
-            std::thread::yield_now();
-        }
+        app.poll_render();
+        app.render_job.as_mut().unwrap().join_worker_for_test();
+        app.poll_render();
+        assert!(app.render_job.is_none());
+        assert!(app.draining_render.is_none());
         assert!(app.status.contains("Published"), "{}", app.status);
         assert!(app.status.contains("1 of 2"), "{}", app.status);
         assert!(!directory.path().join("02-second.wav").exists());
