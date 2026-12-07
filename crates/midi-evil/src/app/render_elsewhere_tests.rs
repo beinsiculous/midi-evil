@@ -965,7 +965,7 @@ fn a_midi_export_sends_every_track_s_patch_and_no_kit_nor_an_unused_instrument_s
         .collect();
     assert_eq!(sent, ["patches/lead.json"]);
     assert!(
-        !crate::platform::Platform::Browser.exports_too_much(request.bytes()),
+        !crate::platform::Platform::Browser.exports_too_much(&project, request.bytes()),
         "loaded kits do not count against an export"
     );
     let every = crate::render_elsewhere::gather_for_an_export(&project, &loaded, true).unwrap();
@@ -974,7 +974,7 @@ fn a_midi_export_sends_every_track_s_patch_and_no_kit_nor_an_unused_instrument_s
         4,
         "the negative control sends every file"
     );
-    assert!(crate::platform::Platform::Browser.exports_too_much(every.bytes()));
+    assert!(crate::platform::Platform::Browser.exports_too_much(&project, every.bytes()));
 }
 
 /// `three_notes`, its built-in track sounding in the first bar, beside a track on `later.json`

@@ -23,7 +23,7 @@ mod pattern;
 mod sequence;
 
 pub use instrument::{DEFAULT_DRUM_BASE_NOTE, DRUM_PAD_COUNT, Instrument, InstrumentSource};
-pub use pattern::{Part, Pattern};
+pub use pattern::{EXPANSION_LIMIT_EVENTS, Part, Pattern};
 pub use sequence::{
     EventSequence, GridModifier, QuantizeSettings, clean_identical_events, clean_overlaps,
     clear_controller_events, clear_midi_controller, invert_note_selection, quantize_notes,
@@ -274,24 +274,37 @@ impl Project {
             }
             for part in &track.parts {
                 let part_end = part.start_tick.saturating_add(part.length_ticks);
-                end = end.max(part_end);
-                if let Some(pattern) = self.patterns.get(part.pattern)
-                    && pattern.length_ticks > 0
-                {
-                    for occurrence_start in
-                        (part.start_tick..part_end).step_by(pattern.length_ticks as usize)
-                    {
-                        for note in &pattern.notes {
-                            let start = occurrence_start.saturating_add(note.start_tick);
-                            if start < part_end {
-                                end = end.max(start.saturating_add(note.duration_ticks));
-                            }
-                        }
-                    }
-                }
+                end = end
+                    .max(part_end)
+                    .max(self.part_note_end(*part, part_end).unwrap_or(0));
             }
         }
         end
+    }
+
+    /// Latest note end in a part, counting only notes that start before the cutoff.
+    pub fn part_note_end(&self, part: Part, cutoff_tick: u64) -> Option<u64> {
+        let pattern = self.patterns.get(part.pattern)?;
+        let last_start = part
+            .start_tick
+            .saturating_add(part.length_ticks)
+            .min(cutoff_tick)
+            .checked_sub(1)?;
+        // Only the last occurrence of each note can extend the sounding end.
+        pattern
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let first_start = part.start_tick.checked_add(note.start_tick)?;
+                let repeats = last_start
+                    .checked_sub(first_start)?
+                    .checked_div(pattern.length_ticks)?;
+                Some(
+                    (first_start + repeats * pattern.length_ticks)
+                        .saturating_add(note.duration_ticks),
+                )
+            })
+            .max()
     }
 
     pub fn next_bar_tick(&self) -> u64 {
@@ -590,6 +603,12 @@ impl Project {
 
     pub fn to_performance(&self) -> Result<Performance, Error> {
         self.validate()?;
+        let mut budget = pattern::ExpansionBudget::default();
+        for track in self.tracks.iter().filter(|track| !track.muted) {
+            for part in &track.parts {
+                budget.reserve(&self.patterns[part.pattern], *part)?;
+            }
+        }
         let tracks = self
             .tracks
             .iter()

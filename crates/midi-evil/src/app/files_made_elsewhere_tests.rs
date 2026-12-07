@@ -17,6 +17,7 @@ use crate::files_elsewhere::{
     SavePlace, SaveTo, SaveWants, SavesBy, midi_has_more_tracks_than,
 };
 use crate::render_elsewhere::FileMade;
+use evil_project::{Note, Part, Pattern};
 
 const BACH_MIDI: &[u8] =
     include_bytes!("../../../../examples/public-domain/bach-invention-02/bach-invention-02.mid");
@@ -725,6 +726,39 @@ fn a_file_is_refused_while_the_transport_renders_or_records_and_a_wav_when_too_m
         "Too much to render in the browser build yet."
     );
     assert!(files.script().saves.is_empty(), "no place was asked for");
+}
+
+#[test]
+fn a_midi_export_over_the_expanded_event_bound_is_refused_before_the_worker() {
+    let mut project = Project::new("Dense export");
+    let pattern = project
+        .add_pattern(Pattern {
+            length_ticks: 1,
+            notes: vec![Note::default()],
+            ..Pattern::default()
+        })
+        .unwrap();
+    project.add_track(Track::default()).unwrap();
+    project
+        .add_part(
+            0,
+            Part {
+                pattern,
+                start_tick: 0,
+                length_ticks: crate::platform::RENDER_LIMIT_EVENTS + 1,
+            },
+        )
+        .unwrap();
+    let (mut harness, files, maker) = making(project, true);
+
+    export(&mut harness);
+
+    assert_eq!(
+        harness.app.status,
+        "Too much to render in the browser build yet."
+    );
+    assert!(files.script().saves.is_empty(), "no place was asked for");
+    assert!(maker.script().begun.is_empty(), "no worker was started");
 }
 
 #[test]

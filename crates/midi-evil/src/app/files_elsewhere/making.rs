@@ -177,8 +177,8 @@ fn write_deadline(machine: Duration, size: u64, mebibytes_a_second: u64) -> Dura
 impl StudioApp {
     /// Export MIDI, Render WAV, Render section WAV, Track stems or Arrangement parts, where files
     /// are kept elsewhere: refused while a file operation, a render, a hand-over or a take is under
-    /// way, a WAV refused when it is more than the worker holds, and a zip when it is judged too
-    /// much before its place; otherwise playback stopped, the place asked for in this frame, and
+    /// way, a WAV or MIDI export refused when it is more than the worker holds, and a zip when it
+    /// is judged too much before its place; otherwise playback stopped, the place asked for here, and
     /// the request gathered from the project as it is now.
     pub(in crate::app) fn make_a_file_elsewhere(&mut self, to_make: FileToMake) {
         if self.question_holds_the_application() {
@@ -208,7 +208,9 @@ impl StudioApp {
         // only once it is gathered, and judged again then.
         let platform = self.platform();
         let is_a_wav = matches!(to_make, FileToMake::Wav | FileToMake::SectionWav);
-        if is_a_wav && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0) {
+        if (is_a_wav && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0))
+            || (to_make == FileToMake::Midi && platform.exports_too_much(&self.project, 0))
+        {
             self.report(crate::speech::TOO_MUCH_TO_RENDER);
             return;
         }
@@ -275,7 +277,7 @@ impl StudioApp {
             None if is_a_wav => {
                 platform.wav_renders_too_much(&self.project, start_tick, end_tick, request_bytes)
             }
-            None => platform.exports_too_much(request_bytes),
+            None => platform.exports_too_much(&self.project, request_bytes),
         };
         let made = match zip {
             Some((order, _)) => FileMade::Zip(order),

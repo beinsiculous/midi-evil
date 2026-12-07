@@ -15,8 +15,7 @@ use super::{
     EACH_TRACK_MEBIBYTES_A_MINUTE, KIT_TRACK_MEBIBYTES, KIT_TRACK_MEBIBYTES_A_MINUTE,
     LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE, RENDER_LIMIT_EVENTS,
     REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes,
-    direct_event_count, pattern_event_count, plays_a_kit, uses_voice_controller_index,
-    voice_controller_count,
+    direct_event_count, plays_a_kit, uses_voice_controller_index, voice_controller_count,
 };
 use crate::render_elsewhere::ZipBatch;
 
@@ -413,7 +412,7 @@ impl PatternFacts {
                 .max()
                 .unwrap_or(0),
             voice_controllers: voice_controller_count(&pattern.controllers, None),
-            events: pattern_event_count(pattern),
+            events: pattern.event_count(),
         }
     }
 }

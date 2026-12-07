@@ -6,7 +6,7 @@
 //! that view may be shown. So is how much a platform renders before it plays.
 
 use eframe::egui;
-use evil_project::{ControllerEvent, InstrumentSource, Part, Pattern, Project, Track};
+use evil_project::{ControllerEvent, InstrumentSource, Pattern, Project, Track};
 
 use crate::workspace::View;
 
@@ -84,8 +84,8 @@ impl Platform {
     /// Whether a preview of `project` that ends at `end_tick` — at the song's end, when none —
     /// and sends `request_bytes` besides its sound is more than this platform renders. The
     /// browser renders in a worker whose memory is bounded, so it renders what that memory is
-    /// estimated to hold with room to spare; the desktop renders on a thread of its own and
-    /// renders anything.
+    /// estimated to hold with room to spare; the desktop renders on a thread of its own, with the
+    /// project's expanded-event bound but without the browser's memory estimate.
     pub fn renders_too_much(
         self,
         project: &Project,
@@ -121,11 +121,14 @@ impl Platform {
     }
 
     /// Whether an export of the project's Standard MIDI File that sends `request_bytes` is more
-    /// than this platform makes: it renders no sound, so its worker holds the request alone.
-    pub fn exports_too_much(self, request_bytes: usize) -> bool {
+    /// than this platform makes: its worker expands the arrangement and holds the request.
+    pub fn exports_too_much(self, project: &Project, request_bytes: usize) -> bool {
         match self {
             Self::Desktop => false,
-            Self::Browser => request_mebibytes(request_bytes) > BROWSER_WORKER_MEBIBYTES,
+            Self::Browser => {
+                expanded_event_count(project, None) > RENDER_LIMIT_EVENTS
+                    || request_mebibytes(request_bytes) > BROWSER_WORKER_MEBIBYTES
+            }
         }
     }
 
@@ -203,7 +206,7 @@ const KIT_TRACK_MEBIBYTES: f64 = 4.5;
 
 /// The most events a browser render may lay out — notes, bends, aftertouch, controllers and
 /// mixer automation, with parts repeated — the bound measured for one zip entry.
-const RENDER_LIMIT_EVENTS: u64 = 5_000_000;
+pub(crate) const RENDER_LIMIT_EVENTS: u64 = evil_project::EXPANSION_LIMIT_EVENTS;
 
 /// Worker memory measured for five million expanded notes in a one-minute song. The same charge
 /// for every event kind is conservative: five million controllers measured less.
@@ -233,20 +236,6 @@ fn voice_controller_count(events: &[ControllerEvent], end_tick: Option<u64>) -> 
 /// Voice rendering keeps one wasm32 index per CC 1 or CC 11 event on the current track.
 fn controller_index_mebibytes(events: u64) -> f64 {
     events as f64 * 4.0 / 1_048_576.0
-}
-
-/// Every kind of event a pattern lays out in one repeat.
-fn pattern_event_count(pattern: &Pattern) -> u64 {
-    [
-        pattern.notes.len(),
-        pattern.pitch_bends.len(),
-        pattern.aftertouch.len(),
-        pattern.controllers.len(),
-        pattern.mixer_automation.len(),
-    ]
-    .iter()
-    .map(|count| *count as u64)
-    .fold(0, u64::saturating_add)
 }
 
 /// A track's own events before `end_tick`, its parts apart.
@@ -288,7 +277,7 @@ fn direct_event_count(track: &Track, end_tick: Option<u64>) -> u64 {
 /// soon as the count passes the browser's bound. A partial last repeat is deliberately charged
 /// whole, as the zip's estimate charges it.
 fn expanded_event_count(project: &Project, end_tick: Option<u64>) -> u64 {
-    let pattern_events: Vec<u64> = project.patterns.iter().map(pattern_event_count).collect();
+    let pattern_events: Vec<u64> = project.patterns.iter().map(Pattern::event_count).collect();
     let mut events = 0_u64;
     for track in project.tracks.iter().filter(|track| !track.muted) {
         events = events.saturating_add(direct_event_count(track, end_tick));
@@ -481,33 +470,8 @@ fn last_sounding_tick(project: &Project, track: &Track, end_tick: u64) -> Option
         .parts
         .iter()
         .filter(|part| part.start_tick < end_tick)
-        .filter_map(|part| last_tick_of_a_part(project, part, end_tick));
+        .filter_map(|part| project.part_note_end(*part, end_tick));
     own_notes.chain(part_notes).max()
-}
-
-/// Where the last of a part's notes ends, of those that start before `end_tick` and before the
-/// part's own end. The part's repeats are not walked: each note of the pattern is placed in the
-/// last repeat in which it still starts in time, which is where it ends latest.
-fn last_tick_of_a_part(project: &Project, part: &Part, end_tick: u64) -> Option<u64> {
-    let pattern = project.patterns.get(part.pattern)?;
-    let last_start = part
-        .start_tick
-        .saturating_add(part.length_ticks)
-        .min(end_tick)
-        .checked_sub(1)?;
-    pattern
-        .notes
-        .iter()
-        .filter_map(|note| {
-            let first_start = part.start_tick.checked_add(note.start_tick)?;
-            let repeats_before = last_start.checked_sub(first_start)? / pattern.length_ticks.max(1);
-            Some(
-                first_start
-                    .saturating_add(repeats_before.saturating_mul(pattern.length_ticks))
-                    .saturating_add(note.duration_ticks),
-            )
-        })
-        .max()
 }
 
 fn memory_id() -> egui::Id {
@@ -547,7 +511,7 @@ pub fn shows(context: &egui::Context, thing: Shown) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evil_project::{Instrument, Note, Pattern};
+    use evil_project::{Instrument, Note, Part, Pattern};
 
     fn repository() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -977,11 +941,34 @@ mod tests {
     }
 
     #[test]
-    fn an_export_is_judged_by_its_request_alone_and_only_in_the_browser() {
+    fn an_export_is_judged_by_its_events_and_request_and_only_in_the_browser() {
+        let project = Project::new("Export");
         let mebibyte = 1_048_576;
-        assert!(!Platform::Browser.exports_too_much(227 * mebibyte));
-        assert!(Platform::Browser.exports_too_much(228 * mebibyte));
-        assert!(!Platform::Desktop.exports_too_much(usize::MAX));
+        assert!(!Platform::Browser.exports_too_much(&project, 227 * mebibyte));
+        assert!(Platform::Browser.exports_too_much(&project, 228 * mebibyte));
+        assert!(!Platform::Desktop.exports_too_much(&project, usize::MAX));
+
+        let mut repeated = Project::new("Repeated export");
+        let pattern = repeated
+            .add_pattern(Pattern {
+                length_ticks: 1,
+                notes: vec![Note::default()],
+                ..Pattern::default()
+            })
+            .unwrap();
+        repeated.add_track(Track::default()).unwrap();
+        for events in [RENDER_LIMIT_EVENTS, RENDER_LIMIT_EVENTS + 1] {
+            repeated.tracks[0].parts = vec![Part {
+                pattern,
+                start_tick: 0,
+                length_ticks: events,
+            }];
+            assert_eq!(
+                Platform::Browser.exports_too_much(&repeated, 0),
+                events > RENDER_LIMIT_EVENTS
+            );
+            assert!(!Platform::Desktop.exports_too_much(&repeated, 0));
+        }
     }
 
     #[test]
