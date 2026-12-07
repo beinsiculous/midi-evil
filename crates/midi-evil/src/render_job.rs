@@ -2553,13 +2553,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn existing_output_owner_group_and_mode_survive_direct_overwrite() {
+    fn existing_output_metadata_and_hard_links_survive_direct_overwrite() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("metadata.wav");
+        let alias = directory.path().join("alias.wav");
         std::fs::write(&output, b"original").unwrap();
         std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::hard_link(&output, &alias).unwrap();
         let original = std::fs::metadata(&output).unwrap();
         let owner = RenderOwner::default();
         let generation = owner.begin();
@@ -2578,7 +2580,10 @@ mod tests {
         assert_eq!(metadata.uid(), original.uid());
         assert_eq!(metadata.gid(), original.gid());
         assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
-        assert_eq!(&std::fs::read(&output).unwrap()[0..4], b"RIFF");
+        assert_eq!(metadata.ino(), original.ino());
+        let wav = std::fs::read(&output).unwrap();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(std::fs::read(&alias).unwrap(), wav);
         assert_no_job_temporaries(directory.path());
     }
 

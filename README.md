@@ -129,6 +129,8 @@ On **Keyboard**, play with the mouse (including glissando) or use **A W S E D F 
 
 Ctrl/Cmd+N/O/S handles new/open/save, Ctrl/Cmd+Z/Y handles undo/redo, Space toggles preview, and New/Open/Import confirms before discarding unsaved work. Click empty space to add a note, drag notes to move them, drag the right edge to resize, and press Delete to remove the selected note. **Render WAV** uses the same shared `evil-render` engine as the CLI and produces a stereo mix with the project's embedded patches and mix settings; **Section WAV** uses the current transport range with exact pre-roll/cropping. **Track stems** and **Arrangement parts** queue soloed PCM16 WAVs in a chosen directory, writing each completed file before starting the next. Preview and WAV rendering run on worker threads; New/Open/Import cancels stale jobs. **Export MIDI** writes an engine-compatible `.mid`, while **Save** also updates the original MIDI file for imported songs.
 
+Desktop WAV export overwrites an existing file in place, following symlinks and preserving hard links and file permissions. A write failure can leave a partial replacement. For a new destination, the app stages the complete WAV in the same directory and publishes it atomically. The destination filesystem must support hard links. On the first new-file export in a directory per session, the app attempts to remove its temporary WAV files left there for more than a day.
+
 Launch it directly with a MIDI file and optional engine hints:
 
 ```text
