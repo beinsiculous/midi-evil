@@ -364,8 +364,9 @@ async function expectLeft(probe, pressed, label) {
   await untilNoWorker(probe, label);
   const size = await privateSize(probe, "Stems.zip");
   probe.check(size === 0 || size === null, `${label}: Stems.zip holds ${size} bytes, not nothing`);
-  const held = (await published(probe)).heldFiles;
-  probe.check(held === "0", `${label}: ${held} files are held`);
+  // A loaded sound file the gate gave is held for the visit; nothing else is.
+  const { heldFiles, loadedFiles } = await published(probe);
+  probe.check(heldFiles === loadedFiles, `${label}: ${heldFiles} files are held beside ${loadedFiles} loaded`);
   await untilNoMadeZips(probe, label);
 }
 
@@ -603,7 +604,8 @@ const ROWS = {
       probe.check(given.includes("patches/missing.json"), `the muted track's patch was not in the request: ${JSON.stringify(given)}`);
       probe.check(!given.includes("patches/unplayed.json"), `the unplayed instrument's file was in the request: ${JSON.stringify(given)}`);
       await untilNoMadeZips(probe, "after the write settled");
-      probe.check(Number((await published(probe)).heldFiles) === 0, "a Blob is held after the zip was written");
+      const { heldFiles, loadedFiles } = await published(probe);
+      probe.check(heldFiles === loadedFiles, `a Blob is held after the zip was written, beside the ${loadedFiles} loaded files`);
 
       await openWith(probe, `${FOUR_TRACKS}&save-to=download`);
       const downloaded = await zipByDownload(probe, "Track stems…", sentence.downloading("Stems.zip", 3), "the stems by download");
@@ -1262,3 +1264,6 @@ const ROWS = {
 };
 
 export const ZIP_ROWS = ROWS;
+
+// What the sounds group's rows share with these.
+export { readZip, sentence as zipSentence, untilWaitedFor, wavProblem, zipByDownload, zipCommand };

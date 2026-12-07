@@ -417,7 +417,9 @@ question by keyboard, and leaving the page; a row only one browser has the means
 RUN" in the other) and **recover** (`web-app-recover-rows.mjs`: Recover rhythm from WAV, its
 recordings given through the chooser or, made by the row's script as a `Blob`, through
 `midiEvilGateGiveFile`, drafted in a worker that reads the file itself, and drafted at the
-limit). Then thirty-three negative controls in each browser, each run on the row that
+limit) and **sounds** (`web-app-sounds-rows.mjs`, under `WEB_APP_SOUNDS_TIMEOUT_SECONDS`, default
+1800: Load files… and the sound library, patches and kits given several at once through the
+chooser, each inspected in a worker of its own and held by the page for the visit). Then thirty-three negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
 (`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed` a copy of the

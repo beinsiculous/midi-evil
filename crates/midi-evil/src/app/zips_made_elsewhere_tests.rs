@@ -117,12 +117,24 @@ fn zipping(project: Project, writes: bool) -> (Harness, ScriptedFiles, ScriptedM
 }
 
 fn give_patches(harness: &mut Harness) {
-    for name in ["muted.json", "unplayed.json"] {
-        harness
-            .app
-            .document_sources
-            .insert(SourceKind::Patch, name, LEAD);
+    for (number, name) in (1..).zip(["muted.json", "unplayed.json"]) {
+        give_loaded_in_this_process(
+            &mut harness.app,
+            number,
+            SourceKind::Patch,
+            name,
+            LEAD.to_vec(),
+        );
     }
+}
+
+/// The patches `give_patches` gives, as the desktop's renderer reads them.
+fn given_patches() -> evil_render::MemorySources {
+    let mut sources = evil_render::MemorySources::default();
+    for name in ["muted.json", "unplayed.json"] {
+        sources.insert(SourceKind::Patch, name, LEAD);
+    }
+    sources
 }
 
 fn stems(harness: &mut Harness) {
@@ -483,7 +495,7 @@ fn the_zip_made_by_the_workers_own_work_holds_the_desktops_wavs() {
     for ((_, bytes), track_index) in entries.iter().zip([0, 2]) {
         let rendered = evil_render::render_project_scoped(
             &project,
-            &harness.app.document_sources,
+            &given_patches(),
             RenderScope::Track { track_index },
         )
         .unwrap();

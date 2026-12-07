@@ -9,7 +9,9 @@
 //! worker arrives as a `Blob`, kept with its job as an answer not yet read until the application
 //! asks for it, when it is held among the page's files; an answer never read goes with its job. A
 //! draft's recording is never copied: the picked file itself is posted, and the worker reads it,
-//! within a deadline that grows with the size it was picked at.
+//! within a deadline that grows with the size it was picked at. A render's loaded sound files are
+//! posted the same way, each held file once, read by the worker in the order the request counts
+//! them; and a picked sound file is inspected by a worker of its own, which reads it the same way.
 //!
 //! A zip is written by its worker into a file of the origin's private file system, which
 //! `made_zips` names and locks before the request is posted; the answer carries the figures and no
@@ -20,12 +22,13 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use evil_render::SourceKind;
 use evil_render_worker::wire;
 use midi_evil::{
     DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, FileNotMade, HeldFile,
-    HeldSound, Made, PreviewSound, RenderError, RenderHandle, RenderRequest, RenderStage,
-    RenderSuccess, RenderWorkerFailure, TempoCandidate, WorkerConversation, WorkerEvent,
-    WorkerStep, ZipBatch, ZipOrder, ZipRefusal,
+    HeldSound, InspectHandle, Inspected, Made, PreviewSound, RenderError, RenderHandle,
+    RenderRequest, RenderStage, RenderSuccess, RenderWorkerFailure, TempoCandidate,
+    WorkerConversation, WorkerEvent, WorkerStep, ZipBatch, ZipOrder, ZipRefusal,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
@@ -55,8 +58,11 @@ pub struct PageWorkers(pub egui::Context);
 impl midi_evil::RenderElsewhere for PageWorkers {
     fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle> {
         held::let_go_any();
-        Box::new(PageRender(WorkerJob::begin(
-            &render_request(request),
+        let (request, given) = render_request(request);
+        Box::new(PageRender(WorkerJob::begin_given(
+            &request,
+            given,
+            Vec::new(),
             self.0.clone(),
         )))
     }
@@ -74,8 +80,11 @@ impl midi_evil::RenderElsewhere for PageWorkers {
             FileMade::Wav | FileMade::Midi => {
                 // A WAV's or a MIDI file's request does not wait for the zips' removals.
                 wasm_bindgen_futures::spawn_local(made_zips::remove_what_is_due());
-                Box::new(PageFile(WorkerJob::begin(
-                    &file_request(request, made, String::new()),
+                let (request, given) = file_request(request, made, String::new());
+                Box::new(PageFile(WorkerJob::begin_given(
+                    &request,
+                    given,
+                    Vec::new(),
                     self.0.clone(),
                 )))
             }
@@ -129,9 +138,37 @@ pub fn draft_limits() -> wire::DraftLimits {
     limits
 }
 
-/// The wire's form of the application's request to render, which it consumes.
-pub fn render_request(request: RenderRequest) -> wire::Request {
-    let (project_text, start_tick, end_tick, files) = wire_fields(request);
+/// A zip's request between its command and its post.
+enum ZipRequest {
+    /// Its files in hand, as they are taken when it is begun.
+    Taken(WireFields),
+    /// The negative control's: its files looked for only once the store is open.
+    #[cfg(feature = "gate")]
+    NotYetTaken(RenderRequest),
+}
+
+/// A loaded file posted beside a request: the held file's `Blob`, its name, which the page says a
+/// failure to read it by, and the size it was picked at, which is all the worker may read of it.
+pub struct GivenBlob {
+    name: String,
+    file: Blob,
+    size: u64,
+}
+
+/// The loaded files posted beside a request, in the order its form counts them; or the name of
+/// the first the page no longer holds, which is the read's failure before any worker is made.
+pub type Given = Result<Vec<GivenBlob>, String>;
+
+/// The wire's form of the application's request to render, which it consumes, and the files
+/// posted beside it.
+pub fn render_request(request: RenderRequest) -> (wire::Request, Given) {
+    let WireFields {
+        project_text,
+        start_tick,
+        end_tick,
+        files,
+        given,
+    } = wire_fields(request);
     let request = wire::Request::Render {
         project_text,
         start_tick,
@@ -140,17 +177,32 @@ pub fn render_request(request: RenderRequest) -> wire::Request {
     };
     #[cfg(feature = "gate")]
     let request = crate::gate::request_in_place_of(request);
-    request
+    (request, given)
 }
 
-/// The wire's form of the application's request to make a file of `made`; a zip's is written to
-/// the private file `zip_name`. The gate's request stands in for a render's alone, so a row can
-/// keep a made file's download before it.
-pub fn file_request(request: RenderRequest, made: FileMade, zip_name: String) -> wire::Request {
-    let (project_text, start_tick, end_tick, files) = wire_fields(request);
+/// The wire's form of the application's request to make a file of `made`, and the files posted
+/// beside it; a zip's is written to the private file `zip_name`. The gate's request stands in for
+/// a render's alone, so a row can keep a made file's download before it.
+pub fn file_request(
+    request: RenderRequest,
+    made: FileMade,
+    zip_name: String,
+) -> (wire::Request, Given) {
+    file_request_of(wire_fields(request), made, zip_name)
+}
+
+/// `file_request` of fields whose files the page has already taken in hand.
+fn file_request_of(fields: WireFields, made: FileMade, zip_name: String) -> (wire::Request, Given) {
+    let WireFields {
+        project_text,
+        start_tick,
+        end_tick,
+        files,
+        given,
+    } = fields;
     #[cfg(feature = "gate")]
     crate::gate::heard_given_files(&files);
-    match made {
+    let request = match made {
         FileMade::Zip(order) => {
             let time = order.modified;
             wire::Request::RenderZip {
@@ -185,28 +237,136 @@ pub fn file_request(request: RenderRequest, made: FileMade, zip_name: String) ->
             end_tick,
             files,
         },
+    };
+    (request, given)
+}
+
+/// A request's project, range and files, in the order the wire's requests name them, and the
+/// files posted beside it.
+struct WireFields {
+    project_text: String,
+    start_tick: u64,
+    end_tick: Option<u64>,
+    /// Each posted file as the form counts it, without its bytes, which the worker reads from the
+    /// file posted beside it at the same place.
+    files: Vec<wire::GivenFile>,
+    given: Given,
+}
+
+fn wire_fields(request: RenderRequest) -> WireFields {
+    let posted = request.posted();
+    let files = posted
+        .iter()
+        .map(|file| wire::GivenFile {
+            kind: file.kind,
+            references: file
+                .references
+                .iter()
+                .map(|reference| (*reference).to_owned())
+                .collect(),
+            size: file.held.size,
+            crc: file.crc,
+            bytes: Vec::new(),
+        })
+        .collect();
+    let given = posted
+        .iter()
+        .map(|file| {
+            held_files::get(file.held.number)
+                .map(|blob| GivenBlob {
+                    name: file.held.name.clone(),
+                    file: blob,
+                    size: file.held.size,
+                })
+                .ok_or_else(|| file.held.name.clone())
+        })
+        .collect();
+    WireFields {
+        project_text: request.project_text,
+        start_tick: request.start_tick,
+        end_tick: request.end_tick,
+        files,
+        given,
     }
 }
 
-/// A request's project, range and files, in the order the wire's requests name them.
-type WireFields = (String, u64, Option<u64>, Vec<wire::GivenFile>);
+/// A picked sound file inspected in a worker of its own, as the application asks after it.
+pub struct PageInspection(WorkerJob);
 
-fn wire_fields(request: RenderRequest) -> WireFields {
-    let files = request
-        .files
-        .into_iter()
-        .map(|file| wire::GivenFile {
-            kind: file.kind,
-            reference: file.reference,
-            bytes: file.bytes,
-        })
-        .collect();
-    (
-        request.project_text,
-        request.start_tick,
-        request.end_tick,
+/// Inspects `held`, a picked file the page holds, as a sound of `kind`: posted as it is, read by
+/// the worker at the size it was picked at, within the deadlines its size sets. A file the page
+/// no longer holds is one that could not be read.
+pub fn begin_inspection(
+    held: &HeldFile,
+    kind: SourceKind,
+    wake: egui::Context,
+) -> Box<dyn InspectHandle> {
+    let Some(file) = held_files::get(held.number) else {
+        return Box::new(PageInspection(WorkerJob::failed(
+            inspection_failure(&RenderWorkerFailure::GivenFileUnread {
+                name: held.name.clone(),
+            }),
+            wake,
+        )));
+    };
+    let form = wire::encode_inspection_form(kind, &held.name, held.size);
+    #[cfg(feature = "gate")]
+    if crate::gate::bytes_read_on_the_page() {
+        crate::gate::keep_a_copy(&file);
+    }
+    #[allow(unused_mut)]
+    let mut files = vec![(file, held.size)];
+    #[allow(unused_mut)]
+    let mut conversation =
+        WorkerConversation::inspecting(evil_render_worker::BUILD_IDENTITY, &held.name, held.size);
+    // The negative control's worker reads every held file after the inspected one, and the
+    // inspection's form names the first alone.
+    #[cfg(feature = "gate")]
+    if crate::gate::pick_inspected_together() {
+        files.extend(held_files::all_but(held.number));
+        let names = files
+            .iter()
+            .map(|(_, size)| (held.name.clone(), *size))
+            .collect();
+        conversation = WorkerConversation::given(evil_render_worker::BUILD_IDENTITY, names);
+    }
+    Box::new(PageInspection(WorkerJob::start(
+        Uint8Array::from(form.as_slice()),
+        Array::new(),
         files,
-    )
+        Saying::Inspection,
+        conversation,
+        wake,
+    )))
+}
+
+impl InspectHandle for PageInspection {
+    fn answer(&mut self) -> Option<Result<Inspected, String>> {
+        Some(match self.0.outcome()? {
+            Ok(Answered::Inspected(inspection)) => Ok(Inspected {
+                name: inspection.name,
+                midi_program: inspection.midi_program,
+                send_gains: inspection.send_gains,
+                crc: inspection.crc,
+            }),
+            Ok(_) => Err(midi_evil::render_worker_failure(
+                &RenderWorkerFailure::CouldNotRead,
+            )),
+            Err(error) => Err(error.message),
+        })
+    }
+}
+
+/// Why an inspection failed, as the load's sentence gives it after the file's name.
+fn inspection_failure(why: &RenderWorkerFailure) -> RenderError {
+    RenderError {
+        stage: RenderStage::Resolution,
+        message: match why {
+            RenderWorkerFailure::GivenFileUnread { .. } => midi_evil::INSPECTION_UNREAD.to_owned(),
+            other => midi_evil::render_worker_failure(other),
+        },
+        cancelled: false,
+    }
 }
 
 /// A render as the application asks after it.
@@ -263,8 +423,18 @@ struct ZipMaking {
 impl PageZip {
     /// Removes what is due, takes the new file's lock, and only then posts the request; all of it
     /// within the start's deadline, as a worker's start is, or the zip fails as a worker that
-    /// never started does. A beginning that settles after it is let go, its file removed.
+    /// never started does. A beginning that settles after it is let go, its file removed. The
+    /// request's files are taken in hand before anything is awaited: the application may let a
+    /// file go once the request is begun, and the store may be slow to open.
     fn begin(request: RenderRequest, order: ZipOrder, wake: egui::Context) -> Box<dyn FileHandle> {
+        #[cfg(feature = "gate")]
+        let request = if crate::gate::zip_files_taken_once_begun() {
+            ZipRequest::NotYetTaken(request)
+        } else {
+            ZipRequest::Taken(wire_fields(request))
+        };
+        #[cfg(not(feature = "gate"))]
+        let request = ZipRequest::Taken(wire_fields(request));
         let making = Rc::new(RefCell::new(ZipMaking {
             job: None,
             zip: None,
@@ -336,14 +506,22 @@ impl PageZip {
     }
 
     fn post(
-        request: RenderRequest,
+        request: ZipRequest,
         order: ZipOrder,
         zip: &PrivateZip,
         wake: egui::Context,
     ) -> WorkerJob {
-        let wire_request = file_request(request, FileMade::Zip(order), zip.name().to_owned());
+        // The match has a second arm in the gate's build alone.
+        #[allow(clippy::infallible_destructuring_match)]
+        let fields = match request {
+            ZipRequest::Taken(fields) => fields,
+            #[cfg(feature = "gate")]
+            ZipRequest::NotYetTaken(request) => wire_fields(request),
+        };
+        let (wire_request, given) =
+            file_request_of(fields, FileMade::Zip(order), zip.name().to_owned());
         let beside = made_zips::posted_beside(zip).unwrap_or_default();
-        WorkerJob::begin_beside(&wire_request, beside, wake)
+        WorkerJob::begin_given(&wire_request, given, beside, wake)
     }
 
     fn settle(
@@ -550,6 +728,8 @@ pub enum Answered {
         size: u64,
     },
     ZipRefused(wire::ZipRefusal),
+    /// A picked sound file's inspection.
+    Inspected(wire::Inspection),
 }
 
 /// A made file's answer as it arrived: what its sentence needs, and its `Blob`.
@@ -558,7 +738,7 @@ pub struct UnreadFile {
     file: Outliving,
 }
 
-/// One worker's render or draft, from its making to its end.
+/// One worker's render, draft or inspection, from its making to its end.
 pub struct WorkerJob(Rc<RefCell<Job>>);
 
 struct Job {
@@ -569,11 +749,10 @@ struct Job {
     request: Option<(Uint8Array, Array)>,
     /// What is posted beside the request: a zip's private file, and the gate's asks of it.
     beside: Vec<(&'static str, JsValue)>,
-    /// A draft's recording: the picked file, posted beside the request and never copied, until
-    /// posted; and its name and the size it was picked at for as long as the job lasts.
-    recording: Option<Blob>,
-    recording_name: Option<String>,
-    recording_size: u64,
+    /// The files posted beside the request and never copied, a draft's recording or a render's
+    /// loaded files, each with the size it was picked at, until posted.
+    files: Vec<(Blob, u64)>,
+    saying: Saying,
     outcome: Option<Result<Answered, RenderError>>,
     /// Asked for a frame when the outcome is set, so the application takes it at its next frame
     /// rather than at its next idle repaint.
@@ -583,6 +762,16 @@ struct Job {
     /// Callbacks the job ended from inside: none is dropped while it may be running, so each
     /// waits here for the next asking or the job's own drop.
     retired: Vec<Box<dyn Any>>,
+}
+
+/// Whose failures a job says, and in whose words.
+enum Saying {
+    /// A render's, after "Could not render audio: ".
+    Render,
+    /// A draft's, in its recording's name.
+    Draft { recording_name: String },
+    /// An inspection's, after the file's name in the load's sentence.
+    Inspection,
 }
 
 struct Listeners {
@@ -610,30 +799,77 @@ impl WorkerJob {
     /// Makes the worker for `request`, whose bytes are copied now, and listens to it; `wake` is
     /// asked for a frame when it has an outcome. A worker the browser will not make is the
     /// render's failure at once.
+    #[cfg(feature = "gate")]
     pub fn begin(request: &wire::Request, wake: egui::Context) -> Self {
-        Self::begin_beside(request, Vec::new(), wake)
+        Self::begin_given(request, Ok(Vec::new()), Vec::new(), wake)
     }
 
-    /// As `begin`, with `beside` posted beside the request.
-    pub fn begin_beside(
+    /// As `begin`, with the loaded files `given` and `beside` posted beside the request. A file
+    /// the page no longer holds fails the render before any worker is made.
+    pub fn begin_given(
         request: &wire::Request,
+        given: Given,
         beside: Vec<(&'static str, JsValue)>,
         wake: egui::Context,
     ) -> Self {
+        let given = match given {
+            Ok(given) => given,
+            Err(name) => {
+                return Self::failed(
+                    failure(&RenderWorkerFailure::GivenFileUnread { name }),
+                    wake,
+                );
+            }
+        };
         let encoded = wire::encode_request(request);
         let buffers = Array::new();
-        for buffer in &encoded.buffers {
-            buffers.push(&Uint8Array::from(*buffer));
+        // A render's only buffers are its files' bytes, which the page never holds: its form is
+        // written without them, and the worker reads each file posted beside it in their place.
+        if given.is_empty() {
+            for buffer in &encoded.buffers {
+                buffers.push(&Uint8Array::from(*buffer));
+            }
         }
+        #[cfg(feature = "gate")]
+        if crate::gate::copy_kept_per_play() {
+            for file in &given {
+                crate::gate::keep_a_copy(&file.file);
+            }
+        }
+        let conversation = WorkerConversation::given(
+            evil_render_worker::BUILD_IDENTITY,
+            given
+                .iter()
+                .map(|file| (file.name.clone(), file.size))
+                .collect(),
+        );
         let job = Self::start(
             Uint8Array::from(encoded.form.as_slice()),
             buffers,
-            None,
-            WorkerConversation::new(evil_render_worker::BUILD_IDENTITY),
+            given
+                .into_iter()
+                .map(|file| (file.file, file.size))
+                .collect(),
+            Saying::Render,
+            conversation,
             wake,
         );
         job.0.borrow_mut().beside = beside;
         job
+    }
+
+    /// A job failed before any worker was made, its outcome `error`.
+    fn failed(error: RenderError, wake: egui::Context) -> Self {
+        let job = Self::job(
+            Uint8Array::new_with_length(0),
+            Array::new(),
+            Vec::new(),
+            Saying::Render,
+            WorkerConversation::new(evil_render_worker::BUILD_IDENTITY),
+            wake,
+        );
+        job.borrow_mut().settle(Err(error));
+        Self(job)
     }
 
     /// Makes a draft's worker, to be posted `file`, held as `recording`, beside a request that
@@ -655,37 +891,47 @@ impl WorkerJob {
         Self::start(
             Uint8Array::from(form.as_slice()),
             Array::new(),
-            Some((file.clone(), recording)),
+            vec![(file.clone(), recording.size)],
+            Saying::Draft {
+                recording_name: recording.name.clone(),
+            },
             WorkerConversation::drafting(evil_render_worker::BUILD_IDENTITY, recording.size),
             wake,
         )
     }
 
-    fn start(
+    fn job(
         form: Uint8Array,
         buffers: Array,
-        recording: Option<(Blob, &HeldFile)>,
+        files: Vec<(Blob, u64)>,
+        saying: Saying,
         conversation: WorkerConversation,
         wake: egui::Context,
-    ) -> Self {
-        let (file, recording_name, recording_size) = match recording {
-            Some((file, held)) => (Some(file), Some(held.name.clone()), held.size),
-            None => (None, None, 0),
-        };
-        let job = Rc::new(RefCell::new(Job {
+    ) -> Rc<RefCell<Job>> {
+        Rc::new(RefCell::new(Job {
             conversation,
             worker: None,
             request: Some((form, buffers)),
             beside: Vec::new(),
-            recording: file,
-            recording_name,
-            recording_size,
+            files,
+            saying,
             outcome: None,
             wake,
             listeners: None,
             deadline: None,
             retired: Vec::new(),
-        }));
+        }))
+    }
+
+    fn start(
+        form: Uint8Array,
+        buffers: Array,
+        files: Vec<(Blob, u64)>,
+        saying: Saying,
+        conversation: WorkerConversation,
+        wake: egui::Context,
+    ) -> Self {
+        let job = Self::job(form, buffers, files, saying, conversation, wake);
         match make_worker() {
             Ok(worker) => {
                 let listeners = listen(&job, &worker);
@@ -756,21 +1002,46 @@ impl Job {
         }
         match job.conversation.hear(event) {
             WorkerStep::SendRequest => job.send_request(weak),
-            // Started on a draft: the read's own deadline, which grows with the recording.
+            // Started on what it reads: the read's own deadline, which grows with what is read,
+            // and for an inspection one for the whole of its work, which grows with it too.
             WorkerStep::Wait if started && job.conversation.is_reading() => {
                 job.clear_deadline();
-                let read = midi_evil::read_deadline(
-                    std::time::Duration::from_millis(start_deadline_milliseconds() as u64),
-                    job.recording_size,
-                );
-                job.arm_deadline(weak, read.as_millis().try_into().unwrap_or(i32::MAX));
+                let machine =
+                    std::time::Duration::from_millis(start_deadline_milliseconds() as u64);
+                let size = job.conversation.reading_bytes();
+                let deadline = match job.saying {
+                    Saying::Inspection => midi_evil::inspection_deadline(machine, size),
+                    Saying::Render | Saying::Draft { .. } => {
+                        midi_evil::read_deadline(machine, size)
+                    }
+                };
+                job.arm_deadline(weak, deadline.as_millis().try_into().unwrap_or(i32::MAX));
             }
-            WorkerStep::Wait if started || was_reading => job.clear_deadline(),
+            WorkerStep::Wait if matches!(job.saying, Saying::Inspection) => {}
+            WorkerStep::Wait if started || (was_reading && !job.conversation.is_reading()) => {
+                job.clear_deadline()
+            }
             WorkerStep::Wait => {}
-            WorkerStep::ReadAnswer => job.settle(answer.map_or_else(
-                || Err(failure(&RenderWorkerFailure::CouldNotRead)),
-                read_answer,
-            )),
+            WorkerStep::ReadAnswer => {
+                let outcome = match answer.map_or_else(
+                    || Err(failure(&RenderWorkerFailure::CouldNotRead).into()),
+                    read_answer,
+                ) {
+                    // The worker's place is the request's count; the page knows the name there.
+                    Err(Unanswered::FileChanged { place }) => {
+                        Err(job.failure(&RenderWorkerFailure::GivenFileUnread {
+                            name: job
+                                .conversation
+                                .given_name(place)
+                                .unwrap_or_default()
+                                .to_owned(),
+                        }))
+                    }
+                    Err(Unanswered::Failed(error)) => Err(error),
+                    Ok(answered) => Ok(answered),
+                };
+                job.settle(outcome);
+            }
             WorkerStep::Fail(why) => {
                 let failed = job.failure(&why);
                 job.settle(Err(failed));
@@ -778,15 +1049,17 @@ impl Job {
         }
     }
 
-    /// A failure of this job's worker: a draft's in its recording's name.
+    /// A failure of this job's worker: a draft's in its recording's name, an inspection's as the
+    /// load's sentence gives it.
     fn failure(&self, why: &RenderWorkerFailure) -> RenderError {
-        match &self.recording_name {
-            Some(name) => RenderError {
+        match &self.saying {
+            Saying::Draft { recording_name } => RenderError {
                 stage: RenderStage::Render,
-                message: midi_evil::draft_worker_failure(name, why),
+                message: midi_evil::draft_worker_failure(recording_name, why),
                 cancelled: false,
             },
-            None => failure(why),
+            Saying::Inspection => inspection_failure(why),
+            Saying::Render => failure(why),
         }
     }
 
@@ -808,18 +1081,30 @@ impl Job {
             posted = posted.and_then(|_| Reflect::set(&message, &name.into(), &value));
         }
         // A `Blob` is posted as it is, not transferred: it crosses without its bytes being copied.
-        if let Some(file) = self.recording.take() {
-            posted = posted
-                .and_then(|_| Reflect::set(&message, &"file".into(), &file))
-                .and_then(|_| {
-                    Reflect::set(
-                        &message,
-                        &"size".into(),
-                        &JsValue::from_f64(self.recording_size as f64),
-                    )
-                });
+        if !self.files.is_empty() {
+            let files = Array::new();
+            for (file, size) in std::mem::take(&mut self.files) {
+                let entry = Object::new();
+                posted = posted
+                    .and_then(|_| Reflect::set(&entry, &"file".into(), &file))
+                    .and_then(|_| {
+                        Reflect::set(&entry, &"size".into(), &JsValue::from_f64(size as f64))
+                    });
+                files.push(&entry);
+            }
+            posted = posted.and_then(|_| Reflect::set(&message, &"files".into(), &files));
             #[cfg(feature = "gate")]
-            if let Some(stand_in) = crate::gate::read_stand_in() {
+            if crate::gate::crc_uncompared() {
+                posted = posted
+                    .and_then(|_| Reflect::set(&message, &"crcUncompared".into(), &true.into()));
+            }
+            // The gate's stand-ins for a read are the draft's: a render's and an inspection's
+            // files are read by the same function, which the draft's rows hold to its bounds.
+            #[cfg(feature = "gate")]
+            if let Some(stand_in) = matches!(self.saying, Saying::Draft { .. })
+                .then(crate::gate::read_stand_in)
+                .flatten()
+            {
                 posted = posted
                     .and_then(|_| Reflect::set(&message, &"readStandIn".into(), &stand_in.into()));
             }
@@ -903,7 +1188,7 @@ impl Job {
         crate::gate::worker_ending();
         worker.terminate();
         self.request = None;
-        self.recording = None;
+        self.files.clear();
     }
 }
 
@@ -1024,11 +1309,24 @@ fn answer_arrays(data: &JsValue) -> Option<AnswerArrays> {
     })
 }
 
+/// Why an answer is no outcome of its own: a given file that is not what was inspected, by its
+/// place, which only the job can name; or a failure.
+enum Unanswered {
+    FileChanged { place: usize },
+    Failed(RenderError),
+}
+
+impl From<RenderError> for Unanswered {
+    fn from(error: RenderError) -> Self {
+        Self::Failed(error)
+    }
+}
+
 /// The answer read: a render's sound held where it arrived and its meters' blocks let go, since
 /// no surface the browser shows reads them; a made file held as the `Blob` it arrived as, once it
-/// is the size the form says; a draft, or the limit it was refused at; or the failure the work
-/// returned.
-fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
+/// is the size the form says; a draft, or the limit it was refused at; an inspection; or the
+/// failure the work returned.
+fn read_answer(arrays: AnswerArrays) -> Result<Answered, Unanswered> {
     let lengths = wire::AnswerBuffers {
         left: arrays.left.length() as usize,
         right: arrays.right.length() as usize,
@@ -1070,14 +1368,16 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, RenderError> {
                 file: Outliving::new(file),
             }))
         }
-        wire::AnswerForm::Failed(failed) => Err(RenderError {
+        wire::AnswerForm::Inspected(inspection) => Ok(Answered::Inspected(inspection)),
+        wire::AnswerForm::FileChanged { place } => Err(Unanswered::FileChanged { place }),
+        wire::AnswerForm::Failed(failed) => Err(Unanswered::Failed(RenderError {
             stage: match failed.stage {
                 wire::FailureStage::Resolution => RenderStage::Resolution,
                 wire::FailureStage::Render => RenderStage::Render,
             },
             message: failed.message,
             cancelled: failed.cancelled,
-        }),
+        })),
     }
 }
 
@@ -1182,9 +1482,14 @@ pub fn held_success(rendered: wire::RenderedForm, number: u64) -> RenderSuccess 
     }
 }
 
+/// A render's failure; a loaded file it could not read is one at resolution, as a file not given
+/// is.
 fn failure(why: &RenderWorkerFailure) -> RenderError {
     RenderError {
-        stage: RenderStage::Render,
+        stage: match why {
+            RenderWorkerFailure::GivenFileUnread { .. } => RenderStage::Resolution,
+            _ => RenderStage::Render,
+        },
         message: midi_evil::render_worker_failure(why),
         cancelled: false,
     }

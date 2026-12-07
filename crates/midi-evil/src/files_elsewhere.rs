@@ -15,7 +15,10 @@
 //! made — is held the same way, and written or downloaded as the held file it is, so its bytes
 //! never pass through the application.
 
+use evil_render::SourceKind;
+
 pub use crate::file_names::{PROJECT_KINDS, project_file_name};
+use crate::instruments::SoundKind;
 use crate::render_elsewhere::LocalTime;
 
 /// The most bytes of a project the browser opens: the largest measured size whose open, in the
@@ -52,6 +55,16 @@ pub const RECOVER_LIMIT_BYTES: u64 = 64 * 1_048_576;
 /// out of memory. Under today's bytes no recording reaches it, since one byte a frame is the least
 /// a WAV takes.
 pub const RECOVER_LIMIT_FRAMES: u64 = 30 * 60 * 48_000;
+
+/// The most bytes of a patch or a kit the browser loads, refused by its picked size before it is
+/// read. Measured in both browsers with kits and sample-oscillator patches of 32, 64 and 128 MiB,
+/// each inspected and then played in a song at the track-minutes' limit: at 64 MiB both kinds
+/// play with the worker within its estimate, the browser's growth mostly the song's own; at
+/// 128 MiB a patch's render is over its estimate.
+pub const LOADED_LIMIT_BYTES: u64 = 64 * 1_048_576;
+
+/// The most files one Load files… takes; a pick of more is refused whole.
+pub const LOADED_PICK_LIMIT: usize = 64;
 
 /// Whether a Standard MIDI File holds more than `limit` tracks, counted as the importer reads
 /// them: inside a `RIFF` file's `RMID` form if it is one, past chunks it does not know, and every
@@ -124,7 +137,15 @@ pub enum FileKind {
     Midi,
     Wav,
     Zip,
+    /// A synth patch, loaded into the sound library.
+    Patch,
+    /// A drum kit, loaded into the sound library.
+    Kit,
 }
+
+/// The one extension each kind of sound is picked by, as the desktop's dialog filters it.
+const PATCH_EXTENSIONS: [&str; 1] = [SoundKind::Synth.extension()];
+const KIT_EXTENSIONS: [&str; 1] = [SoundKind::Kit.extension()];
 
 impl FileKind {
     /// The extensions a file of this kind is picked by, the first the one a place is given.
@@ -134,6 +155,8 @@ impl FileKind {
             Self::Midi => &["mid", "midi"],
             Self::Wav => &["wav"],
             Self::Zip => &["zip"],
+            Self::Patch => &PATCH_EXTENSIONS,
+            Self::Kit => &KIT_EXTENSIONS,
         }
     }
 
@@ -144,16 +167,26 @@ impl FileKind {
             Self::Midi => "Standard MIDI File",
             Self::Wav => "WAV audio",
             Self::Zip => "Zip archive",
+            Self::Patch => SoundKind::Synth.label(),
+            Self::Kit => SoundKind::Kit.label(),
         }
     }
 
     /// The media type a picker filters a place by.
     pub fn media_type(self) -> &'static str {
         match self {
-            Self::Project => "application/json",
+            Self::Project | Self::Patch | Self::Kit => "application/json",
             Self::Midi => "audio/midi",
             Self::Wav => "audio/wav",
             Self::Zip => "application/zip",
+        }
+    }
+
+    /// The kind a sound of `kind` is picked as.
+    pub fn of_sound(kind: SoundKind) -> Self {
+        match kind {
+            SoundKind::Synth => Self::Patch,
+            SoundKind::Kit => Self::Kit,
         }
     }
 
@@ -175,6 +208,16 @@ pub trait FilesElsewhere {
     /// Begins one pick of one file of `kind`. Dropping the handle ends the pick: a file chosen
     /// afterwards goes nowhere.
     fn pick(&mut self, kind: FileKind) -> Box<dyn PickHandle>;
+
+    /// Begins one pick of any number of files of `kind`, answered with `Picked::Several`. Every
+    /// file of it is let go by the front end when the handle is dropped before its answer is
+    /// taken; once taken, each is the application's to let go.
+    fn pick_several(&mut self, kind: FileKind) -> Box<dyn PickHandle>;
+
+    /// Begins an inspection of `file` as a sound of `kind`: read where it is inspected, never in
+    /// the application, and parsed as a render's loader parses it. Dropping the handle ends the
+    /// inspection; the file stays held.
+    fn inspect(&mut self, file: &HeldFile, kind: SourceKind) -> Box<dyn InspectHandle>;
 
     /// Begins reading at most `at_most` bytes of `file`, from its start.
     fn read(&mut self, file: &HeldFile, at_most: u64) -> Box<dyn ReadHandle>;
@@ -211,7 +254,27 @@ pub struct HeldFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Picked {
     Picked(HeldFile),
+    /// What a pick of several files chose, in the order the browser lists them.
+    Several(Vec<HeldFile>),
     Cancelled,
+}
+
+/// What an inspection learned of a picked patch or kit: the name inside it, what assigning a
+/// patch copies to its instrument — nothing, for a kit — and the CRC-32 of the bytes it read,
+/// which every render it is given to checks its bytes against.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inspected {
+    pub name: String,
+    pub midi_program: Option<u8>,
+    pub send_gains: [f32; evil_synth::SEND_COUNT],
+    pub crc: u32,
+}
+
+/// One inspection begun.
+pub trait InspectHandle {
+    /// Nothing yet, then once what was learned, or why the file is refused: the loader's words,
+    /// or the reading's.
+    fn answer(&mut self) -> Option<Result<Inspected, String>>;
 }
 
 /// One pick begun.
@@ -385,6 +448,14 @@ impl FilesElsewhere for () {
         Box::new(Settled(Some(Picked::Cancelled)))
     }
 
+    fn pick_several(&mut self, _kind: FileKind) -> Box<dyn PickHandle> {
+        Box::new(Settled(Some(Picked::Cancelled)))
+    }
+
+    fn inspect(&mut self, _file: &HeldFile, _kind: SourceKind) -> Box<dyn InspectHandle> {
+        Box::new(Settled(Some(Err("there is no file to read".to_owned()))))
+    }
+
     fn read(&mut self, _file: &HeldFile, _at_most: u64) -> Box<dyn ReadHandle> {
         Box::new(Settled(Some(ReadAnswer::Failed(
             "there is no file to read".to_owned(),
@@ -413,6 +484,12 @@ struct Settled<Answer>(Option<Answer>);
 
 impl PickHandle for Settled<Picked> {
     fn answer(&mut self) -> Option<Picked> {
+        self.0.take()
+    }
+}
+
+impl InspectHandle for Settled<Result<Inspected, String>> {
+    fn answer(&mut self) -> Option<Result<Inspected, String>> {
         self.0.take()
     }
 }
@@ -516,5 +593,10 @@ mod tests {
         assert!(!FileKind::Midi.names("é.mïd"));
         assert!(FileKind::Project.names("song.RMP"));
         assert_eq!(FileKind::Wav.extensions(), &["wav"]);
+        assert!(FileKind::Patch.names("Lead.JSON"));
+        assert!(!FileKind::Patch.names("lead.txt"));
+        assert!(FileKind::Kit.names("drums.evilkit"));
+        assert!(!FileKind::Kit.names("drums.json"));
+        assert_eq!(FileKind::of_sound(SoundKind::Kit), FileKind::Kit);
     }
 }

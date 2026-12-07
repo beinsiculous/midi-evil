@@ -13,10 +13,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use eframe::egui;
+use evil_render::SourceKind;
 use midi_evil::{
-    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, LocalTime, PickHandle, Picked,
-    ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants,
-    SavesBy, unchanged_since_chosen, unchanged_since_written,
+    AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, InspectHandle, LocalTime,
+    PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace,
+    SaveTo, SaveWants, SavesBy, unchanged_since_chosen, unchanged_since_written,
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -143,6 +144,23 @@ impl PageFiles {
             context: self.context.clone(),
         }
     }
+
+    /// A pick of one file of `kind`, or of `several` at once.
+    fn pick_of(&self, kind: FileKind, several: bool) -> Box<dyn PickHandle> {
+        let state = Rc::new(RefCell::new(PickState {
+            several,
+            ..PickState::default()
+        }));
+        if let Err(error) = begin_pick(&state, kind.extensions(), self.wake()) {
+            log::warn!("a pick could not begin: {}", cause(&error));
+            state.borrow_mut().answer = Some(Picked::Cancelled);
+        }
+        #[cfg(feature = "gate")]
+        WAITING_PICK.with(|waiting| {
+            *waiting.borrow_mut() = Some((Rc::downgrade(&state), self.wake()));
+        });
+        Box::new(PagePick(state))
+    }
 }
 
 /// Asks the application for a frame when something it waits for has settled.
@@ -191,16 +209,15 @@ fn cause(error: &JsValue) -> String {
 
 impl FilesElsewhere for PageFiles {
     fn pick(&mut self, kind: FileKind) -> Box<dyn PickHandle> {
-        let state = Rc::new(RefCell::new(PickState::default()));
-        if let Err(error) = begin_pick(&state, kind.extensions(), self.wake()) {
-            log::warn!("a pick could not begin: {}", cause(&error));
-            state.borrow_mut().answer = Some(Picked::Cancelled);
-        }
-        #[cfg(feature = "gate")]
-        WAITING_PICK.with(|waiting| {
-            *waiting.borrow_mut() = Some((Rc::downgrade(&state), self.wake()));
-        });
-        Box::new(PagePick(state))
+        self.pick_of(kind, false)
+    }
+
+    fn pick_several(&mut self, kind: FileKind) -> Box<dyn PickHandle> {
+        self.pick_of(kind, true)
+    }
+
+    fn inspect(&mut self, file: &HeldFile, kind: SourceKind) -> Box<dyn InspectHandle> {
+        crate::worker::begin_inspection(file, kind, self.context.clone())
     }
 
     fn read(&mut self, file: &HeldFile, at_most: u64) -> Box<dyn ReadHandle> {
@@ -294,6 +311,8 @@ type Listener = (&'static str, Closure<dyn FnMut()>);
 
 #[derive(Default)]
 struct PickState {
+    /// Several files may be chosen at once, and all of them are the answer.
+    several: bool,
     answer: Option<Picked>,
     /// Answered, or its handle dropped: a later change goes nowhere.
     ended: bool,
@@ -325,6 +344,7 @@ fn begin_pick(state: &Rc<RefCell<PickState>>, kinds: &[&str], wake: Wake) -> Res
         .create_element("input")?
         .dyn_into::<HtmlInputElement>()?;
     input.set_type("file");
+    input.set_multiple(state.borrow().several);
     let accept: Vec<String> = kinds.iter().map(|kind| format!(".{kind}")).collect();
     input.set_accept(&accept.join(","));
     input.set_attribute("hidden", "")?;
@@ -337,15 +357,19 @@ fn begin_pick(state: &Rc<RefCell<PickState>>, kinds: &[&str], wake: Wake) -> Res
         let (state, input, wake) = (Rc::downgrade(state), input.clone(), wake.clone());
         Closure::<dyn FnMut()>::new(move || {
             let Some(state) = state.upgrade() else { return };
-            let file = input.files().and_then(|files| files.get(0));
-            settle_pick(&state, file, &wake);
+            let files = input.files().map_or_else(Vec::new, |files| {
+                (0..files.length())
+                    .filter_map(|index| files.get(index))
+                    .collect()
+            });
+            settle_pick(&state, files, &wake);
         })
     };
     let cancelled = {
         let (state, wake) = (Rc::downgrade(state), wake);
         Closure::<dyn FnMut()>::new(move || {
             if let Some(state) = state.upgrade() {
-                settle_pick(&state, None, &wake);
+                settle_pick(&state, Vec::new(), &wake);
             }
         })
     };
@@ -360,27 +384,46 @@ fn begin_pick(state: &Rc<RefCell<PickState>>, kinds: &[&str], wake: Wake) -> Res
     Ok(())
 }
 
-fn settle_pick(state: &Rc<RefCell<PickState>>, file: Option<web_sys::File>, wake: &Wake) {
-    if state.borrow().ended {
+/// The pick answered with `files`, as chosen: none is a cancel, and a pick of one holds only the
+/// first.
+fn settle_pick(state: &Rc<RefCell<PickState>>, files: Vec<web_sys::File>, wake: &Wake) {
+    let (ended, several) = {
+        let pick = state.borrow();
+        (pick.ended, pick.several)
+    };
+    if ended {
         return;
     }
-    let held = file.map(|file| HeldFile {
-        name: file.name(),
-        size: file.size() as u64,
-        number: held_files::hold(file.into()),
-    });
+    let held: Vec<HeldFile> = files
+        .into_iter()
+        .take(if several { usize::MAX } else { 1 })
+        .map(|file| HeldFile {
+            name: file.name(),
+            size: file.size() as u64,
+            number: held_files::hold(file.into()),
+        })
+        .collect();
     settle_pick_with(state, held, wake);
 }
 
-fn settle_pick_with(state: &Rc<RefCell<PickState>>, held: Option<HeldFile>, wake: &Wake) {
+/// The pick answered with `held`, files the page now holds; a pick already ended lets them go.
+fn settle_pick_with(state: &Rc<RefCell<PickState>>, held: Vec<HeldFile>, wake: &Wake) {
     let mut pick = state.borrow_mut();
     if pick.ended {
-        if let Some(file) = held {
+        for file in held {
             held_files::let_go(file.number);
         }
         return;
     }
-    let answer = held.map_or(Picked::Cancelled, Picked::Picked);
+    let answer = if held.is_empty() {
+        Picked::Cancelled
+    } else if pick.several {
+        Picked::Several(held)
+    } else {
+        held.into_iter()
+            .next()
+            .map_or(Picked::Cancelled, Picked::Picked)
+    };
     pick.end();
     give_the_canvas_focus();
     settle_into(true, &mut pick.answer, answer, wake);
@@ -411,8 +454,14 @@ impl Drop for PagePick {
         let mut pick = self.0.borrow_mut();
         pick.end();
         // A file chosen but never asked for is let go with its pick.
-        if let Some(Picked::Picked(file)) = pick.answer.take() {
-            held_files::let_go(file.number);
+        match pick.answer.take() {
+            Some(Picked::Picked(file)) => held_files::let_go(file.number),
+            Some(Picked::Several(files)) => {
+                for file in files {
+                    held_files::let_go(file.number);
+                }
+            }
+            Some(Picked::Cancelled) | None => {}
         }
         pick.listeners.clear();
     }
@@ -1385,7 +1434,7 @@ pub fn give_file(blob: Blob, name: String, size: Option<f64>) -> bool {
         size: size.unwrap_or_else(|| blob.size()) as u64,
         number: held_files::hold(blob),
     };
-    settle_pick_with(&state, Some(held), &wake);
+    settle_pick_with(&state, vec![held], &wake);
     true
 }
 

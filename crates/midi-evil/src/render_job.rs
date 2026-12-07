@@ -414,6 +414,7 @@ impl RenderError {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_render(stage: RenderStage, error: evil_render::Error) -> Self {
         fn is_cancellation(error: &evil_render::Error) -> bool {
             match error {
@@ -758,7 +759,12 @@ impl RenderJob {
             Work::Elsewhere(_) if self.cancellation.is_cancelled() => {
                 Some(Err(RenderError::cancelled(RenderStage::Render)))
             }
-            Work::Elsewhere(handle) => handle.get_mut().answer(),
+            Work::Elsewhere(handle) => handle.get_mut().answer().map(|answer| {
+                answer.map_err(|mut error| {
+                    error.message = crate::speech::sounds::with_the_remedy(&error.message);
+                    error
+                })
+            }),
             #[cfg(not(target_arch = "wasm32"))]
             Work::Here { receiver, .. } => {
                 let result = match receiver.try_recv() {

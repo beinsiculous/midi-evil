@@ -329,6 +329,14 @@ pub fn gate_marker() -> String {
     GATE_MARKER.to_owned()
 }
 
+/// Whether the next requests' given files are parsed without their CRC-32 compared: the gate's
+/// negative control for a loaded file rewritten at its own length.
+#[cfg(feature = "gate")]
+#[wasm_bindgen]
+pub fn set_crc_uncompared(uncompared: bool) {
+    crate::work::leave_crc_uncompared(uncompared);
+}
+
 /// What the gate asks the next zips to do wrong, by the names of its stand-ins and its negative
 /// controls, separated by commas: `fail-entry-N` fails the render of the plan's entry N, counted
 /// from one, and `panic-entry-N` panics as it reaches it; `crc-of-zeros`, `size-wrong-in-the-directory`, `bytes-limit-unheld`,

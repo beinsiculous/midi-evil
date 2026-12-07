@@ -1,17 +1,30 @@
 //! What a worker does with a request it has read: a render resolved and rendered exactly as the
 //! application's own render job does it on the desktop, a WAV of that render's mix as the desktop
 //! writes one, a Standard MIDI File as the desktop exports one, or a recovery draft made exactly as
-//! the desktop makes one from a file, within the limits the page names; and a zip of the track
-//! stems or the arrangement parts, written to a sink as it is made. It holds nothing between
-//! requests.
+//! the desktop makes one from a file, within the limits the page names; a zip of the track
+//! stems or the arrangement parts, written to a sink as it is made; and a picked patch or kit
+//! inspected as a render's loader would read it. It holds nothing between requests. A given file
+//! is checked against the CRC-32 its inspection counted before anything parses it.
+
+use std::sync::Arc;
 
 use evil_project::Project;
-use evil_render::{MemorySources, RenderCancellation, RenderSnapshot};
+use evil_render::{MemorySources, RenderCancellation, RenderSnapshot, SourceKind};
 
 use crate::wire::{
-    Answer, DraftFigures, DraftLimits, DraftRefusal, Failure, FailureStage, GivenFile, MadeFigures,
-    MadeKind, Request, TempoCandidate,
+    Answer, DraftFigures, DraftLimits, DraftRefusal, Failure, FailureStage, GivenFile, Inspection,
+    MadeFigures, MadeKind, Request, TempoCandidate,
 };
+
+/// The most bytes of a name an inspection answers with: more than any list shows whole. A sound
+/// whose name is longer is refused, so what the page is told stays small whatever the file holds.
+pub const INSPECTED_NAME_LIMIT_BYTES: usize = 256;
+
+/// The most bytes of a loader's refusal an inspection answers with, cut on a character's boundary.
+pub const INSPECTION_REFUSAL_LIMIT_BYTES: usize = 1024;
+
+/// What an inspection says of a sound whose name is longer than `INSPECTED_NAME_LIMIT_BYTES`.
+pub const NAME_TOO_LONG: &str = "its name is longer than the browser lists";
 
 mod zip_batch;
 
@@ -58,18 +71,23 @@ pub fn answer(request: Request) -> Answer {
             end_tick,
             files,
         } => render(&project_text, start_tick, end_tick, files)
-            .map_or_else(Answer::Failed, Answer::Rendered),
+            .map_or_else(Answer::from, Answer::Rendered),
         Request::RenderWav {
             project_text,
             start_tick,
             end_tick,
             files,
-        } => render_wav(&project_text, start_tick, end_tick, files).unwrap_or_else(Answer::Failed),
+        } => render_wav(&project_text, start_tick, end_tick, files).unwrap_or_else(Answer::from),
         Request::ExportMidi {
             project_text,
             files,
             ..
-        } => export_midi(&project_text, files).unwrap_or_else(Answer::Failed),
+        } => export_midi(&project_text, files).unwrap_or_else(Answer::from),
+        Request::Inspect {
+            kind,
+            file_name,
+            bytes,
+        } => inspect(kind, &file_name, bytes),
         Request::Draft {
             file_name,
             recording,
@@ -91,26 +109,98 @@ fn render(
     start_tick: u64,
     end_tick: Option<u64>,
     files: Vec<GivenFile>,
-) -> Result<evil_render::RenderOutput, Failure> {
+) -> Result<evil_render::RenderOutput, Unmade> {
     let project = Project::from_json(project_text)
-        .map_err(|error| failure(FailureStage::Resolution, error))?;
-    let snapshot = RenderSnapshot::with_range(project, sources_of(files), start_tick, end_tick);
+        .map_err(|error| failed(FailureStage::Resolution, error))?;
+    let sources = sources_of(files).map_err(Unmade::FileChanged)?;
+    let snapshot = RenderSnapshot::with_range(project, sources, start_tick, end_tick);
     // Nothing cancels a render here: the page cancels one by ending the worker.
     let cancellation = RenderCancellation::default();
     snapshot
         .resolve(&cancellation)
-        .map_err(|error| failure(FailureStage::Resolution, error))?;
+        .map_err(|error| failed(FailureStage::Resolution, error))?;
     evil_render::render_snapshot_range(&snapshot, start_tick, end_tick, &cancellation)
-        .map_err(|error| failure(FailureStage::Render, error))
+        .map_err(|error| failed(FailureStage::Render, error))
 }
 
-/// The files given, as the sources a render or an export reads.
-fn sources_of(files: Vec<GivenFile>) -> MemorySources {
+/// The gate's negative control that parses a given file without comparing its CRC-32.
+#[cfg(feature = "gate")]
+static CRC_UNCOMPARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has the next requests' given files parsed without their CRC-32 compared, or compared again.
+#[cfg(feature = "gate")]
+pub fn leave_crc_uncompared(uncompared: bool) {
+    CRC_UNCOMPARED.store(uncompared, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn crc_compared() -> bool {
+    #[cfg(feature = "gate")]
+    return !CRC_UNCOMPARED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "gate"))]
+    true
+}
+
+/// The files given, as the sources a render or an export reads, each file's bytes held once
+/// under every reference it serves; or the place of the first file whose bytes' CRC-32 is not
+/// the one its inspection counted, found before anything is parsed.
+fn sources_of(files: Vec<GivenFile>) -> Result<MemorySources, usize> {
     let mut sources = MemorySources::default();
-    for file in files {
-        sources.insert(file.kind, file.reference, file.bytes);
+    for (place, file) in files.into_iter().enumerate() {
+        if crc_compared() && crate::crc::crc32(&file.bytes) != file.crc {
+            return Err(place);
+        }
+        let bytes: Arc<[u8]> = file.bytes.into();
+        for reference in file.references {
+            sources.insert(file.kind, reference, Arc::clone(&bytes));
+        }
     }
-    sources
+    Ok(sources)
+}
+
+/// What a picked file is, read as a render's loader reads it: its name and, for a patch, what
+/// assigning it copies, with the CRC-32 of its bytes; or the loader's refusal in its own words,
+/// cut at `INSPECTION_REFUSAL_LIMIT_BYTES`. The bytes are let go before the name is answered.
+fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
+    // The loaders read through the sources, so the file is given under its own name, which their
+    // refusals quote; a name that would be read as a built-in sound's is given as no file's.
+    let crc = crate::crc::crc32(&bytes);
+    let mut sources = MemorySources::default();
+    let reference = if evil_render::is_built_in(kind, file_name) {
+        match kind {
+            SourceKind::Patch => "picked.json",
+            SourceKind::Kit => "picked.evilkit",
+        }
+    } else {
+        file_name
+    };
+    sources.insert(kind, reference, bytes);
+    let loaded = match kind {
+        SourceKind::Patch => evil_render::load_patch(reference, &sources)
+            .map(|patch| (patch.name, patch.midi_program, patch.send_gains)),
+        SourceKind::Kit => evil_render::load_drum_kit(reference, &sources)
+            .map(|kit| (kit.name, None, [0.0; evil_synth::SEND_COUNT])),
+    };
+    drop(sources);
+    match loaded {
+        Ok((name, _, _)) if name.len() > INSPECTED_NAME_LIMIT_BYTES => {
+            Answer::Failed(failure(FailureStage::Resolution, NAME_TOO_LONG))
+        }
+        Ok((name, midi_program, send_gains)) => Answer::Inspected(Inspection {
+            name,
+            midi_program,
+            send_gains,
+            crc,
+        }),
+        Err(error) => {
+            let mut message = error.to_string();
+            let mut end = message.len().min(INSPECTION_REFUSAL_LIMIT_BYTES);
+            while !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message.truncate(end);
+            Answer::Failed(failure(FailureStage::Resolution, message))
+        }
+    }
 }
 
 /// The range rendered, and its mix encoded as the desktop's WAV is, the channels let go before
@@ -120,12 +210,12 @@ fn render_wav(
     start_tick: u64,
     end_tick: Option<u64>,
     files: Vec<GivenFile>,
-) -> Result<Answer, Failure> {
+) -> Result<Answer, Unmade> {
     let output = render(project_text, start_tick, end_tick, files)?;
     let bytes = output
         .sound
         .to_wav_bytes_with_cancellation(&RenderCancellation::default())
-        .map_err(|error| failure(FailureStage::Render, error))?;
+        .map_err(|error| failed(FailureStage::Render, error))?;
     Ok(Answer::Made {
         figures: MadeFigures {
             kind: MadeKind::Wav,
@@ -142,11 +232,12 @@ fn render_wav(
 
 /// The project's Standard MIDI File, as the desktop's Export MIDI makes it, over the files given.
 /// A failure is the export's, in its own words.
-fn export_midi(project_text: &str, files: Vec<GivenFile>) -> Result<Answer, Failure> {
+fn export_midi(project_text: &str, files: Vec<GivenFile>) -> Result<Answer, Unmade> {
     let project = Project::from_json(project_text)
-        .map_err(|error| failure(FailureStage::Resolution, error))?;
-    let report = evil_exports::export_native_project(&project, &sources_of(files))
-        .map_err(|error| failure(FailureStage::Render, error))?;
+        .map_err(|error| failed(FailureStage::Resolution, error))?;
+    let sources = sources_of(files).map_err(Unmade::FileChanged)?;
+    let report = evil_exports::export_native_project(&project, &sources)
+        .map_err(|error| failed(FailureStage::Render, error))?;
     Ok(Answer::Made {
         figures: MadeFigures {
             kind: MadeKind::Midi,
@@ -218,6 +309,27 @@ fn draft(
                 .collect(),
         },
     })
+}
+
+/// The answer of a failure.
+/// Why a request's work ended without what it was to make: a failure in its own words, or the
+/// place of a given file whose bytes are not what was inspected.
+enum Unmade {
+    Failed(Failure),
+    FileChanged(usize),
+}
+
+impl From<Unmade> for Answer {
+    fn from(unmade: Unmade) -> Self {
+        match unmade {
+            Unmade::Failed(failure) => Answer::Failed(failure),
+            Unmade::FileChanged(place) => Answer::FileChanged { place },
+        }
+    }
+}
+
+fn failed(stage: FailureStage, error: impl std::fmt::Display) -> Unmade {
+    Unmade::Failed(failure(stage, error))
 }
 
 fn failure(stage: FailureStage, error: impl std::fmt::Display) -> Failure {

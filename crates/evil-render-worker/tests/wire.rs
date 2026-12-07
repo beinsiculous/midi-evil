@@ -63,16 +63,8 @@ const NATIVE_ONLY_AUTOMATION: &str =
 
 fn files() -> Vec<GivenFile> {
     vec![
-        GivenFile {
-            kind: SourceKind::Patch,
-            reference: "lead.json".to_owned(),
-            bytes: LEAD.to_vec(),
-        },
-        GivenFile {
-            kind: SourceKind::Kit,
-            reference: "drums.evilkit".to_owned(),
-            bytes: DRUMS.to_vec(),
-        },
+        GivenFile::new(SourceKind::Patch, "lead.json", LEAD.to_vec()),
+        GivenFile::new(SourceKind::Kit, "drums.evilkit", DRUMS.to_vec()),
     ]
 }
 
@@ -850,11 +842,11 @@ fn a_muted_track_on_a_patch_file_given_exports_to_the_recorded_native_bytes() {
     .unwrap();
     assert_eq!(native.data, MISSING_PATCH_MUTED_EXPORT);
     // The file the browser gate's export of `missing-patch-muted`, given the patch, is held to.
-    let given = vec![GivenFile {
-        kind: SourceKind::Patch,
-        reference: "patches/missing.json".to_owned(),
-        bytes: LEAD.to_vec(),
-    }];
+    let given = vec![GivenFile::new(
+        SourceKind::Patch,
+        "patches/missing.json",
+        LEAD.to_vec(),
+    )];
     let Answer::Made { bytes, .. } = exported(MISSING_PATCH_MUTED, given) else {
         panic!("the export of the muted patch's project failed");
     };

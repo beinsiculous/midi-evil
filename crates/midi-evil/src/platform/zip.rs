@@ -12,8 +12,9 @@
 use evil_project::{Part, Pattern, Project, Track};
 
 use super::{
-    EACH_TRACK_MEBIBYTES_A_MINUTE, LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE,
-    REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes,
+    EACH_TRACK_MEBIBYTES_A_MINUTE, KIT_TRACK_MEBIBYTES, KIT_TRACK_MEBIBYTES_A_MINUTE,
+    LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE, REQUEST_TIMES_OVER,
+    WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes, plays_a_kit,
     uses_voice_controller_index, voice_controller_count,
 };
 use crate::render_elsewhere::ZipBatch;
@@ -164,6 +165,7 @@ impl ZipEstimate {
         for (track_index, track) in candidates {
             let estimated = !(broken.muted_tracks_left_out && track.muted);
             let uses_controller_index = uses_voice_controller_index(project, track);
+            let kit = plays_a_kit(project, track);
             let (stem_bytes, track_slug) = stem_name_bytes(track_index, &track.name);
             let parts = track.parts.iter().map(|part| {
                 let (facts, laid_out) = facts_of(part);
@@ -221,7 +223,7 @@ impl ZipEstimate {
                     let bytes = timing.minutes_to(bound_tick) * WAV_BYTES_A_MINUTE;
                     estimate.count(name_bytes, bytes, events, &mut all_events);
                     if estimated {
-                        estimate.charge(&timing, 0, bound_tick, events, voice_controllers);
+                        estimate.charge(&timing, 0, bound_tick, events, voice_controllers, kit);
                     }
                 }
                 ZipBatch::Parts => {
@@ -257,6 +259,7 @@ impl ZipEstimate {
                                 facts.bound_tick,
                                 facts.events,
                                 facts.voice_controllers,
+                                kit,
                             );
                         }
                     }
@@ -295,7 +298,7 @@ impl ZipEstimate {
 
     /// Charges the worker for an entry rendered alone from the song's start to `bound_tick`,
     /// keeping the sound from `kept_from_tick`: the WAV's terms, one track the longest and the
-    /// only one, no silence past it.
+    /// only one, no silence past it, and a kit's own cost when it plays one.
     fn charge(
         &mut self,
         timing: &PreparedTiming,
@@ -303,10 +306,17 @@ impl ZipEstimate {
         bound_tick: u64,
         events: u64,
         voice_controllers: u64,
+        kit: bool,
     ) {
         let length = timing.minutes_to(bound_tick);
         let kept = (length - timing.minutes_to(kept_from_tick)).max(0.0);
+        let kit_mebibytes = if kit {
+            KIT_TRACK_MEBIBYTES_A_MINUTE * length + KIT_TRACK_MEBIBYTES
+        } else {
+            0.0
+        };
         let mebibytes = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * length
+            + kit_mebibytes
             + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
             + ZIP_WORKER_BASE_MEBIBYTES
             + controller_index_mebibytes(voice_controllers);
@@ -671,6 +681,25 @@ mod tests {
     }
 
     #[test]
+    fn a_kits_stem_is_charged_a_kits_cost_beside_a_synths() {
+        let mut project = project();
+        let length = 3 * 60 * 2 * 480;
+        add_track(
+            &mut project,
+            "Lead",
+            Track {
+                notes: vec![note(0, length)],
+                ..Track::default()
+            },
+        );
+        let synth = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
+        project.instruments[0] = Instrument::drum_kit("Kit", "maxwell");
+        let kit = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
+        let expected = KIT_TRACK_MEBIBYTES_A_MINUTE * minutes(length) + KIT_TRACK_MEBIBYTES;
+        assert!((kit - synth - expected).abs() < 1e-9, "{kit} {synth}");
+    }
+
+    #[test]
     fn a_stem_is_refused_from_about_seven_minutes_of_its_track_muted_or_not() {
         for muted in [false, true] {
             for (minutes_long, fits) in [(7, true), (8, false)] {
@@ -703,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn the_request_is_charged_three_times_over_to_the_costliest_entry() {
+    fn the_request_is_charged_four_and_a_half_times_over_to_the_costliest_entry() {
         let mut project = project();
         add_track(
             &mut project,
@@ -756,13 +785,19 @@ mod tests {
         project.tracks[track].instrument = project
             .add_instrument(Instrument::drum_kit("Drums", "maxwell"))
             .unwrap();
+        let kit_stem = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
+        let kit_part = estimate(&project, ZipBatch::Parts).costliest_entry_mebibytes;
+        // A kit costs more than the plain synth, but no index: the same kit without them costs
+        // the same.
+        project.tracks[track].controllers.clear();
+        project.patterns[pattern].controllers.clear();
         assert_eq!(
             estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes,
-            plain_stem
+            kit_stem
         );
         assert_eq!(
             estimate(&project, ZipBatch::Parts).costliest_entry_mebibytes,
-            plain_part
+            kit_part
         );
     }
 

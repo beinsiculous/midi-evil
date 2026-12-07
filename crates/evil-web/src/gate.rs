@@ -12,7 +12,7 @@
 //! - `first-request`: the first render's request made the worker's `panic`, `exhaust-memory` or
 //!   `never-start` instead, or `fill-memory`, which writes every page of a mebibyte at a time
 //!   until an allocation fails and says how far it got;
-//! - `give=large-kit`: the application given a kit of about 32 MiB, named `large.evilkit`;
+//! - `give=large-kit`: the application given a kit of about 32 MiB, loaded as `large.evilkit`;
 //!   `generate=`, a project in place of a fixture: `notes-N`, N notes in one minute;
 //!   `parts-20000-of-20000-notes`, a pattern of 20,000 notes in 20,000 parts;
 //!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it; and
@@ -20,7 +20,9 @@
 //!   shapes, each said where it is made, `zip-dense-P-N-C`, P parts of one N-note pattern over C
 //!   changes of tempo, `zip-repeats-P-N-T-L`, P parts L ticks long from bar 101 of one N-note
 //!   pattern T ticks long, and `zip-shared-long-name-P-K`, P parts on a track named by K KiB;
-//!   `give=patch`: the application given a synth patch file, named `patches/missing.json`;
+//!   `give=patch`: the application given a synth patch file, loaded as `missing.json`, which
+//!   satisfies `patches/missing.json`; each given file is held by the page and inspected on its
+//!   own thread, and is a loaded file from then on, as one picked through Load files… is;
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
 //!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` post a recording,
 //!   as a `Blob`, to a worker for its recovery draft;
@@ -77,7 +79,20 @@
 //!   `muted-track-left-out-of-the-estimate`, `time-read-when-the-place-is-ready`,
 //!   `pattern-read-for-every-part`, `zip-beside-an-unsettled-write`, `events-bound-skipped`,
 //!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work` and
-//!   `names-slugged-for-every-entry`. The
+//!   `names-slugged-for-every-entry`; the sound files' `files-control=` the application's
+//!   `files-sizes-ignored`, `file-counted-once`, `posted-file-left-out`,
+//!   `reference-compared-whole`, `reference-split-on-slash-alone`, `loaded-emptied-at-adoption`,
+//!   `reference-rewritten-where-satisfied`, `assigned-to-the-selected`,
+//!   `inspection-not-ended-at-cancel`, `refused-files-kept`, `forgetting-keeps-the-file`,
+//!   `chooser-is-an-operation`, `storage-written`, `aliases-are-choices`,
+//!   `waiting-requests-files-let-go`, `export-gathers-every-instrument` and
+//!   `gathered-by-mute-alone`, and the page's `crc-not-compared`, whose
+//!   worker parses a loaded file without comparing its CRC-32,
+//!   `pick-inspected-in-one-request`, whose inspection's worker is given every file the page
+//!   holds, `bytes-read-on-the-page`, whose page reads each inspected file into the application's
+//!   memory and keeps it, `copy-kept-per-play`, whose page does so with every file each
+//!   render is given, and `zip-files-taken-once-begun`, whose zip looks for its files only once
+//!   its store is open; the bundle publishes how many sound files are loaded. The
 //!   page's `midiEvilGateSweepsEnded()` counts the sweeps of the made zips' directory ended, the
 //!   start's and each before a made file begins; its `midiEvilGateMoveClock(milliseconds)` moves
 //!   its wall clock ahead, as
@@ -295,6 +310,16 @@ struct Settings {
     draft_text_bytes: Option<u64>,
     draft_read: Option<String>,
     draft_control: Option<String>,
+    /// The negative control whose worker parses a loaded file without comparing its CRC-32.
+    crc_uncompared: bool,
+    /// The negative control whose inspection's worker is given every file the page holds.
+    pick_inspected_together: bool,
+    /// The negative control whose page reads each inspected file and keeps its bytes.
+    bytes_read_on_the_page: bool,
+    /// The negative control whose page reads every file a render is given and keeps its bytes.
+    copy_kept_per_play: bool,
+    /// The negative control whose zip looks for its files only once its store is open.
+    zip_files_taken_once_begun: bool,
 }
 
 /// A route in progress, and what it has found.
@@ -352,6 +377,10 @@ pub fn application(
     if query(&search, "shows").as_deref() == Some("desktop") {
         midi_evil::StudioApp::show_what_the_desktop_shows(&creation.egui_ctx);
     }
+    if let Some(refusal) = given_where_nothing_reads_it(&search) {
+        canvas.set_attribute("data-gate-refused", &refusal)?;
+        return Err(refusal.into());
+    }
     let settings = Settings {
         deadline_milliseconds: query(&search, "deadline-ms").and_then(|value| value.parse().ok()),
         frames_between_slices: query(&search, "hand-over-every")
@@ -363,6 +392,15 @@ pub fn application(
         draft_text_bytes: query(&search, "draft-text-bytes").and_then(|value| value.parse().ok()),
         draft_read: query(&search, "draft-read"),
         draft_control: query(&search, "draft-control"),
+        crc_uncompared: query(&search, "files-control").as_deref() == Some("crc-not-compared"),
+        pick_inspected_together: query(&search, "files-control").as_deref()
+            == Some("pick-inspected-in-one-request"),
+        bytes_read_on_the_page: query(&search, "files-control").as_deref()
+            == Some("bytes-read-on-the-page"),
+        copy_kept_per_play: query(&search, "files-control").as_deref()
+            == Some("copy-kept-per-play"),
+        zip_files_taken_once_begun: query(&search, "files-control").as_deref()
+            == Some("zip-files-taken-once-begun"),
     };
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
@@ -417,19 +455,21 @@ pub fn application(
     };
     match query(&search, "give").as_deref() {
         Some("large-kit") => {
-            let (sources, bytes) = large_kit()?;
-            canvas.set_attribute("data-gate-given-bytes", &bytes.to_string())?;
-            app.give_files_for_the_gate(sources);
+            let bytes = large_kit()?;
+            canvas.set_attribute("data-gate-given-bytes", &bytes.len().to_string())?;
+            give_loaded(
+                &mut app,
+                evil_render::SourceKind::Kit,
+                "large.evilkit",
+                bytes,
+            )?;
         }
-        Some("patch") => {
-            let mut sources = evil_render::MemorySources::default();
-            sources.insert(
-                evil_render::SourceKind::Patch,
-                "patches/missing.json",
-                HELD_PATCH,
-            );
-            app.give_files_for_the_gate(sources);
-        }
+        Some("patch") => give_loaded(
+            &mut app,
+            evil_render::SourceKind::Patch,
+            "missing.json",
+            HELD_PATCH.to_vec(),
+        )?,
         _ => {}
     }
     let mut app = app.keeping_files_elsewhere(Box::new(crate::files::PageFiles::new(
@@ -470,6 +510,25 @@ pub fn application(
         ROUTE.with(|current| *current.borrow_mut() = Some(route));
     }
     Ok(app)
+}
+
+/// The refusal of a query that gives the application a loaded file beside a road that renders on
+/// the page's own thread: a loaded file's bytes are never on the page, so the road could only
+/// fail as a sound it cannot find, which would hide what the row asked of it.
+fn given_where_nothing_reads_it(search: &str) -> Option<String> {
+    let given = query(search, "give")?;
+    let road = if query(search, "render").as_deref() == Some("in-place") {
+        "render=in-place"
+    } else if query(search, "route").as_deref() == Some("equal-to-in-place") {
+        "route=equal-to-in-place"
+    } else if query(search, "files-control").as_deref() == Some("export-on-the-page") {
+        "files-control=export-on-the-page"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "the gate refuses give={given} beside {road}: a road in place reads no loaded file"
+    ))
 }
 
 /// What the query asks the page's files to do in place of the browser's own.
@@ -550,6 +609,23 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "tempo-bound-skipped" => FilesBroken::TempoBoundSkipped,
         "events-left-out-of-the-tempo-work" => FilesBroken::EventsLeftOutOfTheTempoWork,
         "names-slugged-for-every-entry" => FilesBroken::NamesSluggedForEveryEntry,
+        "files-sizes-ignored" => FilesBroken::FilesSizesIgnored,
+        "file-counted-once" => FilesBroken::FileCountedOnce,
+        "posted-file-left-out" => FilesBroken::PostedFileLeftOut,
+        "reference-compared-whole" => FilesBroken::ReferenceComparedWhole,
+        "reference-split-on-slash-alone" => FilesBroken::ReferenceSplitOnSlashAlone,
+        "loaded-emptied-at-adoption" => FilesBroken::LoadedEmptiedAtAdoption,
+        "reference-rewritten-where-satisfied" => FilesBroken::ReferenceRewrittenWhereSatisfied,
+        "assigned-to-the-selected" => FilesBroken::AssignedToTheSelected,
+        "inspection-not-ended-at-cancel" => FilesBroken::InspectionNotEndedAtCancel,
+        "refused-files-kept" => FilesBroken::RefusedFilesKept,
+        "forgetting-keeps-the-file" => FilesBroken::ForgettingKeepsTheFile,
+        "chooser-is-an-operation" => FilesBroken::ChooserIsAnOperation,
+        "storage-written" => FilesBroken::StorageWritten,
+        "aliases-are-choices" => FilesBroken::AliasesAreChoices,
+        "waiting-requests-files-let-go" => FilesBroken::WaitingRequestsFilesLetGo,
+        "export-gathers-every-instrument" => FilesBroken::ExportGathersEveryInstrument,
+        "gathered-by-mute-alone" => FilesBroken::GatheredByMuteAlone,
         _ => return None,
     })
 }
@@ -659,6 +735,10 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     );
     bridge.set_attribute("data-held-sounds", held::count().to_string());
     bridge.set_attribute("data-held-files", crate::held_files::count().to_string());
+    bridge.set_attribute(
+        "data-loaded-files",
+        app.loaded_files_for_the_gate().to_string(),
+    );
     let (kept_places, abandoned_writes) = crate::files::kept_and_abandoned();
     bridge.set_attribute("data-kept-places", kept_places.to_string());
     bridge.set_attribute("data-abandoned-writes", abandoned_writes.to_string());
@@ -752,6 +832,9 @@ fn equal_to_in_place(outcome: Result<Answered, RenderError>, request: wire::Requ
         }
         Ok(Answered::Made(_) | Answered::MadeInStore { .. } | Answered::ZipRefused(_)) => {
             return "differ: the worker answered a file".to_owned();
+        }
+        Ok(Answered::Inspected(_)) => {
+            return "differ: the worker answered an inspection".to_owned();
         }
         Err(error) => return format!("differ: the worker failed: {error}"),
     };
@@ -1260,12 +1343,13 @@ fn many_entries(name: &str) -> Result<evil_project::Project, evil_project::Error
             (padding_notes as f64 * NEAR_THE_OPEN_LIMIT_BYTES as f64 / saved_bytes) as u64;
     }
     // The part's estimate, as platform/zip.rs makes it: 106.2 MiB a minute to its bound, two
-    // more, and three times the request, which is the project as the application sends it.
+    // more, and four and a half times the request, which is the project as the application
+    // sends it.
     let request_mebibytes = serde_json::to_string(&project)
         .map(|text| text.len())
         .unwrap_or(NEAR_THE_OPEN_LIMIT_BYTES) as f64
         / 1_048_576.0;
-    let minutes = (768.0 - 3.0 - 2.0 - 3.0 * request_mebibytes) / 106.2;
+    let minutes = (768.0 - 3.0 - 2.0 - 4.5 * request_mebibytes) / 106.2;
     let bound_ticks = (minutes * TICKS_A_MINUTE as f64) as u64;
     // The last part repeats the beat to its bound, the beat's note a beat past its end: a synth
     // note lasts at most a minute.
@@ -1419,9 +1503,45 @@ fn many_notes(name: &str, notes: u64) -> Result<String, JsValue> {
         .map_err(|error| error.to_string())?)
 }
 
-/// A kit of sixteen pads whose file is about 32 MiB, as `large.evilkit`, and its size. Each pad
+/// Holds `bytes` as the page holds a file picked under `name`, inspects it as a worker does but on
+/// the page's own thread, and loads it into the application: what Load files… of that file comes
+/// to, without a chooser or a worker.
+fn give_loaded(
+    app: &mut midi_evil::StudioApp,
+    kind: evil_render::SourceKind,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<(), JsValue> {
+    let held = HeldFile {
+        number: crate::held_files::hold(blob_of(&bytes)?),
+        name: name.to_owned(),
+        size: bytes.len() as u64,
+    };
+    match evil_render_worker::work::answer(wire::Request::Inspect {
+        kind,
+        file_name: name.to_owned(),
+        bytes,
+    }) {
+        wire::Answer::Inspected(inspection) => {
+            app.give_loaded_file_for_the_gate(
+                kind,
+                held,
+                midi_evil::Inspected {
+                    name: inspection.name,
+                    midi_program: inspection.midi_program,
+                    send_gains: inspection.send_gains,
+                    crc: inspection.crc,
+                },
+            );
+            Ok(())
+        }
+        _ => Err(format!("the gate's {name} is no sound file").into()),
+    }
+}
+
+/// A kit of sixteen pads whose file is about 32 MiB, to be given as `large.evilkit`. Each pad
 /// plays half a second of its long sample, so its render is short whatever the file's size.
-fn large_kit() -> Result<(evil_render::MemorySources, usize), JsValue> {
+fn large_kit() -> Result<Vec<u8>, JsValue> {
     let mut kit = evil_beats::DrumKit::empty("Large");
     for (index, pad) in kit.pads.iter_mut().enumerate() {
         let samples = (0..190_000)
@@ -1435,14 +1555,10 @@ fn large_kit() -> Result<(evil_render::MemorySources, usize), JsValue> {
         voice.playback_end_frame = Some(24_000);
         *pad = Some(evil_beats::KitPad::new(voice));
     }
-    let bytes = kit
+    Ok(kit
         .to_json()
         .map_err(|error| error.to_string())?
-        .into_bytes();
-    let size = bytes.len();
-    let mut sources = evil_render::MemorySources::default();
-    sources.insert(evil_render::SourceKind::Kit, "large.evilkit", bytes);
-    Ok((sources, size))
+        .into_bytes())
 }
 
 /// Ten minutes of `pulse.wav`'s kind of recording: a decaying click every half second, 22,050
@@ -1506,7 +1622,10 @@ pub fn worker_ending() {
 /// The references a made file's request gives its worker, sorted and joined by new lines: a row
 /// reads which files went with it.
 pub fn heard_given_files(files: &[wire::GivenFile]) {
-    let mut references: Vec<&str> = files.iter().map(|file| file.reference.as_str()).collect();
+    let mut references: Vec<&str> = files
+        .iter()
+        .flat_map(|file| file.references.iter().map(String::as_str))
+        .collect();
     references.sort_unstable();
     LAST_GIVEN.with(|given| *given.borrow_mut() = Some(references.join("\n")));
 }
@@ -1592,6 +1711,51 @@ pub fn read_stand_in() -> Option<&'static str> {
     });
     // The negative control reads whole only a read no row has asked something else of.
     asked.or_else(|| draft_control_is("read-unbounded").then_some("whole"))
+}
+
+/// Whether a render's worker is to parse its loaded files without comparing their CRC-32.
+pub fn crc_uncompared() -> bool {
+    SETTINGS.with(|settings| settings.borrow().crc_uncompared)
+}
+
+/// Whether an inspection's worker is to be given every file the page holds, as a pick's files
+/// inspected in one request would be.
+pub fn pick_inspected_together() -> bool {
+    SETTINGS.with(|settings| settings.borrow().pick_inspected_together)
+}
+
+/// Whether the page is to read each inspected file into the application's memory, as a page that
+/// read a sound file's bytes itself would.
+pub fn bytes_read_on_the_page() -> bool {
+    SETTINGS.with(|settings| settings.borrow().bytes_read_on_the_page)
+}
+
+/// Whether the page is to read every file a render is given and keep it, as a page that copied
+/// the file for each Play would.
+pub fn copy_kept_per_play() -> bool {
+    SETTINGS.with(|settings| settings.borrow().copy_kept_per_play)
+}
+
+/// Whether a zip is to look for its files only once its store is open, as a zip that took them
+/// after its first wait would.
+pub fn zip_files_taken_once_begun() -> bool {
+    SETTINGS.with(|settings| settings.borrow().zip_files_taken_once_begun)
+}
+
+thread_local! {
+    /// The copies those two negative controls keep, never let go.
+    static KEPT_COPIES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `file`'s bytes read on the page and kept in the application's memory.
+pub fn keep_a_copy(file: &Blob) {
+    let read = file.array_buffer();
+    spawn_local(async move {
+        if let Ok(buffer) = JsFuture::from(read).await {
+            let bytes = Uint8Array::new(&buffer).to_vec();
+            KEPT_COPIES.with(|kept| kept.borrow_mut().push(bytes));
+        }
+    });
 }
 
 pub fn draft_cancel_leaves_the_worker() -> bool {
@@ -1731,29 +1895,30 @@ struct RendersInPlace;
 impl midi_evil::RenderElsewhere for RendersInPlace {
     fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle> {
         held::let_go_any();
-        let answer = match evil_render_worker::work::answer(crate::worker::render_request(request))
-        {
-            wire::Answer::Rendered(output) => {
-                let channels = Channels {
-                    left: Float32Array::from(output.sound.left.as_slice()),
-                    right: Float32Array::from(output.sound.right.as_slice()),
-                };
-                let encoded = wire::encode_answer(wire::Answer::Rendered(output));
-                let lengths = wire::AnswerBuffers {
-                    left: encoded.left.len(),
-                    right: encoded.right.len(),
-                    meter_blocks: encoded.meter_blocks.len(),
-                };
-                match wire::decode_answer(&encoded.form, lengths).map(|decoded| decoded.form) {
-                    Ok(wire::AnswerForm::Rendered(rendered)) => {
-                        Ok(crate::worker::held_success(rendered, held::hold(channels)))
+        // A loaded file's bytes are never on the page: a render needing one fails in place.
+        let answer =
+            match evil_render_worker::work::answer(crate::worker::render_request(request).0) {
+                wire::Answer::Rendered(output) => {
+                    let channels = Channels {
+                        left: Float32Array::from(output.sound.left.as_slice()),
+                        right: Float32Array::from(output.sound.right.as_slice()),
+                    };
+                    let encoded = wire::encode_answer(wire::Answer::Rendered(output));
+                    let lengths = wire::AnswerBuffers {
+                        left: encoded.left.len(),
+                        right: encoded.right.len(),
+                        meter_blocks: encoded.meter_blocks.len(),
+                    };
+                    match wire::decode_answer(&encoded.form, lengths).map(|decoded| decoded.form) {
+                        Ok(wire::AnswerForm::Rendered(rendered)) => {
+                            Ok(crate::worker::held_success(rendered, held::hold(channels)))
+                        }
+                        _ => Err(in_place_failure("the render in place could not be read")),
                     }
-                    _ => Err(in_place_failure("the render in place could not be read")),
                 }
-            }
-            wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
-            _ => Err(in_place_failure("a render answered something else")),
-        };
+                wire::Answer::Failed(failure) => Err(in_place_failure(&failure.message)),
+                _ => Err(in_place_failure("a render answered something else")),
+            };
         Box::new(AnsweredInPlace(Some(answer)))
     }
 
@@ -1787,11 +1952,9 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
 /// A file made in the command's own frame, its bytes in the application's memory: what the
 /// worker took out of the page, put back for the negative control that shows a row would see it.
 fn file_made_in_place(request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
-    let answer = match evil_render_worker::work::answer(crate::worker::file_request(
-        request,
-        made,
-        String::new(),
-    )) {
+    let answer = match evil_render_worker::work::answer(
+        crate::worker::file_request(request, made, String::new()).0,
+    ) {
         wire::Answer::Made { figures, bytes } => blob_of(&bytes)
             .map(|file| crate::worker::held_made(figures, file))
             .map_err(|_| in_place_failure("the file made in place could not be held")),
@@ -1842,8 +2005,11 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
             return self.workers.begin_file(request, made);
         }
         if self.through_memory && made == FileMade::Wav {
-            Box::new(WavThroughMemory(WorkerJob::begin(
-                &crate::worker::render_request(request),
+            let (request, given) = crate::worker::render_request(request);
+            Box::new(WavThroughMemory(WorkerJob::begin_given(
+                &request,
+                given,
+                Vec::new(),
                 self.workers.0.clone(),
             )))
         } else {

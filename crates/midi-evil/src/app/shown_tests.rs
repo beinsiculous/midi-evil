@@ -7,7 +7,7 @@ use super::test_harness::*;
 use super::*;
 
 /// The names of what the browser leaves out, as the desktop draws them.
-const LEFT_OUT: [&str; 13] = [
+const LEFT_OUT: [&str; 12] = [
     "MIXER",
     "SYNTH",
     "KEYBOARD",
@@ -20,7 +20,6 @@ const LEFT_OUT: [&str; 13] = [
     "Mixer & FX",
     "Automation",
     "Relink MIDI…",
-    "Load files…",
 ];
 
 fn drum_and_synth_project() -> Project {

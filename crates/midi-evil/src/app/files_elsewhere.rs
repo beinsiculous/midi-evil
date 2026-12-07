@@ -36,9 +36,14 @@ use crate::files_elsewhere::{
 use crate::platform::ZipLimits;
 use crate::speech::files::{self as said, Reading, SaveEnding};
 
+mod loaded;
+mod loading;
 mod making;
 mod recovering;
 
+use loaded::Matching;
+pub(super) use loaded::{LoadedFile, LoadedFiles, last_component};
+use loading::Loading;
 pub(super) use making::FileToMake;
 use making::MakingFile;
 use recovering::{Drafting, Recovery};
@@ -94,6 +99,44 @@ pub enum Broken {
     EventsLeftOutOfTheTempoWork,
     /// A zip's estimate makes every entry's name, slugging a shared name once an entry.
     NamesSluggedForEveryEntry,
+    /// A render's estimate leaves out the sizes of the files it is given.
+    FilesSizesIgnored,
+    /// A render's estimate counts a given file once, however many instruments parse it.
+    FileCountedOnce,
+    /// A render's estimate counts a given file only for the instruments that parse it, and not
+    /// for its being posted.
+    PostedFileLeftOut,
+    /// A reference is satisfied only by a loaded file named as the whole reference.
+    ReferenceComparedWhole,
+    /// A reference's last component is what follows its last `/`, never a `\`.
+    ReferenceSplitOnSlashAlone,
+    /// The loaded files are let go when a document is adopted.
+    LoadedEmptiedAtAdoption,
+    /// Assigning a loaded file writes its bare name even where the reference already names it.
+    ReferenceRewrittenWhereSatisfied,
+    /// A load's first file is assigned to whatever track is selected when its inspections end.
+    AssignedToTheSelected,
+    /// The transport's cancel leaves a load's inspection running.
+    InspectionNotEndedAtCancel,
+    /// A file refused at the pick, or replaced by a later one, is kept held.
+    RefusedFilesKept,
+    /// Forgetting a library entry keeps its loaded file held.
+    ForgettingKeepsTheFile,
+    /// A load is an operation from its button, its chooser included.
+    ChooserIsAnOperation,
+    /// The library's user sounds are written to the browser's storage.
+    StorageWritten,
+    /// Every reference a loaded file satisfies is a choice of its own, and Next may reach an
+    /// alias of the current sound.
+    AliasesAreChoices,
+    /// A file forgotten or replaced is let go though a request waiting to start sends it.
+    WaitingRequestsFilesLetGo,
+    /// A MIDI export sends every instrument's file, a kit's and an unused one's among them,
+    /// though the export reads only the patches its tracks name.
+    ExportGathersEveryInstrument,
+    /// A render of a range sends every unmuted track's file, though the worker resolves only the
+    /// tracks with something to play before the range's end.
+    GatheredByMuteAlone,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -104,8 +147,8 @@ pub(super) const MACHINE_DEADLINE: Duration = Duration::from_secs(30);
 /// The document's files as the platform keeps them elsewhere, and the work under way on them.
 pub(super) struct FilesKeptElsewhere {
     seam: Box<dyn FilesElsewhere>,
-    /// A chooser still open, and whether its file, once picked, is to be opened or imported.
-    pick: Option<(Reading, Box<dyn PickHandle>)>,
+    /// A chooser still open, and what its file, once picked, is for.
+    pick: Option<(Picking, Box<dyn PickHandle>)>,
     operation: Option<Operation>,
     /// A file picked while a save or a file being made was under way, read or asked about once
     /// that has ended.
@@ -132,6 +175,18 @@ pub(super) struct FilesKeptElsewhere {
     /// to: the browser's own, or the gate's, shrunk.
     pub(super) zip_limits: ZipLimits,
     pub(super) worker_zip_limits: ZipLimits,
+    /// The sound files loaded this visit, across documents.
+    loaded: LoadedFiles,
+    /// Files no longer loaded that a request gathered and waiting to start still sends: each is
+    /// let go once none does.
+    waiting_to_let_go: Vec<HeldFile>,
+}
+
+/// What a chooser's files are for: one to open, import or recover from, or sounds to load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picking {
+    One(Reading),
+    Sounds(crate::instruments::SoundKind),
 }
 
 enum Operation {
@@ -140,6 +195,7 @@ enum Operation {
     Save(Saving),
     MakeFile(MakingFile),
     Draft(Drafting),
+    Load(Loading),
 }
 
 impl Operation {
@@ -151,6 +207,7 @@ impl Operation {
             Self::Save(saving) => said::still_saving(&saving.name),
             Self::MakeFile(making) => making.refusal(),
             Self::Draft(drafting) => drafting.refusal(),
+            Self::Load(_) => crate::speech::sounds::STILL_LOADING.to_owned(),
         }
     }
 }
@@ -282,7 +339,14 @@ impl FilesKeptElsewhere {
             deadline: MACHINE_DEADLINE,
             zip_limits: ZipLimits::default(),
             worker_zip_limits: ZipLimits::default(),
+            loaded: LoadedFiles::default(),
+            waiting_to_let_go: Vec::new(),
         }
+    }
+
+    /// The sound files loaded this visit.
+    pub(super) fn loaded(&self) -> &LoadedFiles {
+        &self.loaded
     }
 
     /// How this platform saves now, for the help and the sentences: asked each time, since a
@@ -323,7 +387,10 @@ impl FilesKeptElsewhere {
     /// its pick dropped, its read ignored, its file let go. A chooser open for a recording stays,
     /// since a recording is never a document's.
     fn end_any_open(&mut self) {
-        if !matches!(self.pick, Some((Reading::Recording, _))) {
+        if matches!(
+            self.pick,
+            Some((Picking::One(Reading::Open | Reading::Import), _))
+        ) {
             self.pick = None;
         }
         if let Some((_, file)) = self.picked_meanwhile.take() {
@@ -360,8 +427,30 @@ impl StudioApp {
 
     pub(super) fn keep_files_elsewhere(&mut self, files: Box<dyn FilesElsewhere>) {
         let name = self.files.name.take();
+        let loaded = std::mem::take(&mut self.files.loaded);
         self.files = FilesKeptElsewhere::new(files);
         self.files.name = name;
+        self.files.loaded = loaded;
+    }
+
+    /// Whether the library's user sounds are written to storage when the application is saved.
+    pub(super) fn remembers_sounds(&self) -> bool {
+        self.platform().remembers_sounds() || self.files_broken(Broken::StorageWritten)
+    }
+
+    /// A request's bytes as the platform's estimate charges them, counted wrongly where a negative
+    /// control of the gate's asks.
+    pub(super) fn request_bytes(&self, request: &crate::render_elsewhere::RenderRequest) -> usize {
+        use crate::render_elsewhere::FilesCounted;
+        let counted = [
+            (Broken::FilesSizesIgnored, FilesCounted::Not),
+            (Broken::FileCountedOnce, FilesCounted::Once),
+            (Broken::PostedFileLeftOut, FilesCounted::OnlyAsResolved),
+        ]
+        .into_iter()
+        .find_map(|(broken, counted)| self.files_broken(broken).then_some(counted))
+        .unwrap_or_default();
+        request.bytes_counting(counted)
     }
 
     fn unsaved_work(&mut self) -> UnsavedWork {
@@ -392,6 +481,25 @@ impl StudioApp {
         self.files.offer_untitled_next = false;
         self.files.forget_kept_place();
         self.files.end_any_open();
+        if self.files_broken(Broken::LoadedEmptiedAtAdoption) {
+            for file in self.files.loaded.take_all() {
+                self.files.seam.let_go(file);
+            }
+        }
+    }
+
+    /// What an opened document is told of the files loaded earlier this visit that its sounds
+    /// are given: nothing when none is.
+    pub(super) fn sounds_loaded_earlier(&self) -> String {
+        let count = evil_render::required_sources(&self.project)
+            .iter()
+            .filter(|(kind, reference)| self.files.loaded.satisfying(*kind, reference).is_some())
+            .count();
+        if count == 0 {
+            String::new()
+        } else {
+            crate::speech::sounds::sounds_loaded_earlier(count)
+        }
     }
 
     /// Asks the seam how everything begun has got on: at the start of a frame, before its keys
@@ -399,6 +507,14 @@ impl StudioApp {
     /// input that arrived with it. Nothing is asked while a question is open: each answer waits
     /// for the question's, so the question's sentence is the last thing said while it is open.
     pub(super) fn poll_files(&mut self) {
+        self.files.loaded.matching = if self.files_broken(Broken::ReferenceComparedWhole) {
+            Matching::Whole
+        } else if self.files_broken(Broken::ReferenceSplitOnSlashAlone) {
+            Matching::SlashAlone
+        } else {
+            Matching::LastComponent
+        };
+        self.let_go_what_no_request_waits_for();
         if self.question_is_open() {
             return;
         }
@@ -409,6 +525,7 @@ impl StudioApp {
         }
         self.poll_making();
         self.poll_drafting();
+        self.poll_loading();
         if self.question_is_open() {
             return;
         }
@@ -438,16 +555,29 @@ impl StudioApp {
     }
 
     fn poll_pick(&mut self) {
-        let Some((reading, answer)) = self
+        let Some((picking, answer)) = self
             .files
             .pick
             .as_mut()
-            .and_then(|(reading, pick)| Some((*reading, pick.answer()?)))
+            .and_then(|(picking, pick)| Some((*picking, pick.answer()?)))
         else {
             return;
         };
         self.files.pick = None;
+        let reading = match picking {
+            Picking::Sounds(kind) => {
+                self.sounds_picked(kind, answer);
+                return;
+            }
+            Picking::One(reading) => reading,
+        };
         match answer {
+            // A pick of one file never answers several; were it to, none is taken.
+            Picked::Several(files) => {
+                for file in files {
+                    self.files.seam.let_go(file);
+                }
+            }
             Picked::Cancelled => self.report(match reading {
                 Reading::Open => NOTHING_OPENED,
                 Reading::Import => NOTHING_IMPORTED,
@@ -474,6 +604,9 @@ impl StudioApp {
     /// the same new project the desktop makes. In the frame a save completed, whether anything
     /// is unsaved is known only at the frame's end, so New waits for it.
     pub(super) fn new_project_elsewhere(&mut self) {
+        if self.refused_while_loading() {
+            return;
+        }
         if self.files.completed.is_some() {
             self.files.new_after_the_completion = true;
             return;
@@ -506,12 +639,15 @@ impl StudioApp {
     /// Open, where files are kept elsewhere: a pick, replacing any Open or Import still pending,
     /// which says nothing until a file is chosen.
     pub(super) fn open_project_elsewhere(&mut self) {
+        if self.refused_while_loading() {
+            return;
+        }
         self.begin_a_pick(Reading::Open);
     }
 
     /// Import MIDI, where files are kept elsewhere: Open's pick, for a MIDI file.
     pub(super) fn import_midi_elsewhere(&mut self) {
-        if self.question_holds_the_application() {
+        if self.question_holds_the_application() || self.refused_while_loading() {
             return;
         }
         self.begin_a_pick(Reading::Import);
@@ -524,7 +660,7 @@ impl StudioApp {
             Reading::Import => FileKind::Midi,
             Reading::Recording => FileKind::Wav,
         };
-        self.files.pick = Some((reading, self.files.seam.pick(kind)));
+        self.files.pick = Some((Picking::One(reading), self.files.seam.pick(kind)));
     }
 
     /// A picked file for an Open or an Import, once no other operation is under way: an import's

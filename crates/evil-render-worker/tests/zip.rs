@@ -25,23 +25,17 @@ const NO_BUFFERS: AnswerBuffers = AnswerBuffers {
 
 fn files() -> Vec<GivenFile> {
     vec![
-        GivenFile {
-            kind: SourceKind::Patch,
-            reference: "lead.json".to_owned(),
-            bytes: LEAD.to_vec(),
-        },
-        GivenFile {
-            kind: SourceKind::Kit,
-            reference: "drums.evilkit".to_owned(),
-            bytes: DRUMS.to_vec(),
-        },
+        GivenFile::new(SourceKind::Patch, "lead.json", LEAD.to_vec()),
+        GivenFile::new(SourceKind::Kit, "drums.evilkit", DRUMS.to_vec()),
     ]
 }
 
 fn sources() -> MemorySources {
     let mut sources = MemorySources::default();
     for file in files() {
-        sources.insert(file.kind, file.reference, file.bytes);
+        for reference in file.references {
+            sources.insert(file.kind, reference, file.bytes.clone());
+        }
     }
     sources
 }
@@ -514,11 +508,11 @@ const FOUR_TRACKS_ENTRIES: &str =
 fn the_gates_zip_fixture_makes_the_desktops_wavs_its_tracked_entries_name() {
     let project = Project::from_json(FOUR_TRACKS).unwrap();
     let given = || {
-        vec![GivenFile {
-            kind: SourceKind::Patch,
-            reference: "patches/missing.json".to_owned(),
-            bytes: LEAD.to_vec(),
-        }]
+        vec![GivenFile::new(
+            SourceKind::Patch,
+            "patches/missing.json",
+            LEAD.to_vec(),
+        )]
     };
     let mut sources = MemorySources::default();
     sources.insert(SourceKind::Patch, "patches/missing.json", LEAD);

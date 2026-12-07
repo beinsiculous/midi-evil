@@ -90,7 +90,7 @@ impl StudioApp {
         // The chooser waiting is dropped before another is begun: the files have one pick.
         self.files.pick = None;
         let pick = self.files.seam.pick(FileKind::Wav);
-        self.files.pick = Some((Reading::Recording, pick));
+        self.files.pick = Some((Picking::One(Reading::Recording), pick));
     }
 
     /// A recording's pick answered: refused unread by its name or its size, and let go, leaving
@@ -203,7 +203,7 @@ impl StudioApp {
     /// The window closed: a draft being made is cancelled, a chooser waiting for a recording is
     /// dropped, and the recording, its report and its draft are let go.
     fn close_the_recovery(&mut self) {
-        if matches!(self.files.pick, Some((Reading::Recording, _))) {
+        if matches!(self.files.pick, Some((Picking::One(Reading::Recording), _))) {
             self.files.pick = None;
         }
         self.cancel_the_draft();

@@ -44,11 +44,11 @@ fn the_gates_zip_fixture_makes_the_tracked_entries_in_wasm() {
         let answer = make_zip(
             ZipOrder {
                 project_text: FOUR_TRACKS.to_owned(),
-                files: vec![GivenFile {
-                    kind: SourceKind::Patch,
-                    reference: "patches/missing.json".to_owned(),
-                    bytes: LEAD.to_vec(),
-                }],
+                files: vec![GivenFile::new(
+                    SourceKind::Patch,
+                    "patches/missing.json",
+                    LEAD.to_vec(),
+                )],
                 batch,
                 modified: DosTime::of(2026, 12, 5, 13, 45, 30),
                 limit_bytes: 3 * 1_024 * 1_024 * 1_024,

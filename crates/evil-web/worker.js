@@ -4,9 +4,12 @@
 // ready, could-not-load, another-release, started, read, could-not-read, stopped, answer — never
 // the wire, which needs a module that loaded: this script speaks exactly when there may be none.
 //
-// A draft's request carries the picked file and the size it was picked at. The file is read here,
-// after started, and never further than one byte past that size, so a file that grew is found
-// without reading all of it; what was read is said, and the page compares it with the size.
+// A request may carry picked files, each with the size it was picked at: a draft's recording, a
+// render's loaded sound files, or the one sound file an inspection reads. Each is read here, in
+// order, after started, and never further than one byte past its size, so a file that grew is
+// found without reading all of it; what was read of each is said, and the page compares it with
+// the size. A read that fails says so and stops there: the page knows which file was next. The
+// request's own buffers come first, and each file's bytes follow in the order they were posted.
 //
 // A zip's request names a file of the origin's private file system, in the directory the page
 // keeps for made zips. The file is opened here, after started, with a sync access handle, which a
@@ -77,16 +80,18 @@ async function answer(request) {
   // The gate's build alone exports this, for the request that never says it has started.
   if (module.holds_back_start?.(request.form)) return;
   say({ kind: "started" });
-  let buffers = request.buffers;
-  if (request.file) {
-    const recording = await read(request.file, request.size, standIn(request));
-    if (!recording) {
+  const buffers = [...request.buffers];
+  for (const { file, size } of request.files ?? []) {
+    const bytes = await read(file, size, standIn(request));
+    if (!bytes) {
       say({ kind: "could-not-read" });
       return;
     }
-    say({ kind: "read", bytes: recording.length });
-    buffers = [recording];
+    say({ kind: "read", bytes: bytes.length });
+    buffers.push(bytes);
   }
+  // The gate's build alone exports this, for the control whose files are never compared.
+  module.set_crc_uncompared?.(request.crcUncompared === true);
   const opened = request.zip ? await openZip(request.zip, zipStandIn(request)) : null;
   let answered;
   try {
@@ -108,7 +113,7 @@ async function answer(request) {
   say({ kind: "answer", form, buffers: arrays, file }, [form.buffer, ...arrays.map((array) => array.buffer)]);
 }
 
-// The recording's bytes, up to one past the size it was picked at; none when the browser will
+// A picked file's bytes, up to one past the size it was picked at; none when the browser will
 // not read it.
 async function read(file, size, standIn) {
   if (standIn === "fails") return null;
@@ -166,9 +171,9 @@ function zipStandIn(request) {
   return module.gate_marker ? request.zipStandIn : undefined;
 }
 
-// What the gate's rows ask the read to do in place of the browser's: fail, come up short, never
-// finish, begin late, or read the whole file. Only the gate's build exports its marker, so a visitor's worker
-// reads every file as the browser gives it.
+// What the gate's rows ask the reads to do in place of the browser's: fail, come up short, never
+// finish, begin late, or read the whole file. Only the gate's build exports its marker, so a
+// visitor's worker reads every file as the browser gives it.
 function standIn(request) {
   return module.gate_marker ? request.readStandIn : undefined;
 }

@@ -1231,5 +1231,8 @@ async function expectNameAndPlace(probe, name) {
 
 export const MADE_FILES_ROWS = ROWS;
 
-// What the zip group's rows share with these.
-export { expectPlayWorks, privateBytes, privateSize };
+// What the zip group's rows and the sounds group's share with these.
+export {
+  expectPlayWorks, gateWordFor, makeByDownload, makeFromTheMenu, makeToAPrivateFile, openWith, privateBytes, privateSize,
+  sentence as madeSentence, toTheTransport, untilMatched, untilPhase,
+};

@@ -163,19 +163,9 @@ impl RenderSnapshot {
             return Ok(());
         }
         let _activity = self.begin_resolution();
-        self.project.validate()?;
-        let mut required_tracks = vec![false; self.project.tracks.len()];
         let end_tick = self.range.and_then(|(_, end_tick)| end_tick);
-        for &scope in &self.scopes {
-            cancellation.check()?;
-            let mut input = scoped_project(&self.project, scope)?;
-            if let Some(end) = end_tick {
-                input.truncate_timeline(end);
-            }
-            for track in input.to_performance()?.tracks {
-                required_tracks[track.track_index] = true;
-            }
-        }
+        let required_tracks =
+            tracks_a_render_resolves(&self.project, &self.scopes, end_tick, cancellation)?;
         for (track_index, required) in required_tracks.into_iter().enumerate() {
             if required {
                 self.resolve_instrument(self.project.tracks[track_index].instrument, cancellation)?;
@@ -233,6 +223,34 @@ impl RenderSnapshot {
     ) -> Result<Arc<ResolvedInstrument>, Error> {
         self.resolve_instrument(instrument, cancellation)
     }
+}
+
+/// Which of `project`'s tracks a render of `scopes`, cut at `end_tick` when it has one, resolves
+/// the instrument of: each track the scoped performance still holds once the timeline is cut at
+/// the end. A muted track outside an explicit stem, a track with nothing to perform and one whose
+/// every event is at or after the end are left out; a track with an event before the end is kept,
+/// a controller before the section's start among them, since it shapes what the section plays.
+/// `RenderSnapshot::resolve` resolves by this, and a front end that gathers a render's files
+/// elsewhere asks it which to send.
+pub fn tracks_a_render_resolves(
+    project: &Project,
+    scopes: &[RenderScope],
+    end_tick: Option<u64>,
+    cancellation: &RenderCancellation,
+) -> Result<Vec<bool>, Error> {
+    project.validate()?;
+    let mut required_tracks = vec![false; project.tracks.len()];
+    for &scope in scopes {
+        cancellation.check()?;
+        let mut input = scoped_project(project, scope)?;
+        if let Some(end) = end_tick {
+            input.truncate_timeline(end);
+        }
+        for track in input.to_performance()?.tracks {
+            required_tracks[track.track_index] = true;
+        }
+    }
+    Ok(required_tracks)
 }
 
 struct ResolutionActivity<'a>(&'a RenderSnapshot);

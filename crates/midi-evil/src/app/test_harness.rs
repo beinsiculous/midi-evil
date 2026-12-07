@@ -260,15 +260,12 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
         request: crate::render_elsewhere::RenderRequest,
     ) -> Box<dyn crate::render_elsewhere::RenderHandle> {
         use evil_render_worker::wire;
-        let files = request
-            .files
-            .into_iter()
-            .map(|file| wire::GivenFile {
-                kind: file.kind,
-                reference: file.reference,
-                bytes: file.bytes,
-            })
-            .collect();
+        let (files, names) = match given_in_this_process(&request) {
+            Ok(given) => given,
+            Err(unread) => {
+                return Box::new(crate::render_elsewhere::Answered(Some(Err(unread))));
+            }
+        };
         let request = wire::Request::Render {
             project_text: request.project_text,
             start_tick: request.start_tick,
@@ -292,6 +289,7 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
         Box::new(RenderInThisProcess {
             receiver,
             asked: false,
+            names,
         })
     }
 
@@ -305,15 +303,10 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
         made: crate::render_elsewhere::FileMade,
     ) -> Box<dyn crate::render_elsewhere::FileHandle> {
         use evil_render_worker::wire;
-        let files = request
-            .files
-            .into_iter()
-            .map(|file| wire::GivenFile {
-                kind: file.kind,
-                reference: file.reference,
-                bytes: file.bytes,
-            })
-            .collect();
+        let (files, names) = match given_in_this_process(&request) {
+            Ok(given) => given,
+            Err(unread) => return crate::render_elsewhere::FailedFile::boxed(unread),
+        };
         let request = match made {
             crate::render_elsewhere::FileMade::Wav => wire::Request::RenderWav {
                 project_text: request.project_text,
@@ -377,6 +370,7 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
         Box::new(FileInThisProcess {
             receiver,
             asked: false,
+            names,
         })
     }
 
@@ -430,24 +424,143 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
 }
 
 thread_local! {
-    /// The bytes of each recording a test holds, by its held number, as the page holds a file.
-    static RECORDINGS_IN_THIS_PROCESS: RefCell<Vec<(u64, Vec<u8>)>> =
+    /// The bytes of each file a test holds, by its held number, as the page holds a file: the
+    /// latest for a number is what its file now is.
+    static FILES_IN_THIS_PROCESS: RefCell<Vec<(u64, Option<Vec<u8>>)>> =
         const { RefCell::new(Vec::new()) };
 }
 
 /// Holds `bytes` as the recording picked as `number`, for the worker in this process to draft.
 pub(super) fn hold_recording_in_this_process(number: u64, bytes: Vec<u8>) {
-    RECORDINGS_IN_THIS_PROCESS.with(|recordings| recordings.borrow_mut().push((number, bytes)));
+    hold_file_in_this_process(number, bytes);
+}
+
+/// Holds `bytes` as the file picked as `number`, or changes what that file now is.
+pub(super) fn hold_file_in_this_process(number: u64, bytes: Vec<u8>) {
+    FILES_IN_THIS_PROCESS.with(|files| files.borrow_mut().push((number, Some(bytes))));
+}
+
+/// The file picked as `number` removed from where it was picked: reading it fails.
+pub(super) fn remove_file_in_this_process(number: u64) {
+    FILES_IN_THIS_PROCESS.with(|files| files.borrow_mut().push((number, None)));
 }
 
 fn recording_in_this_process(number: u64) -> Option<Vec<u8>> {
-    RECORDINGS_IN_THIS_PROCESS.with(|recordings| {
-        recordings
+    FILES_IN_THIS_PROCESS.with(|files| {
+        files
             .borrow()
             .iter()
+            .rev()
             .find(|(held, _)| *held == number)
-            .map(|(_, bytes)| bytes.clone())
+            .and_then(|(_, bytes)| bytes.clone())
     })
+}
+
+/// The files a request posts, read as the page's script reads them: each at its picked size and
+/// a byte, a read of any other length the failure of the file at that place, named. Answers the
+/// files and their names in the order they are posted.
+fn given_in_this_process(
+    request: &crate::render_elsewhere::RenderRequest,
+) -> Result<(Vec<evil_render_worker::wire::GivenFile>, Vec<String>), crate::render_job::RenderError>
+{
+    let mut given = Vec::new();
+    let mut names = Vec::new();
+    for posted in request.posted() {
+        let bytes = recording_in_this_process(posted.held.number)
+            .filter(|bytes| bytes.len() as u64 == posted.held.size)
+            .ok_or_else(|| loaded_file_unread(&posted.held.name))?;
+        given.push(evil_render_worker::wire::GivenFile {
+            kind: posted.kind,
+            references: posted
+                .references
+                .iter()
+                .map(|reference| (*reference).to_owned())
+                .collect(),
+            size: posted.held.size,
+            crc: posted.crc,
+            bytes,
+        });
+        names.push(posted.held.name.clone());
+    }
+    Ok((given, names))
+}
+
+/// Loads `bytes` for the visit as the file `name`, held as `number`, as a load whose inspection
+/// the worker's own made: what the gate's stand-in and a test give a render.
+pub(super) fn give_loaded_in_this_process(
+    app: &mut StudioApp,
+    number: u64,
+    kind: evil_render::SourceKind,
+    name: &str,
+    bytes: Vec<u8>,
+) {
+    let held = crate::files_elsewhere::HeldFile {
+        number,
+        name: name.to_owned(),
+        size: bytes.len() as u64,
+    };
+    hold_file_in_this_process(number, bytes);
+    let inspected = inspected_in_this_process(&held, kind).expect("the file inspects");
+    app.hold_loaded(kind, held, inspected);
+}
+
+/// What a render whose given file changed or went says.
+fn loaded_file_unread(name: &str) -> crate::render_job::RenderError {
+    crate::render_job::RenderError {
+        stage: crate::render_job::RenderStage::Resolution,
+        message: crate::speech::sounds::loaded_file_unread(name),
+        cancelled: false,
+    }
+}
+
+/// The failure of a given file at `place`, by the name posted there.
+fn file_changed(names: &[String], place: usize) -> crate::render_job::RenderError {
+    loaded_file_unread(names.get(place).map_or("a loaded file", String::as_str))
+}
+
+/// What the worker's own inspection makes of the file this process holds as `file`'s number,
+/// read at its picked size as the page reads it.
+pub(super) fn inspected_in_this_process(
+    file: &crate::files_elsewhere::HeldFile,
+    kind: evil_render::SourceKind,
+) -> Result<crate::files_elsewhere::Inspected, String> {
+    use evil_render_worker::wire;
+    let bytes = recording_in_this_process(file.number)
+        .filter(|bytes| bytes.len() as u64 == file.size)
+        .ok_or_else(|| crate::speech::sounds::INSPECTION_UNREAD.to_owned())?;
+    let request = wire::Request::Inspect {
+        kind,
+        file_name: file.name.clone(),
+        bytes,
+    };
+    let encoded = wire::encode_request(&request);
+    let buffers = encoded
+        .buffers
+        .iter()
+        .map(|buffer| buffer.to_vec())
+        .collect();
+    let request = wire::decode_request(&encoded.form, buffers).expect("the request reads back");
+    let answer = wire::encode_answer(evil_render_worker::work::answer(request));
+    match wire::decode_answer(
+        &answer.form,
+        wire::AnswerBuffers {
+            left: 0,
+            right: 0,
+            meter_blocks: 0,
+        },
+    )
+    .expect("the answer reads back")
+    .form
+    {
+        wire::AnswerForm::Inspected(inspection) => Ok(crate::files_elsewhere::Inspected {
+            name: inspection.name,
+            midi_program: inspection.midi_program,
+            send_gains: inspection.send_gains,
+            crc: inspection.crc,
+        }),
+        wire::AnswerForm::Failed(failure) => Err(failure.message),
+        other => panic!("an inspection was answered with {other:?}"),
+    }
 }
 
 /// A draft being made on its thread; like a worker's, never had in the frame it was begun.
@@ -541,6 +654,8 @@ pub(super) fn made_in_this_process(number: u64) -> Option<Vec<u8>> {
 struct FileInThisProcess {
     receiver: std::sync::mpsc::Receiver<evil_render_worker::wire::EncodedAnswer>,
     asked: bool,
+    /// The names of the files posted with it, by place.
+    names: Vec<String>,
 }
 
 impl crate::render_elsewhere::FileHandle for FileInThisProcess {
@@ -617,6 +732,9 @@ impl crate::render_elsewhere::FileHandle for FileInThisProcess {
                     cancelled: failure.cancelled,
                 },
             )),
+            wire::AnswerForm::FileChanged { place } => Err(
+                crate::render_elsewhere::FileNotMade::Failed(file_changed(&self.names, place)),
+            ),
             other => panic!("a file was answered with {other:?}"),
         })
     }
@@ -819,6 +937,8 @@ impl crate::render_elsewhere::FileHandle for ScriptedMade {
 struct RenderInThisProcess {
     receiver: std::sync::mpsc::Receiver<evil_render_worker::wire::EncodedAnswer>,
     asked: bool,
+    /// The names of the files posted with it, by place.
+    names: Vec<String>,
 }
 
 impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
@@ -862,10 +982,12 @@ impl crate::render_elsewhere::RenderHandle for RenderInThisProcess {
                 message: failure.message,
                 cancelled: failure.cancelled,
             }),
+            wire::AnswerForm::FileChanged { place } => Err(file_changed(&self.names, place)),
             wire::AnswerForm::Drafted { .. }
             | wire::AnswerForm::DraftRefused(_)
             | wire::AnswerForm::ZipRefused(_)
-            | wire::AnswerForm::Made { .. } => panic!("a render answered something else"),
+            | wire::AnswerForm::Made { .. }
+            | wire::AnswerForm::Inspected(_) => panic!("a render answered something else"),
         })
     }
 
@@ -880,6 +1002,7 @@ fn a_render_whose_thread_ended_without_an_answer_fails_rather_than_renders_on() 
     let mut render = RenderInThisProcess {
         receiver,
         asked: false,
+        names: Vec::new(),
     };
     assert!(
         render.answer().is_none(),
@@ -1324,6 +1447,17 @@ pub(super) struct FilesScript {
     live_abandoned: Vec<usize>,
     abandoned_settles: Option<(usize, bool)>,
     pub(super) forgotten: Vec<crate::files_elsewhere::SavePlace>,
+    /// Each pick of several begun: the kind it was for.
+    pub(super) several_picks: Vec<crate::files_elsewhere::FileKind>,
+    /// Each inspection begun: the file and the kind it was to be inspected as.
+    pub(super) inspections: Vec<(crate::files_elsewhere::HeldFile, evil_render::SourceKind)>,
+    live_inspection: Option<usize>,
+    inspection_answer: Option<(usize, Result<crate::files_elsewhere::Inspected, String>)>,
+    /// Inspections dropped before they answered.
+    pub(super) dropped_inspections: usize,
+    /// Each inspection is answered at once by the worker's own, from the bytes this process
+    /// holds for the file, rather than when the test says.
+    pub(super) inspects_in_this_process: bool,
 }
 
 impl FilesScript {
@@ -1395,6 +1529,23 @@ impl ScriptedFiles {
         self.script().abandoned_settles = Some((oldest, landed));
     }
 
+    /// Answers the inspection that is held.
+    pub(super) fn answer_inspection(
+        &self,
+        answer: Result<crate::files_elsewhere::Inspected, String>,
+    ) {
+        let held = self
+            .0
+            .borrow()
+            .live_inspection
+            .expect("no inspection is held");
+        self.script().inspection_answer = Some((held, answer));
+    }
+
+    pub(super) fn inspection_held(&self) -> bool {
+        self.0.borrow().live_inspection.is_some()
+    }
+
     pub(super) fn pick_held(&self) -> bool {
         self.0.borrow().live_pick.is_some()
     }
@@ -1443,6 +1594,38 @@ impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
         let number = script.number_a_handle();
         script.live_pick = Some(number);
         Box::new(ScriptedPick {
+            files: self.clone(),
+            number,
+            answered: false,
+        })
+    }
+
+    fn pick_several(
+        &mut self,
+        kind: crate::files_elsewhere::FileKind,
+    ) -> Box<dyn crate::files_elsewhere::PickHandle> {
+        let handle = self.pick(kind);
+        self.script().several_picks.push(kind);
+        handle
+    }
+
+    fn inspect(
+        &mut self,
+        file: &crate::files_elsewhere::HeldFile,
+        kind: evil_render::SourceKind,
+    ) -> Box<dyn crate::files_elsewhere::InspectHandle> {
+        let mut script = self.script();
+        assert!(
+            script.live_inspection.is_none(),
+            "an inspection was begun while another was held"
+        );
+        script.inspections.push((file.clone(), kind));
+        let number = script.number_a_handle();
+        script.live_inspection = Some(number);
+        if script.inspects_in_this_process {
+            script.inspection_answer = Some((number, inspected_in_this_process(file, kind)));
+        }
+        Box::new(ScriptedInspection {
             files: self.clone(),
             number,
             answered: false,
@@ -1539,6 +1722,33 @@ impl Drop for ScriptedPick {
         take_for(&mut script.pick_answer, self.number);
         if !self.answered {
             script.dropped_picks += 1;
+        }
+    }
+}
+
+struct ScriptedInspection {
+    files: ScriptedFiles,
+    number: usize,
+    answered: bool,
+}
+
+impl crate::files_elsewhere::InspectHandle for ScriptedInspection {
+    fn answer(&mut self) -> Option<Result<crate::files_elsewhere::Inspected, String>> {
+        let answer = take_for(&mut self.files.script().inspection_answer, self.number);
+        self.answered |= answer.is_some();
+        answer
+    }
+}
+
+impl Drop for ScriptedInspection {
+    fn drop(&mut self) {
+        let mut script = self.files.script();
+        if script.live_inspection == Some(self.number) {
+            script.live_inspection = None;
+        }
+        take_for(&mut script.inspection_answer, self.number);
+        if !self.answered {
+            script.dropped_inspections += 1;
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::workspace::View;
 mod controls;
 pub(crate) mod files;
 pub(crate) mod recovery;
+pub(crate) mod sounds;
 pub use controls::*;
 
 const PITCH_CLASS_NAMES: [&str; 12] = [
@@ -312,6 +313,11 @@ pub enum RenderWorkerFailure {
     RecordingUnread,
     /// A draft's recording was not read within its deadline.
     RecordingReadLate,
+    /// A loaded file given to the worker could not be read, was read at another length than it
+    /// was picked with, or was not read within its deadline: named, for the person to load again.
+    GivenFileUnread { name: String },
+    /// An inspection of a loaded file did not answer within its deadline.
+    InspectionTooLong,
 }
 
 /// What a render that ended elsewhere without a sound says, after "Could not render audio: ".
@@ -344,6 +350,8 @@ pub fn render_worker_failure(failure: &RenderWorkerFailure) -> String {
         RenderWorkerFailure::RecordingReadLate => {
             recovery::recording_not_read_in_time("the recording")
         }
+        RenderWorkerFailure::GivenFileUnread { name } => sounds::loaded_file_unread(name),
+        RenderWorkerFailure::InspectionTooLong => sounds::INSPECTION_TOO_LONG.to_owned(),
     }
 }
 

@@ -27,6 +27,10 @@ pub struct EditorHistory<Selection = ()> {
     /// The gesture whose state-before is the entry on top, while that entry may still absorb
     /// the gesture's later edits.
     open_gesture: Option<Gesture>,
+    /// Raised by every edit recorded, a gesture's included, and every undo and redo: what has
+    /// happened to the document since it was last read, even where an edit and its undo leave
+    /// the project as it was.
+    edits: u64,
 }
 
 impl<Selection> Default for EditorHistory<Selection> {
@@ -35,6 +39,7 @@ impl<Selection> Default for EditorHistory<Selection> {
             undo: Vec::new(),
             redo: Vec::new(),
             open_gesture: None,
+            edits: 0,
         }
     }
 }
@@ -62,6 +67,7 @@ impl<Selection: Clone> EditorHistory<Selection> {
     /// Records the state before an edit. An edit of the same gesture as the entry on top is not
     /// recorded again: that entry already holds the state from before the gesture began.
     pub fn record(&mut self, project: Project, selection: Selection, gesture: Option<Gesture>) {
+        self.edits += 1;
         if gesture.is_some() && gesture == self.open_gesture {
             return;
         }
@@ -78,6 +84,11 @@ impl<Selection: Clone> EditorHistory<Selection> {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// The count of edits, undos and redos so far; never lowered, not even by `clear`.
+    pub fn edits(&self) -> u64 {
+        self.edits
     }
 
     pub fn can_undo(&self) -> bool {
@@ -100,6 +111,7 @@ impl<Selection: Clone> EditorHistory<Selection> {
     pub fn undo(&mut self, current: &Project, selection: Selection) -> Option<Snapshot<Selection>> {
         self.open_gesture = None;
         let previous = self.undo.pop()?;
+        self.edits += 1;
         self.redo.push(Snapshot {
             project: current.clone(),
             selection,
@@ -110,6 +122,7 @@ impl<Selection: Clone> EditorHistory<Selection> {
     pub fn redo(&mut self, current: &Project, selection: Selection) -> Option<Snapshot<Selection>> {
         self.open_gesture = None;
         let next = self.redo.pop()?;
+        self.edits += 1;
         self.undo.push(Snapshot {
             project: current.clone(),
             selection,
@@ -121,6 +134,28 @@ impl<Selection: Clone> EditorHistory<Selection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_count_of_edits_rises_with_every_edit_undo_and_redo_and_never_falls() {
+        let mut history = EditorHistory::default();
+        let original = Project::new("Original");
+        let edited = Project::new("Edited");
+        assert_eq!(history.edits(), 0);
+        history.record(original.clone(), (), Some(Gesture::new(1)));
+        history.record(original.clone(), (), Some(Gesture::new(1)));
+        assert_eq!(history.edits(), 2, "a gesture's every edit is counted");
+        history.undo(&edited, ());
+        assert_eq!(
+            history.edits(),
+            3,
+            "an undo returning to the same project is counted"
+        );
+        history.redo(&original, ());
+        assert_eq!(history.edits(), 4);
+        history.clear();
+        assert!(history.undo(&edited, ()).is_none());
+        assert_eq!(history.edits(), 4, "nothing undone is nothing counted");
+    }
 
     #[test]
     fn undo_redo_restores_snapshots_and_discards_redo_on_new_edit() {
