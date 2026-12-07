@@ -412,10 +412,10 @@ run "R-22 on the Song view: a selected part's buttons while recording and after"
     --press "Stop take" --expect-node-description "Delete part|"
 
 run "The instrument list: Alt+Right and Alt+Left announce the sound a track now has and its place" \
-    --expect-node "Sound: Lead, 7 of 62 synth sounds" \
-    --key F6 --key alt+Right --expect-announcement " 8 of 62 synth sounds" \
+    --expect-node "Sound: Lead, 7 of 66 synth sounds" \
+    --key F6 --key alt+Right --expect-announcement " 8 of 66 synth sounds" \
     --expect-node "Sound: " --expect-same-name \
-    --key alt+Left --expect-announcement "Lead, 7 of 62 synth sounds"
+    --key alt+Left --expect-announcement "Lead, 7 of 66 synth sounds"
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the
