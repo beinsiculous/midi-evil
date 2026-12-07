@@ -5081,6 +5081,156 @@ What the building changed in this section:
   silent, very dense project whose track is on a loaded file is a frame of seconds; kept
   voices reachable by a loaded patch of long release (the next work).
 
+### Tails, kept voices and laid-out work — settled 2026-12-07
+
+Part: MIDI Evil. Issues: midi-evil#38, #46. One batch, one executor, built on `jesse` (the
+sound-files batch is merged: Load files…, `Inspected`, the wire at version 5, a kit term and a
+controller-index term in the estimate, Play judged without its files before it gathers).
+
+#### The holes
+
+The browser admits a render by an estimate of its worker's memory (`platform.rs`,
+`estimated_worker_mebibytes`, bound 1024 MiB; the zip's entry by `ZipEstimate::charge`). Its
+lengths are track-minutes to each track's last note end. Outside it:
+
+1. **Tails.** A track's buffer runs to its last note's end *and the sound's tail*: a patch's
+   release (validated with its duration under `MAX_DURATION_SECONDS`), a kit's longest pad.
+   The estimate stops at the note. 512 tracks of one one-second note under a loaded patch of
+   50 s release keep over 4 GiB of track audio against an estimate near 133 MiB; one voice at
+   192 kHz and a 60 s release is 92 MiB twice over from a one-second song. Factory sounds
+   have short tails; a loaded file has what it says.
+2. **Kept voices.** `evil-synth/src/render.rs` keeps up to 128 rendered voices a track, each
+   a stereo buffer of the note and its release. The count is bounded; the bytes are not.
+3. **Laid-out work.** Resolving lays each part out repeat by repeat. The cost is in the
+   repeats as well as the events: a hundred million notes from ten thousand parts of a
+   ten-thousand-note pattern; a trillion iterations from one part repeating an empty one-tick
+   pattern, which emits nothing. The zip bounds an entry's events (five million) and its
+   tempo work; Play, Render WAV… and Export MIDI… bound neither, and no estimate charges the
+   memory the laid-out notes take. The same layout runs on the page in Play's gather, and the
+   estimate's own walks (`end_tick`, `last_tick_of_a_part`) are parts × pattern notes.
+
+#### Decisions
+
+1. **A track's length in every estimate includes its sound's tail.** `sound_ends` and the
+   zip's charge add the instrument's tail in seconds to where the track's notes end; the
+   range rendered grows to the longest such end where the renderer's does.
+   - The tail is the renderer's whole one, an upper bound on what it allocates past the last
+     note's end: the release as rendered — after the patch's performance routes are applied,
+     at the most a route can make it — every auxiliary envelope's, the patch's delay tail,
+     its instrument inserts'; for a kit its longest pad and its bus filters' tails. Where a
+     tail depends on tempo, at the project's slowest. What the project adds past the
+     instrument (sends, the master's effects) is added from the project by a function beside
+     the renderer's own. Each is computed by one function in the crate that allocates it,
+     never restated on the page.
+   - A factory sound's tail is asked of that function on the page. A loaded file's comes from
+     its inspection: `Inspected` gains `tail_seconds`. The wire is version 6.
+   - The holding test, in evil-render: over fixtures of each kind — a release-raising route, a
+     60 s delay, inserts, sends, a kit with bus filters, many short tracks — the length the
+     estimate takes for a track is never under the length the renderer allocates for it.
+   - The zip's archive size is counted from the same lengths: an entry's PCM bytes include
+     its tail, so a batch whose entries each fit but whose tails pass the zip's 3 GiB is
+     refused before it is made.
+   - A reference not yet given has no tail and no render: unchanged.
+   - Consequence, stated: a song on a long-release pad is admitted shorter than today, by the
+     tail on each of its tracks.
+2. **The kept voices get a budget in bytes, in evil-synth**: `KEPT_VOICES_LIMIT_BYTES`. A key
+   already kept is always used (a hit adds nothing); only a new buffer is charged, and one
+   that would pass the budget is rendered and mixed unkept, by the branch that renders what
+   is not cacheable. Audio is the same sample for sample (kept against unkept is pinned by
+   `configured_polyphony_cache_distinguishes_original_sweep_durations`; a test at the
+   budget's edge joins it). The same on the desktop. Start at 64 MiB; one track renders at a
+   time, so the estimate gains the budget once, as a constant for a render with a sounding
+   synth track — unless measurement shows the fitted terms already hold it, in which case
+   say so and add nothing.
+   - Rejected: charging a patch's polyphony and release as kept voices in the estimate — a
+     worst case that refuses ordinary songs, and the desktop left unbounded.
+3. **One count of laid-out work, never laid out.** For a part: its repeats (the last partial
+   one whole) times the larger of its pattern's events and one; plus a track's direct events.
+   A pattern's facts (events of every kind, last note end) are found once a pattern, not once
+   a part — the zip's cheap rule, moved from `platform/zip.rs` to where every judge reaches
+   it; `laid_out_events` stays what it is, the gate's control. The estimate's own walks use
+   the same per-pattern facts, so no judge is parts × pattern notes.
+4. **The work is bounded and charged.**
+   - A ceiling, `LAID_OUT_LIMIT`, on a command's work, counted over every track whose parts
+     the command's road expands — for Play and Render WAV… every unmuted track, silent,
+     empty and controller-only ones too (`to_performance` expands them before it knows);
+     for Export MIDI… every track. Only the audio's charges are filtered to sounding tracks.
+     The zip's entry as now — (the zip's five
+     million becomes this count; its limit re-measured, since empty repeats now count).
+     Judged first, before any walk of the project and before any gather. Over it: the
+     command's existing too-much sentence.
+   - A term in the estimate: mebibytes a million units, measured, in the render's estimate
+     and the zip's — so work admitted beside a near-limit song is inside the bound, not
+     beside it.
+   - The ceiling is the largest whose layout on the page (the gather's rule) is a frame under
+     500 ms in the slower browser *and* whose worker peak, alone and beside a song at the
+     minutes' limit with the kept voices full, is inside the estimate with the new term.
+5. **Tempo work.** Re-measure the render's walk over tempo changes on today's base (it was
+   made one pass). If it is linear, the zip's `ZIP_LIMIT_TEMPO_WORK` goes; if not, Play and
+   Render WAV… take the same limit. Either way one rule for all.
+6. **A take's end is judged again.** `start_render_within` judges, ends the take into the
+   project, then gathers: the project gathered is not the one judged. After
+   `finish_recording`, the ceiling and the estimate are judged again on the project as it
+   now is; over, the too-much sentence, the take kept.
+7. **The desktop** gets the kept voices' budget and nothing else: it has no worker bound.
+
+#### Build
+
+1. Measure first, in the real worker, both browsers, and report before building if a stop
+   holds: tails (one track and 512 tracks of a short note under 50 s release; one voice at
+   the validated maxima of release and sample rate; the shortest admitted song and the
+   longest); the budget (factory songs' peaks unmoved; render time of repeated long notes on
+   the desktop within a tenth — else raise; stop under 32 MiB or over 256); the work's
+   mebibytes a million and the page's frame (notes; controllers; empty repeats; compressed
+   overlapping patterns, alone and beside a near-limit song); tempo. Stop if the ceiling
+   would fall under one million, or if tails refuse a factory fixture the gate plays today.
+2. evil-synth: the budget; `tail_seconds` for a patch. evil-beats: for a kit. Tests.
+3. Worker and wire: `Inspected.tail_seconds`, version 6; the page keeps it with the loaded
+   file.
+4. platform: the shared count and per-pattern facts; tails in `sound_ends` and the zip's
+   charge; the ceiling first in `renders_too_much`, the WAV's judge, the export's and the
+   zip's; the work's term; the budget's constant if needed; the judgement after a take.
+   Tests hold the measured points, the ceiling's edge, empty repeats, muted tracks uncounted
+   for Play and counted for Export MIDI…, and that no judge reads a pattern's events more
+   than once a pattern (a counted accessor in tests).
+
+#### Gate
+
+Rows with a control each, both browsers, in `sounds` and `worker`:
+- `long-release-many-tracks`: 512 tracks of one short note on a loaded 50 s patch — refused
+  as too much, no worker, frame under 500 ms; the most tracks the estimate admits play, peak
+  inside the estimate. Control: tails uncharged — admitted, the peak over.
+- `kept-voices-long-release`: one track, 128 short notes of distinct pitch and velocity on
+  that patch: heard, peak inside the estimate. Control: the budget unbounded.
+- `over-the-laid-out-work`: one unit over the ceiling refused at Play, Render WAV… and
+  Export MIDI… with no worker and a frame under 500 ms; at the ceiling Play and the WAV are
+  made, and Export MIDI… is made of a fixture at the ceiling by repeats with few events
+  emitted — the exporter's own limits (262,144 events, 1 MiB) are not this batch's and stay.
+  Control: work not counted.
+- `long-tails-in-a-zip`: stems that each fit but whose tails pass the zip's size: refused
+  before a place is asked for. Control: the archive's size counted without tails.
+- `tail-from-a-route-and-a-delay`: many short tracks on a loaded patch whose release a route
+  raises and whose delay rings a minute: refused as too much; the most admitted play inside
+  the estimate. Control: the tail read from the stored envelope alone.
+- `empty-repeats`: one part repeating an empty one-tick pattern past the ceiling, on a loaded
+  file: refused, frame under 500 ms. Control: an empty repeat counted as nothing.
+- `work-beside-a-long-song`: work at the ceiling beside a song at the minutes' limit: refused
+  by the estimate; the most the estimate admits renders inside it. Control: the work's term
+  left out.
+- `take-ended-over-the-limit`: a take that carries the project over, then Play: refused, the
+  take kept. Control: no second judgement.
+- The zip's rows at its events' edge re-fitted to the shared count.
+
+By Jesse's ruling of 2026-12-07 the whole web gate is not run: the groups touched (`sounds`,
+`worker`, `files`, `zip`), the workspace's tests and checks, the native gate (evil-synth and
+evil-beats are the desktop's), compat on Iroh on the pushed branch.
+
+#### Not in this batch
+
+- The synth term reading 1–2% under a measured peak (#43) — closed here only if step 1's
+  measurement re-fits the minutes' terms, and said so.
+- A sitting: nothing a person is shown changes but refusals already worded.
+
 ## The later batches — constraints, not yet sections
 
 Each is the record's step plus what follows. Each gets its files and gates in a reviewed revision of
