@@ -1,5 +1,6 @@
-//! The CRC-32 a zip's every entry carries: the reflected polynomial 0xEDB88320, from all ones,
-//! inverted at the end, a byte at a time through a table of 256 made when the crate is compiled.
+//! The CRC-32 a zip's every entry carries, and a given file's bytes are checked by: the reflected
+//! polynomial 0xEDB88320, from all ones, inverted at the end, a byte at a time through a table of
+//! 256 made when the crate is compiled.
 
 const POLYNOMIAL: u32 = 0xEDB8_8320;
 

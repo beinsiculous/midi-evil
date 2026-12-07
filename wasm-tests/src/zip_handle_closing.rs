@@ -60,11 +60,11 @@ pub(crate) fn request(files: Vec<GivenFile>, limit_entries: u64) -> Request {
 }
 
 pub(crate) fn given() -> Vec<GivenFile> {
-    vec![GivenFile {
-        kind: SourceKind::Patch,
-        reference: "patches/missing.json".to_owned(),
-        bytes: LEAD.to_vec(),
-    }]
+    vec![GivenFile::new(
+        SourceKind::Patch,
+        "patches/missing.json",
+        LEAD.to_vec(),
+    )]
 }
 
 /// The entry's answer to `request` written through `handle`.

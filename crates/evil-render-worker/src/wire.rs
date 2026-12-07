@@ -7,18 +7,21 @@
 //! actually handed before it allocates anything on its word. A file made in the worker — a WAV,
 //! a Standard MIDI File — goes out as its bytes beside the form; the worker's entry hands them to
 //! its script as one `Blob`, and the form names their length so the page can check what arrived.
-//! A draft's recording is the one buffer the page never sends: it posts the picked file, and the
-//! worker's script reads it and hands its bytes to the entry beside the form, which names the size
-//! it was picked at. A zip's bytes never travel at all: the worker writes them to a file of the
-//! origin's private file system the request names, and its answer names their count.
+//! A file the page holds — a draft's recording, a loaded patch or kit given to a render, a file
+//! picked to be inspected — is a buffer the page never sends: it posts the picked file, and the
+//! worker's script reads it and hands its bytes to the entry beside the form, after the form's own
+//! buffers and in the order the form names the files, the form naming the size each was picked
+//! at. A zip's bytes never travel at all: the worker writes them to a file of the origin's private
+//! file system the request names, and its answer names their count.
 
 use evil_render::{RenderOutput, SourceKind};
 
+use crate::work::INSPECTED_NAME_LIMIT_BYTES;
 pub use crate::zip::DosTime;
 use evil_synth::{ChannelMeter, MixAnalysis, StereoSound};
 
 /// The form's version. A form of another version is refused whole.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 // Every kind of request and of answer has a number of its own. The gate's are from a range the
 // others never use, so a visitor's build and the gate's never read one number two ways.
@@ -27,6 +30,7 @@ const DRAFT_REQUEST: u32 = 2;
 const RENDER_WAV_REQUEST: u32 = 3;
 const EXPORT_MIDI_REQUEST: u32 = 4;
 const RENDER_ZIP_REQUEST: u32 = 5;
+const INSPECT_REQUEST: u32 = 6;
 #[cfg(feature = "gate")]
 const PANIC_REQUEST: u32 = 1001;
 #[cfg(feature = "gate")]
@@ -42,7 +46,9 @@ const FAILED_ANSWER: u32 = 3;
 const MADE_ANSWER: u32 = 4;
 const DRAFT_REFUSED_ANSWER: u32 = 5;
 const ZIP_REFUSED_ANSWER: u32 = 6;
-/// The gate's answers are the six above, each followed by the size of the worker's memory.
+const INSPECTED_ANSWER: u32 = 7;
+const FILE_CHANGED_ANSWER: u32 = 8;
+/// The gate's answers are the eight above, each followed by the size of the worker's memory.
 #[cfg(feature = "gate")]
 const RENDERED_WITH_MEMORY_ANSWER: u32 = 1001;
 #[cfg(feature = "gate")]
@@ -55,6 +61,10 @@ const MADE_WITH_MEMORY_ANSWER: u32 = 1004;
 const DRAFT_REFUSED_WITH_MEMORY_ANSWER: u32 = 1005;
 #[cfg(feature = "gate")]
 const ZIP_REFUSED_WITH_MEMORY_ANSWER: u32 = 1006;
+#[cfg(feature = "gate")]
+const INSPECTED_WITH_MEMORY_ANSWER: u32 = 1007;
+#[cfg(feature = "gate")]
+const FILE_CHANGED_WITH_MEMORY_ANSWER: u32 = 1008;
 
 const TOO_LONG: u8 = 1;
 const TEXT_TOO_LARGE: u8 = 2;
@@ -116,6 +126,14 @@ pub enum Request {
         limit_entries: u64,
         file_name: String,
     },
+    /// A picked patch or kit read and parsed as a render's loader would, to learn its name and
+    /// what assigning it copies, and the CRC-32 of its bytes: `file_name` is the file's own name,
+    /// which the loader's refusal quotes, no longer than `INSPECTED_NAME_LIMIT_BYTES`.
+    Inspect {
+        kind: SourceKind,
+        file_name: String,
+        bytes: Vec<u8>,
+    },
     /// A recovery draft of a recording's bytes, within the limits the page names.
     Draft {
         file_name: String,
@@ -143,12 +161,30 @@ pub enum ZipBatch {
     Parts,
 }
 
-/// A file a project names, as the page sends it.
+/// A file the page holds, given to a render once however many of the project's references it
+/// serves: its kind, each reference it serves, the size it was picked at and the CRC-32 its
+/// inspection counted, and its bytes. On the page the bytes are never held — they are empty, and
+/// the form is written from the size — since the worker's script reads the file itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenFile {
     pub kind: SourceKind,
-    pub reference: String,
+    pub references: Vec<String>,
+    pub size: u64,
+    pub crc: u32,
     pub bytes: Vec<u8>,
+}
+
+impl GivenFile {
+    /// A file of `bytes` serving `reference` alone, its size and its CRC-32 counted from them.
+    pub fn new(kind: SourceKind, reference: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self {
+            kind,
+            references: vec![reference.into()],
+            size: bytes.len() as u64,
+            crc: crate::crc::crc32(&bytes),
+            bytes,
+        }
+    }
 }
 
 /// What only the browser gate asks a worker for.
@@ -189,7 +225,24 @@ pub enum Answer {
     },
     /// A zip refused, before or while it was made.
     ZipRefused(ZipRefusal),
+    /// A picked file read and parsed.
+    Inspected(Inspection),
+    /// The given file at this place among the request's files is not what its inspection read:
+    /// its bytes' CRC-32 is not the one the request names.
+    FileChanged {
+        place: usize,
+    },
     Failed(Failure),
+}
+
+/// What an inspection learned of a picked patch or kit: the name inside it, what assigning a
+/// patch copies to its instrument — none of it for a kit — and the CRC-32 of the bytes read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inspection {
+    pub name: String,
+    pub midi_program: Option<u8>,
+    pub send_gains: [f32; evil_synth::SEND_COUNT],
+    pub crc: u32,
 }
 
 /// Why a zip's worker refused its batch.
@@ -331,6 +384,10 @@ pub enum AnswerForm {
         size: usize,
     },
     ZipRefused(ZipRefusal),
+    Inspected(Inspection),
+    FileChanged {
+        place: usize,
+    },
     Failed(Failure),
 }
 
@@ -414,7 +471,8 @@ impl RenderedForm {
     }
 }
 
-/// The form of `request`, and its files or its recording beside it.
+/// The form of `request`, and its files or its recording beside it, in the order the form names
+/// them.
 pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
     let mut form = Writer::new();
     let mut buffers = Vec::new();
@@ -480,6 +538,14 @@ pub fn encode_request(request: &Request) -> EncodedRequest<'_> {
             form.u64(*limit_entries);
             form.text(file_name);
         }
+        Request::Inspect {
+            kind,
+            file_name,
+            bytes,
+        } => {
+            write_inspection_fields(&mut form, *kind, file_name, bytes.len() as u64);
+            buffers.push(bytes.as_slice());
+        }
         Request::Draft {
             file_name,
             recording,
@@ -537,6 +603,41 @@ pub fn encode_draft_form(
     form.finish()
 }
 
+/// The form of an inspection's request whose file, of `size` bytes, the page does not hold: the
+/// worker's script reads it from the file the page posts, as a draft's recording is read.
+pub fn encode_inspection_form(kind: SourceKind, file_name: &str, size: u64) -> Vec<u8> {
+    let mut form = Writer::new();
+    write_inspection_fields(&mut form, kind, file_name, size);
+    form.finish()
+}
+
+/// The inspection's fields, its file's name cut on a character to the most a request carries.
+fn write_inspection_fields(form: &mut Writer, kind: SourceKind, file_name: &str, size: u64) {
+    let mut end = file_name.len().min(INSPECTED_NAME_LIMIT_BYTES);
+    while !file_name.is_char_boundary(end) {
+        end -= 1;
+    }
+    form.u32(INSPECT_REQUEST);
+    form.u8(source_kind_number(kind));
+    form.text(&file_name[..end]);
+    form.u64(size);
+}
+
+fn source_kind_number(kind: SourceKind) -> u8 {
+    match kind {
+        SourceKind::Patch => PATCH_FILE,
+        SourceKind::Kit => KIT_FILE,
+    }
+}
+
+fn read_source_kind(reader: &mut Reader<'_>) -> Result<SourceKind, WireError> {
+    match reader.u8()? {
+        PATCH_FILE => Ok(SourceKind::Patch),
+        KIT_FILE => Ok(SourceKind::Kit),
+        other => Err(refused(format!("no file is of kind {other}"))),
+    }
+}
+
 fn write_draft_fields(
     form: &mut Writer,
     file_name: &str,
@@ -555,7 +656,7 @@ fn write_draft_fields(
 }
 
 /// A render's fields, which a WAV's and an export's requests share: its kind, the project, the
-/// range, and each file's kind and reference, its bytes a buffer beside the form.
+/// range, and the files given.
 fn write_render_fields<'request>(
     form: &mut Writer,
     buffers: &mut Vec<&'request [u8]>,
@@ -571,7 +672,8 @@ fn write_render_fields<'request>(
     write_files(form, buffers, files);
 }
 
-/// Each file's kind and reference, its bytes a buffer beside the form.
+/// Each file's kind, the references it serves, its size and its CRC-32; its bytes a buffer beside
+/// the form.
 fn write_files<'request>(
     form: &mut Writer,
     buffers: &mut Vec<&'request [u8]>,
@@ -579,12 +681,13 @@ fn write_files<'request>(
 ) {
     form.count(files.len());
     for file in files {
-        form.u8(match file.kind {
-            SourceKind::Patch => PATCH_FILE,
-            SourceKind::Kit => KIT_FILE,
-        });
-        form.text(&file.reference);
-        form.count(file.bytes.len());
+        form.u8(source_kind_number(file.kind));
+        form.count(file.references.len());
+        for reference in &file.references {
+            form.text(reference);
+        }
+        form.u64(file.size);
+        form.u32(file.crc);
         buffers.push(file.bytes.as_slice());
     }
 }
@@ -655,6 +758,21 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
                 file_name: reader.text()?,
             }
         }
+        INSPECT_REQUEST => {
+            let kind = read_source_kind(&mut reader)?;
+            let file_name = reader.text()?;
+            if file_name.len() > INSPECTED_NAME_LIMIT_BYTES {
+                return Err(refused(
+                    "the inspection names its file at more bytes than it may",
+                ));
+            }
+            let bytes = next_buffer(reader.count()?)?;
+            Request::Inspect {
+                kind,
+                file_name,
+                bytes,
+            }
+        }
         DRAFT_REQUEST => {
             let file_name = reader.text()?;
             let beats_per_minute = reader.optional_f64()?;
@@ -691,7 +809,8 @@ pub fn decode_request(form: &[u8], buffers: Vec<Vec<u8>>) -> Result<Request, Wir
     Ok(request)
 }
 
-/// The files a form names, each kind and reference, its bytes the next buffer.
+/// The files a form names, each its kind, its references, its size and its CRC-32, its bytes the
+/// next buffer.
 fn read_files(
     reader: &mut Reader<'_>,
     next_buffer: &mut impl FnMut(usize) -> Result<Vec<u8>, WireError>,
@@ -699,16 +818,22 @@ fn read_files(
     let file_count = reader.count()?;
     let mut files = Vec::new();
     for _ in 0..file_count {
-        let kind = match reader.u8()? {
-            PATCH_FILE => SourceKind::Patch,
-            KIT_FILE => SourceKind::Kit,
-            other => return Err(refused(format!("no file is of kind {other}"))),
-        };
-        let reference = reader.text()?;
-        let bytes = next_buffer(reader.count()?)?;
+        let kind = read_source_kind(reader)?;
+        let reference_count = reader.count()?;
+        let mut references = Vec::new();
+        for _ in 0..reference_count {
+            references.push(reader.text()?);
+        }
+        let size = reader.u64()?;
+        let crc = reader.u32()?;
+        let length = usize::try_from(size)
+            .map_err(|_| refused(format!("the request names a file of {size} bytes")))?;
+        let bytes = next_buffer(length)?;
         files.push(GivenFile {
             kind,
-            reference,
+            references,
+            size,
+            crc,
             bytes,
         });
     }
@@ -751,6 +876,8 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
         Answer::Failed(_) => FAILED_ANSWER,
         Answer::DraftRefused(_) => DRAFT_REFUSED_ANSWER,
         Answer::ZipRefused(_) => ZIP_REFUSED_ANSWER,
+        Answer::Inspected(_) => INSPECTED_ANSWER,
+        Answer::FileChanged { .. } => FILE_CHANGED_ANSWER,
     };
     form.u32(with_memory(kind, worker_memory_bytes.is_some()));
     match answer {
@@ -866,6 +993,21 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             ZipRefusal::NoRoom => form.u8(ZIP_NO_ROOM),
             ZipRefusal::NoStore => form.u8(ZIP_NO_STORE),
         },
+        Answer::Inspected(Inspection {
+            name,
+            midi_program,
+            send_gains,
+            crc,
+        }) => {
+            form.text(&name);
+            form.u8(u8::from(midi_program.is_some()));
+            form.u8(midi_program.unwrap_or_default());
+            for send in send_gains {
+                form.f32(send);
+            }
+            form.u32(crc);
+        }
+        Answer::FileChanged { place } => form.count(place),
         Answer::Failed(Failure {
             stage,
             message,
@@ -932,6 +1074,8 @@ fn with_memory(kind: u32, carries_memory: bool) -> u32 {
         (MADE_ANSWER, true) => MADE_WITH_MEMORY_ANSWER,
         (DRAFT_REFUSED_ANSWER, true) => DRAFT_REFUSED_WITH_MEMORY_ANSWER,
         (ZIP_REFUSED_ANSWER, true) => ZIP_REFUSED_WITH_MEMORY_ANSWER,
+        (INSPECTED_ANSWER, true) => INSPECTED_WITH_MEMORY_ANSWER,
+        (FILE_CHANGED_ANSWER, true) => FILE_CHANGED_WITH_MEMORY_ANSWER,
         (_, true) => FAILED_WITH_MEMORY_ANSWER,
     }
 }
@@ -946,7 +1090,8 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
     let mut reader = Reader::open(form)?;
     let (kind, carries_memory) = match reader.u32()? {
         kind @ (RENDERED_ANSWER | DRAFTED_ANSWER | MADE_ANSWER | FAILED_ANSWER
-        | DRAFT_REFUSED_ANSWER | ZIP_REFUSED_ANSWER) => (kind, false),
+        | DRAFT_REFUSED_ANSWER | ZIP_REFUSED_ANSWER | INSPECTED_ANSWER
+        | FILE_CHANGED_ANSWER) => (kind, false),
         #[cfg(feature = "gate")]
         RENDERED_WITH_MEMORY_ANSWER => (RENDERED_ANSWER, true),
         #[cfg(feature = "gate")]
@@ -959,6 +1104,10 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
         DRAFT_REFUSED_WITH_MEMORY_ANSWER => (DRAFT_REFUSED_ANSWER, true),
         #[cfg(feature = "gate")]
         ZIP_REFUSED_WITH_MEMORY_ANSWER => (ZIP_REFUSED_ANSWER, true),
+        #[cfg(feature = "gate")]
+        INSPECTED_WITH_MEMORY_ANSWER => (INSPECTED_ANSWER, true),
+        #[cfg(feature = "gate")]
+        FILE_CHANGED_WITH_MEMORY_ANSWER => (FILE_CHANGED_ANSWER, true),
         other => return Err(refused(format!("no answer is of kind {other}"))),
     };
     let answer = match kind {
@@ -1049,6 +1198,24 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
             ZIP_NO_STORE => ZipRefusal::NoStore,
             other => return Err(refused(format!("no zip is refused for reason {other}"))),
         }),
+        INSPECTED_ANSWER => {
+            let name = reader.text()?;
+            let has_program = reader.flag()?;
+            let program = reader.u8()?;
+            let mut send_gains = [0.0; evil_synth::SEND_COUNT];
+            for send in &mut send_gains {
+                *send = reader.f32()?;
+            }
+            AnswerForm::Inspected(Inspection {
+                name,
+                midi_program: has_program.then_some(program),
+                send_gains,
+                crc: reader.u32()?,
+            })
+        }
+        FILE_CHANGED_ANSWER => AnswerForm::FileChanged {
+            place: reader.count()?,
+        },
         MADE_ANSWER => {
             let kind = match reader.u8()? {
                 WAV_FILE => MadeKind::Wav,

@@ -193,9 +193,10 @@ impl StudioApp {
         self.document_replaced(Some(name));
         self.dirty = false;
         self.report(format!(
-            "{}Opened {name}, {}.",
+            "{}Opened {name}, {}{}.",
             discard.prefix(),
-            track_count(&self.project)
+            track_count(&self.project),
+            self.sounds_loaded_earlier()
         ));
     }
 

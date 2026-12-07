@@ -2,9 +2,9 @@
 //! application is handed where it is made, as it is handed its sound, its MIDI and its dialogs.
 //! In the browser the page runs each render in a worker of its own and holds the sound it gets
 //! back; the library names no browser API. Here too is the one request gathered at Play for it —
-//! the project's text and the files its sounding tracks need, each read once — so that what is
-//! estimated is exactly what is sent, and a queued render sends the project as it was when Play
-//! was pressed. A file made elsewhere — a WAV of the mix, or the project's Standard MIDI File —
+//! the project's text and the files its sounding tracks need, each a file the front end holds and
+//! never its bytes — so that what is estimated is exactly what is sent, and a queued render sends
+//! the project as it was when Play was pressed. A file made elsewhere — a WAV of the mix, or the project's Standard MIDI File —
 //! is begun through the same seam and answers with a file the front end holds, never its bytes;
 //! and a rhythm drafted from a recording the front end holds is begun through it too, the recording
 //! read where the draft is made.
@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use evil_project::Project;
-use evil_render::{InstrumentSources, SourceError, SourceKind};
+use evil_render::SourceKind;
 
 use crate::files_elsewhere::HeldFile;
 use crate::preview_output::HeldSound;
@@ -21,7 +21,9 @@ use crate::render_job::{RenderError, RenderStage, RenderSuccess};
 /// Renders requests elsewhere.
 pub trait RenderElsewhere {
     /// Begins rendering `request` and gives back what to ask of the render. A front end that
-    /// still holds a sound lets it go now: at most one is ever held.
+    /// still holds a sound lets it go now: at most one is ever held. The held files the request
+    /// sends are taken in hand before this returns, by `begin_file` too: the application may let
+    /// one go as soon as its request is begun.
     fn begin(&mut self, request: RenderRequest) -> Box<dyn RenderHandle>;
 
     /// Lets go of a held sound that will not be played.
@@ -210,24 +212,111 @@ pub struct RenderRequest {
     pub files: Vec<SentFile>,
 }
 
-/// A file the project names, as it is sent: read once, through the sources, as its loader
-/// would read it.
+/// A reference the project names, as it is sent: the held file that satisfies it, the CRC-32 its
+/// inspection found, which the worker checks the bytes it reads against, and how many of the
+/// instruments the worker resolves name it, each of which parses the file again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentFile {
     pub kind: SourceKind,
     pub reference: String,
-    pub bytes: Vec<u8>,
+    pub held: HeldFile,
+    pub crc: u32,
+    pub resolved_by: u64,
+}
+
+/// One held file as it is posted, once however many references it serves: its kind, the file,
+/// its CRC-32 and the references it serves, in the request's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedFile<'request> {
+    pub kind: SourceKind,
+    pub held: &'request HeldFile,
+    pub crc: u32,
+    pub references: Vec<&'request str>,
+}
+
+/// What the browser's estimate counts of a request's files, and the ways a negative control of
+/// the gate's counts them wrong.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FilesCounted {
+    /// Each posted file's size once, and once more for each instrument resolving it.
+    #[default]
+    Rightly,
+    /// No file's size at all.
+    Not,
+    /// Each posted file's size once, however many instruments resolve it.
+    Once,
+    /// Each file's size once for each instrument resolving it, and not for its being posted.
+    OnlyAsResolved,
 }
 
 impl RenderRequest {
-    /// Its bytes besides its sound: the project's text and the files', together.
+    /// Whether the held file `number` is one the request sends.
+    pub fn sends_held(&self, number: u64) -> bool {
+        self.files.iter().any(|file| file.held.number == number)
+    }
+
+    /// Its bytes besides its sound, as the worker's estimate charges them: the project's text,
+    /// and each posted file's size once, resident, and once more for each instrument the worker
+    /// resolves that names it, since each such instrument parses it. Saturates rather than wrap
+    /// where a size is the platform's.
     pub fn bytes(&self) -> usize {
-        self.project_text.len()
-            + self
-                .files
-                .iter()
-                .map(|file| file.bytes.len())
-                .sum::<usize>()
+        self.bytes_counting(FilesCounted::Rightly)
+    }
+
+    /// Its bytes, its files counted as `counted` has them.
+    pub fn bytes_counting(&self, counted: FilesCounted) -> usize {
+        let posted: u64 = self
+            .posted()
+            .iter()
+            .map(|file| file.held.size)
+            .fold(0, u64::saturating_add);
+        let resolved: u64 = self
+            .files
+            .iter()
+            .map(|file| file.held.size.saturating_mul(file.resolved_by))
+            .fold(0, u64::saturating_add);
+        let files = match counted {
+            FilesCounted::Rightly => posted.saturating_add(resolved),
+            FilesCounted::Not => 0,
+            FilesCounted::Once => posted,
+            FilesCounted::OnlyAsResolved => resolved,
+        };
+        usize::try_from(files)
+            .unwrap_or(usize::MAX)
+            .saturating_add(self.project_text.len())
+    }
+
+    /// Each held file the request gives, once, in the order its first reference is named.
+    pub fn posted(&self) -> Vec<PostedFile<'_>> {
+        let mut posted: Vec<PostedFile<'_>> = Vec::new();
+        for file in &self.files {
+            match posted
+                .iter_mut()
+                .find(|known| known.held.number == file.held.number)
+            {
+                Some(known) => known.references.push(&file.reference),
+                None => posted.push(PostedFile {
+                    kind: file.kind,
+                    held: &file.held,
+                    crc: file.crc,
+                    references: vec![&file.reference],
+                }),
+            }
+        }
+        posted
+    }
+}
+
+/// The files a render may be given: for a reference, the held file that satisfies it and the
+/// CRC-32 its inspection found.
+pub trait GivenFiles {
+    fn satisfying(&self, kind: SourceKind, reference: &str) -> Option<(HeldFile, u32)>;
+}
+
+/// Gives nothing: where every file a project names is read from a directory, or none is loaded.
+impl GivenFiles for () {
+    fn satisfying(&self, _kind: SourceKind, _reference: &str) -> Option<(HeldFile, u32)> {
+        None
     }
 }
 
@@ -316,47 +405,122 @@ impl FileHandle for FailedFile {
     }
 }
 
-/// The most each loader reads of a file, as `evil_render`'s `load_patch` and `load_drum_kit`
-/// read them. Kept beside them only in this sense: a file over its limit is sent cut where the
-/// sources cut it, at the limit and one byte, and the worker's loader refuses it in its own words.
-fn read_limit(kind: SourceKind) -> u64 {
-    match kind {
-        SourceKind::Patch => u64::MAX,
-        SourceKind::Kit => evil_beats::MAX_BANK_BYTES,
-    }
-}
-
 /// The request a render of `project` from `start_tick` to `end_tick` sends: its text, and of the
-/// files it names those an unmuted track's instrument uses, each read once from `sources`. A
-/// file the sources do not hold is left out and nothing is said of it: the worker's render says
-/// so, in today's words, only if a track that sounds in the range needs it. Any other failure to
-/// read one is the render's, at the resolution stage, in that failure's words.
+/// files it names those the worker's render resolves, by the renderer's own rule, each given by
+/// the file that satisfies it. A muted track's file is left out, and so is the file of a track
+/// with nothing to play before the end: the worker would never read either, so a change to one
+/// must not fail the render, nor its bytes count against it. A file none satisfies is left out and
+/// nothing is said of it: the worker's render says so, in today's words, only if a track it
+/// resolves needs it. With `by_mute_alone`, a negative control of the gate's, every unmuted
+/// track's file is sent, whatever the range.
 pub(crate) fn gather(
     project: &Project,
-    sources: &dyn InstrumentSources,
+    given: &dyn GivenFiles,
     start_tick: u64,
     end_tick: Option<u64>,
+    by_mute_alone: bool,
 ) -> Result<RenderRequest, RenderError> {
-    let sounding: BTreeSet<(SourceKind, &str)> = project
+    let unmuted: BTreeSet<usize> = project
         .tracks
         .iter()
         .filter(|track| !track.muted)
-        .filter_map(|track| project.instruments.get(track.instrument))
-        .map(|instrument| evil_render::instrument_reference(&instrument.source))
+        .map(|track| track.instrument)
         .collect();
-    gather_files(project, sources, start_tick, end_tick, |kind, reference| {
-        sounding.contains(&(kind, reference))
+    let resolved = if by_mute_alone {
+        unmuted
+    } else {
+        resolved_of_those_given(project, given, end_tick, &unmuted)?
+    };
+    gather_files(project, given, start_tick, end_tick, |instrument| {
+        resolved.contains(&instrument)
     })
 }
 
-/// The request an export of `project` sends: its text, and the files of every instrument it names,
-/// a muted track's among them, since the export loads each track's patch whether or not it sounds.
-/// A file the sources do not hold, or fail to read, is as `gather` leaves it.
-pub(crate) fn gather_every_instrument(
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread's gathers have asked the renderer's rule, for the tests that
+    /// hold a refusal to coming before it.
+    pub(crate) static RULE_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Of the `unmuted` instruments, those a given file satisfies that the worker's render, cut at
+/// `end_tick`, resolves, by the renderer's own rule. The rule lays the tracks' parts out, which a
+/// command's frame pays for, so it is asked only of the tracks whose files are given: with none,
+/// not at all.
+fn resolved_of_those_given(
     project: &Project,
-    sources: &dyn InstrumentSources,
+    given: &dyn GivenFiles,
+    end_tick: Option<u64>,
+    unmuted: &BTreeSet<usize>,
+) -> Result<BTreeSet<usize>, RenderError> {
+    let given_instruments: BTreeSet<usize> = unmuted
+        .iter()
+        .copied()
+        .filter(|&index| {
+            let (kind, reference) =
+                evil_render::instrument_reference(&project.instruments[index].source);
+            !evil_render::is_built_in(kind, reference)
+                && given.satisfying(kind, reference).is_some()
+        })
+        .collect();
+    if given_instruments.is_empty() {
+        return Ok(given_instruments);
+    }
+    #[cfg(test)]
+    RULE_ASKED.with(|asked| asked.set(asked.get() + 1));
+    // Every other track muted, so only the tracks the question is about are laid out.
+    let mut asked = project.clone();
+    for track in &mut asked.tracks {
+        track.muted |= !given_instruments.contains(&track.instrument);
+    }
+    let resolves = evil_render::tracks_a_render_resolves(
+        &asked,
+        &[evil_render::RenderScope::FullMix],
+        end_tick,
+        &evil_render::RenderCancellation::default(),
+    )
+    .map_err(|error| RenderError::new(RenderStage::Resolution, error.to_string()))?;
+    Ok(resolves
+        .into_iter()
+        .zip(&project.tracks)
+        .filter(|(resolves, _)| *resolves)
+        .map(|(_, track)| track.instrument)
+        .collect())
+}
+
+/// The request a MIDI export of `project` sends: its text, and the patch of every track's
+/// instrument, a muted track's among them, since the export reads each track's patch for its
+/// channel and program whether or not it sounds. A kit, and an instrument no track uses, the
+/// export never reads, so neither is sent, charged or wanted. With `every_instrument`, a negative
+/// control of the gate's, every instrument's file is sent. A file none satisfies is as `gather`
+/// leaves it.
+pub(crate) fn gather_for_an_export(
+    project: &Project,
+    given: &dyn GivenFiles,
+    every_instrument: bool,
 ) -> Result<RenderRequest, RenderError> {
-    gather_files(project, sources, 0, None, |_, _| true)
+    if every_instrument {
+        return gather_files(project, given, 0, None, |_| true);
+    }
+    let read: BTreeSet<usize> = project
+        .tracks
+        .iter()
+        .map(|track| track.instrument)
+        .filter(|&instrument| {
+            project
+                .instruments
+                .get(instrument)
+                .is_some_and(|instrument| {
+                    matches!(
+                        instrument.source,
+                        evil_project::InstrumentSource::Synth { .. }
+                    )
+                })
+        })
+        .collect();
+    gather_files(project, given, 0, None, |instrument| {
+        read.contains(&instrument)
+    })
 }
 
 /// The request a zip of `batch` sends: its text, and the files of every track the batch may
@@ -364,15 +528,14 @@ pub(crate) fn gather_every_instrument(
 /// a direct note or a part, for parts a track with a part. No pattern is read: a track whose
 /// parts all lack notes is gathered though the worker's plan will skip it. With
 /// `muted_left_out`, a negative control of the gate's, a muted track's files are left out as
-/// `gather` leaves them. A file the sources do not hold, or fail to read, is as `gather` leaves
-/// it.
+/// `gather` leaves them. A file none satisfies is as `gather` leaves it.
 pub(crate) fn gather_for_a_zip(
     project: &Project,
-    sources: &dyn InstrumentSources,
+    given: &dyn GivenFiles,
     batch: ZipBatch,
     muted_left_out: bool,
 ) -> Result<RenderRequest, RenderError> {
-    let rendered: BTreeSet<(SourceKind, &str)> = project
+    let rendered: BTreeSet<usize> = project
         .tracks
         .iter()
         .filter(|track| !(muted_left_out && track.muted))
@@ -380,20 +543,22 @@ pub(crate) fn gather_for_a_zip(
             ZipBatch::Stems => !track.notes.is_empty() || !track.parts.is_empty(),
             ZipBatch::Parts => !track.parts.is_empty(),
         })
-        .filter_map(|track| project.instruments.get(track.instrument))
-        .map(|instrument| evil_render::instrument_reference(&instrument.source))
+        .map(|track| track.instrument)
         .collect();
-    gather_files(project, sources, 0, None, |kind, reference| {
-        rendered.contains(&(kind, reference))
+    gather_files(project, given, 0, None, |instrument| {
+        rendered.contains(&instrument)
     })
 }
 
+/// The request's text, and a sent file for each reference a `wanted` instrument names that a
+/// given file satisfies, counting the wanted instruments that name it: the worker resolves each
+/// of those, and caches what it parses by instrument, not by file.
 fn gather_files(
     project: &Project,
-    sources: &dyn InstrumentSources,
+    given: &dyn GivenFiles,
     start_tick: u64,
     end_tick: Option<u64>,
-    wanted: impl Fn(SourceKind, &str) -> bool,
+    wanted: impl Fn(usize) -> bool,
 ) -> Result<RenderRequest, RenderError> {
     let project_text = serde_json::to_string(project).map_err(|error| {
         RenderError::new(
@@ -401,27 +566,27 @@ fn gather_files(
             format!("could not write the project for its render: {error}"),
         )
     })?;
-    let mut files = Vec::new();
-    for (kind, reference) in evil_render::required_sources(project) {
-        if !wanted(kind, reference.as_str()) {
+    let mut files: Vec<SentFile> = Vec::new();
+    for (index, instrument) in project.instruments.iter().enumerate() {
+        let (kind, reference) = evil_render::instrument_reference(&instrument.source);
+        if !wanted(index) || evil_render::is_built_in(kind, reference) {
             continue;
         }
-        match sources.read(kind, &reference, read_limit(kind)) {
-            Ok(read) => files.push(SentFile {
+        if let Some(sent) = files
+            .iter_mut()
+            .find(|sent| sent.kind == kind && sent.reference == reference)
+        {
+            sent.resolved_by += 1;
+            continue;
+        }
+        if let Some((held, crc)) = given.satisfying(kind, reference) {
+            files.push(SentFile {
                 kind,
-                reference,
-                bytes: read.bytes,
-            }),
-            Err(SourceError::NotGiven { .. }) => {}
-            Err(error) => {
-                return Err(RenderError::from_render(
-                    RenderStage::Resolution,
-                    evil_render::Error::InstrumentResolution {
-                        source: reference,
-                        error: Box::new(evil_render::Error::Source(error)),
-                    },
-                ));
-            }
+                reference: reference.to_owned(),
+                held,
+                crc,
+                resolved_by: 1,
+            });
         }
     }
     Ok(RenderRequest {

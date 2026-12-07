@@ -76,6 +76,7 @@ pub fn make_zip(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> 
         Ok(answer) => answer,
         Err(Ended::Refused(refusal)) => Answer::ZipRefused(refusal),
         Err(Ended::Failed(failure)) => Answer::Failed(failure),
+        Err(Ended::FileChanged(place)) => Answer::FileChanged { place },
     }
 }
 
@@ -83,6 +84,8 @@ pub fn make_zip(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> 
 enum Ended {
     Refused(ZipRefusal),
     Failed(Failure),
+    /// The given file at this place is not what its inspection read.
+    FileChanged(usize),
 }
 
 impl From<Failure> for Ended {
@@ -131,7 +134,8 @@ fn zip_batch(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> Res
         }));
     }
     let scopes = plan.exports.iter().map(|export| export.scope).collect();
-    let snapshot = RenderSnapshot::with_scopes(project, sources_of(files), scopes);
+    let sources = sources_of(files).map_err(Ended::FileChanged)?;
+    let snapshot = RenderSnapshot::with_scopes(project, sources, scopes);
     // Nothing cancels a batch here: the page cancels one by ending the worker.
     let cancellation = RenderCancellation::default();
     snapshot

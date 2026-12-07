@@ -151,6 +151,13 @@ enum Stage {
 }
 
 impl MakingFile {
+    /// Whether the request waiting for this file's place sends the held file `number`.
+    pub(super) fn waits_for(&self, number: u64) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|request| request.sends_held(number))
+    }
+
     /// The refusal of a file command while this is under way.
     pub(super) fn refusal(&self) -> String {
         match self.stage {
@@ -230,22 +237,25 @@ impl StudioApp {
             _ => SaveTo::Ask,
         };
         let place = self.files.seam.save(to, &name, to_make.kind());
-        let sources = self.instrument_sources();
+        let given = self.files.loaded();
         let gathered = match (to_make, &zip) {
-            (FileToMake::Midi, _) => {
-                crate::render_elsewhere::gather_every_instrument(&self.project, sources.as_ref())
-            }
+            (FileToMake::Midi, _) => crate::render_elsewhere::gather_for_an_export(
+                &self.project,
+                given,
+                self.files_broken(Broken::ExportGathersEveryInstrument),
+            ),
             (_, Some((order, _))) => crate::render_elsewhere::gather_for_a_zip(
                 &self.project,
-                sources.as_ref(),
+                given,
                 order.batch,
                 self.files_broken(Broken::MutedStemsFilesLeftOut),
             ),
             _ => crate::render_elsewhere::gather(
                 &self.project,
-                sources.as_ref(),
+                given,
                 start_tick,
                 end_tick,
+                self.files_broken(Broken::GatheredByMuteAlone),
             ),
         };
         let request = match gathered {
@@ -256,20 +266,16 @@ impl StudioApp {
                 return;
             }
         };
+        let request_bytes = self.request_bytes(&request);
         let too_much = match &zip {
             Some((_, Some(estimate))) => {
-                estimate.judge(self.files.zip_limits, request.bytes()) != ZipJudgement::Fits
+                estimate.judge(self.files.zip_limits, request_bytes) != ZipJudgement::Fits
             }
             Some((_, None)) => false,
-            None => {
-                is_a_wav
-                    && platform.wav_renders_too_much(
-                        &self.project,
-                        start_tick,
-                        end_tick,
-                        request.bytes(),
-                    )
+            None if is_a_wav => {
+                platform.wav_renders_too_much(&self.project, start_tick, end_tick, request_bytes)
             }
+            None => platform.exports_too_much(request_bytes),
         };
         let made = match zip {
             Some((order, _)) => FileMade::Zip(order),
@@ -385,20 +391,26 @@ impl StudioApp {
                 Stage::Making { .. } if recording => Some(making.refusal()),
                 _ => None,
             },
-            Some(Operation::Draft(drafting)) if recording => Some(drafting.refusal()),
+            Some(operation @ (Operation::Draft(_) | Operation::Load(_))) if recording => {
+                Some(operation.refusal())
+            }
             _ => None,
         }
     }
 
-    /// Whether the worker is making a file or a draft, which Play's button and Space cancel.
+    /// Whether the worker is making a file or a draft, or inspecting sound files, which Play's
+    /// button and Space cancel.
     pub(in crate::app) fn play_cancels_the_workers_work(&self) -> bool {
-        self.making_a_file_in_the_worker() || self.drafting()
+        self.making_a_file_in_the_worker() || self.drafting() || self.loading()
     }
 
-    /// Play's button or Space while the worker makes a file or a draft: that work ended.
+    /// Play's button or Space while the worker makes a file or a draft, or inspects sound files:
+    /// that work ended.
     pub(in crate::app) fn cancel_the_workers_work(&mut self) {
         if self.drafting() {
             self.cancel_the_draft();
+        } else if self.loading() {
+            self.cancel_the_loading();
         } else {
             self.stop_the_file_being_made();
         }
@@ -454,7 +466,10 @@ impl StudioApp {
             Stage::Making { handle } => match handle.answer() {
                 None => {}
                 Some(Ok(made)) => self.give_the_made_file(made),
-                Some(Err(why)) => {
+                Some(Err(mut why)) => {
+                    if let crate::render_elsewhere::FileNotMade::Failed(error) = &mut why {
+                        error.message = crate::speech::sounds::with_the_remedy(&error.message);
+                    }
                     let sentence = making.to_make.not_made(&why);
                     self.end_the_made_file(sentence, true);
                 }

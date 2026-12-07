@@ -2,6 +2,7 @@ use super::*;
 use crate::accessibility::{Accessible, Refusable};
 use crate::instruments::{Collection, LoadedSound, Sound, cycle};
 use crate::key_help::{self, AppCommand};
+use crate::speech::sounds as said;
 use crate::speech::{self, Unavailable};
 
 impl StudioApp {
@@ -84,6 +85,10 @@ impl StudioApp {
         if !self.structural_edit_allowed() {
             return;
         }
+        if self.platform().keeps_files_elsewhere() {
+            self.load_files_elsewhere(current.kind);
+            return;
+        }
         let paths = self
             .file_dialog()
             .add_filter(current.kind.label(), &[current.kind.extension()])
@@ -117,27 +122,24 @@ impl StudioApp {
                 Err(error) => errors.push(format!("{}: {error}", path.display())),
             }
         }
-        let mut outcome = match first {
-            None => "Nothing loaded".to_owned(),
+        let outcome = match first {
+            None => said::NOTHING_LOADED.to_owned(),
             Some(sound) => {
                 self.sounds.query.clear();
                 self.sounds.collection = Collection::User;
                 if self.assign_sound(sound) {
-                    format!(
-                        "Loaded {count} user instrument(s); Previous / Next cycles your library"
-                    )
+                    said::loaded_and_assigned(count)
                 } else {
-                    format!(
-                        "Loaded {count} user instrument(s) into your library; the track's sound \
-                         is unchanged"
-                    )
+                    said::loaded_into_the_library(count)
                 }
             }
         };
-        if !errors.is_empty() {
-            outcome.push_str(&format!("; could not load {}", errors.join("; ")));
-        }
-        self.report(format!("{outcome}."));
+        // The desktop names every failure after one "could not load", as it always has.
+        let failures: Vec<String> = (!errors.is_empty())
+            .then(|| format!("could not load {}", errors.join("; ")))
+            .into_iter()
+            .collect();
+        self.report(said::load_outcome(&outcome, &failures));
     }
 
     pub(super) fn load_patch_draft(&mut self) {
@@ -190,6 +192,22 @@ impl StudioApp {
         {
             return false;
         }
+        if self.platform().keeps_files_elsewhere() && sound.user {
+            if self
+                .loaded_file_satisfying(sound.kind, &sound.reference)
+                .is_none()
+            {
+                // The remedy's own full stop ends the sentence.
+                self.report(format!(
+                    "Could not load {}: {}",
+                    sound.name,
+                    said::not_loaded(&sound.reference)
+                ));
+                return false;
+            }
+            let track = self.roll.selected_track;
+            return self.assign_loaded_file(track, &sound);
+        }
         // Decode before touching the track or its draft: a missing file is recoverable.
         let loaded = match sound.load(self.instrument_sources().as_ref()) {
             Ok(loaded) => loaded,
@@ -199,6 +217,148 @@ impl StudioApp {
             }
         };
         self.assign_loaded_sound(sound, loaded)
+    }
+
+    /// Assigns the loaded file that satisfies `sound`'s reference to `track_index`'s instrument,
+    /// where files are kept elsewhere and nothing of a loaded file is in the application: no
+    /// draft is made of it and nothing is loaded into the pads. The instrument's reference stays
+    /// where the file already satisfies it, so a project keeps naming its folder; otherwise it
+    /// becomes the file's bare name. A patch's program and sends are what its inspection found.
+    pub(super) fn assign_loaded_file(&mut self, track_index: usize, sound: &Sound) -> bool {
+        let kind = sound.kind.source_kind();
+        let Some(loaded) = self
+            .loaded_file_satisfying(sound.kind, &sound.reference)
+            .cloned()
+        else {
+            return false;
+        };
+        let Ok(instrument) = self.project.instrument_for_track(track_index) else {
+            return false;
+        };
+        let (current_kind, current_reference) =
+            evil_render::instrument_reference(&instrument.source);
+        let current_reference = current_reference.to_owned();
+        if current_kind != kind || !self.structural_edit_allowed() {
+            return false;
+        }
+        let satisfied = !self
+            .files_broken(files_elsewhere::Broken::ReferenceRewrittenWhereSatisfied)
+            && self
+                .loaded_file_satisfying(sound.kind, &current_reference)
+                .is_some_and(|current| current.held.number == loaded.held.number);
+        let reference = if satisfied {
+            current_reference
+        } else {
+            loaded.held.name.clone()
+        };
+        self.stop_preview();
+        self.discard_sound_drafts();
+        let instrument = self.project.instrument_for_track_mut(track_index).unwrap();
+        match &mut instrument.source {
+            InstrumentSource::Synth { patch } => {
+                *patch = reference;
+                instrument.midi_program = loaded.inspected.midi_program;
+                instrument.send_gains = loaded.inspected.send_gains;
+            }
+            InstrumentSource::DrumKit { kit, .. } => *kit = reference,
+        }
+        self.status = format!(
+            "{} assigned to {}",
+            loaded.inspected.name, self.project.tracks[track_index].name
+        );
+        self.sounds.remember(Sound {
+            name: loaded.inspected.name,
+            reference: loaded.held.name,
+            kind: sound.kind,
+            user: true,
+        });
+        self.dirty = true;
+        true
+    }
+
+    /// The sounds Previous, Next and the library offer for `kind`. Where files are kept
+    /// elsewhere, every reference one loaded file satisfies — the project's, however many, and
+    /// the file's bare name — is one choice, under the name inside the file, at the place of the
+    /// first of them: the selected track's own reference if it is one of them, so its sound is
+    /// found where it is, otherwise the project's first, which is its identity of the sound.
+    pub(super) fn sound_choices(&self, kind: crate::instruments::SoundKind) -> Vec<Sound> {
+        let choices = self.sounds.choices(&self.project, self.sound_base(), kind);
+        if !self.platform().keeps_files_elsewhere() {
+            return choices;
+        }
+        let current = self.selected_sound().filter(|sound| sound.kind == kind);
+        let is_current = |sound: &Sound| {
+            current
+                .as_ref()
+                .is_some_and(|selected| selected.same_source(sound))
+        };
+        // Each choice kept, with the loaded file that satisfies it, if any.
+        let mut kept: Vec<(Sound, Option<&files_elsewhere::LoadedFile>)> =
+            Vec::with_capacity(choices.len());
+        for sound in choices {
+            let loaded = sound
+                .user
+                .then(|| self.loaded_file_satisfying(kind, &sound.reference))
+                .flatten();
+            let Some(loaded) = loaded else {
+                kept.push((sound, None));
+                continue;
+            };
+            let alias = kept
+                .iter()
+                .position(|(_, other)| {
+                    other.is_some_and(|other| other.held.number == loaded.held.number)
+                })
+                .filter(|_| !self.files_broken(files_elsewhere::Broken::AliasesAreChoices));
+            match alias {
+                None => kept.push((sound, Some(loaded))),
+                Some(place) => {
+                    let standing = &kept[place].0;
+                    let replaces = is_current(&sound)
+                        || (!is_current(standing) && standing.reference == loaded.held.name);
+                    if replaces {
+                        kept[place].0 = sound;
+                    }
+                }
+            }
+        }
+        kept.into_iter()
+            .map(|(mut sound, loaded)| {
+                if let Some(loaded) = loaded {
+                    sound.name = loaded.inspected.name.clone();
+                }
+                sound
+            })
+            .collect()
+    }
+
+    /// Whether `sound` and `other` are one loaded file under two references.
+    fn one_loaded_file(&self, sound: &Sound, other: &Sound) -> bool {
+        if self.files_broken(files_elsewhere::Broken::AliasesAreChoices) {
+            return false;
+        }
+        let held = |sound: &Sound| {
+            sound
+                .user
+                .then(|| self.loaded_file_satisfying(sound.kind, &sound.reference))
+                .flatten()
+                .map(|loaded| loaded.held.number)
+        };
+        held(sound).is_some_and(|number| held(other) == Some(number))
+    }
+
+    /// Whether `sound` can be assigned: on the desktop, whether it loads; where files are kept
+    /// elsewhere, whether it is a factory sound that loads or a file that is loaded.
+    fn loadable(&self, sound: &Sound) -> Option<Option<LoadedSound>> {
+        if self.platform().keeps_files_elsewhere() && sound.user {
+            return self
+                .loaded_file_satisfying(sound.kind, &sound.reference)
+                .map(|_| None);
+        }
+        sound
+            .load(self.instrument_sources().as_ref())
+            .ok()
+            .map(Some)
     }
 
     fn assign_loaded_sound(&mut self, sound: Sound, loaded: LoadedSound) -> bool {
@@ -249,9 +409,7 @@ impl StudioApp {
         let Some(current) = self.selected_sound() else {
             return;
         };
-        let choices = self
-            .sounds
-            .choices(&self.project, self.sound_base(), current.kind);
+        let choices = self.sound_choices(current.kind);
         let mut cursor = current.clone();
         let mut skipped = 0;
         for _ in 0..choices.len() {
@@ -259,12 +417,16 @@ impl StudioApp {
                 break;
             };
             cursor = sound.clone();
-            if sound.same_source(&current) {
+            if sound.same_source(&current) || self.one_loaded_file(sound, &current) {
                 continue;
             }
-            match sound.load(self.instrument_sources().as_ref()) {
-                Ok(loaded) => {
-                    if self.assign_loaded_sound(sound.clone(), loaded) {
+            match self.loadable(sound) {
+                Some(loaded) => {
+                    let assigned = match loaded {
+                        Some(loaded) => self.assign_loaded_sound(sound.clone(), loaded),
+                        None => self.assign_loaded_file(self.roll.selected_track, sound),
+                    };
+                    if assigned {
                         let mut text = self
                             .describe_selected_sound()
                             .unwrap_or_else(|| self.status.clone());
@@ -275,7 +437,7 @@ impl StudioApp {
                     }
                     return;
                 }
-                Err(_) => skipped += 1,
+                None => skipped += 1,
             }
         }
         self.report(if skipped > 0 {
@@ -291,9 +453,7 @@ impl StudioApp {
     /// for the sound bar's name and for the announcement after a cycle.
     pub(super) fn describe_selected_sound(&self) -> Option<String> {
         let current = self.selected_sound()?;
-        let choices = self
-            .sounds
-            .choices(&self.project, self.sound_base(), current.kind);
+        let choices = self.sound_choices(current.kind);
         let position = choices.iter().position(|sound| sound.same_source(&current));
         let name = position.map_or(current.name.as_str(), |index| choices[index].name.as_str());
         Some(speech::describe_sound(
@@ -310,7 +470,11 @@ impl StudioApp {
             recording.then_some(Unavailable::WhileRecording),
             egui::Button::new("Load files…"),
         )
-        .on_hover_text("Load one or more instruments; remember them in your library");
+        .on_hover_text(if self.platform().remembers_sounds() {
+            "Load one or more instruments; remember them in your library"
+        } else {
+            crate::speech::sounds::BROWSER_LOAD_HOVER
+        });
         if load.clicked() {
             self.load_sound_files();
         }
@@ -377,9 +541,7 @@ impl StudioApp {
                             ui.label("Add a synth or drum track to load sounds.");
                             return;
                         };
-                        let choices =
-                            self.sounds
-                                .choices(&self.project, self.sound_base(), current.kind);
+                        let choices = self.sound_choices(current.kind);
                         let recording = self.recorder.is_some();
                         let no_other = !choices.iter().any(|sound| !sound.same_source(&current));
                         let cycle_refused = [

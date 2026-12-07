@@ -1,7 +1,10 @@
 //! The render worker's entry in wasm, called as its script calls it, with a request the wire's
 //! encoder built and an answer the wire's decoder reads: a render of the fixture within a step of
-//! the desktop's, a missing source in the desktop's words at the stage the desktop names, and a
-//! draft whose project and figures are the desktop's.
+//! the desktop's, a missing source in the desktop's words at the stage the desktop names, a
+//! draft whose project and figures are the desktop's; a picked patch or kit inspected as the
+//! render's loaders read it, a wrong kind and garbage refused; and a render's files given as the
+//! page gives them, a form without their bytes and each file's bytes after the form's own buffers
+//! in its order, one rewritten at its own length named by its place.
 
 use evil_render::SourceKind;
 use evil_render_worker::wire::{
@@ -21,11 +24,21 @@ const SONG_RENDER: &[u8] = include_bytes!("../fixtures/expected/song-render.wav"
 /// The entry's answer to `request`: its form read, and the three arrays beside it.
 fn answer(request: &Request) -> (AnswerForm, [Vec<f32>; 3]) {
     let encoded = wire::encode_request(request);
-    let buffers = Array::new();
-    for buffer in &encoded.buffers {
-        buffers.push(&Uint8Array::from(*buffer));
+    answer_form(&encoded.form, &encoded.buffers, &[])
+}
+
+/// The entry's answer to `form`, its own `buffers` and the files read beside it, which the script
+/// appends after the form's own in the order they were posted.
+fn answer_form(
+    form: &[u8],
+    buffers: &[&[u8]],
+    files_read: &[&[u8]],
+) -> (AnswerForm, [Vec<f32>; 3]) {
+    let posted = Array::new();
+    for buffer in buffers.iter().chain(files_read) {
+        posted.push(&Uint8Array::from(*buffer));
     }
-    let answered = evil_render_worker::entry::answer_request(&encoded.form, buffers);
+    let answered = evil_render_worker::entry::answer_request(form, posted);
     assert_eq!(answered.length(), 4, "a form and three arrays");
     let form = answered.get(0).unchecked_into::<Uint8Array>().to_vec();
     let arrays = [1, 2, 3].map(|index| {
@@ -52,19 +65,95 @@ fn song(files: Vec<GivenFile>) -> Request {
 }
 
 fn lead() -> GivenFile {
-    GivenFile {
-        kind: SourceKind::Patch,
-        reference: "lead.json".to_owned(),
-        bytes: LEAD.to_vec(),
-    }
+    GivenFile::new(SourceKind::Patch, "lead.json", LEAD.to_vec())
 }
 
 fn drums() -> GivenFile {
-    GivenFile {
-        kind: SourceKind::Kit,
-        reference: "drums.evilkit".to_owned(),
-        bytes: DRUMS.to_vec(),
+    GivenFile::new(SourceKind::Kit, "drums.evilkit", DRUMS.to_vec())
+}
+
+/// The entry's inspection of `bytes` as a sound of `kind`, the file beside a form written from its
+/// size alone, as the page writes it.
+fn inspected(kind: SourceKind, bytes: &[u8]) -> AnswerForm {
+    let name = match kind {
+        SourceKind::Patch => "picked.json",
+        SourceKind::Kit => "picked.evilkit",
+    };
+    let form = wire::encode_inspection_form(kind, name, bytes.len() as u64);
+    answer_form(&form, &[], &[bytes]).0
+}
+
+#[wasm_bindgen_test]
+fn the_entry_inspects_a_patch_and_a_kit_as_the_renders_loaders_read_them() {
+    let AnswerForm::Inspected(patch) = inspected(SourceKind::Patch, LEAD) else {
+        panic!("the patch was not inspected");
+    };
+    let mut sources = evil_render::MemorySources::default();
+    sources.insert(SourceKind::Patch, "lead.json", LEAD);
+    sources.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
+    let loaded = evil_render::load_patch("lead.json", &sources).unwrap();
+    assert_eq!(patch.name, loaded.name);
+    assert_eq!(patch.midi_program, loaded.midi_program);
+    assert_eq!(patch.send_gains, loaded.send_gains);
+    assert_eq!(patch.crc, lead().crc);
+    let AnswerForm::Inspected(kit) = inspected(SourceKind::Kit, DRUMS) else {
+        panic!("the kit was not inspected");
+    };
+    assert_eq!(
+        kit.name,
+        evil_render::load_drum_kit("drums.evilkit", &sources)
+            .unwrap()
+            .name
+    );
+    assert_eq!(kit.crc, drums().crc);
+}
+
+/// A kit's bytes are not refused as a patch: the patch's loader reads the kit's text as a patch of
+/// its name and every other field its default, as the desktop's does.
+#[wasm_bindgen_test]
+fn the_entry_refuses_a_wrong_kind_and_garbage_at_resolution() {
+    for (kind, bytes) in [
+        (SourceKind::Kit, LEAD),
+        (SourceKind::Patch, b"\x00\xFFnot a patch".as_slice()),
+        (SourceKind::Kit, b"".as_slice()),
+    ] {
+        let form = inspected(kind, bytes);
+        let AnswerForm::Failed(failure) = &form else {
+            panic!("{kind:?} of {} bytes was inspected: {form:?}", bytes.len());
+        };
+        assert_eq!(failure.stage, FailureStage::Resolution);
+        assert!(!failure.message.is_empty());
     }
+}
+
+#[wasm_bindgen_test]
+fn the_entry_reads_a_renders_files_after_its_form_in_order_and_names_a_changed_one_by_place() {
+    // The page writes the form from each file's size and CRC-32, with none of its bytes.
+    let without_bytes = |file: GivenFile| GivenFile {
+        bytes: Vec::new(),
+        ..file
+    };
+    let request = song(vec![without_bytes(lead()), without_bytes(drums())]);
+    let encoded = wire::encode_request(&request);
+    // The form's own buffers are the files' empty bytes, which the page does not post.
+    assert!(encoded.buffers.iter().all(|buffer| buffer.is_empty()));
+    let (form, [left, right, meter_blocks]) = answer_form(&encoded.form, &[], &[LEAD, DRUMS]);
+    let AnswerForm::Rendered(rendered) = form else {
+        panic!("the render of the files read beside its form answered {form:?}");
+    };
+    let output = rendered.into_output(left, right, &meter_blocks).unwrap();
+    crate::recorded_render::assert_matches_the_recorded_render(
+        &output.sound.to_wav_bytes().unwrap(),
+        SONG_RENDER,
+    );
+    let mut rewritten = DRUMS.to_vec();
+    let last = rewritten.len() - 2;
+    rewritten[last] ^= 1;
+    let (form, _) = answer_form(&encoded.form, &[], &[LEAD, &rewritten]);
+    assert_eq!(form, AnswerForm::FileChanged { place: 1 });
+    // A file read at another length than the form counts is no request at all.
+    let (form, _) = answer_form(&encoded.form, &[], &[LEAD, &DRUMS[1..]]);
+    assert!(matches!(form, AnswerForm::Failed(_)), "{form:?}");
 }
 
 #[wasm_bindgen_test]

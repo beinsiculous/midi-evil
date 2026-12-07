@@ -436,11 +436,14 @@ fn in_the_browser_the_files_a_project_names_are_found_among_the_files_given_and_
             ),
         ]
     );
-    for (kind, reference) in &required {
-        harness
-            .app
-            .document_sources
-            .insert(*kind, reference.clone(), file_bytes(*kind));
+    for (number, (kind, reference)) in (1..).zip(&required) {
+        give_loaded_in_this_process(
+            &mut harness.app,
+            number,
+            *kind,
+            crate::app::files_elsewhere::last_component(reference),
+            file_bytes(*kind),
+        );
     }
     for instrument in &project.instruments {
         let sound =
@@ -451,9 +454,10 @@ fn in_the_browser_the_files_a_project_names_are_found_among_the_files_given_and_
             "the reference the project wrote"
         );
         assert!(
-            sound
-                .load(harness.app.instrument_sources().as_ref())
-                .is_ok(),
+            harness
+                .app
+                .loaded_file_satisfying(sound.kind, reference)
+                .is_some(),
             "{reference}"
         );
     }
@@ -475,9 +479,11 @@ fn in_the_browser_the_files_a_project_names_are_found_among_the_files_given_and_
 fn in_the_browser_a_sound_not_among_the_files_given_is_named_and_nothing_plays() {
     let project = naming_a_patch_and_a_kit("patches/lead.json", "kits/drums.evilkit");
     let mut harness = browser(project.clone());
-    harness.app.document_sources.insert(
+    give_loaded_in_this_process(
+        &mut harness.app,
+        1,
         evil_render::SourceKind::Kit,
-        "kits/drums.evilkit",
+        "drums.evilkit",
         file_bytes(evil_render::SourceKind::Kit),
     );
     let sound = crate::instruments::Sound::from_source(
@@ -498,7 +504,7 @@ fn in_the_browser_a_sound_not_among_the_files_given_is_named_and_nothing_plays()
         said,
         vec![
             "Could not render audio: could not resolve instrument source patches/lead.json: \
-             patches/lead.json is not among the files given"
+             patches/lead.json is not among the files given; Load files… gives it."
                 .to_owned()
         ]
     );

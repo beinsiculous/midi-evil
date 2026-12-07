@@ -46,6 +46,7 @@ import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
 import { RECOVER_ROWS } from "./web-app-recover-rows.mjs";
+import { SOUNDS_ROWS } from "./web-app-sounds-rows.mjs";
 import { FILES_ROWS } from "./web-app-files-rows.mjs";
 import { MADE_FILES_ROWS } from "./web-app-made-files-rows.mjs";
 import { ROWS as EARLIER_ROWS, plain } from "./web-app-rows.mjs";
@@ -65,6 +66,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(MADE_FILES_ROWS).map(([name, row]) => [name, { group: "files", bundle: "gate", ...row }]),
     ...Object.entries(RECOVER_ROWS).map(([name, row]) => [name, { group: "recover", bundle: "gate", ...row }]),
     ...Object.entries(ZIP_ROWS).map(([name, row]) => [name, { group: "zip", bundle: "gate", ...row }]),
+    ...Object.entries(SOUNDS_ROWS).map(([name, row]) => [name, { group: "sounds", bundle: "gate", ...row }]),
   ],
 );
 
@@ -276,10 +278,13 @@ class Probe {
     }
     if (!waitForEditor) return;
     await this.page.waitForFunction(
-      () => document.getElementById("midi-evil-current")?.textContent !== "Loading the editor",
+      () => document.getElementById("midi-evil-current")?.textContent !== "Loading the editor"
+        || document.getElementById("midi-evil-canvas")?.dataset.gateRefused,
       null,
       { timeout: LOAD_DEADLINE_MILLISECONDS },
     );
+    const refused = await this.page.evaluate(() => document.getElementById("midi-evil-canvas")?.dataset.gateRefused ?? "");
+    if (refused) throw new Error(`the gate's bundle refused the query: ${refused}`);
     if (this.browserName === "chromium") {
       this.cdp = await this.page.context().newCDPSession(this.page);
       await this.cdp.send("Accessibility.enable");
@@ -587,7 +592,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi", "worker", "files", "recover", "zip"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["playing", "midi", "worker", "files", "recover", "zip", "sounds"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

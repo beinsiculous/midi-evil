@@ -21,7 +21,7 @@ impl SoundKind {
         }
     }
 
-    pub fn extension(self) -> &'static str {
+    pub const fn extension(self) -> &'static str {
         match self {
             Self::Synth => "json",
             Self::Kit => "evilkit",
@@ -47,6 +47,14 @@ impl SoundKind {
         match kind {
             SourceKind::Patch => Self::Synth,
             SourceKind::Kit => Self::Kit,
+        }
+    }
+
+    /// The kind of file a render's sources give a sound of this kind as.
+    pub fn source_kind(self) -> SourceKind {
+        match self {
+            Self::Synth => SourceKind::Patch,
+            Self::Kit => SourceKind::Kit,
         }
     }
 }
@@ -178,6 +186,15 @@ impl SoundBrowser {
             }
         }
         browser
+    }
+
+    /// The library as `platform` restores it: from storage where it remembers sounds between
+    /// visits, and otherwise with none of the user's.
+    pub fn restore_for(
+        platform: crate::platform::Platform,
+        storage: Option<&dyn eframe::Storage>,
+    ) -> Self {
+        Self::restore(storage.filter(|_| platform.remembers_sounds()))
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {

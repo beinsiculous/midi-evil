@@ -2,8 +2,9 @@
 //! means for the render: send the request now, wait, read the answer, or fail with which failure
 //! it was. A worker's life is short and has one order — made, ready, sent its request, started,
 //! answered — so anything heard out of that order is a failure of its own, and anything heard
-//! once the render is over changes nothing. A draft's worker reads the recording it was handed
-//! between starting and answering, and says whether it read it and how much. It names no browser
+//! once the render is over changes nothing. A draft's worker reads the recording it was handed,
+//! and a worker given loaded files reads each in turn, between starting and answering, and says
+//! whether it read each and how much. It names no browser
 //! API: the front end turns what the browser hands it into these events, and the order is held
 //! here, where it is tested.
 
@@ -22,6 +23,18 @@ pub fn read_deadline(machine: Duration, size: u64) -> Duration {
     machine + Duration::from_secs(size.div_ceil(READ_MEBIBYTES_A_SECOND * 1_048_576))
 }
 
+/// A slow machine's rate of parsing a loaded file: an inspection is given a second more than its
+/// read's deadline for each of these mebibytes. Measured, a 64 MiB kit parsed in three seconds in
+/// Firefox and a third of that in Chromium.
+pub const INSPECT_MEBIBYTES_A_SECOND: u64 = 1;
+
+/// How long an inspection of a file of `size` bytes has, from its start to its answer: its read's
+/// deadline, and a second more for each `INSPECT_MEBIBYTES_A_SECOND` mebibytes, rounded up.
+pub fn inspection_deadline(machine: Duration, size: u64) -> Duration {
+    read_deadline(machine, size)
+        + Duration::from_secs(size.div_ceil(INSPECT_MEBIBYTES_A_SECOND * 1_048_576))
+}
+
 /// Something the page heard from or about its worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
@@ -33,9 +46,9 @@ pub enum WorkerEvent {
     AnotherRelease,
     /// It has the request and has begun on it.
     Started,
-    /// A draft's worker read this many bytes of its recording.
+    /// The worker read this many bytes of its recording, or of the next file it was given.
     Read { bytes: u64 },
-    /// A draft's worker could not read its recording.
+    /// The worker could not read its recording, or the next file it was given.
     CouldNotReadRecording,
     /// It stopped in the middle of the render; with the panic's own message, when one was
     /// handed over before the stop.
@@ -73,11 +86,26 @@ enum Phase {
     Made,
     /// Ready, and sent its request.
     Sent,
-    /// Begun on a draft, and reading its recording within the read's deadline.
+    /// Begun, and reading its recording or its files within the read's deadline.
     Reading,
     /// Begun on its request, which has no deadline: a slow machine is not a broken one.
     Started,
     Over,
+}
+
+/// What a worker reads between starting and answering, each at the size it was picked with,
+/// which is what must be read: a file that has grown, shrunk or gone is not the one chosen.
+#[derive(Debug, Clone)]
+enum Reads {
+    Nothing,
+    /// A draft's recording.
+    Recording(u64),
+    /// Loaded files, by name and size, in the order the request counts them, and how many have
+    /// been read.
+    Files {
+        files: Vec<(String, u64)>,
+        read: usize,
+    },
 }
 
 /// The page's side of one worker's life.
@@ -86,8 +114,9 @@ pub struct WorkerConversation {
     phase: Phase,
     /// The page's own release, which a ready worker must be of.
     identity: String,
-    /// For a draft, the size its recording was picked with, which is what must be read.
-    recording_size: Option<u64>,
+    reads: Reads,
+    /// An inspection's whole work has a deadline, which a render's does not.
+    inspecting: bool,
 }
 
 impl WorkerConversation {
@@ -96,7 +125,8 @@ impl WorkerConversation {
         Self {
             phase: Phase::Made,
             identity: identity.into(),
-            recording_size: None,
+            reads: Reads::Nothing,
+            inspecting: false,
         }
     }
 
@@ -104,8 +134,86 @@ impl WorkerConversation {
     /// `recording_size` bytes before it drafts it.
     pub fn drafting(identity: impl Into<String>, recording_size: u64) -> Self {
         Self {
-            recording_size: Some(recording_size),
+            reads: Reads::Recording(recording_size),
             ..Self::new(identity)
+        }
+    }
+
+    /// A conversation with a worker given loaded files, each named and picked at a size, which it
+    /// reads in turn before it begins its work. None is a render's ordinary conversation.
+    pub fn given(identity: impl Into<String>, files: Vec<(String, u64)>) -> Self {
+        Self {
+            reads: if files.is_empty() {
+                Reads::Nothing
+            } else {
+                Reads::Files { files, read: 0 }
+            },
+            ..Self::new(identity)
+        }
+    }
+
+    /// A conversation with a worker inspecting the file `name`, picked at `size` bytes: it reads
+    /// the file, and its whole work has a deadline.
+    pub fn inspecting(identity: impl Into<String>, name: impl Into<String>, size: u64) -> Self {
+        Self {
+            inspecting: true,
+            ..Self::given(identity, vec![(name.into(), size)])
+        }
+    }
+
+    /// The bytes the worker is to read, all told: what its read's deadline is counted from.
+    pub fn reading_bytes(&self) -> u64 {
+        match &self.reads {
+            Reads::Nothing => 0,
+            Reads::Recording(size) => *size,
+            Reads::Files { files, .. } => files.iter().map(|(_, size)| size).sum(),
+        }
+    }
+
+    /// The name of the given file at `place`, in the order the request counts them: what a
+    /// worker's answer that the file there changed is said by.
+    pub fn given_name(&self, place: usize) -> Option<&str> {
+        match &self.reads {
+            Reads::Files { files, .. } => files.get(place).map(|(name, _)| name.as_str()),
+            Reads::Nothing | Reads::Recording(_) => None,
+        }
+    }
+
+    /// The size of what is to be read next, if anything is.
+    fn next_size(&self) -> Option<u64> {
+        match &self.reads {
+            Reads::Nothing => None,
+            Reads::Recording(size) => Some(*size),
+            Reads::Files { files, read } => files.get(*read).map(|(_, size)| *size),
+        }
+    }
+
+    /// Notes one read done: whether anything is left to read.
+    fn read_one(&mut self) -> bool {
+        match &mut self.reads {
+            Reads::Nothing => false,
+            Reads::Recording(_) => {
+                self.reads = Reads::Nothing;
+                false
+            }
+            Reads::Files { files, read } => {
+                *read += 1;
+                *read < files.len()
+            }
+        }
+    }
+
+    /// What a read that failed, or did not end in time, means.
+    fn unread(&self, late: bool) -> RenderWorkerFailure {
+        match &self.reads {
+            Reads::Recording(_) if late => RenderWorkerFailure::RecordingReadLate,
+            Reads::Files { files, read } => RenderWorkerFailure::GivenFileUnread {
+                name: files
+                    .get(*read)
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default(),
+            },
+            Reads::Recording(_) | Reads::Nothing => RenderWorkerFailure::RecordingUnread,
         }
     }
 
@@ -144,23 +252,26 @@ impl WorkerConversation {
                 RenderWorkerFailure::DidNotStartInTime
             }
             (Phase::Sent, WorkerEvent::Started) => {
-                self.phase = if self.recording_size.is_some() {
+                self.phase = if self.next_size().is_some() {
                     Phase::Reading
                 } else {
                     Phase::Started
                 };
                 return WorkerStep::Wait;
             }
-            // Read at the size it was picked with, and no more or less: a file that has grown,
-            // shrunk or gone is not the one chosen.
-            (Phase::Reading, WorkerEvent::Read { bytes }) if Some(bytes) == self.recording_size => {
-                self.phase = Phase::Started;
+            (Phase::Reading, WorkerEvent::Read { bytes }) if Some(bytes) == self.next_size() => {
+                if !self.read_one() {
+                    self.phase = Phase::Started;
+                }
                 return WorkerStep::Wait;
             }
             (Phase::Reading, WorkerEvent::Read { .. } | WorkerEvent::CouldNotReadRecording) => {
-                RenderWorkerFailure::RecordingUnread
+                self.unread(false)
             }
-            (Phase::Reading, WorkerEvent::Deadline) => RenderWorkerFailure::RecordingReadLate,
+            (Phase::Reading, WorkerEvent::Deadline) => self.unread(true),
+            (Phase::Started, WorkerEvent::Deadline) if self.inspecting => {
+                RenderWorkerFailure::InspectionTooLong
+            }
             (Phase::Started, WorkerEvent::Answer) => {
                 self.phase = Phase::Over;
                 return WorkerStep::ReadAnswer;
@@ -381,6 +492,76 @@ mod tests {
         assert_eq!(
             before_starting.hear(WorkerEvent::Read { bytes: 10 }),
             could_not_read
+        );
+    }
+
+    #[test]
+    fn a_workers_given_files_are_read_in_order_and_the_first_unread_is_named() {
+        let files = || {
+            vec![
+                ("lead.json".to_owned(), 10),
+                ("drums.evilkit".to_owned(), 20),
+            ]
+        };
+        let mut conversation = WorkerConversation::given(PAGE, files());
+        assert_eq!(conversation.reading_bytes(), 30);
+        assert_eq!(conversation.given_name(1), Some("drums.evilkit"));
+        assert_eq!(conversation.given_name(2), None);
+        conversation.hear(ready());
+        conversation.hear(WorkerEvent::Started);
+        assert!(conversation.is_reading());
+        assert_eq!(
+            conversation.hear(WorkerEvent::Read { bytes: 10 }),
+            WorkerStep::Wait
+        );
+        assert!(conversation.is_reading(), "the second is still to read");
+        assert_eq!(
+            conversation.hear(WorkerEvent::Read { bytes: 20 }),
+            WorkerStep::Wait
+        );
+        assert!(!conversation.is_reading());
+        assert_eq!(conversation.hear(WorkerEvent::Deadline), WorkerStep::Wait);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Answer),
+            WorkerStep::ReadAnswer
+        );
+        let second = WorkerStep::Fail(RenderWorkerFailure::GivenFileUnread {
+            name: "drums.evilkit".to_owned(),
+        });
+        for last in [
+            WorkerEvent::Read { bytes: 21 },
+            WorkerEvent::CouldNotReadRecording,
+            WorkerEvent::Deadline,
+        ] {
+            let mut conversation = WorkerConversation::given(PAGE, files());
+            conversation.hear(ready());
+            conversation.hear(WorkerEvent::Started);
+            conversation.hear(WorkerEvent::Read { bytes: 10 });
+            assert_eq!(conversation.hear(last), second);
+        }
+        let mut nothing_given = WorkerConversation::given(PAGE, Vec::new());
+        nothing_given.hear(ready());
+        nothing_given.hear(WorkerEvent::Started);
+        assert!(
+            !nothing_given.is_reading(),
+            "a render of built-in sounds reads nothing"
+        );
+    }
+
+    #[test]
+    fn an_inspection_has_a_deadline_for_its_whole_work_and_a_render_has_none() {
+        let mut inspection = WorkerConversation::inspecting(PAGE, "kit.evilkit", 5);
+        inspection.hear(ready());
+        inspection.hear(WorkerEvent::Started);
+        inspection.hear(WorkerEvent::Read { bytes: 5 });
+        assert_eq!(
+            inspection.hear(WorkerEvent::Deadline),
+            WorkerStep::Fail(RenderWorkerFailure::InspectionTooLong)
+        );
+        let machine = Duration::from_secs(30);
+        assert_eq!(
+            inspection_deadline(machine, 64 * 1_048_576),
+            machine + Duration::from_secs(13 + 64)
         );
     }
 

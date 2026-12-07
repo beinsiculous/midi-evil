@@ -2,7 +2,7 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in eleven groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in twelve groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's sixty synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
@@ -11,7 +11,9 @@
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
 # WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox; the recover
 # group, which drafts recordings at the browser's limit, WEB_APP_RECOVER_TIMEOUT_SECONDS, default
-# 1500; the zip group, which makes zips of 3 GiB, WEB_APP_ZIP_TIMEOUT_SECONDS, default 7200), and a group
+# 1500; the zip group, which makes zips of 3 GiB, WEB_APP_ZIP_TIMEOUT_SECONDS, default 7200; the
+# sounds group, which loads files at the browser's limit, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default
+# 1800, twice its longest row's deadline and over twice what its rows took in Firefox), and a group
 # that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
@@ -57,7 +59,13 @@
 #                    reader and by unzip against the entries the native test tracks; refused
 #                    before a place at each of its bounds and after it by the worker and by a
 #                    full or absent store; stopped; and its private file removed, kept for a
-#                    download's hour, and swept at start.
+#                    download's hour, and swept at start;
+#   sounds           Load files… and the sound library: patches and kits given through
+#                    Playwright's chooser, several at once, inspected in a worker each and held
+#                    for the visit; refused by name, size and count, unread; replaced, forgotten,
+#                    kept across documents and never remembered; satisfying a reference by its
+#                    last component; changed, longer and removed under a render; and cancelled
+#                    during an inspection.
 # A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
 # groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
 # each control then runs only with the group whose row it is run on; with one group named,
@@ -146,8 +154,60 @@
 #                       a worker that reads the whole file whatever size it was picked at, so a
 #                       grown file's read says more than the picked size and a byte;
 #   draft-limits-unheld a worker given no limits, so a recording over the frames is drafted;
-#   and the zip group's thirty-two, each named beside the failure it must show where it is run
-#                       below.
+#   the zip group's thirty-two, each named beside the failure it must show where it is run
+#                       below;
+#   reference-compared-whole
+#                       a reference satisfied only by a file named as the whole of it, so one
+#                       loaded lead.json serves no folder's reference;
+#   reference-split-on-slash-alone
+#                       a reference's last component taken after its last / alone, so a
+#                       reference written with \ is never satisfied and its track is not heard;
+#   loaded-emptied-at-adoption
+#                       the loaded files let go when a document is adopted, so New leaves none;
+#   reference-rewritten-where-satisfied
+#                       an assignment that writes the bare name over a reference the file
+#                       already satisfied, so the saved project no longer names its folder;
+#   inspection-not-ended-at-cancel
+#                       a cancel that leaves the inspection's worker running;
+#   refused-files-kept  files refused at the pick kept held, so a pick of too many holds them;
+#   forgetting-keeps-the-file
+#                       Forget library entry that keeps the loaded file held;
+#   chooser-is-an-operation
+#                       Load files… an operation from its button, so a chooser left open
+#                       refuses Play;
+#   storage-written     the library's user sounds written to the browser's storage, so a
+#                       reload's storage holds the loaded file's entry;
+#   crc-not-compared    a worker that parses a loaded file without comparing its CRC-32, so a
+#                       file rewritten at its own length plays;
+#   files-sizes-ignored, file-counted-once and posted-file-left-out
+#                       an estimate that charges no loaded file, each posted file once however
+#                       many instruments parse it, or each only for the instruments parsing it,
+#                       so two patches together over the worker's bound are played;
+#   assigned-to-the-selected
+#                       a load's first file assigned to the track selected when the load ends,
+#                       so a track selected during the inspections is changed;
+#   pick-inspected-in-one-request
+#                       an inspection's worker given every file the page holds, so a pick of
+#                       sixty-four files, eight at the limit, is read whole into one worker;
+#   bytes-read-on-the-page
+#                       each inspected file read into the application's memory and kept, so the
+#                       page grows by a kit at the limit;
+#   copy-kept-per-play  every file a render is given read into the application's memory and kept,
+#                       so twenty Plays of a kit at the limit climb by a kit each;
+#   aliases-are-choices every reference a loaded file satisfies a choice of its own, so Next from
+#                       a track naming a/lead.json stays on the lead its b/lead.json names;
+#   waiting-requests-files-let-go
+#                       a file forgotten while a request waiting to start sends it let go at once,
+#                       so a WAV waiting for its place cannot read it;
+#   zip-files-taken-once-begun
+#                       a zip's files looked for only once its store is open, so a kit forgotten
+#                       while the store opens is gone when the zip posts its request;
+#   export-gathers-every-instrument
+#                       a MIDI export sent every instrument's file, kits among them, so two kits
+#                       at the limit loaded beside it make it too much;
+#   gathered-by-mute-alone
+#                       a render of a range sent every unmuted track's file, so a file only a
+#                       track after the section plays, removed from the disk, fails the section.
 # The first three are copies of the visitor's bundle with one line put into the page,
 # play-never-pressed a copy of the gate's bundle with one line put into its page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
@@ -163,7 +223,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all hundred and thirty controls (sixty-five in each browser) failed as they must.
+# and all hundred and seventy-four controls (eighty-seven in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -432,6 +492,7 @@ worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
 recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
 zip_timeout=${WEB_APP_ZIP_TIMEOUT_SECONDS:-7200}
+sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-1800}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -442,6 +503,7 @@ seconds_for() {
         files) echo "$files_timeout" ;;
         recover) echo "$recover_timeout" ;;
         zip) echo "$zip_timeout" ;;
+        sounds) echo "$sounds_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -463,7 +525,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover zip"
+every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover zip sounds"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -641,10 +703,32 @@ declare -A gate_query=(
     [zip-making-unheard-at-leave]=zip-control=zip-making-unheard-at-leave
     [store-error-latched]=zip-control=store-error-latched
     [names-slugged-for-every-entry]=files-control=names-slugged-for-every-entry
+    [reference-compared-whole]=files-control=reference-compared-whole
+    [reference-split-on-slash-alone]=files-control=reference-split-on-slash-alone
+    [loaded-emptied-at-adoption]=files-control=loaded-emptied-at-adoption
+    [reference-rewritten-where-satisfied]=files-control=reference-rewritten-where-satisfied
+    [inspection-not-ended-at-cancel]=files-control=inspection-not-ended-at-cancel
+    [refused-files-kept]=files-control=refused-files-kept
+    [forgetting-keeps-the-file]=files-control=forgetting-keeps-the-file
+    [chooser-is-an-operation]=files-control=chooser-is-an-operation
+    [storage-written]=files-control=storage-written
+    [crc-not-compared]=files-control=crc-not-compared
+    [files-sizes-ignored]=files-control=files-sizes-ignored
+    [file-counted-once]=files-control=file-counted-once
+    [posted-file-left-out]=files-control=posted-file-left-out
+    [assigned-to-the-selected]=files-control=assigned-to-the-selected
+    [pick-inspected-in-one-request]=files-control=pick-inspected-in-one-request
+    [bytes-read-on-the-page]=files-control=bytes-read-on-the-page
+    [copy-kept-per-play]=files-control=copy-kept-per-play
+    [aliases-are-choices]=files-control=aliases-are-choices
+    [waiting-requests-files-let-go]=files-control=waiting-requests-files-let-go
+    [zip-files-taken-once-begun]=files-control=zip-files-taken-once-begun
+    [export-gathers-every-instrument]=files-control=export-gathers-every-instrument
+    [gathered-by-mute-alone]=files-control=gathered-by-mute-alone
 )
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
-controls_in_each_browser=65
+controls_in_each_browser=87
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -796,6 +880,50 @@ for browser in $browsers; do
         "FAILED: the zip left while its file was taken: not stopped as the page was left"
     must_fail zip "$browser" store-error-latched zip-no-store \
         "FAILED: a store whose quota refuses the zips' directory, again: nothing holding"
+    must_fail sounds "$browser" reference-compared-whole load-by-last-component \
+        "FAILED: the load does not say which references lead.json serves"
+    must_fail sounds "$browser" reference-split-on-slash-alone load-by-last-component \
+        "FAILED: four references, one file: the tap heard nothing"
+    must_fail sounds "$browser" loaded-emptied-at-adoption loaded-across-documents \
+        "FAILED: after New: the page holds 0 files and 0 are loaded, not 1 and 1"
+    must_fail sounds "$browser" reference-rewritten-where-satisfied saved-reference \
+        "FAILED: the saved project names"
+    must_fail sounds "$browser" inspection-not-ended-at-cancel load-cancelled-while-inspecting \
+        "FAILED: after the cancel: a worker is still running"
+    must_fail sounds "$browser" refused-files-kept load-too-many-and-too-large \
+        "FAILED: after sixty-five files: the page holds 65 files"
+    must_fail sounds "$browser" forgetting-keeps-the-file forget \
+        "FAILED: after Forget: the page holds 1 files"
+    must_fail sounds "$browser" chooser-is-an-operation load-cancelled \
+        "FAILED: Play with a chooser left open"
+    must_fail sounds "$browser" storage-written reload-forgets \
+        "FAILED: the storage holds the loaded sound"
+    must_fail sounds "$browser" crc-not-compared loaded-file-changed \
+        "FAILED: Play with the file rewritten at the same length: nothing holding"
+    must_fail sounds "$browser" files-sizes-ignored load-over-the-worker \
+        "FAILED: Play of both.evil: nothing holding"
+    must_fail sounds "$browser" file-counted-once load-over-the-worker \
+        "FAILED: Play of both.evil: nothing holding"
+    must_fail sounds "$browser" posted-file-left-out load-over-the-worker \
+        "FAILED: Play of both.evil: nothing holding"
+    must_fail sounds "$browser" assigned-to-the-selected load-target-moved \
+        "FAILED: the second track was changed"
+    must_fail sounds "$browser" pick-inspected-in-one-request load-many \
+        "FAILED: an inspection's worker reached"
+    must_fail sounds "$browser" bytes-read-on-the-page load-at-the-limit \
+        "FAILED: the page's memory grew by"
+    must_fail sounds "$browser" copy-kept-per-play load-at-the-limit \
+        "FAILED: the page's memory climbed by"
+    must_fail sounds "$browser" aliases-are-choices cycle-past-two-references \
+        "FAILED: Next sound reached Loaded Bass 0 times a turn"
+    must_fail sounds "$browser" waiting-requests-files-let-go forget-while-a-file-waits \
+        "FAILED: the WAV over a forgotten file"
+    must_fail sounds "$browser" zip-files-taken-once-begun zip-forget-while-it-begins \
+        "FAILED: the zip over a forgotten kit was not made"
+    must_fail sounds "$browser" export-gathers-every-instrument export-midi-beside-loaded-kits \
+        "FAILED: Export MIDI… beside the two loaded kits was refused"
+    must_fail sounds "$browser" gathered-by-mute-alone section-past-a-changed-file \
+        "FAILED: the section failed over a file only a later track plays"
 done
 
 echo

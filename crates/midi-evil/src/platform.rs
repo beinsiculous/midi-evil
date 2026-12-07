@@ -52,14 +52,13 @@ pub enum Shown {
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
 /// its line: the views that have no keyboard model yet, the controls that need a file, a device
 /// or a renderer a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 9] = [
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 8] = [
     Shown::View(View::Mixer),
     Shown::View(View::Synth),
     Shown::View(View::Keyboard),
     Shown::View(View::Pads),
     Shown::Automation,
     Shown::RelinkMidi,
-    Shown::LoadSoundFiles,
     Shown::MovingWindows,
     Shown::ResizingTheSidePanel,
 ];
@@ -121,6 +120,21 @@ impl Platform {
         }
     }
 
+    /// Whether an export of the project's Standard MIDI File that sends `request_bytes` is more
+    /// than this platform makes: it renders no sound, so its worker holds the request alone.
+    pub fn exports_too_much(self, request_bytes: usize) -> bool {
+        match self {
+            Self::Desktop => false,
+            Self::Browser => request_mebibytes(request_bytes) > BROWSER_WORKER_MEBIBYTES,
+        }
+    }
+
+    /// Whether the library's user sounds are remembered between visits: on the desktop each names
+    /// a file on its disk; in the browser a loaded file lasts only for the visit.
+    pub fn remembers_sounds(self) -> bool {
+        self == Self::Desktop
+    }
+
     /// Whether a section can be resampled into a patch: it becomes samples in the patch, and
     /// where renders run elsewhere the rendered sound never reaches the application.
     pub fn resamples(self) -> bool {
@@ -170,12 +184,22 @@ const BROWSER_WORKER_MEBIBYTES: f64 = 1024.0;
 
 /// What a render costs the worker, in mebibytes, as measured in Chromium: the longest track a
 /// minute — its own sound, the mix and the output — and every track again for each of its own
-/// minutes, the silence the output is padded with to the range's end, and the request three
-/// times over: its text, its copy and what it parses to.
+/// minutes, the silence the output is padded with to the range's end, and the request's bytes
+/// four and a half times over: its text, its copy and what it parses to. A given patch or kit is
+/// charged that for being posted and again for each instrument parsing it; measured in both
+/// browsers, a kit and a sample-oscillator patch of 32 and 64 MiB each played at the
+/// track-minutes' limit within this estimate, and at three times over a patch did not.
 const LONGEST_TRACK_MEBIBYTES_A_MINUTE: f64 = 59.5;
 const EACH_TRACK_MEBIBYTES_A_MINUTE: f64 = 15.5;
 const SILENCE_MEBIBYTES_A_MINUTE: f64 = 22.0;
-const REQUEST_TIMES_OVER: f64 = 3.0;
+const REQUEST_TIMES_OVER: f64 = 4.5;
+
+/// What a drum-kit track costs the worker beside what a synth's does. Each built-in kit and two
+/// loaded ones were played on one track from a quarter of a minute to thirteen and a half, in
+/// both browsers alike: a kit's track peaked at up to 92.3 MiB a minute, at three quarters of a
+/// minute, where a synth's is charged 75, and 4.2 MiB over 75 a minute at a quarter of one.
+const KIT_TRACK_MEBIBYTES_A_MINUTE: f64 = 17.0;
+const KIT_TRACK_MEBIBYTES: f64 = 4.5;
 
 /// The sample rate the costs were measured at; a project at another rate makes more or less
 /// sound a minute, in proportion.
@@ -251,12 +275,21 @@ fn estimated_worker_mebibytes(
     let longest = lengths.iter().copied().fold(0.0, f64::max);
     let all: f64 = lengths.iter().sum();
     let range = end_tick.map_or(longest, |end_tick| minutes_to(project, end_tick));
-    let request_mebibytes = request_bytes as f64 / 1_048_576.0;
+    let kits: Vec<f64> = kit_sound_ends(project, range_end)
+        .map(|tick| minutes_to(project, tick))
+        .collect();
     LONGEST_TRACK_MEBIBYTES_A_MINUTE * longest
         + EACH_TRACK_MEBIBYTES_A_MINUTE * all
         + SILENCE_MEBIBYTES_A_MINUTE * (range - longest).max(0.0)
-        + REQUEST_TIMES_OVER * request_mebibytes
+        + KIT_TRACK_MEBIBYTES_A_MINUTE * kits.iter().sum::<f64>()
+        + KIT_TRACK_MEBIBYTES * kits.len() as f64
+        + request_mebibytes(request_bytes)
         + controller_index_mebibytes(largest_controller_index_events(project, end_tick))
+}
+
+/// What a request's bytes cost the worker, in mebibytes.
+fn request_mebibytes(request_bytes: usize) -> f64 {
+    REQUEST_TIMES_OVER * request_bytes as f64 / 1_048_576.0
 }
 
 /// What a WAV costs the worker beside the render's estimate, a minute of the range it keeps. Its
@@ -305,11 +338,31 @@ fn track_minutes(project: &Project, end_tick: Option<u64>) -> f64 {
 
 /// Where the sound of each unmuted track that sounds before `end_tick` ends, one a track.
 fn sound_ends(project: &Project, end_tick: u64) -> impl Iterator<Item = u64> + '_ {
+    sounding_tracks(project, end_tick).map(|(_, tick)| tick)
+}
+
+/// Where the sound of each of those tracks whose instrument is a drum kit ends.
+fn kit_sound_ends(project: &Project, end_tick: u64) -> impl Iterator<Item = u64> + '_ {
+    sounding_tracks(project, end_tick)
+        .filter(|(track, _)| plays_a_kit(project, track))
+        .map(|(_, tick)| tick)
+}
+
+/// Whether `track`'s instrument is a drum kit, which costs the worker more than a synth.
+fn plays_a_kit(project: &Project, track: &Track) -> bool {
+    project
+        .instruments
+        .get(track.instrument)
+        .is_some_and(|instrument| matches!(instrument.source, InstrumentSource::DrumKit { .. }))
+}
+
+/// Each unmuted track that sounds before `end_tick`, and where its sound ends.
+fn sounding_tracks(project: &Project, end_tick: u64) -> impl Iterator<Item = (&Track, u64)> + '_ {
     project
         .tracks
         .iter()
         .filter(|track| !track.muted)
-        .filter_map(move |track| last_sounding_tick(project, track, end_tick))
+        .filter_map(move |track| Some((track, last_sounding_tick(project, track, end_tick)?)))
 }
 
 /// The minutes from the song's start to `tick`, scaled by the sample rate; none when the
@@ -701,14 +754,80 @@ mod tests {
         assert!(Platform::Browser.renders_too_much(&silent, Some(47 * 120 * 480), 0));
     }
 
+    /// One track of `beats` half-beat hits on `instrument`, at 120 beats a minute: what the kits'
+    /// measurement played.
+    fn hits_of(beats: u64, instrument: Instrument) -> Project {
+        let mut project = Project::new("Hits");
+        project.sample_rate = 48_000;
+        let instrument = project.add_instrument(instrument).unwrap();
+        project
+            .add_track(Track {
+                name: "Hits".to_owned(),
+                instrument,
+                notes: (0..beats)
+                    .map(|beat| Note {
+                        pitch: 36,
+                        velocity: 110,
+                        start_tick: beat * 480,
+                        duration_ticks: 240,
+                    })
+                    .collect(),
+                ..Track::default()
+            })
+            .unwrap();
+        project
+    }
+
     #[test]
-    fn the_request_s_bytes_are_counted_three_times_over() {
+    fn a_kit_s_track_is_charged_at_or_over_every_kit_render_measured() {
+        // Minutes played and the worker's memory measured for the built-in kit that cost most.
+        for (minutes, measured) in [
+            (0.25, 22.6),
+            (0.75, 68.8),
+            (1.5, 134.6),
+            (3.0, 266.8),
+            (6.0, 530.4),
+            (11.75, 1046.9),
+        ] {
+            let beats = (minutes * 120.0) as u64;
+            let kit = hits_of(beats, Instrument::drum_kit("Kit", "maxwell"));
+            let estimate = estimated_worker_mebibytes(&kit, None, request_bytes(&kit));
+            assert!(
+                estimate >= measured,
+                "{minutes} minutes: {estimate} < {measured}"
+            );
+            let synth = hits_of(beats, Instrument::synth("Lead", "lead"));
+            let charged =
+                estimate - estimated_worker_mebibytes(&synth, None, request_bytes(&synth));
+            let sounding = (beats as f64 - 0.5) / 120.0;
+            assert!(
+                (charged - (KIT_TRACK_MEBIBYTES_A_MINUTE * sounding + KIT_TRACK_MEBIBYTES)).abs()
+                    < 0.01,
+                "{minutes} minutes: a kit is charged {charged} more than a synth"
+            );
+        }
+        // A muted kit costs nothing.
+        let mut muted = hits_of(120, Instrument::drum_kit("Kit", "maxwell"));
+        muted.tracks[0].muted = true;
+        assert_eq!(estimated_worker_mebibytes(&muted, None, 0), 0.0);
+    }
+
+    #[test]
+    fn the_request_s_bytes_are_counted_four_and_a_half_times_over() {
         let project = one_track_of(1, 48_000);
         let without = estimated_worker_mebibytes(&project, None, 0);
         let with = estimated_worker_mebibytes(&project, None, 100 * 1_048_576);
-        assert!((with - without - 300.0).abs() < 1e-6, "{with}");
+        assert!((with - without - 450.0).abs() < 1e-6, "{with}");
         assert!(Platform::Browser.renders_too_much(&project, None, 400 * 1_048_576));
         assert!(!Platform::Browser.renders_too_much(&project, None, 0));
+    }
+
+    #[test]
+    fn an_export_is_judged_by_its_request_alone_and_only_in_the_browser() {
+        let mebibyte = 1_048_576;
+        assert!(!Platform::Browser.exports_too_much(227 * mebibyte));
+        assert!(Platform::Browser.exports_too_much(228 * mebibyte));
+        assert!(!Platform::Desktop.exports_too_much(usize::MAX));
     }
 
     #[test]

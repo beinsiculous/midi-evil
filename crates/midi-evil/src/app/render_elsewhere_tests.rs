@@ -416,7 +416,7 @@ fn each_way_a_render_elsewhere_fails_is_said_once_and_play_works_again() {
         frame(&mut harness),
         [
             "Could not render audio: could not resolve instrument source a.json: a.json is not \
-          among the files given"
+          among the files given; Load files… gives it."
         ]
     );
     assert_eq!(
@@ -434,12 +434,7 @@ fn a_render_elsewhere_fails_with_the_stage_its_answer_names() {
             three_notes(),
             evil_render::MemorySources::default(),
         ));
-        let request = crate::render_elsewhere::gather(
-            &three_notes(),
-            &evil_render::MemorySources::default(),
-            0,
-            None,
-        );
+        let request = crate::render_elsewhere::gather(&three_notes(), &(), 0, None, false);
         let mut job = RenderJob::start_range(
             snapshot,
             0,
@@ -804,24 +799,318 @@ fn a_file_only_a_muted_track_uses_is_neither_sent_nor_counted_and_one_not_held_i
             ..Track::default()
         })
         .unwrap();
-    let mut sources = evil_render::MemorySources::default();
-    sources.insert(
+    let mut loaded = super::files_elsewhere::LoadedFiles::default();
+    loaded.insert(
         evil_render::SourceKind::Kit,
-        "kits/muted.evilkit",
-        vec![0; 4_096],
+        held_sound(1, "muted.evilkit", 4_096),
+        inspected_sound(1),
     );
-    let request = crate::render_elsewhere::gather(&project, &sources, 0, None).unwrap();
+    let request = crate::render_elsewhere::gather(&project, &loaded, 0, None, false).unwrap();
     assert!(request.files.is_empty(), "{:?}", request.files);
     assert_eq!(request.bytes(), request.project_text.len());
-    sources.insert(
+    loaded.insert(
         evil_render::SourceKind::Patch,
-        "patches/lead.json",
-        b"{}".to_vec(),
+        held_sound(2, "lead.json", 2),
+        inspected_sound(7),
     );
-    let request = crate::render_elsewhere::gather(&project, &sources, 0, None).unwrap();
+    let request = crate::render_elsewhere::gather(&project, &loaded, 0, None, false).unwrap();
     assert_eq!(request.files.len(), 1);
-    assert_eq!(request.files[0].reference, "patches/lead.json");
-    assert_eq!(request.bytes(), request.project_text.len() + 2);
+    let sent = &request.files[0];
+    assert_eq!(
+        (
+            sent.reference.as_str(),
+            sent.held.number,
+            sent.crc,
+            sent.resolved_by
+        ),
+        ("patches/lead.json", 2, 7, 1)
+    );
+    assert_eq!(
+        request.bytes(),
+        request.project_text.len() + 2 + 2,
+        "posted once, and parsed once by its one instrument"
+    );
+}
+
+fn held_sound(number: u64, name: &str, size: u64) -> crate::files_elsewhere::HeldFile {
+    crate::files_elsewhere::HeldFile {
+        number,
+        name: name.to_owned(),
+        size,
+    }
+}
+
+fn inspected_sound(crc: u32) -> crate::files_elsewhere::Inspected {
+    crate::files_elsewhere::Inspected {
+        name: "Given".to_owned(),
+        midi_program: None,
+        send_gains: [0.0; evil_synth::SEND_COUNT],
+        crc,
+    }
+}
+
+#[test]
+fn a_file_posted_once_is_charged_once_and_again_for_every_instrument_parsing_it() {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
+    let mut tracks = Vec::new();
+    for reference in ["lead.json", "../x/lead.json", "lead.json"] {
+        let instrument = project
+            .add_instrument(Instrument::synth("Another", reference))
+            .unwrap();
+        tracks.push(instrument);
+    }
+    for instrument in tracks {
+        project
+            .add_track(Track {
+                name: "Another".to_owned(),
+                instrument,
+                notes: vec![note_at(60, 0, 480)],
+                ..Track::default()
+            })
+            .unwrap();
+    }
+    let mut loaded = super::files_elsewhere::LoadedFiles::default();
+    loaded.insert(
+        evil_render::SourceKind::Patch,
+        held_sound(5, "lead.json", 1_000),
+        inspected_sound(3),
+    );
+    let request = crate::render_elsewhere::gather(&project, &loaded, 0, None, false).unwrap();
+    let references: Vec<(&str, u64)> = request
+        .files
+        .iter()
+        .map(|sent| (sent.reference.as_str(), sent.resolved_by))
+        .collect();
+    assert_eq!(
+        references,
+        [
+            ("patches/lead.json", 1),
+            ("lead.json", 2),
+            ("../x/lead.json", 1)
+        ]
+    );
+    let posted = request.posted();
+    assert_eq!(posted.len(), 1, "one held file, posted once");
+    assert_eq!(
+        posted[0].references,
+        ["patches/lead.json", "lead.json", "../x/lead.json"]
+    );
+    let text = request.project_text.len();
+    use crate::render_elsewhere::FilesCounted;
+    assert_eq!(request.bytes(), text + 1_000 + 4 * 1_000);
+    assert_eq!(request.bytes_counting(FilesCounted::Not), text);
+    assert_eq!(request.bytes_counting(FilesCounted::Once), text + 1_000);
+    assert_eq!(
+        request.bytes_counting(FilesCounted::OnlyAsResolved),
+        text + 4 * 1_000
+    );
+}
+
+#[test]
+fn a_midi_export_sends_every_track_s_patch_and_no_kit_nor_an_unused_instrument_s_file() {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
+    project.tracks[0].muted = true;
+    for kit in ["kits/first.evilkit", "kits/second.evilkit"] {
+        let instrument = project
+            .add_instrument(Instrument::drum_kit("Drums", kit))
+            .unwrap();
+        project
+            .add_track(Track {
+                name: "Drums".to_owned(),
+                instrument,
+                notes: vec![note_at(36, 0, 480)],
+                ..Track::default()
+            })
+            .unwrap();
+    }
+    project
+        .add_instrument(Instrument::synth("Unused", "unused.json"))
+        .unwrap();
+    let lead = evil_synth::preset("lead")
+        .unwrap()
+        .to_json_pretty()
+        .unwrap()
+        .into_bytes();
+
+    // What the desktop's exporter reads: the muted track's patch, and neither kit nor the patch
+    // no track uses.
+    let mut sources = evil_render::MemorySources::default();
+    let without_the_patch = evil_exports::export_native_project(&project, &sources);
+    assert!(without_the_patch.is_err(), "a track's patch is read");
+    sources.insert(evil_render::SourceKind::Patch, "patches/lead.json", lead);
+    evil_exports::export_native_project(&project, &sources)
+        .expect("the kits and the unused patch are never read");
+
+    let mut loaded = super::files_elsewhere::LoadedFiles::default();
+    let mebibytes_64 = 64 * 1024 * 1024;
+    for (number, kind, name) in [
+        (5, evil_render::SourceKind::Patch, "lead.json"),
+        (6, evil_render::SourceKind::Kit, "first.evilkit"),
+        (7, evil_render::SourceKind::Kit, "second.evilkit"),
+        (8, evil_render::SourceKind::Patch, "unused.json"),
+    ] {
+        loaded.insert(
+            kind,
+            held_sound(number, name, mebibytes_64),
+            inspected_sound(3),
+        );
+    }
+    let request = crate::render_elsewhere::gather_for_an_export(&project, &loaded, false).unwrap();
+    let sent: Vec<&str> = request
+        .files
+        .iter()
+        .map(|sent| sent.reference.as_str())
+        .collect();
+    assert_eq!(sent, ["patches/lead.json"]);
+    assert!(
+        !crate::platform::Platform::Browser.exports_too_much(request.bytes()),
+        "loaded kits do not count against an export"
+    );
+    let every = crate::render_elsewhere::gather_for_an_export(&project, &loaded, true).unwrap();
+    assert_eq!(
+        every.files.len(),
+        4,
+        "the negative control sends every file"
+    );
+    assert!(crate::platform::Platform::Browser.exports_too_much(every.bytes()));
+}
+
+/// `three_notes`, its built-in track sounding in the first bar, beside a track on `later.json`
+/// whose one note begins in the third bar, after a section of the first two.
+fn a_track_after_the_section(reference: &str) -> Project {
+    let mut project = three_notes();
+    let later = project
+        .add_instrument(Instrument::synth("Later", reference))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Later".to_owned(),
+            instrument: later,
+            notes: vec![note_at(60, 2 * 1_920 + 480, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    project
+}
+
+#[test]
+fn a_changed_file_used_only_after_the_section_does_not_fail_it_and_one_within_it_does() {
+    let lead = evil_synth::preset("lead")
+        .unwrap()
+        .to_json_pretty()
+        .unwrap()
+        .into_bytes();
+    let mut harness = browser(a_track_after_the_section("later.json"));
+    give_loaded_in_this_process(
+        &mut harness.app,
+        43,
+        evil_render::SourceKind::Patch,
+        "later.json",
+        lead,
+    );
+    remove_file_in_this_process(43);
+    let output = harness.play_on_a_scripted_output();
+    harness.app.transport.repeat = true;
+    harness.app.transport.set_bars(1, 2, 1_920);
+    focus_roll_in_the_browser(&mut harness);
+    let mut said: Vec<String> = spoken(&mut harness, vec![plain(egui::Key::Space)])
+        .announcement
+        .into_iter()
+        .collect();
+    said.extend(super::front_end_browser_tests::frames_until_rendered(
+        &mut harness,
+    ));
+    assert!(!said.join(" ").contains("Could not"), "{said:?}");
+    assert_eq!(output.plays(), 1, "the section played: {said:?}");
+    harness.key(plain(egui::Key::Space));
+    harness.run(vec![]);
+
+    // A section that reaches the later track: its changed file fails the render.
+    harness.app.transport.set_bars(1, 4, 1_920);
+    let mut said: Vec<String> = spoken(&mut harness, vec![plain(egui::Key::Space)])
+        .announcement
+        .into_iter()
+        .collect();
+    said.extend(super::front_end_browser_tests::frames_until_rendered(
+        &mut harness,
+    ));
+    assert!(
+        said.join(" ").ends_with(
+            "Could not render audio: later.json could not be read, or has changed; load it \
+             again with Load files…."
+        ),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn files_used_only_after_the_section_are_neither_sent_nor_charged_and_one_within_it_is() {
+    let mut project = a_track_after_the_section("later.json");
+    let also_later = project
+        .add_instrument(Instrument::synth("Also later", "also-later.json"))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Also later".to_owned(),
+            instrument: also_later,
+            notes: vec![note_at(60, 3 * 1_920, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    let within = project
+        .add_instrument(Instrument::synth("Within", "within.json"))
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Within".to_owned(),
+            instrument: within,
+            notes: vec![note_at(62, 0, 480)],
+            ..Track::default()
+        })
+        .unwrap();
+    let mebibytes_64 = 64 * 1024 * 1024;
+    let mut loaded = super::files_elsewhere::LoadedFiles::default();
+    for (number, name) in [
+        (5, "later.json"),
+        (6, "also-later.json"),
+        (7, "within.json"),
+    ] {
+        loaded.insert(
+            evil_render::SourceKind::Patch,
+            held_sound(number, name, mebibytes_64),
+            inspected_sound(3),
+        );
+    }
+    let section_end = Some(2 * 1_920);
+    let sent = |request: &crate::render_elsewhere::RenderRequest| -> Vec<String> {
+        request
+            .files
+            .iter()
+            .map(|sent| sent.reference.clone())
+            .collect()
+    };
+    let section =
+        crate::render_elsewhere::gather(&project, &loaded, 0, section_end, false).unwrap();
+    assert_eq!(sent(&section), ["within.json"]);
+    let platform = crate::platform::Platform::Browser;
+    assert!(
+        !platform.wav_renders_too_much(&project, 0, section_end, section.bytes()),
+        "two files at the limit after the section refuse it"
+    );
+    let whole = crate::render_elsewhere::gather(&project, &loaded, 0, None, false).unwrap();
+    assert_eq!(
+        sent(&whole),
+        ["later.json", "also-later.json", "within.json"]
+    );
+    let by_mute = crate::render_elsewhere::gather(&project, &loaded, 0, section_end, true).unwrap();
+    assert_eq!(
+        sent(&by_mute).len(),
+        3,
+        "the negative control sends all three"
+    );
+    assert!(platform.wav_renders_too_much(&project, 0, section_end, by_mute.bytes()));
 }
 
 /// Sources that hold every file and can read none of them.
@@ -847,19 +1136,52 @@ impl evil_render::InstrumentSources for Unreadable {
 }
 
 #[test]
-fn a_held_file_that_cannot_be_read_fails_the_render_at_resolution_in_its_own_words() {
+fn a_held_file_that_cannot_be_read_fails_the_render_at_resolution_naming_it() {
     let mut project = three_notes();
     project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
-    let error = crate::render_elsewhere::gather(&project, &Unreadable, 0, None)
-        .err()
-        .unwrap();
-    assert_eq!(error.stage, RenderStage::Resolution);
-    assert_eq!(
-        error.message,
-        "could not resolve instrument source patches/lead.json: could not read patches/lead.json \
-         from patches/lead.json: the disk is gone"
+    let mut harness = browser(project.clone());
+    give_loaded_in_this_process(
+        &mut harness.app,
+        41,
+        evil_render::SourceKind::Patch,
+        "lead.json",
+        evil_synth::preset("lead")
+            .unwrap()
+            .to_json_pretty()
+            .unwrap()
+            .into_bytes(),
+    );
+    remove_file_in_this_process(41);
+    let output = harness.play_on_a_scripted_output();
+    focus_roll_in_the_browser(&mut harness);
+    let mut said: Vec<String> = spoken(&mut harness, vec![plain(egui::Key::Space)])
+        .announcement
+        .into_iter()
+        .collect();
+    said.extend(super::front_end_browser_tests::frames_until_rendered(
+        &mut harness,
+    ));
+    assert!(
+        said.join(" ").ends_with(
+            "Could not render audio: lead.json could not be read, or has changed; load it \
+             again with Load files…."
+        ),
+        "{said:?}"
+    );
+    assert_eq!(output.plays(), 0);
+    assert!(
+        harness
+            .app
+            .loaded_file_satisfying(crate::instruments::SoundKind::Synth, "lead.json")
+            .is_some(),
+        "the library's entry and the loaded file stay, for the file to be put back"
     );
     // A job whose request could not be gathered begins nothing and answers that failure.
+    let error = RenderError {
+        stage: RenderStage::Resolution,
+        message: "could not write the project for its render: the disk is gone".to_owned(),
+        cancelled: false,
+    };
     let mut workers = ScriptedWorkers::default();
     let snapshot = std::sync::Arc::new(evil_render::RenderSnapshot::new(project, Unreadable));
     let mut job = RenderJob::start_range(
@@ -1082,4 +1404,82 @@ fn resampling_a_section_is_refused_in_the_browser_before_anything_is_gathered_or
         "the desktop resamples as before"
     );
     desktop.app.stop_preview();
+}
+
+/// A hundred thousand parts of a two-thousand-note pattern on one track, each a sixteenth that
+/// plays one of its notes, its patch the loaded `lead.json`: over three hours of notes, far over
+/// what Play may render, every part of which the renderer's rule would lay out.
+fn a_hundred_thousand_sounding_parts_on_a_loaded_patch() -> Project {
+    let sixteenth = 120;
+    let notes = 2_000;
+    let mut project = Project::new("dense");
+    let instrument = project
+        .add_instrument(Instrument::synth("Parts", "lead.json"))
+        .unwrap();
+    let pattern = project
+        .add_pattern(evil_project::Pattern {
+            name: "Many".to_owned(),
+            length_ticks: notes * sixteenth + 1,
+            notes: (0..notes)
+                .map(|index| note_at(48 + (index % 36) as u8, 1 + index * sixteenth, 60))
+                .collect(),
+            ..evil_project::Pattern::default()
+        })
+        .unwrap();
+    project
+        .add_track(Track {
+            name: "Parts".to_owned(),
+            instrument,
+            parts: (0..100_000)
+                .map(|index| evil_project::Part {
+                    pattern,
+                    start_tick: index * sixteenth,
+                    length_ticks: sixteenth,
+                })
+                .collect(),
+            ..Track::default()
+        })
+        .unwrap();
+    project
+}
+
+fn rule_asked() -> usize {
+    crate::render_elsewhere::RULE_ASKED.with(std::cell::Cell::get)
+}
+
+#[test]
+fn play_too_much_without_its_files_is_refused_before_the_rule_lays_out_a_part() {
+    let (mut harness, workers, _output) =
+        elsewhere(a_hundred_thousand_sounding_parts_on_a_loaded_patch());
+    harness.app.hold_loaded(
+        evil_render::SourceKind::Patch,
+        held_sound(5, "lead.json", 1_000),
+        inspected_sound(3),
+    );
+    let asked = rule_asked();
+    let said = space(&mut harness);
+    assert_eq!(said, [speech::TOO_MUCH_TO_PLAY], "{said:?}");
+    assert_eq!(rule_asked(), asked, "the rule was asked before the refusal");
+    assert_eq!(workers.count(), 0);
+}
+
+#[test]
+fn play_within_the_bound_without_its_files_but_over_it_with_them_is_still_refused() {
+    let mut project = three_notes();
+    project.instruments[0] = Instrument::synth("Track 1", "patches/lead.json");
+    let (mut harness, workers, _output) = elsewhere(project);
+    harness.app.hold_loaded(
+        evil_render::SourceKind::Patch,
+        held_sound(5, "lead.json", 200 * 1024 * 1024),
+        inspected_sound(3),
+    );
+    let asked = rule_asked();
+    let said = space(&mut harness);
+    assert_eq!(said, [speech::TOO_MUCH_TO_PLAY], "{said:?}");
+    assert_eq!(
+        rule_asked(),
+        asked + 1,
+        "the files were gathered and judged"
+    );
+    assert_eq!(workers.count(), 0);
 }

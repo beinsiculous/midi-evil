@@ -120,6 +120,18 @@ pub fn let_go_of_the_last_download() {
     }
 }
 
+/// Every `Blob` of the table but the one numbered `number`, with its size.
+#[cfg(feature = "gate")]
+pub fn all_but(number: u64) -> Vec<(Blob, u64)> {
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .filter(|(held_number, _)| **held_number != number)
+            .map(|(_, held)| (held.blob.clone(), held.blob.size() as u64))
+            .collect()
+    })
+}
+
 /// How many `Blob`s the page holds: the table's, the answers' and writes', and the last download.
 #[cfg(feature = "gate")]
 pub fn count() -> usize {

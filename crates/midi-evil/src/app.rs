@@ -34,6 +34,8 @@ mod keyboard_model_tests;
 mod keyboard_page;
 mod keys;
 #[cfg(test)]
+mod load_files_elsewhere_tests;
+#[cfg(test)]
 mod midi_input_tests;
 mod notes_view;
 #[cfg(test)]
@@ -177,9 +179,6 @@ pub struct StudioApp {
     question: Option<question::Question>,
     /// Where focus goes once a question has closed: what had it, if anything did.
     focus_after_question: Option<Option<egui::Id>>,
-    /// The files given for the open document, which its references resolve against where there
-    /// is no directory to read them from.
-    document_sources: MemorySources,
     #[cfg(feature = "gate")]
     gate: gate::Settings,
 }
@@ -325,7 +324,12 @@ impl StudioApp {
             record_quantize: true,
             midi_input: crate::midi_input::MidiInput::new(midi_ports),
             pending_midi_notes: Vec::new(),
-            sounds: crate::instruments::SoundBrowser::restore(storage),
+            // Where a loaded sound's file lasts only for the visit, a sound restored would name a
+            // file the page no longer holds.
+            sounds: crate::instruments::SoundBrowser::restore_for(
+                crate::platform::of(context),
+                storage,
+            ),
             recovery: crate::recovery::RecoveryWindow::default(),
             drafts: drafts::SoundDrafts::default(),
             announcer: Announcer::default(),
@@ -341,7 +345,6 @@ impl StudioApp {
             files: files_elsewhere::FilesKeptElsewhere::new(Box::new(())),
             question: None,
             focus_after_question: None,
-            document_sources: MemorySources::default(),
             #[cfg(feature = "gate")]
             gate: gate::Settings::default(),
         };
@@ -812,9 +815,10 @@ impl StudioApp {
         }
         WorkerPlace::Elsewhere(crate::render_elsewhere::gather(
             &self.project,
-            self.instrument_sources().as_ref(),
+            self.files.loaded(),
             start_tick,
             end_tick,
+            self.files_broken(files_elsewhere::Broken::GatheredByMuteAlone),
         ))
     }
 
@@ -844,6 +848,12 @@ impl StudioApp {
             // goes on as it was. A take the preview does end is committed first and the
             // request gathered again, so that what is sent holds it.
             Some(platform) => {
+                // Judged first on everything but the files' bytes, which gathering them asks the
+                // renderer's rule for: a request too much without them is refused before that rule
+                // lays out a single part.
+                if self.is_too_much_before_its_files(&action, platform) {
+                    return false;
+                }
                 let judged = self.accept_render(action);
                 if self.is_too_much(&judged, platform) {
                     return false;
@@ -879,6 +889,19 @@ impl StudioApp {
         true
     }
 
+    /// Whether a preview is more than `platform` renders on its range alone, before any request
+    /// is gathered for it: the files it would send can only add to that.
+    fn is_too_much_before_its_files(
+        &self,
+        action: &PendingRender,
+        platform: crate::platform::Platform,
+    ) -> bool {
+        let PendingRender::Preview { end_tick, .. } = action else {
+            return false;
+        };
+        platform.renders_too_much(&self.project, *end_tick, 0)
+    }
+
     /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
     /// the request that would be sent for it, which is exactly what the estimate counts.
     fn is_too_much(&self, accepted: &AcceptedRender, platform: crate::platform::Platform) -> bool {
@@ -886,7 +909,7 @@ impl StudioApp {
             return false;
         };
         let request_bytes = match &accepted.place {
-            WorkerPlace::Elsewhere(Ok(request)) => request.bytes(),
+            WorkerPlace::Elsewhere(Ok(request)) => self.request_bytes(request),
             _ => 0,
         };
         platform.renders_too_much(&self.project, end_tick, request_bytes)
@@ -1485,15 +1508,16 @@ impl StudioApp {
             .unwrap_or_else(|| Path::new("."))
     }
 
-    /// The sources the open document's references resolve against: on the desktop the directory
-    /// they are relative to, as always; in the browser, which has no directory, the files given
-    /// for the document.
+    /// The sources the open document's references resolve against in the application: on the
+    /// desktop the directory they are relative to, as always; in the browser, which has no
+    /// directory and never reads a loaded file into the application, none but what is compiled
+    /// in. A render there is given the loaded files instead, by `gather`.
     fn instrument_sources(&self) -> std::sync::Arc<dyn InstrumentSources + Send + Sync> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.platform() == crate::platform::Platform::Desktop {
             return self.patch_base().shared();
         }
-        self.document_sources.shared()
+        MemorySources::default().shared()
     }
 
     /// The directory a sound the project names is found from; in the browser none, so each
@@ -1609,7 +1633,9 @@ impl eframe::App for StudioApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.sounds.save(storage);
+        if self.remembers_sounds() {
+            self.sounds.save(storage);
+        }
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {

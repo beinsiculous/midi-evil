@@ -1,0 +1,1381 @@
+// The sounds group's rows: Load files… and the sound library in the browser, where a picked patch
+// or kit is held by the page for the visit, inspected in a render worker of its own, and given to
+// every render that names it by its last component, never copied into the application. Each runs
+// in a fresh page of the gate's bundle, judged by what the page writes, what the tap hears and
+// what the gate's bundle publishes on the canvas — the files held, the files loaded, the workers
+// running and the bytes the worker's last read said. Every file is given through Playwright's own
+// chooser, several at once, and made by the row's own script under target/web-sounds/.
+// web-app-probe.mjs runs them.
+
+import { linkSync, mkdirSync, readFileSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  ANSWER_MILLISECONDS, answerYes, edit, inTheEditor, nameTheNextPrivateFile, newProject, openFile, projectMenu, published, saidIn,
+  sentence as files, untilWritten, wait, writesFor, writesOf,
+} from "./web-app-files-rows.mjs";
+import {
+  gateWordFor, madeSentence, makeByDownload, makeFromTheMenu, makeToAPrivateFile, openWith, privateBytes, sampleResident,
+  toTheTransport, untilMatched, untilPhase,
+} from "./web-app-made-files-rows.mjs";
+import { expectFixture } from "./web-app-matrix-rows.mjs";
+import { record, stopTake } from "./web-app-midi-rows.mjs";
+import {
+  expectSilence, firstSoundSince, FRAME_BOUND_MILLISECONDS, longestFrame, readTransport, setTransportBox,
+} from "./web-app-playing-rows.mjs";
+import { enterTheEditor, plain } from "./web-app-rows.mjs";
+import { browserResidentKibibytes } from "./web-app-worker-rows.mjs";
+import { readZip, untilWaitedFor, wavProblem, zipByDownload, zipCommand, zipSentence } from "./web-app-zip-rows.mjs";
+
+const probes = dirname(fileURLToPath(import.meta.url));
+const repository = join(probes, "..", "..", "..");
+const SOUNDS = join(repository, "target", "web-sounds");
+const LEAD = readFileSync(join(repository, "wasm-tests", "fixtures", "lead.json"));
+const DRUMS = readFileSync(join(repository, "wasm-tests", "fixtures", "drums.evilkit"));
+const MISSING_PATCH = JSON.parse(readFileSync(join(probes, "fixtures", "missing-patch.evil"), "utf8"));
+// missing-patch-muted's native export, its patch given as the lead.
+const MUTED_PATCH_EXPORT = join(repository, "wasm-tests", "fixtures", "expected", "missing-patch-muted-export.mid");
+// The limits, as crates/midi-evil/src/files_elsewhere.rs holds them.
+const LOADED_LIMIT_BYTES = 64 * 1048576;
+const LOADED_PICK_LIMIT = 64;
+const HEARD_MILLISECONDS = 60000;
+
+// The sentences crates/midi-evil/src/speech/sounds.rs says, and a render's failure before them.
+const COULD_NOT_RENDER = "Could not render audio: ";
+const said = {
+  missing: (reference) => `${COULD_NOT_RENDER}could not resolve instrument source ${reference}: ${reference} is not among the files given; Load files… gives it.`,
+  loaded: (count) => `Loaded ${count} user instrument(s); Previous / Next cycles your library`,
+  intoTheLibrary: (count) => `Loaded ${count} user instrument(s) into your library; the track's sound is unchanged`,
+  nothingLoaded: "Nothing loaded",
+  loading: "Loading sound files…",
+  stillLoading: "Loading sound files; cancel it or wait for it to finish.",
+  cancelled: "Loading cancelled.",
+  couldNotLoad: (name) => `could not load ${name}: `,
+  notNamedAs: (name, extension) => `${name} is not a .${extension} file`,
+  tooLarge: (name) => `${name} is larger than the browser loads (${LOADED_LIMIT_BYTES / 1048576} MiB)`,
+  tooMany: `More than ${LOADED_PICK_LIMIT} files; load them in smaller groups.`,
+  pickedTwice: (name) => `${name} was picked more than once`,
+  replaces: (name) => `${name} replaces the one loaded before`,
+  changed: (name) => `${COULD_NOT_RENDER}${name} could not be read, or has changed; load it again with Load files….`,
+  forgot: (name) => `Forgot ${name}; load it again to use it.`,
+  loadedEarlier: (count) => `; ${count} of its sounds are files loaded earlier this visit.`,
+  tooMuchToPlay: "Too much to play in the browser build yet.",
+};
+
+// A file under target/web-sounds/, written fresh.
+function made(name, bytes) {
+  mkdirSync(SOUNDS, { recursive: true });
+  const path = join(SOUNDS, name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+// `bytes` written over the file at `path` with its times put back, so a browser that refuses a
+// picked file whose time changed reads it, and only its bytes tell it from the one inspected.
+function rewriteKeepingItsTime(path, bytes) {
+  const { atimeMs, mtimeMs } = statSync(path);
+  writeFileSync(path, bytes);
+  utimesSync(path, atimeMs / 1000, mtimeMs / 1000);
+}
+
+// One byte of the name inside `bytes` changed, at the same length.
+function sameLengthOtherwise(bytes, name) {
+  const changed = Buffer.from(bytes);
+  const at = changed.indexOf(name) + 1;
+  changed[at] = changed[at] === 0x65 ? 0x45 : 0x65;
+  return changed;
+}
+
+// The lead patch under another name inside it, so a row can tell which of two files sounds.
+function patchNamed(name) {
+  return Buffer.from(JSON.stringify({ ...JSON.parse(LEAD.toString("utf8")), name }));
+}
+
+// The lead patch named `name` inside, padded with spaces after its last field to `bytes`: a
+// file as large as a sampled patch whose parse is a small one's.
+function paddedPatch(name, bytes) {
+  const text = patchNamed(name).toString("utf8");
+  const closing = text.lastIndexOf("}");
+  return Buffer.concat([Buffer.from(text.slice(0, closing)), Buffer.alloc(Math.max(bytes - text.length, 0), 0x20), Buffer.from(text.slice(closing))]);
+}
+
+// The song's description of the selected track, as Up or Down announces it.
+async function trackSaid(probe, key, label) {
+  await toTheSong(probe);
+  const pressed = await probe.press(key, label);
+  return plain(pressed.current);
+}
+
+// One file at the limit, a patch named `name`, linked under `count` names in its own directory
+// under target/: a pick whose inspections outlast every command a row presses during them, at
+// one file's cost on the disk. The row removes `directory` when it ends.
+function slowPick(directoryName, name, count) {
+  const directory = join(SOUNDS, directoryName);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  const slowest = join(directory, "slow.json");
+  writeFileSync(slowest, paddedPatch(name, LOADED_LIMIT_BYTES - 1024));
+  const paths = Array.from({ length: count }, (_, index) => {
+    const path = join(directory, `${directoryName}-${index}.json`);
+    linkSync(slowest, path);
+    return path;
+  });
+  return { directory, paths };
+}
+
+// Each announcement of Next or Previous sound for one turn, counted by the place and total each
+// announces ("N of M"): pressed M times, or until a place comes round again, or `most` presses;
+// the names in the order reached. A turn must reach every one of the M places exactly once, so an
+// entry listed twice is seen even where it wraps across the sound the turn began on.
+async function aTurn(probe, button, most) {
+  await probe.pressUntil("Shift+Tab", `${button}, button`, 40);
+  const names = [];
+  const places = [];
+  let total = null;
+  for (let press = 0; press < (total ?? most) && press < most; press += 1) {
+    const pressed = await probe.press("Enter", `Enter on ${button}`);
+    const announced = writesOf(pressed).map((write) => /^(.+), (\d+) of (\d+) synth sounds/.exec(write)).find(Boolean);
+    if (!announced) {
+      probe.check(false, `${button} announced no sound: ${JSON.stringify(pressed.writes)}`);
+      return names;
+    }
+    const [, name, place, of] = announced;
+    if (total === null) total = Number(of);
+    if (!probe.check(Number(of) === total, `${button} announced ${of} sounds after ${total}`)) return names;
+    if (places.includes(Number(place))) break;
+    places.push(Number(place));
+    names.push(name);
+  }
+  const everyPlace = places.length === total && places.every((place) => place >= 1 && place <= total);
+  probe.check(everyPlace, `${button} reached ${places.length} of the ${total} places a turn: ${JSON.stringify(places)} ${JSON.stringify(names)}`);
+  return names;
+}
+
+// A project of one track for each of `references`, each instrument a synth patch of that
+// reference, playing missing-patch's three notes.
+function projectNaming(name, references) {
+  const notes = MISSING_PATCH.tracks[0].notes;
+  return Buffer.from(JSON.stringify({
+    ...MISSING_PATCH,
+    name,
+    instruments: references.map((reference, index) => ({ name: `Lead ${index + 1}`, source: { type: "synth", patch: reference } })),
+    tracks: references.map((_, index) => ({ name: `Lead ${index + 1}`, instrument: index, notes })),
+  }));
+}
+
+function transportPhase(probe) {
+  return published(probe).then((state) => state.transportPhase);
+}
+
+function pageNow(probe) {
+  return probe.page.evaluate(() => performance.now());
+}
+
+// Project › Open… of the project at `path`, through the chooser, the unsaved work a load's
+// assignment made discarded when the page asks once the file is chosen; every write until one
+// holding `text`.
+async function openSaying(probe, path, text, label) {
+  const unsaved = (await probe.read()).unsaved;
+  await projectMenu(probe, "Open…");
+  const chooser = probe.page.waitForEvent("filechooser", { timeout: ANSWER_MILLISECONDS });
+  const pressed = await probe.press("Enter", "Enter on Open…");
+  await (await chooser).setFiles(path);
+  let writes = writesOf(pressed);
+  if (unsaved) {
+    writes = await untilWritten(probe, "Discard unsaved changes?", `${label}, over the load's assignment`, writes);
+    writes = [...writes, ...writesOf(await answerYes(probe, `${label}'s discard question`))];
+  }
+  return untilWritten(probe, text, label, writes);
+}
+
+// Shift+Tab from the editor to the sound bar's Load files…, which Enter presses.
+async function toLoadFiles(probe) {
+  if (!inTheEditor(probe)) await enterTheEditor(probe);
+  if (plain(probe.last.current).startsWith("Load files…, button")) return probe.last;
+  return probe.pressUntil("Shift+Tab", "Load files…, button", 40);
+}
+
+// Load files… pressed and its chooser given `paths` at once: what was written by then. The
+// chooser must take several files, of the kind's extension.
+async function loadFiles(probe, paths, extension = "json") {
+  await toLoadFiles(probe);
+  const chooser = probe.page.waitForEvent("filechooser", { timeout: ANSWER_MILLISECONDS });
+  const pressed = await probe.press("Enter", "Enter on Load files…");
+  const given = await chooser;
+  probe.check(given.isMultiple(), "Load files…'s chooser does not take several files");
+  const accept = await (await given.element()).evaluate((input) => input.accept);
+  probe.check(accept === `.${extension}`, `Load files…'s chooser accepts ${JSON.stringify(accept)}, not .${extension}`);
+  await given.setFiles(paths);
+  return writesOf(pressed);
+}
+
+// A load of `paths` and the sentence it ends in, which holds `text`; every write.
+async function loadAndSay(probe, paths, text, label, extension = "json", milliseconds = HEARD_MILLISECONDS) {
+  const writes = await loadFiles(probe, paths, extension);
+  return untilWritten(probe, text, label, writes, milliseconds);
+}
+
+// The arranger, where Space is the transport's: on a button it would press the button.
+async function toTheSong(probe) {
+  if (!inTheEditor(probe)) await enterTheEditor(probe);
+  if (!plain(probe.last.current).startsWith("Song,")) await probe.pressUntil("Alt+PageDown", "Song,", 6);
+}
+
+// Space, and the tap's first sound after it within the deadline.
+async function playUntilHeard(probe, label) {
+  await toTheSong(probe);
+  const playedAt = await pageNow(probe);
+  await probe.page.keyboard.press("Space");
+  const until = Date.now() + HEARD_MILLISECONDS;
+  let heardAt = Infinity;
+  while (heardAt === Infinity && Date.now() < until) {
+    await wait(50);
+    heardAt = await firstSoundSince(probe, playedAt);
+  }
+  probe.check(heardAt !== Infinity, `${label}: the tap heard nothing within ${HEARD_MILLISECONDS / 1000} s`);
+  probe.log(`    ${label}: heard ${((heardAt - playedAt) / 1000).toFixed(2)} s after Play`);
+  return heardAt;
+}
+
+async function stopAndSilence(probe, label) {
+  await probe.page.keyboard.press("Space");
+  const stoppedAt = await pageNow(probe);
+  await wait(900);
+  await expectSilence(probe, stoppedAt + 250, label);
+}
+
+// Space, and the failure it ends in, which holds `text`; the transport then reads stopped.
+async function playFails(probe, text, label) {
+  await toTheSong(probe);
+  await probe.page.keyboard.press("Space");
+  const writes = await untilWritten(probe, text, label, [], HEARD_MILLISECONDS);
+  const failures = writes.filter((write) => write.includes(COULD_NOT_RENDER));
+  probe.check(failures.length === 1, `${label}: ${failures.length} failures were said, not one: ${JSON.stringify(writes)}`);
+  const stopped = await readTransport(probe, `I, after ${label}`);
+  probe.check(stopped.playing === "stopped", `after ${label} the transport reads ${stopped.text}`);
+  return writes;
+}
+
+// How many files the page holds and the application has loaded, by what the gate publishes.
+async function counts(probe) {
+  const state = await published(probe);
+  return { held: Number(state.heldFiles), loaded: Number(state.loadedFiles), workers: Number(state.liveWorkers) };
+}
+
+async function expectCounts(probe, held, loaded, label) {
+  const now = await counts(probe);
+  probe.check(now.held === held && now.loaded === loaded, `${label}: the page holds ${now.held} files and ${now.loaded} are loaded, not ${held} and ${loaded}`);
+}
+
+// Until no worker runs, within ten seconds.
+async function untilNoWorker(probe, label) {
+  const until = Date.now() + 10000;
+  while ((await counts(probe)).workers !== 0 && Date.now() < until) await wait(50);
+  probe.check((await counts(probe)).workers === 0, `${label}: a worker is still running`);
+}
+
+// Whether the machine's disk under target/ has `bytes` free and more, said when it has not.
+function roomFor(probe, bytes) {
+  mkdirSync(SOUNDS, { recursive: true });
+  const stats = statfsSync(SOUNDS);
+  const free = stats.bavail * stats.bsize;
+  probe.check(free > 2 * bytes, `target/ has ${(free / 1073741824).toFixed(1)} GiB free, under twice the ${(bytes / 1073741824).toFixed(1)} GiB the row writes`);
+  return free > 2 * bytes;
+}
+
+// A kit whose file is `bytes` long: drums.evilkit's text, its name inside padded with spaces
+// after its last field so it parses exactly as drums.evilkit does.
+function kitOfSize(bytes) {
+  const text = DRUMS.toString("utf8").trimEnd();
+  const closing = text.lastIndexOf("}");
+  const padding = Math.max(bytes - text.length, 0);
+  return Buffer.concat([Buffer.from(text.slice(0, closing)), Buffer.alloc(padding, 0x20), Buffer.from(text.slice(closing))]);
+}
+
+const MEBIBYTE = 1048576;
+// A command's frame, as the zip group holds its own commands to.
+const COMMAND_FRAME_MILLISECONDS = 500;
+// The browser's growth over a load or a Play, as the limits' measurement held it.
+const GROWTH_BOUND_MEBIBYTES = 1024;
+// The worker's bound and the times over a request's bytes are charged, as
+// crates/midi-evil/src/platform.rs holds them.
+const WORKER_BOUND_MEBIBYTES = 1024;
+const REQUEST_TIMES_OVER = 4.5;
+const SYNTH_MEBIBYTES_A_MINUTE = 75;
+const KIT_MEBIBYTES_A_MINUTE = 17;
+const KIT_TRACK_MEBIBYTES = 4.5;
+
+// From now: the browser's resident memory sampled, the page's frames and the time. `judged`
+// prints them and holds the growth to its bound, and the longest frame to the frame bound
+// unless `frames` is false, for a stretch whose cost is the headless renderer's drawing.
+async function measuring(probe) {
+  const startMebibytes = Math.round(browserResidentKibibytes() / 1024);
+  const most = sampleResident();
+  const since = await pageNow(probe);
+  const began = Date.now();
+  return {
+    since,
+    async judged(label, { frames = true } = {}) {
+      const seconds = (Date.now() - began) / 1000;
+      const peakMebibytes = most();
+      const longest = await longestFrame(probe, since);
+      const over = await probe.page.evaluate(([from, bound]) => window.midiEvilAudio.framesOver(bound, from), [since, FRAME_BOUND_MILLISECONDS]);
+      probe.log(`    ${label}: ${seconds.toFixed(1)} s; the browser ${startMebibytes} MiB at the start, ${peakMebibytes} MiB at its peak; the longest frame ${Math.round(longest)} ms${frames ? "" : " (printed, not judged)"}, ${over.length} over ${FRAME_BOUND_MILLISECONDS} ms${over.length ? `: ${JSON.stringify(over.slice(0, 10))}` : ""}`);
+      probe.check(peakMebibytes - startMebibytes <= GROWTH_BOUND_MEBIBYTES, `${label}: the browser grew by ${peakMebibytes - startMebibytes} MiB, over ${GROWTH_BOUND_MEBIBYTES}`);
+      if (frames) probe.check(longest <= FRAME_BOUND_MILLISECONDS, `${label}: a frame took ${Math.round(longest)} ms, over ${FRAME_BOUND_MILLISECONDS}`);
+      return { seconds, growth: peakMebibytes - startMebibytes, longest };
+    },
+  };
+}
+
+// The worker's memory as its last answer said it, and the page's own, in mebibytes.
+async function memories(probe) {
+  const state = await published(probe);
+  return { worker: Number(state.workerMemory ?? 0) / MEBIBYTE, page: Number(state.wasmMemory ?? 0) / MEBIBYTE };
+}
+
+// From now, every worker's memory as each answer says it, gathered on the page as the figure
+// changes: what `workerMemoriesHeard` gives, in mebibytes.
+function hearWorkerMemories(probe) {
+  return probe.page.evaluate(() => {
+    const canvas = document.getElementById("midi-evil-canvas");
+    window.midiEvilSoundsMemories = [];
+    let last = canvas.dataset.workerMemory;
+    new MutationObserver(() => {
+      const now = canvas.dataset.workerMemory;
+      if (now !== last) window.midiEvilSoundsMemories.push(Number(now));
+      last = now;
+    }).observe(canvas, { attributes: true, attributeFilter: ["data-worker-memory"] });
+  });
+}
+
+function workerMemoriesHeard(probe) {
+  return probe.page.evaluate(() => window.midiEvilSoundsMemories.map((bytes) => bytes / 1048576));
+}
+
+// The sound library opened from the sound bar, and closed by its button.
+async function openTheLibrary(probe) {
+  await probe.pressUntil("Shift+Tab", "Sound: ", 40);
+  await probe.press("Enter", "Enter on the sound, opening the library");
+}
+
+async function closeTheLibrary(probe) {
+  await probe.pressUntil("Tab", "Close window, button", 60);
+  await probe.press("Enter", "Enter on Close window");
+}
+
+// The library's Forget of the selected entry, said.
+async function forgetInTheLibrary(probe, name) {
+  await openTheLibrary(probe);
+  await probe.pressUntil("Tab", "Forget library entry, button", 60);
+  const pressed = await probe.press("Enter", "Enter on Forget library entry");
+  await untilWritten(probe, said.forgot(name), `forgetting ${name}`, writesOf(pressed));
+  await closeTheLibrary(probe);
+}
+
+// What the sound bar says of the selected track's sound.
+async function soundShown(probe) {
+  const shown = await probe.pressUntil("Shift+Tab", "Sound: ", 40);
+  return plain(shown.current);
+}
+
+// A drum track of `beats` hits on the kit `kit`, a beat apart at 120 beats a minute, each half
+// a beat long: large-kit's own track, as long as asked.
+function kitSong(name, kit, beats) {
+  const fixture = JSON.parse(readFileSync(join(probes, "fixtures", "large-kit.evil"), "utf8"));
+  const hit = fixture.tracks[0].notes[0];
+  return Buffer.from(JSON.stringify({
+    ...fixture,
+    name,
+    instruments: [{ ...fixture.instruments[0], source: { ...fixture.instruments[0].source, kit } }],
+    tracks: [{ ...fixture.tracks[0], notes: Array.from({ length: beats }, (_, beat) => ({ ...hit, start_tick: beat * 480, duration_ticks: 240 })) }],
+  }));
+}
+
+// A project of two drum tracks, each on a kit of its own, `first.evilkit` and `second.evilkit`,
+// each playing large-kit's first four hits.
+function twoKits() {
+  const fixture = JSON.parse(readFileSync(join(probes, "fixtures", "large-kit.evil"), "utf8"));
+  const [instrument] = fixture.instruments;
+  const [track] = fixture.tracks;
+  const kits = ["first.evilkit", "second.evilkit"];
+  return Buffer.from(JSON.stringify({
+    ...fixture,
+    name: "two-kits",
+    instruments: kits.map((kit, index) => ({ ...instrument, name: `Kit ${index + 1}`, source: { ...instrument.source, kit } })),
+    tracks: kits.map((_, index) => ({ ...track, name: `Kit ${index + 1}`, instrument: index, notes: track.notes.slice(0, 4) })),
+  }));
+}
+
+// A project of a track on the built-in lead, playing missing-patch's three notes in the first
+// bar, and a track on `later.json` whose one note is in the ninth bar, after a section of the
+// first two.
+function aTrackAfterTheSection() {
+  const project = JSON.parse(projectNaming("later", ["lead", "later.json"]).toString("utf8"));
+  project.tracks[1].notes = [{ ...project.tracks[1].notes[0], start_tick: 8 * 1920 }];
+  return Buffer.from(JSON.stringify(project));
+}
+
+// What the estimate charges a Play of `kitSong`'s `beats` given its kit of `kitBytes`, in
+// mebibytes: the track's minutes to its last hit's end at a synth's cost and a kit's beside it,
+// and the request — the project's text, and the kit posted once and parsed once — at its times
+// over. The project's text is counted as the file is written, which the page's own differs from
+// by a few bytes of every hit at most.
+function kitSongEstimate(song, beats, kitBytes) {
+  const minutes = (beats - 0.5) / 120;
+  return (SYNTH_MEBIBYTES_A_MINUTE + KIT_MEBIBYTES_A_MINUTE) * minutes + KIT_TRACK_MEBIBYTES
+    + REQUEST_TIMES_OVER * (song.length + 2 * kitBytes) / MEBIBYTE;
+}
+
+const ROWS = {
+  "load-a-patch": {
+    title: "Load files… with a patch a project names in a folder: the missing sentence with its remedy on Play, the loaded sentence once, Play heard, the reference kept, and the library listing it USER",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await playFails(probe, said.missing("patches/missing.json"), "Play before the patch is loaded");
+      const writes = await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      probe.check(writes.filter((write) => write.includes("Loaded ")).length === 1, `the load was said more than once: ${JSON.stringify(writes)}`);
+      probe.check(saidIn(writes, said.loading), `the inspection was not said to begin: ${JSON.stringify(writes)}`);
+      await expectCounts(probe, 1, 1, "after the load");
+      await untilNoWorker(probe, "after the load");
+      await playUntilHeard(probe, "the loaded patch");
+      await stopAndSilence(probe, "Space, to stop the loaded patch");
+    },
+  },
+
+  "load-a-kit": {
+    title: "Load files… with a kit a drum track names: the chooser takes .evilkit, the kit is loaded and heard",
+    fixture: "large-kit",
+    async run(probe) {
+      await expectFixture(probe, "large-kit", 1);
+      await playFails(probe, said.missing("large.evilkit"), "Play before the kit is loaded");
+      await loadAndSay(probe, [made("large.evilkit", DRUMS)], said.loaded(1), "loading large.evilkit", "evilkit");
+      await expectCounts(probe, 1, 1, "after the load");
+      await playUntilHeard(probe, "the loaded kit");
+      await stopAndSilence(probe, "Space, to stop the loaded kit");
+    },
+  },
+
+  "load-several": {
+    title: "Three files at once, one of them text that is no patch: two listed, the first assigned, the third refused in the loader's words, in the order picked",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const paths = [made("missing.json", LEAD), made("second.json", patchNamed("Second")), made("text.json", Buffer.from("not a patch"))];
+      const writes = await loadAndSay(probe, paths, said.loaded(2), "loading three files");
+      const sentence = writes.find((write) => write.includes(said.loaded(2))) ?? "";
+      probe.check(sentence.includes(`${said.loaded(2)}; ${said.couldNotLoad("text.json")}`), `the load's sentence is ${JSON.stringify(sentence)}`);
+      await expectCounts(probe, 2, 2, "after the load");
+      await playUntilHeard(probe, "the first file, assigned");
+      await stopAndSilence(probe, "Space, to stop");
+    },
+  },
+
+  "load-cancelled": {
+    title: "A chooser left open and never answered says nothing and refuses nothing — Play, Save and a second Load files… go on; Chromium's chooser cancelled over CDP says nothing was loaded; no worker, nothing held",
+    fixture: "missing-patch",
+    query: "save-to=private",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await toLoadFiles(probe);
+      const chooser = probe.page.waitForEvent("filechooser", { timeout: ANSWER_MILLISECONDS });
+      await probe.press("Enter", "Enter on Load files…, the chooser left open");
+      await chooser;
+      const writes = await writesFor(probe, 1500);
+      probe.check(writes.length === 0, `a chooser left unanswered said ${JSON.stringify(writes)}`);
+      await expectCounts(probe, 0, 0, "with the chooser open");
+      // An open chooser is no operation: Play goes on to the missing sentence.
+      await playFails(probe, said.missing("patches/missing.json"), "Play with a chooser left open");
+      await nameTheNextPrivateFile(probe, "chooser-open.evil");
+      const saved = await probe.press("Control+s", "Control+S with a chooser left open");
+      await untilWritten(probe, files.saved("chooser-open.evil"), "Save with a chooser left open", writesOf(saved));
+      if (probe.browserName === "chromium") {
+        probe.page.off("filechooser", probe.takesChoosers);
+        await probe.cdp.send("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
+        await toLoadFiles(probe);
+        const pressed = await probe.press("Enter", "Enter on Load files…, the chooser cancelled");
+        await untilWritten(probe, `${said.nothingLoaded}.`, "the cancelled chooser", writesOf(pressed));
+        await probe.cdp.send("Page.setInterceptFileChooserDialog", { enabled: false });
+        probe.page.on("filechooser", probe.takesChoosers);
+      }
+      await expectCounts(probe, 0, 0, "after the chooser");
+      await untilNoWorker(probe, "after the chooser");
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "a second Load files…");
+    },
+  },
+
+  "load-wrong-kind": {
+    title: "lead.txt holding a good patch is refused by its name, unread, nothing listed and nothing held; a kit's text under a .json name is read as the patch loader reads it, as the desktop's is, and listed by its name inside; a patch's text under an .evilkit name is refused in the kit loader's words",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const writes = await loadAndSay(probe, [made("lead.txt", LEAD)], `${said.nothingLoaded}; ${said.notNamedAs("lead.txt", "json")}.`, "loading lead.txt");
+      probe.check(!saidIn(writes, said.loading), `lead.txt was inspected: ${JSON.stringify(writes)}`);
+      await expectCounts(probe, 0, 0, "after lead.txt");
+      // The patch loader takes any text whose fields it knows, and a kit's name is one of them.
+      const kit = await loadAndSay(probe, [made("kit.json", DRUMS)], said.loaded(1), "a kit's text under kit.json");
+      const kitSentence = kit.find((write) => write.includes(said.loaded(1))) ?? "";
+      probe.check(kitSentence === `${said.loaded(1)}.`, `a kit's text under kit.json was said as ${JSON.stringify(kitSentence)}`);
+      await expectCounts(probe, 1, 1, "after kit.json");
+      const shown = await soundShown(probe);
+      probe.check(shown.includes("Fixture"), `the sound after kit.json is not the kit's own name, Fixture: ${shown}`);
+      await openSaying(probe, join(probes, "fixtures", "large-kit.evil"), "Opened large-kit.evil, 1 track", "opening large-kit.evil");
+      const patch = await loadAndSay(probe, [made("lead.evilkit", LEAD)], `${said.nothingLoaded}; ${said.couldNotLoad("lead.evilkit")}`, "a patch's text under lead.evilkit", "evilkit");
+      const patchSentence = patch.find((write) => write.includes(said.couldNotLoad("lead.evilkit"))) ?? "";
+      probe.check(patchSentence.includes("could not read drum bank: missing field `format`"), `a patch's text under lead.evilkit was refused as ${JSON.stringify(patchSentence)}`);
+      await expectCounts(probe, 1, 1, "after lead.evilkit");
+    },
+  },
+
+  "load-too-many-and-too-large": {
+    title: "A pick of sixty-five files is refused whole, unread and with no worker; a file one byte over the limit is refused unread by its name and size, beside a good one that loads",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const many = Array.from({ length: LOADED_PICK_LIMIT + 1 }, (_, index) => made(`many-${index}.json`, LEAD));
+      const writes = await loadAndSay(probe, many, said.tooMany, "sixty-five files");
+      probe.check(!saidIn(writes, said.loading), `the files over the pick's limit were inspected: ${JSON.stringify(writes)}`);
+      await expectCounts(probe, 0, 0, "after sixty-five files");
+      await untilNoWorker(probe, "after sixty-five files");
+      if (!roomFor(probe, LOADED_LIMIT_BYTES + 1)) return;
+      const over = made("over.json", Buffer.alloc(LOADED_LIMIT_BYTES + 1, 0x20));
+      try {
+        const both = await loadAndSay(probe, [over, made("missing.json", LEAD)], said.loaded(1), "a file over the limit beside a good one");
+        const sentence = both.find((write) => write.includes(said.loaded(1))) ?? "";
+        probe.check(sentence.includes(`; ${said.tooLarge("over.json")}.`), `the load's sentence is ${JSON.stringify(sentence)}`);
+        await expectCounts(probe, 1, 1, "after the file over the limit");
+      } finally {
+        rmSync(over, { force: true });
+      }
+    },
+  },
+
+  "load-same-name": {
+    title: "A second missing.json replaces the first, said; Play sounds the second; the page holds one file; two of one name in one pick: the second refused, the first assigned",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "the first missing.json");
+      const first = join(SOUNDS, "first");
+      const second = join(SOUNDS, "second");
+      mkdirSync(first, { recursive: true });
+      mkdirSync(second, { recursive: true });
+      writeFileSync(join(second, "missing.json"), patchNamed("Replacement"));
+      const writes = await loadAndSay(probe, [join(second, "missing.json")], said.replaces("missing.json"), "the second missing.json");
+      probe.check(saidIn(writes, said.loaded(1)), `the replacement was not loaded: ${JSON.stringify(writes)}`);
+      await expectCounts(probe, 1, 1, "after the replacement");
+      await playUntilHeard(probe, "the replacement");
+      await stopAndSilence(probe, "Space, to stop");
+      writeFileSync(join(first, "missing.json"), LEAD);
+      const twice = await loadAndSay(probe, [join(first, "missing.json"), join(second, "missing.json")], said.pickedTwice("missing.json"), "one name picked twice");
+      probe.check(saidIn(twice, said.loaded(1)), `the first of the two was not loaded: ${JSON.stringify(twice)}`);
+      await expectCounts(probe, 1, 1, "after one name picked twice");
+    },
+  },
+
+  "load-by-last-component": {
+    title: "References patches/lead.json, ../x/lead.json, lead.json and patches\\lead.json on four tracks are all satisfied by one loaded lead.json, posted once, and the load says which it serves; Lead.json is not",
+    fixture: "clean",
+    async run(probe) {
+      const references = ["patches/lead.json", "../x/lead.json", "lead.json", "patches\\lead.json"];
+      await openFile(probe, made("four-leads.evil", projectNaming("four-leads", references)), "four-leads.evil", 4);
+      const writes = await loadAndSay(probe, [made("lead.json", LEAD)], said.loaded(1), "loading lead.json");
+      const sentence = writes.find((write) => write.includes(said.loaded(1))) ?? "";
+      probe.check(sentence.includes("lead.json serves "), `the load does not say which references lead.json serves: ${JSON.stringify(sentence)}`);
+      await probe.pressUntil("Alt+PageDown", "Song,", 6);
+      await playUntilHeard(probe, "four references, one file");
+      await stopAndSilence(probe, "Space, to stop");
+      await expectCounts(probe, 1, 1, "after the play");
+      await openSaying(probe, made("capital.evil", projectNaming("capital", ["patches/Lead.json"])), "Opened capital.evil, 1 track.", "opening capital.evil");
+      await probe.pressUntil("Alt+PageDown", "Song,", 6);
+      await playFails(probe, said.missing("patches/Lead.json"), "Play of Lead.json");
+    },
+  },
+
+  "loaded-across-documents": {
+    title: "New, then Open of another project naming the same file: still loaded, the opening says one of its sounds is a file loaded earlier, and it plays",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      const asked = await newProject(probe);
+      if (saidIn(writesOf(asked), "Discard unsaved changes?")) await answerYes(probe, "New over the load's assignment");
+      await wait(500);
+      await expectCounts(probe, 1, 1, "after New");
+      const path = made("again.evil", projectNaming("again", ["somewhere/missing.json"]));
+      await openSaying(probe, path, `Opened again.evil, 1 track${said.loadedEarlier(1)}`, "opening again.evil");
+      await expectCounts(probe, 1, 1, "after the Open");
+      await probe.pressUntil("Alt+PageDown", "Song,", 6);
+      await playUntilHeard(probe, "the file loaded before the Open");
+      await stopAndSilence(probe, "Space, to stop");
+    },
+  },
+
+  "loaded-file-changed": {
+    title: "The picked file rewritten to another good patch of the same length and its time put back, then longer, then removed, each before Play: the sentence that names it, the entry kept; put back, Play is heard in Firefox, and Chromium's own answer is printed",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const path = made("missing.json", LEAD);
+      await loadAndSay(probe, [path], said.loaded(1), "loading missing.json");
+      await probe.pressUntil("Alt+PageDown", "Song,", 6);
+      for (const [label, rewrite] of [
+        ["rewritten at the same length", () => rewriteKeepingItsTime(path, sameLengthOtherwise(LEAD, "Lead"))],
+        // Firefox keeps the size a file was picked at and reads no further, so a file grown only
+        // past its end reads as the one inspected; this one differs within that size.
+        ["rewritten longer", () => writeFileSync(path, patchNamed("Lead, rewritten longer"))],
+        ["removed", () => rmSync(path)],
+      ]) {
+        rewrite();
+        await playFails(probe, said.changed("missing.json"), `Play with the file ${label}`);
+        const read = (await published(probe)).readBytes;
+        if (read !== undefined && label === "rewritten longer") {
+          probe.check(Number(read) <= LEAD.length + 1, `the worker read ${read} bytes of a file picked at ${LEAD.length}`);
+        }
+        await expectCounts(probe, 1, 1, `with the file ${label}`);
+      }
+      writeFileSync(path, LEAD);
+      if (probe.browserName === "firefox") {
+        await playUntilHeard(probe, "the file put back");
+        await stopAndSilence(probe, "Space, to stop");
+      } else {
+        await probe.page.keyboard.press("Space");
+        const writes = await writesFor(probe, 5000);
+        probe.log(`    Chromium, the file put back: ${JSON.stringify(writes)}`);
+        await probe.page.keyboard.press("Space");
+      }
+    },
+  },
+
+  "loaded-file-changed-among-several": {
+    title: "Two files given to one render, the second rewritten at its own length: the sentence names the second",
+    fixture: "clean",
+    async run(probe) {
+      await openFile(probe, made("two-leads.evil", projectNaming("two-leads", ["first.json", "second.json"])), "two-leads.evil", 2);
+      const second = made("second.json", patchNamed("Second"));
+      await loadAndSay(probe, [made("first.json", LEAD), second], said.loaded(2), "loading two files");
+      await probe.pressUntil("Alt+PageDown", "Song,", 6);
+      await playUntilHeard(probe, "both files");
+      await stopAndSilence(probe, "Space, to stop");
+      rewriteKeepingItsTime(second, sameLengthOtherwise(patchNamed("Second"), "Second"));
+      await playFails(probe, said.changed("second.json"), "Play with the second rewritten");
+    },
+  },
+
+  "load-cancelled-while-inspecting": {
+    title: "Space during the inspections of sixty-four files at the limit ends them: Loading cancelled, the files inspected before it listed and every other let go, the worker gone; Save during them refused",
+    fixture: "missing-patch",
+    deadlineSeconds: 240,
+    async run(probe) {
+      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      const { directory, paths: slow } = slowPick("cancelled", "Cancelled", LOADED_PICK_LIMIT);
+      try {
+        const writes = await loadAndSay(probe, slow, said.loading, "loading sixty-four files at the limit");
+        await toTheSong(probe);
+        const pressed = await probe.press("Control+s", "Control+S during the inspections");
+        const refused = await untilWritten(probe, said.stillLoading, "Save during the inspections", writesOf(pressed));
+        await probe.page.keyboard.press("Space");
+        const after = await untilWritten(probe, "Loading cancelled", "Space during the inspections", [...writes, ...refused]);
+        // The files are inspected one after another; those done before Space are kept and said.
+        const ended = after.find((write) => write.startsWith("Loading cancelled")) ?? "";
+        const kept = /^Loading cancelled; loaded (\d+) user instrument\(s\) into your library/.exec(ended);
+        const listed = kept ? Number(kept[1]) : 0;
+        probe.check(ended === said.cancelled || kept !== null, `the cancel said ${JSON.stringify(ended)}`);
+        probe.check(listed < LOADED_PICK_LIMIT, `the cancel ended nothing: all ${listed} files were loaded`);
+        probe.log(`    Space ended the inspections with ${listed} of ${LOADED_PICK_LIMIT} files inspected and listed`);
+        // The cancel ends the worker in its own frame: one left to finish its inspection would
+        // be gone within the wait an answer is given.
+        probe.check((await counts(probe)).workers === 0, "after the cancel: a worker is still running");
+        await expectCounts(probe, listed, listed, "after the cancel");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+
+  "forget": {
+    title: "Forget library entry lets the file go, the page's held count falls, and Play of the track that named it says the missing sentence",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      await probe.pressUntil("Shift+Tab", "Sound: ", 40);
+      await probe.press("Enter", "Enter on the sound, opening the library");
+      await probe.pressUntil("Tab", "Forget library entry, button", 60);
+      const pressed = await probe.press("Enter", "Enter on Forget library entry");
+      await untilWritten(probe, said.forgot("Lead"), "forgetting the entry", writesOf(pressed));
+      await expectCounts(probe, 0, 0, "after Forget");
+      await probe.pressUntil("Tab", "Close window, button", 60);
+      await probe.press("Enter", "Enter on Close window");
+      await playFails(probe, said.missing("patches/missing.json"), "Play after Forget");
+    },
+  },
+
+  "reload-forgets": {
+    title: "After a load, a reload lists no user sound and the storage holds none; with the desktop's key planted in storage beforehand, none is listed either",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      // eframe saves the application when its canvas loses focus, and otherwise only every
+      // thirty seconds: its save at a page's unload listens for an event no browser sends.
+      await probe.page.evaluate(() => document.activeElement?.blur());
+      await wait(1500);
+      const saved = await probe.page.evaluate(() => localStorage.getItem("midi-evil.sound-library.v1"));
+      probe.check(saved === null || !saved.includes("missing.json"), `the storage holds the loaded sound: ${saved}`);
+      // The desktop's key, in eframe's own form for it.
+      await probe.page.evaluate(() => localStorage.setItem("midi-evil.sound-library.v1", '[(name:"Planted",reference:"/home/someone/planted.json",kind:Synth,user:true)]'));
+      await probe.open(probe.url);
+      await expectFixture(probe, "missing-patch", 1);
+      await expectCounts(probe, 0, 0, "after the reload");
+      await probe.pressUntil("Shift+Tab", "Next sound", 40);
+      const next = await probe.press("Enter", "Next sound after the reload");
+      probe.check(!writesOf(next).some((write) => write.includes("Planted") || write.includes("Lead")), `a remembered sound was listed after the reload: ${JSON.stringify(next.writes)}`);
+      await wait(1500);
+      const stored = await probe.page.evaluate(() => localStorage.getItem("midi-evil.sound-library.v1"));
+      probe.check(stored === null || !stored.includes("missing.json"), `the storage holds the loaded sound: ${stored}`);
+    },
+  },
+
+  "saved-reference": {
+    title: "A project naming patches/missing.json, its patch loaded and assigned to that track, still names patches/missing.json when saved",
+    fixture: "missing-patch",
+    query: "save-to=download",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      const downloaded = probe.page.waitForEvent("download", { timeout: ANSWER_MILLISECONDS });
+      await probe.press("Control+s", "Control+S");
+      const download = await downloaded;
+      const text = readFileSync(await download.path(), "utf8");
+      const project = JSON.parse(text);
+      probe.check(project.instruments[0].source.patch === "patches/missing.json", `the saved project names ${JSON.stringify(project.instruments[0].source)}`);
+      await probe.press("Escape", "Escape on the question");
+    },
+  },
+};
+
+// Rows of what a load does beside its own sentences: what the estimate charges, which track is
+// assigned, how the library cycles and what leaving the page leaves.
+Object.assign(ROWS, {
+  "load-over-the-worker": {
+    title: "Two patches within the limit each, together over the worker's bound for one Play: refused before a worker in the too-much sentence; so are Export MIDI… and Track stems… of a project whose every track naming them is muted, each in its command's frame; one of them named by three instruments, refused; named by one, heard",
+    fixture: "missing-patch",
+    query: "save-to=private",
+    deadlineSeconds: 300,
+    async run(probe) {
+      const each = 60 * 1048576;
+      if (!roomFor(probe, 2 * each)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      const first = made("over-a.json", paddedPatch("Over A", each));
+      const second = made("over-b.json", paddedPatch("Over B", each));
+      try {
+        await loadAndSay(probe, [first, second], said.loaded(2), "loading two patches of 60 MiB");
+        await untilNoWorker(probe, "after the load");
+        // Each posted file is charged once, and once more for each instrument parsing it.
+        for (const [name, references] of [["both.evil", ["over-a.json", "over-b.json"]], ["thrice.evil", ["over-a.json", "over-a.json", "over-a.json"]]]) {
+          await openSaying(probe, made(name, projectNaming(name.replace(".evil", ""), references)), `Opened ${name}, ${references.length} tracks`, `opening ${name}`);
+          await toTheSong(probe);
+          await probe.page.keyboard.press("Space");
+          const writes = await untilWritten(probe, said.tooMuchToPlay, `Play of ${name}`);
+          probe.check(!saidIn(writes, "Rendering"), `Play of ${name} began a render: ${JSON.stringify(writes)}`);
+          probe.check((await counts(probe)).workers === 0, `Play of ${name} started a worker`);
+        }
+        // An export loads every instrument's file, and a stem sounds its track muted or not.
+        const muted = JSON.parse(projectNaming("muted", ["over-a.json", "over-b.json"]).toString("utf8"));
+        for (const track of muted.tracks) track.muted = true;
+        await openSaying(probe, made("muted.evil", Buffer.from(JSON.stringify(muted))), "Opened muted.evil, 2 tracks", "opening muted.evil");
+        for (const [item, name] of [["Export MIDI…", "over.mid"], ["Track stems…", "Stems.zip"]]) {
+          await nameTheNextPrivateFile(probe, name);
+          const since = await pageNow(probe);
+          const pressed = await makeFromTheMenu(probe, item);
+          await untilWritten(probe, madeSentence.tooMuch, `${item} of muted.evil`, writesOf(pressed));
+          const longest = await longestFrame(probe, since);
+          probe.log(`    ${item} of muted.evil: its longest frame ${Math.round(longest)} ms`);
+          probe.check(longest <= COMMAND_FRAME_MILLISECONDS, `${item} of muted.evil: a frame took ${Math.round(longest)} ms, over ${COMMAND_FRAME_MILLISECONDS}`);
+          probe.check((await counts(probe)).workers === 0, `${item} of muted.evil started a worker`);
+        }
+        await openSaying(probe, made("once.evil", projectNaming("once", ["over-a.json"])), "Opened once.evil, 1 track", "opening once.evil");
+        await playUntilHeard(probe, "one of them named once");
+        await stopAndSilence(probe, "Space, to stop the patch named once");
+      } finally {
+        rmSync(first, { force: true });
+        rmSync(second, { force: true });
+      }
+    },
+  },
+
+  "load-target-moved": {
+    title: "Another track selected while the picked files are inspected: the track selected at the pick is the one assigned, and the other is unchanged",
+    fixture: "missing-patch",
+    deadlineSeconds: 240,
+    async run(probe) {
+      if (!roomFor(probe, 2 * LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      await openSaying(probe, made("two-tracks.evil", projectNaming("two-tracks", ["patches/missing.json", "other.json"])), "Opened two-tracks.evil, 2 tracks", "opening two-tracks.evil");
+      const firstBefore = await trackSaid(probe, "ArrowUp", "Up, to the first track");
+      probe.check(firstBefore.startsWith("Song, track 1 of 2"), `the first track is not selected: ${firstBefore}`);
+      const secondBefore = await trackSaid(probe, "ArrowDown", "Down, the second track before the load");
+      await trackSaid(probe, "ArrowUp", "Up, back to the first track");
+      // The slow files come after the one assigned, so the inspections outlast the move.
+      const slow = [made("slow-a.json", paddedPatch("Slow A", LOADED_LIMIT_BYTES - 1024)), made("slow-b.json", paddedPatch("Slow B", LOADED_LIMIT_BYTES - 1024))];
+      try {
+        // A file neither track names, so its assignment shows in the track's reference.
+        const writes = await loadFiles(probe, [made("moved.json", patchNamed("Moved")), ...slow]);
+        await untilWritten(probe, said.loading, "the inspections beginning", writes);
+        const moved = await trackSaid(probe, "ArrowDown", "Down, during the inspections");
+        probe.check(moved.startsWith("Song, track 2 of 2"), `Down during the inspections did not reach the second track: ${moved}`);
+        await untilWritten(probe, said.loaded(3), "the load's sentence", [], HEARD_MILLISECONDS);
+        const firstAfter = await trackSaid(probe, "ArrowUp", "Up, the first track after the load");
+        const secondAfter = await trackSaid(probe, "ArrowDown", "Down, the second track after the load");
+        probe.check(secondAfter.split(", unique timeline")[0] === secondBefore.split(", unique timeline")[0], `the second track was changed: ${secondBefore} became ${secondAfter}`);
+        probe.check(/sound moved/i.test(firstAfter), `the first track was not assigned the first file: ${firstAfter}`);
+      } finally {
+        for (const path of slow) rmSync(path, { force: true });
+      }
+    },
+  },
+
+  "load-target-moved-otherwise": {
+    title: "While the picked files are inspected, Next on the noted track, the noted track deleted where another shares its instrument, and an edit and its undo: each time nothing is assigned, every file is listed and the sentence says the track's sound is unchanged",
+    fixture: "missing-patch",
+    deadlineSeconds: 900,
+    async run(probe) {
+      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      // Every name the pick has left beside moved.json.
+      const { directory, paths: slow } = slowPick("moved-otherwise", "Slow", LOADED_PICK_LIMIT - 1);
+      const shared = JSON.parse(projectNaming("shared", ["patches/missing.json"]).toString("utf8"));
+      shared.tracks.push({ ...shared.tracks[0], name: "Lead 2" });
+      const cases = [
+        ["Next on the noted track", made("next.evil", projectNaming("next", ["patches/missing.json", "other.json"])), "Opened next.evil, 2 tracks", async () => {
+          await probe.pressUntil("Shift+Tab", "Next sound, button", 40);
+          await probe.press("Enter", "Enter on Next sound during the inspections");
+        }],
+        ["the noted track deleted", made("shared.evil", Buffer.from(JSON.stringify(shared))), "Opened shared.evil, 2 tracks", async () => {
+          await probe.pressUntil("Tab", "Track actions", 80);
+          await probe.press("Enter", "Enter on Track actions");
+          await probe.pressUntil("Tab", "Delete track", 20);
+          const deleted = await probe.press("Enter", "Enter on Delete track during the inspections");
+          await untilWritten(probe, "1 track left", "deleting the noted track", writesOf(deleted));
+        }],
+        ["an edit and its undo", made("undone.evil", projectNaming("undone", ["patches/missing.json"])), "Opened undone.evil, 1 track", async () => {
+          await probe.pressUntil("Tab", "Mute track, check box", 20);
+          const muted = await probe.press("Enter", "Enter on Mute track during the inspections");
+          probe.check(muted.unsaved, `Mute track during the inspections did not edit: ${JSON.stringify(muted.writes)}`);
+          const undone = await probe.press("Control+z", "Control+Z during the inspections");
+          probe.check(writesOf(undone).some((write) => write.startsWith("Undid")), `Control+Z during the inspections undid nothing: ${JSON.stringify(undone.writes)}`);
+        }],
+      ];
+      try {
+        for (const [label, path, opened, during] of cases) {
+          await openSaying(probe, path, opened, `opening for ${label}`);
+          await trackSaid(probe, "ArrowUp", `Up, to the first track, for ${label}`);
+          const writes = await loadFiles(probe, [made("moved.json", patchNamed("Moved")), ...slow]);
+          await untilWritten(probe, said.loading, `the inspections beginning, for ${label}`, writes);
+          await during();
+          const ended = await untilWritten(probe, said.intoTheLibrary(LOADED_PICK_LIMIT), `the load's sentence after ${label}`, [], 300000);
+          probe.check(!saidIn(ended, said.loaded(LOADED_PICK_LIMIT)), `after ${label} the load said it assigned: ${JSON.stringify(ended)}`);
+          await expectCounts(probe, LOADED_PICK_LIMIT, LOADED_PICK_LIMIT, `after ${label}`);
+          const first = await trackSaid(probe, "ArrowUp", `Up, the first track after ${label}`);
+          probe.check(!/sound moved/i.test(first), `after ${label} the first track was assigned the first file: ${first}`);
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+
+  "cycle-past-a-kept-reference": {
+    title: "A track naming patches/lead.json, with lead.json and bass.json loaded: Next and Previous each come round to where they began, reaching every sound once a turn, the lead listed once",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await openSaying(probe, made("kept.evil", projectNaming("kept", ["patches/lead.json"])), "Opened kept.evil, 1 track", "opening kept.evil");
+      await loadAndSay(probe, [made("lead.json", patchNamed("Kept Lead")), made("bass.json", patchNamed("Loaded Bass"))], said.loaded(2), "loading lead.json and bass.json");
+      for (const button of ["Next sound", "Previous sound"]) {
+        const names = await aTurn(probe, button, 200);
+        const repeated = names.filter((name, index) => names.indexOf(name) !== index);
+        probe.check(repeated.length === 0, `${button} reached ${JSON.stringify(repeated)} more than once a turn`);
+        for (const loaded of ["Kept Lead", "Loaded Bass"]) {
+          const times = names.filter((name) => name === loaded).length;
+          probe.check(times === 1, `${button} reached ${loaded} ${times} times a turn, not once: ${JSON.stringify(names)}`);
+        }
+        probe.log(`    ${button}: ${names.length} sounds a turn`);
+      }
+    },
+  },
+
+  "load-page-left": {
+    title: "Leaving the page while the picked files are inspected ends the inspection: on return nothing is held, loaded or listed, and no worker runs",
+    fixture: "missing-patch",
+    deadlineSeconds: 240,
+    async run(probe) {
+      if (!roomFor(probe, 2 * LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      const slow = [made("left-a.json", paddedPatch("Left A", LOADED_LIMIT_BYTES - 1024)), made("left-b.json", paddedPatch("Left B", LOADED_LIMIT_BYTES - 1024))];
+      try {
+        const writes = await loadFiles(probe, slow);
+        await untilWritten(probe, said.loading, "the inspections beginning", writes);
+        probe.page.on("dialog", (dialog) => dialog.accept());
+        await probe.open(probe.url);
+        await expectFixture(probe, "missing-patch", 1);
+        await expectCounts(probe, 0, 0, "on return");
+        await untilNoWorker(probe, "on return");
+        const names = await aTurn(probe, "Next sound", 200);
+        probe.check(!names.some((name) => name.startsWith("Left ")), `a file picked before leaving is listed on return: ${JSON.stringify(names)}`);
+      } finally {
+        for (const path of slow) rmSync(path, { force: true });
+      }
+    },
+  },
+});
+
+// Rows at the limits and beside the other operations: a name too long to list, a pick of the
+// most files at once, a factory sound, a kit at the limit played twenty times, a load while
+// something else is under way, the made files that take a loaded file, and a loaded file a
+// waiting request still sends.
+Object.assign(ROWS, {
+  "load-long-name": {
+    title: "A good patch whose name inside is 30 MiB of text: refused in the inspection's words, nothing listed or held, no worker left; the frames and the browser's growth within their bounds",
+    fixture: "missing-patch",
+    deadlineSeconds: 240,
+    async run(probe) {
+      const bytes = 30 * MEBIBYTE;
+      if (!roomFor(probe, bytes)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      const path = made("long.json", patchNamed("n".repeat(bytes)));
+      try {
+        const measure = await measuring(probe);
+        const writes = await loadAndSay(probe, [path], said.couldNotLoad("long.json"), "loading long.json");
+        await measure.judged("the load of long.json");
+        const sentence = writes.find((write) => write.includes(said.couldNotLoad("long.json"))) ?? "";
+        probe.check(sentence === `${said.nothingLoaded}; ${said.couldNotLoad("long.json")}its name is longer than the browser lists.`, `long.json was refused as ${JSON.stringify(sentence.slice(0, 300))}`);
+        const { worker } = await memories(probe);
+        probe.log(`    the inspection's worker: ${worker.toFixed(1)} MiB against ${(REQUEST_TIMES_OVER * bytes / MEBIBYTE).toFixed(1)}`);
+        probe.check(worker <= REQUEST_TIMES_OVER * bytes / MEBIBYTE, `the inspection's worker reached ${worker.toFixed(1)} MiB, over its file's estimate`);
+        await expectCounts(probe, 0, 0, "after long.json");
+        await untilNoWorker(probe, "after long.json");
+      } finally {
+        rmSync(path, { force: true });
+      }
+    },
+  },
+
+  "load-many": {
+    title: "Sixty-four files in one pick, eight at the limit: every one listed, each inspection's worker within one file's estimate, the growth within its bound, the time printed; a second such pick with its last file removed once picked: sixty-three listed and that one refused; two files of one name in a pick: the second refused, the first assigned",
+    fixture: "missing-patch",
+    deadlineSeconds: 600,
+    async run(probe) {
+      if (!roomFor(probe, 2 * LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "missing-patch", 1);
+      const directory = join(SOUNDS, "many");
+      rmSync(directory, { recursive: true, force: true });
+      mkdirSync(directory, { recursive: true });
+      // One file at the limit, linked under every name a pick gives it: the disk holds it once.
+      const large = join(directory, "large.json");
+      writeFileSync(large, paddedPatch("Many Large", LOADED_LIMIT_BYTES));
+      const pick = (prefix) => Array.from({ length: LOADED_PICK_LIMIT }, (_, index) => {
+        const path = join(directory, `${prefix}-${String(index).padStart(2, "0")}.json`);
+        if (index % 8 === 0) linkSync(large, path);
+        else writeFileSync(path, patchNamed(`${prefix} ${index}`));
+        return path;
+      });
+      try {
+        await hearWorkerMemories(probe);
+        const first = pick("a");
+        const measure = await measuring(probe);
+        const bound = REQUEST_TIMES_OVER * LOADED_LIMIT_BYTES / MEBIBYTE;
+        // Each inspection's worker judged as it answers: one over its bound ends the wait.
+        const writes = await loadFiles(probe, first);
+        const until = Date.now() + 600000;
+        let heard = [];
+        while (!saidIn(writes, said.loaded(LOADED_PICK_LIMIT)) && Date.now() < until) {
+          await wait(100);
+          writes.push(...(await probe.read()).writes.map(plain));
+          heard = await workerMemoriesHeard(probe);
+          if (heard.some((mebibytes) => mebibytes > bound)) break;
+        }
+        const most = Math.max(0, ...heard);
+        probe.log(`    the inspections' workers: ${heard.length} figures heard, the most ${most.toFixed(1)} MiB against one file's estimate, ${bound.toFixed(1)}`);
+        if (!probe.check(most <= bound, `an inspection's worker reached ${most.toFixed(1)} MiB, over one file's estimate of ${bound.toFixed(1)}`)) return;
+        probe.check(saidIn(writes, said.loaded(LOADED_PICK_LIMIT)), `sixty-four files were not said loaded within 600 s: ${JSON.stringify(writes.slice(-3))}`);
+        await measure.judged("sixty-four files, eight at the limit", { frames: false });
+        await expectCounts(probe, LOADED_PICK_LIMIT, LOADED_PICK_LIMIT, "after sixty-four files");
+
+        const second = pick("b");
+        const removed = second.at(-1);
+        const secondWrites = await loadFiles(probe, second);
+        // Read last, after seven files at the limit: gone before its turn comes.
+        rmSync(removed, { force: true });
+        const said63 = await untilWritten(probe, said.loaded(LOADED_PICK_LIMIT - 1), "the second pick", secondWrites, 600000);
+        const sentence = said63.find((write) => write.includes(said.loaded(LOADED_PICK_LIMIT - 1))) ?? "";
+        probe.check(sentence.includes(said.couldNotLoad("b-63.json")), `the second pick's sentence does not refuse b-63.json: ${JSON.stringify(sentence)}`);
+        await expectCounts(probe, 2 * LOADED_PICK_LIMIT - 1, 2 * LOADED_PICK_LIMIT - 1, "after the second pick");
+
+        mkdirSync(join(directory, "one"), { recursive: true });
+        mkdirSync(join(directory, "two"), { recursive: true });
+        const twins = [join(directory, "one", "twin.json"), join(directory, "two", "twin.json")];
+        writeFileSync(twins[0], patchNamed("Twin One"));
+        writeFileSync(twins[1], patchNamed("Twin Two"));
+        const twice = await loadAndSay(probe, twins, said.pickedTwice("twin.json"), "two files of one name");
+        const twinSentence = twice.find((write) => write.includes(said.pickedTwice("twin.json"))) ?? "";
+        probe.check(twinSentence === `${said.loaded(1)}; ${said.pickedTwice("twin.json")}.`, `two files of one name were said as ${JSON.stringify(twinSentence)}`);
+        const shown = await soundShown(probe);
+        probe.check(shown.includes("Twin One"), `the first of two files of one name was not assigned: ${shown}`);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+
+  "load-factory": {
+    title: "Next onto a factory patch, the library searched for it: the instrument's program and sends are the preset's, saved so, and it is heard",
+    fixture: "missing-patch",
+    query: "save-to=download",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await openTheLibrary(probe);
+      await probe.pressUntil("Tab", "Search sounds or file paths", 20);
+      await probe.page.keyboard.type("Reactor Wobble");
+      await closeTheLibrary(probe);
+      await probe.pressUntil("Shift+Tab", "Next sound, button", 40);
+      const next = await probe.press("Enter", "Enter on Next sound");
+      probe.check(writesOf(next).some((write) => write.startsWith("Reactor Wobble, ")), `Next did not reach Reactor Wobble: ${JSON.stringify(next.writes)}`);
+      const downloaded = probe.page.waitForEvent("download", { timeout: ANSWER_MILLISECONDS });
+      await probe.press("Control+s", "Control+S");
+      const download = await downloaded;
+      const project = JSON.parse(readFileSync(await download.path(), "utf8"));
+      await probe.press("Escape", "Escape on the question");
+      const instrument = project.instruments[project.tracks[0].instrument];
+      probe.check(instrument.source.patch === "reactor-wobble", `the track's patch is ${JSON.stringify(instrument.source)}`);
+      probe.check(instrument.midi_program === 39, `the instrument's program is ${instrument.midi_program}, not the preset's 39`);
+      probe.check(JSON.stringify(instrument.send_gains) === JSON.stringify([0.14, 0.08]), `the instrument's sends are ${JSON.stringify(instrument.send_gains)}, not the preset's [0.14, 0.08]`);
+      await playUntilHeard(probe, "the factory patch");
+      await stopAndSilence(probe, "Space, to stop the factory patch");
+    },
+  },
+
+  "load-at-the-limit": {
+    title: "A kit at the limit, inspected and played in a song at the estimate's bound: the growth, the worker's memory and the page's own within their bounds, the pick's and the inspection's frames within the frame bound, the times printed; a bar more is too much; twenty Plays, and the browser and the page do not climb",
+    fixture: "large-kit",
+    deadlineSeconds: 900,
+    async run(probe) {
+      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "large-kit", 1);
+      // The most beats the estimate admits, and two bars more.
+      let beats = 4;
+      while (kitSongEstimate(kitSong("at-the-limit", "large.evilkit", beats + 4), beats + 4, LOADED_LIMIT_BYTES) <= WORKER_BOUND_MEBIBYTES - 1) beats += 4;
+      const song = kitSong("at-the-limit", "large.evilkit", beats);
+      const estimate = kitSongEstimate(song, beats, LOADED_LIMIT_BYTES);
+      probe.log(`    the song: ${beats} hits, ${((beats - 0.5) / 120).toFixed(2)} minutes, estimated at ${estimate.toFixed(1)} MiB`);
+      const kit = made("large.evilkit", kitOfSize(LOADED_LIMIT_BYTES));
+      try {
+        await openSaying(probe, made("at-the-limit.evil", song), "Opened at-the-limit.evil, 1 track", "opening at-the-limit.evil");
+        const before = await memories(probe);
+        const loading = await measuring(probe);
+        await loadAndSay(probe, [kit], said.loaded(1), "the kit at the limit", "evilkit");
+        await loading.judged("the pick and the inspection of the kit at the limit");
+        const inspected = await memories(probe);
+        probe.log(`    the inspection's worker ${inspected.worker.toFixed(1)} MiB; the page ${before.page.toFixed(1)} MiB before the pick, ${inspected.page.toFixed(1)} after`);
+        // The page never holds the file: its own memory grows by less than half of it.
+        probe.check(inspected.page - before.page < LOADED_LIMIT_BYTES / MEBIBYTE / 2, `the page's memory grew by ${(inspected.page - before.page).toFixed(1)} MiB over the pick and the inspection`);
+
+        const playing = await measuring(probe);
+        await playUntilHeard(probe, "the song at the limit");
+        await playing.judged("Play of the song at the limit");
+        const played = await memories(probe);
+        probe.log(`    Play's worker ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
+        probe.check(played.worker <= estimate, `Play's worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
+        await stopAndSilence(probe, "Space, to stop the song at the limit");
+
+        const plays = 20;
+        const after = [];
+        const startedAt = Date.now();
+        for (let play = 1; play <= plays; play += 1) {
+          await playUntilHeard(probe, `Play ${play} of ${plays}`);
+          await stopAndSilence(probe, `Space, to stop Play ${play}`);
+          after.push({ resident: Math.round(browserResidentKibibytes() / 1024), page: (await memories(probe)).page });
+        }
+        probe.log(`    ${plays} Plays in ${((Date.now() - startedAt) / 1000).toFixed(0)} s; after each, the browser and the page in MiB: ${JSON.stringify(after.map(({ resident, page }) => [resident, Math.round(page)]))}`);
+        const firstPage = after[0].page;
+        const lastPage = after.at(-1).page;
+        probe.check(lastPage - firstPage < LOADED_LIMIT_BYTES / MEBIBYTE / 2, `the page's memory climbed by ${(lastPage - firstPage).toFixed(1)} MiB from the first Play to the last`);
+        // Firefox collects the Plays' garbage every few Plays, so the browser's resident memory
+        // saws up and down; a copy kept per Play raises its floor, which is judged.
+        const floor = (stretch) => Math.min(...stretch.map(({ resident }) => resident));
+        const climbed = floor(after.slice(-5)) - floor(after.slice(0, 5));
+        probe.check(climbed < 4 * LOADED_LIMIT_BYTES / MEBIBYTE, `the browser's floor climbed by ${climbed} MiB from the first five Plays to the last five`);
+
+        const over = kitSong("a-bar-more", "large.evilkit", beats + 8);
+        await openSaying(probe, made("a-bar-more.evil", over), "Opened a-bar-more.evil, 1 track", "opening a-bar-more.evil");
+        await toTheSong(probe);
+        await probe.page.keyboard.press("Space");
+        await untilWritten(probe, said.tooMuchToPlay, "Play of two bars more");
+        probe.check((await counts(probe)).workers === 0, "Play of two bars more started a worker");
+      } finally {
+        rmSync(kit, { force: true });
+      }
+    },
+  },
+
+  "load-while-busy": {
+    title: "Load files… during Play's render, a save's write and a take is refused in the sentence each uses, no chooser opened; during an inspection, Save, Open…, New, Render WAV… and a second Load files… are refused in the loading sentence, and Space ends it",
+    fixture: "one-track-at-the-limit",
+    // The hand-over slowed, so the render is still Play's when the button is pressed.
+    query: "save-to=private&hand-over-every=60",
+    deadlineSeconds: 300,
+    async run(probe) {
+      let choosers = 0;
+      const counted = () => { choosers += 1; };
+      probe.page.on("filechooser", counted);
+      const refusedLoad = async (sentence, label) => {
+        const pressed = await probe.press("Enter", `Enter on Load files…, ${label}`);
+        await untilWritten(probe, sentence, `Load files… ${label}`, writesOf(pressed));
+        await wait(500);
+        probe.check(choosers === 0, `Load files… ${label} opened a chooser`);
+      };
+
+      await toTheTransport(probe);
+      await probe.press("Space", "Space, a long render");
+      await untilPhase(probe, "rendering", "Play", 5000);
+      await toLoadFiles(probe);
+      await refusedLoad(madeSentence.renderingFirst, "during Play's render");
+      await toTheTransport(probe);
+      await probe.press("Space", "Space, stopping");
+      await untilPhase(probe, "stopped", "Stop", 10000);
+
+      await openWith(probe, "fixture=missing-patch&save-to=private&write=slow");
+      probe.page.on("filechooser", counted);
+      await nameTheNextPrivateFile(probe, "slow.evil");
+      await enterTheEditor(probe);
+      await probe.press("Control+s", "Control+S, a slow write");
+      await writesFor(probe, 800);
+      await toLoadFiles(probe);
+      await refusedLoad(madeSentence.stillSaving("slow.evil"), "during the save's write");
+      await gateWordFor(probe, "write");
+
+      await openWith(probe, "fixture=clean&save-to=private");
+      probe.page.on("filechooser", counted);
+      await enterTheEditor(probe);
+      await record(probe);
+      await toLoadFiles(probe);
+      // The button itself is refused during a take, in the words every control refused then says.
+      await refusedLoad("Not while recording.", "during a take");
+      probe.check((await transportPhase(probe)) === "recording", "the take did not go on");
+      await stopTake(probe);
+      probe.page.off("filechooser", counted);
+
+      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
+      await openWith(probe, "fixture=missing-patch&save-to=private");
+      await expectFixture(probe, "missing-patch", 1);
+      const { directory, paths: slow } = slowPick("busy", "Busy", LOADED_PICK_LIMIT);
+      try {
+        const writes = await loadFiles(probe, slow);
+        await untilWritten(probe, said.loading, "the inspections beginning", writes);
+        const again = await probe.press("Enter", "Enter on Load files… during the inspections");
+        await untilWritten(probe, said.stillLoading, "a second Load files… during the inspections", writesOf(again));
+        await nameTheNextPrivateFile(probe, "during.evil");
+        const saved = await probe.press("Control+s", "Control+S during the inspections");
+        await untilWritten(probe, said.stillLoading, "Save during the inspections", writesOf(saved));
+        for (const item of ["Open…", "New", "Render WAV…"]) {
+          // Back to the toolbar from the sound bar, the shorter way round.
+          await probe.pressUntil("Shift+Tab", "Project, button", 40);
+          await probe.press("Enter", "Enter on Project");
+          await probe.pressUntil("Tab", `${item}, button`, 20);
+          const pressed = await probe.press("Enter", `Enter on ${item} during the inspections`);
+          await untilWritten(probe, said.stillLoading, `${item} during the inspections`, writesOf(pressed));
+        }
+        await toTheSong(probe);
+        const cancelled = await probe.press("Space", "Space during the inspections");
+        await untilWritten(probe, "Loading cancelled", "Space during the inspections", writesOf(cancelled));
+        await untilNoWorker(probe, "after Space");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+
+  "export-midi-with-a-loaded-patch": {
+    title: "Export MIDI of a muted track on a loaded patch: refused before the load in the missing sentence, and after it the native export's bytes",
+    fixture: "missing-patch-muted",
+    query: "save-to=download",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch-muted", 2);
+      const before = await makeFromTheMenu(probe, "Export MIDI…");
+      await untilWritten(probe, "missing.json is not among the files given", "Export MIDI before the load", writesOf(before));
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      const downloaded = await makeByDownload(probe, "Export MIDI…");
+      const expected = readFileSync(MUTED_PATCH_EXPORT);
+      probe.check(downloaded.bytes.equals(expected), `the export is ${downloaded.bytes.length} bytes and not the native export's ${expected.length}`);
+    },
+  },
+
+  "zip-with-a-loaded-kit": {
+    title: "Track stems… of a drum track on a loaded kit: refused before the load in the missing sentence; after it one entry, a WAV whose header reads back, of the kit's sound",
+    fixture: "large-kit",
+    query: "save-to=download",
+    async run(probe) {
+      await expectFixture(probe, "large-kit", 1);
+      const before = await zipCommand(probe, "Track stems…");
+      await untilWritten(probe, "large.evilkit is not among the files given", "Track stems… before the load", writesOf(before), 60000);
+      await loadAndSay(probe, [made("large.evilkit", DRUMS)], said.loaded(1), "loading large.evilkit", "evilkit");
+      const zipped = await zipByDownload(probe, "Track stems…", zipSentence.downloading("Stems.zip", 1), "the stems of the loaded kit");
+      const zip = readZip(zipped.bytes);
+      probe.check(!zip.problem, `the stems' zip is not whole: ${zip.problem}`);
+      if (zip.problem) return;
+      probe.check(zip.entries.length === 1, `the stems' zip holds ${zip.entries.length} entries, not one`);
+      const [entry] = zip.entries;
+      const problem = wavProblem(entry);
+      probe.check(problem === null, `the kit's stem: ${problem}`);
+      if (problem) return;
+      let loudest = 0;
+      for (let at = 44; at + 1 < entry.data.length; at += 2) loudest = Math.max(loudest, Math.abs(entry.data.readInt16LE(at)));
+      probe.log(`    ${entry.name}: ${entry.size} bytes, its loudest sample ${loudest}`);
+      probe.check(loudest > 1000, `the kit's stem is silent: its loudest sample is ${loudest}`);
+    },
+  },
+
+  "export-midi-beside-loaded-kits": {
+    title: "Export MIDI… of two drum tracks on two kits: made before the kits are loaded, and made again once both are loaded at the limit, the same bytes; the export never reads a kit, so loading them neither refuses it nor changes it",
+    fixture: "large-kit",
+    query: "save-to=private",
+    deadlineSeconds: 240,
+    async run(probe) {
+      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
+      await expectFixture(probe, "large-kit", 1);
+      const first = made("first.evilkit", kitOfSize(LOADED_LIMIT_BYTES));
+      const second = join(SOUNDS, "second.evilkit");
+      rmSync(second, { force: true });
+      linkSync(first, second);
+      const exported = async (name, label) => {
+        await nameTheNextPrivateFile(probe, name);
+        const pressed = await makeFromTheMenu(probe, "Export MIDI…");
+        const ended = new RegExp(`${madeSentence.exported(name).source}|${madeSentence.tooMuch.replace(".", "\\.")}`);
+        const writes = await untilMatched(probe, ended, label, writesOf(pressed));
+        probe.check(!saidIn(writes, madeSentence.tooMuch), `${label} was refused: ${JSON.stringify(writes.slice(-3))}`);
+        return privateBytes(probe, name);
+      };
+      try {
+        await openSaying(probe, made("two-kits.evil", twoKits()), "Opened two-kits.evil, 2 tracks", "opening two-kits.evil");
+        const before = await exported("before.mid", "Export MIDI… before the kits are loaded");
+        const loading = await loadFiles(probe, [first, second], "evilkit");
+        await untilMatched(probe, /Loaded 2 user instrument\(s\)/, "loading two kits at the limit", loading, HEARD_MILLISECONDS);
+        await expectCounts(probe, 2, 2, "after the two kits");
+        const after = await exported("after.mid", "Export MIDI… beside the two loaded kits");
+        probe.check(before !== null && after !== null && before.equals(after), `the export beside the loaded kits (${after?.length} bytes) is not the one before them (${before?.length} bytes)`);
+      } finally {
+        rmSync(first, { force: true });
+        rmSync(second, { force: true });
+      }
+    },
+  },
+
+  "section-past-a-changed-file": {
+    title: "A loaded file only a track after the repeated section plays, removed from the disk: Play of the section is heard and says no failure; Play of the whole song fails naming the file",
+    fixture: "missing-patch",
+    deadlineSeconds: 180,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await openSaying(probe, made("later.evil", aTrackAfterTheSection()), "Opened later.evil, 2 tracks", "opening later.evil");
+      // The later track selected, so the load serves it and changes no other.
+      await trackSaid(probe, "ArrowDown", "Down, to the later track");
+      const later = made("later.json", LEAD);
+      await loadAndSay(probe, [later], said.loaded(1), "loading later.json");
+      rmSync(later, { force: true });
+      await setTransportBox(probe, "Start bar", "1");
+      await setTransportBox(probe, "Loop end bar", "3");
+      await probe.pressUntil("Tab", "Repeat section");
+      await probe.press("Space", "Space on Repeat section, on");
+      await toTheSong(probe);
+      await probe.read();
+      await playUntilHeard(probe, "the section before the later track");
+      const written = await writesFor(probe, 500);
+      probe.check(!written.some((write) => write.includes(COULD_NOT_RENDER)), `the section failed over a file only a later track plays: ${JSON.stringify(written.slice(-3))}`);
+      await stopAndSilence(probe, "Space, to stop the section");
+      await probe.pressUntil("Shift+Tab", "Repeat section");
+      await probe.press("Space", "Space on Repeat section, off");
+      await playFails(probe, said.changed("later.json"), "Play of the whole song");
+    },
+  },
+
+  "zip-forget-while-it-begins": {
+    title: "A loaded kit forgotten while Track stems… waits for its store to open, after its request was taken: the zip is made of the kit, one entry whose WAV header reads back and sounds",
+    fixture: "large-kit",
+    query: "save-to=download&zip-begin=held",
+    deadlineSeconds: 180,
+    async run(probe) {
+      await expectFixture(probe, "large-kit", 1);
+      await loadAndSay(probe, [made("large.evilkit", DRUMS)], said.loaded(1), "loading large.evilkit", "evilkit");
+      const downloaded = probe.page.waitForEvent("download", { timeout: 60000 }).catch(() => null);
+      const pressed = await zipCommand(probe, "Track stems…");
+      if (!(await untilWaitedFor(probe, "begin", "the zip's store"))) return;
+      await forgetInTheLibrary(probe, "Fixture");
+      // The page lets the file go: the zip's request already holds it.
+      await expectCounts(probe, 0, 0, "forgotten while the zip begins");
+      await gateWordFor(probe, "begin");
+      const ended = new RegExp(`${zipSentence.downloading("Stems.zip", 1)}|could not be read`);
+      const writes = await untilMatched(probe, ended, "the zip over a forgotten kit", writesOf(pressed), 60000);
+      if (!probe.check(saidIn(writes, zipSentence.downloading("Stems.zip", 1)), `the zip over a forgotten kit was not made: ${JSON.stringify(writes.slice(-3))}`)) return;
+      const download = await downloaded;
+      if (!probe.check(download !== null, "the zip over a forgotten kit was said but never downloaded")) return;
+      const zip = readZip(readFileSync(await download.path()));
+      await download.delete();
+      if (!probe.check(!zip.problem && zip.entries.length === 1, `the zip over a forgotten kit is not one whole entry: ${zip.problem ?? `${zip.entries.length} entries`}`)) return;
+      const [entry] = zip.entries;
+      const problem = wavProblem(entry);
+      if (!probe.check(problem === null, `the forgotten kit's stem: ${problem}`)) return;
+      let loudest = 0;
+      for (let at = 44; at + 1 < entry.data.length; at += 2) loudest = Math.max(loudest, Math.abs(entry.data.readInt16LE(at)));
+      probe.check(loudest > 1000, `the forgotten kit's stem is silent: its loudest sample is ${loudest}`);
+      await untilNoWorker(probe, "after the zip");
+      probe.check((await counts(probe)).loaded === 0, "the forgotten kit is listed again");
+    },
+  },
+
+  "cycle-past-two-references": {
+    title: "Two tracks naming a/lead.json and b/lead.json, with lead.json and bass.json loaded: Next and Previous from the first come round to where they began, the lead and the bass each reached once a turn, the lead listed once",
+    fixture: "missing-patch",
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await openSaying(probe, made("aliases.evil", projectNaming("aliases", ["a/lead.json", "b/lead.json"])), "Opened aliases.evil, 2 tracks", "opening aliases.evil");
+      await loadAndSay(probe, [made("lead.json", patchNamed("Aliased Lead")), made("bass.json", patchNamed("Loaded Bass"))], said.loaded(2), "loading lead.json and bass.json");
+      await trackSaid(probe, "ArrowUp", "Up, to the first track");
+      for (const button of ["Next sound", "Previous sound"]) {
+        const names = await aTurn(probe, button, 200);
+        for (const loaded of ["Aliased Lead", "Loaded Bass"]) {
+          const times = names.filter((name) => name === loaded).length;
+          probe.check(times === 1, `${button} reached ${loaded} ${times} times a turn, not once: ${JSON.stringify(names)}`);
+        }
+      }
+    },
+  },
+
+  "forget-while-a-file-waits": {
+    title: "A loaded file forgotten while Render WAV… waits for its place, which will send it: the WAV is made of it once the place is given, its header read back, and the file let go after",
+    fixture: "missing-patch",
+    query: "save-to=private&place=slow",
+    deadlineSeconds: 180,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      await loadAndSay(probe, [made("missing.json", LEAD)], said.loaded(1), "loading missing.json");
+      await nameTheNextPrivateFile(probe, "waits.wav");
+      const pressed = await makeFromTheMenu(probe, "Render WAV…");
+      await untilWaitedFor(probe, "place", "Render WAV…'s place");
+      await forgetInTheLibrary(probe, "Lead");
+      await gateWordFor(probe, "place");
+      await untilMatched(probe, madeSentence.rendered("waits.wav"), "the WAV over a forgotten file", writesOf(pressed), 60000);
+      const bytes = await privateBytes(probe, "waits.wav");
+      const problem = bytes === null ? "there is no waits.wav" : wavProblem({ name: "waits.wav", data: bytes, size: bytes.length });
+      probe.check(problem === null, `the WAV: ${problem}`);
+      const until = Date.now() + 5000;
+      while ((await counts(probe)).held !== 0 && Date.now() < until) await wait(50);
+      await expectCounts(probe, 0, 0, "after the WAV");
+    },
+  },
+});
+
+export const SOUNDS_ROWS = ROWS;

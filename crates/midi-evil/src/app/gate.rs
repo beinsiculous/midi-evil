@@ -50,9 +50,20 @@ impl StudioApp {
         platform::install_shown(context, Platform::Desktop);
     }
 
-    /// Gives the open document the files its references name, as the browser's pickers will.
-    pub fn give_files_for_the_gate(&mut self, files: MemorySources) {
-        self.document_sources = files;
+    /// Loads a file the page holds for the visit, with what the page's own inspection of its
+    /// bytes found, as Load files… loads one: the road every render's files take.
+    pub fn give_loaded_file_for_the_gate(
+        &mut self,
+        kind: evil_render::SourceKind,
+        held: crate::files_elsewhere::HeldFile,
+        inspected: crate::files_elsewhere::Inspected,
+    ) {
+        self.hold_loaded(kind, held, inspected);
+    }
+
+    /// How many sound files are loaded, for a row to read.
+    pub fn loaded_files_for_the_gate(&self) -> usize {
+        self.files.loaded().len()
     }
 
     /// Has every take begin at the press, wherever its song renders.

@@ -7,6 +7,22 @@ use crate::instruments::Collection;
 use crate::speech::Unavailable;
 
 impl StudioApp {
+    /// The remembered entry a listed sound is: itself on the desktop; where files are kept
+    /// elsewhere, the entry of the loaded file it is listed for, whose key is the file's bare name.
+    fn library_entry_of(
+        &self,
+        sound: &crate::instruments::Sound,
+    ) -> Option<crate::instruments::Sound> {
+        if !self.platform().keeps_files_elsewhere() {
+            return self.sounds.is_remembered(sound).then(|| sound.clone());
+        }
+        let entry = crate::instruments::Sound {
+            reference: files_elsewhere::last_component(&sound.reference).to_owned(),
+            ..sound.clone()
+        };
+        self.sounds.is_remembered(&entry).then_some(entry)
+    }
+
     pub(super) fn open_sound_library(&mut self) {
         self.sounds.open = true;
         self.report("The Sound library window is open; Tab reaches it.");
@@ -51,7 +67,7 @@ impl StudioApp {
                     }
                 });
                 ui.separator();
-                let choices = self.sounds.choices(&self.project, self.sound_base(), current.kind);
+                let choices = self.sound_choices(current.kind);
                 let list = egui::ScrollArea::vertical().id_salt("sound-list")
                     .max_height(320.0).auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -74,8 +90,13 @@ impl StudioApp {
                             refusal = refusal.or(choice.refusal());
                             if sound.user {
                                 ui.add(egui::Label::new(RichText::new(detail).small().color(theme::MUTED)).truncate()).on_hover_text(detail);
-                                if self.sounds.is_remembered(sound)
-                                    && ui.small_button("Forget library entry").on_hover_text("Keeps the file and project references; removes it from your remembered library").clicked() {
+                                let forget_hover = if self.platform().remembers_sounds() {
+                                    "Keeps the file and project references; removes it from your remembered library"
+                                } else {
+                                    crate::speech::sounds::BROWSER_FORGET_HOVER
+                                };
+                                if self.library_entry_of(sound).is_some()
+                                    && ui.small_button("Forget library entry").on_hover_text(forget_hover).clicked() {
                                     forgotten = Some(sound.clone());
                                 }
                             }
@@ -89,7 +110,11 @@ impl StudioApp {
                 if shared > 1 {
                     ui.colored_label(theme::IVORY, format!("This instrument is shared by {shared} tracks; they change together."));
                 }
-                ui.small("JSON synth patches · EVILKIT drum banks · User files stay in their original locations.");
+                ui.small(if self.platform().remembers_sounds() {
+                    "JSON synth patches · EVILKIT drum banks · User files stay in their original locations."
+                } else {
+                    crate::speech::sounds::BROWSER_LIBRARY_FOOTER
+                });
             });
         crate::accessibility::name_window_title_bar(
             context,
@@ -97,12 +122,17 @@ impl StudioApp {
             "Sound library",
         );
         self.sounds.open = open;
-        if let Some(sound) = forgotten {
-            self.sounds.forget(&sound);
-            self.report(format!(
-                "Forgot {} from your library; the file is untouched.",
-                sound.name
-            ));
+        if let Some(entry) = forgotten.and_then(|sound| self.library_entry_of(&sound)) {
+            self.sounds.forget(&entry);
+            if self.platform().keeps_files_elsewhere() {
+                self.forget_the_loaded(entry.kind, &entry.reference);
+                self.report(crate::speech::sounds::forgot(&entry.name));
+            } else {
+                self.report(format!(
+                    "Forgot {} from your library; the file is untouched.",
+                    entry.name
+                ));
+            }
         }
         if load {
             self.load_sound_files();
