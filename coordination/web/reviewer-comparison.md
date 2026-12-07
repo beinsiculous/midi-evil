@@ -213,6 +213,11 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 91 | W5b-3c draft 2 (plan) | codex | 2 | 2 | 0 | 0 | files of muted and unused instruments posted and uncharged | — |
 | 91 | W5b-3c draft 2 (plan) | deepseek | 13 | 13 | 0 | 0 | the chooser as part of the operation never ends where no cancel is said | the bare name losing a project's folder changed what a ruling writes |
 | 92 | W5b-3c draft 3, the last look (plan) | codex | 2 | 1 | 0 | 1 | a kept reference and its loaded file as two choices trap Next | the kept voices deferred again, filed |
+| 93 | W5b-3c (code, the product) | codex | 2 | 1 | 0 | 1 | two references to one loaded file trap Next | the gate's file was held out of the diff and read as unmigrated |
+| 93 | W5b-3c (code, the product) | deepseek | 5 | 3 | 0 | 2 | a queued render loses a file forgotten before it starts | the same two findings of a gate it was not given |
+| 94 | W5b-3c (code, the product again) | codex | 2 | 2 | 0 | 0 | loaded kits refuse a MIDI export that never reads a kit | — |
+| 94 | W5b-3c (code, the gate) | gemini | 4 | 4 | 0 | 0 | a turn ended on a name hides a duplicate across the wrap | the memory check loosened after a failure went unremarked |
+| 95 | W5b-3c (code, the last look) | codex | 1 | 1 | 0 | 0 | a loaded file a section never plays stops the section | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

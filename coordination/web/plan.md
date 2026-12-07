@@ -4685,7 +4685,7 @@ The zip's two constraints here are W5b-3b's, as its section above amends them.
 - Recover rhythm from WAV runs `draft_from_bytes` in the worker, as W4's gate already does,
   from a picked `File` posted as it is.
 
-### W5b-3c — Load files… and the sound library — settled 2026-12-06
+### W5b-3c — Load files… and the sound library — DONE 2026-12-07
 
 The last of W5b-3's three batches, and of W5b. Everything above it in W5b's section of
 `coordination/web/plan.md` stands, with the Landed records of W5b-1, W5b-2, W5b-3a and
@@ -5040,6 +5040,47 @@ The whole web gate once before the merge, the native gate on the debug build, a 
 2. A reference is satisfied by the file's name alone (decision 5).
 3. Assigning a loaded sound writes the bare file name into the project.
 4. One limit for both kinds, as measured.
+
+**Landed 2026-12-07** as `2eeb254`, merged into `jesse` as `4bf25d1`. Built by an Opus executor
+in a worktree of its own, over six runs. Reviewed in code mode by codex and deepseek (the
+product) and gemini (the gate), three rounds. **The whole web gate was not run**, by Jesse's
+ruling of 2026-12-07 ("only doing the full testing suite after batch 6"): it runs after W6, and
+its count of eighty-seven controls in each browser is unconfirmed until then. On the tree
+committed: the workspace's tests and checks, the `sounds` group in both browsers, the native
+gate. The branch was pushed before the merge so that compat could be run on it on Iroh,
+Jesse's to run. **The sitting passed**
+(Jesse, 2026-12-07, unitemised; `review/web-w5b3c/w5b3c-sitting.md`).
+
+What the building changed in this section:
+
+- The limit is 64 MiB, patch or kit. At it, Play's worker held 773 MiB (a patch) and 584 MiB
+  (a kit, at the length the estimate admits) against estimates of 1,015 and 1,022; an
+  inspection cost four to six times its file; 64 held files of 128 MiB cost the page 5 MiB.
+- The request's bytes are charged four and a half times over, not three: at three a loaded
+  patch's worker went over its estimate. The zip's judge shares the constant.
+- A sounding kit track is charged 17 MiB a minute and 4.5 MiB besides. Every kit, the factory
+  ones too, measured over the estimate as it stood (maxwell at six minutes: 530 MiB against
+  450), so songs with drum tracks are admitted shorter than before. Fitted on songs of one
+  kit track.
+- A render gathers only the files of instruments it resolves for its range, by a rule
+  evil-render now publishes (`tracks_a_render_resolves`) and its own `resolve` calls; Play is
+  judged without its files before it gathers. Export MIDI… gathers each track's patch and no
+  kit: the exporter reads nothing of a kit.
+- A request waiting to start keeps the files it names, and a zip takes its files before it
+  awaits its store. Every reference one loaded file satisfies is one choice in Previous /
+  Next.
+- A cancel keeps what was already inspected and says so. A file grown after its pick plays in
+  Firefox as it was picked. A kit's JSON under a `.json` name loads as a patch, as on the
+  desktop.
+- The control of a read not bounded at the picked size was not built: Chromium refuses a
+  changed file before it is read, and the draft's control holds the same read.
+- The batch was moved, uncommitted, onto eleven commits that landed on `jesse` while it was
+  built; their controller-index term and this batch's kit term stand together in both
+  estimates. Two factory sounds added there made the probes' "of 60 synth sounds" 62, fixed
+  here.
+- Left open and filed: the synth term reads 1–2% under a measured peak; Play's gather on a
+  silent, very dense project whose track is on a loaded file is a frame of seconds; kept
+  voices reachable by a loaded patch of long release (the next work).
 
 ## The later batches — constraints, not yet sections
 
