@@ -325,7 +325,8 @@ fn onset_times(windows: &[f32], hop_rate: f64) -> Vec<f64> {
     let minimum_gap = (0.09 * hop_rate) as usize;
     let mut onsets = Vec::new();
     for index in 0..flux.len().saturating_sub(1) {
-        if flux[index] >= threshold
+        if flux[index] > 0.0
+            && flux[index] >= threshold
             && (index == 0 || flux[index] >= flux[index - 1])
             && flux[index] >= flux[index + 1]
             && onsets
@@ -495,6 +496,34 @@ mod tests {
             })
             .unwrap()
         );
+    }
+
+    #[test]
+    fn silent_wav_cannot_draft_a_rhythm_with_or_without_a_tempo() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("silence.wav");
+        let output = directory.path().join("draft.evil");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&source, spec).unwrap();
+        for _ in 0..spec.sample_rate {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let bytes = std::fs::read(&source).unwrap();
+
+        for bpm in [Some(120.0), None] {
+            let bytes_error = draft_from_bytes("silence.wav", &bytes, bpm, 16).unwrap_err();
+            let file_error = create_draft(&source, &output, bpm, 16).unwrap_err();
+            for error in [bytes_error, file_error] {
+                assert!(matches!(error, Error::NoOnsets), "{error}");
+            }
+        }
+        assert!(!output.exists());
     }
 
     #[test]
