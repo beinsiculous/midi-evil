@@ -41,7 +41,8 @@ pub struct Part {
 }
 
 impl Pattern {
-    fn event_count(&self) -> u64 {
+    /// Every kind of event the pattern lays out in one repeat.
+    pub fn event_count(&self) -> u64 {
         (self.notes.len()
             + self.pitch_bends.len()
             + self.aftertouch.len()

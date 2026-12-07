@@ -69,9 +69,9 @@ pub use performance::{
 };
 pub use presets::{PRESET_NAMES, preset};
 pub use render::{
-    RenderedSound, SynthAftertouch, SynthController, SynthNote, SynthPitchBend, SynthTempoChange,
-    controller_is_voice_automation, render, render_notes, render_notes_dry,
-    render_notes_dry_with_automation, render_notes_dry_with_full_automation,
+    KEPT_VOICES_LIMIT_BYTES, RenderedSound, SynthAftertouch, SynthController, SynthNote,
+    SynthPitchBend, SynthTempoChange, controller_is_voice_automation, render, render_notes,
+    render_notes_dry, render_notes_dry_with_automation, render_notes_dry_with_full_automation,
     render_notes_dry_with_pitch_bend, render_notes_dry_with_tempo_and_full_automation,
     render_notes_dry_with_tempo_and_full_automation_and_cancellation, render_notes_stereo_dry,
     render_notes_stereo_dry_with_tempo_and_full_automation,

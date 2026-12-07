@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::delay::{
-    allocated_tail_frames, apply_stereo_delay_with_tempo_and_cancellation, maximum_delay_frames,
-    stereo_delay_frame_counts, stereo_delay_input, tempo_bpm_at,
+    allocated_tail_frames, apply_stereo_delay_with_tempo_and_cancellation, longest_tail_seconds,
+    maximum_delay_frames, stereo_delay_frame_counts, stereo_delay_input, tempo_bpm_at,
 };
 use crate::dynamics::CompressorProcessor;
 use crate::equalizer::EqualizerProcessor;
@@ -41,7 +41,7 @@ impl Default for Bitcrush {
 impl Bitcrush {
     pub fn validate(&self) -> Result<(), Error> {
         if !(1..=16).contains(&self.bits)
-            || !(1..=64).contains(&self.downsample)
+            || !(1..=MOST_DOWNSAMPLING).contains(&self.downsample)
             || !self.mix.is_finite()
             || !(0.0..=1.0).contains(&self.mix)
         {
@@ -333,7 +333,7 @@ pub(crate) fn apply_insert_with_tempo_and_cancellation(
             right,
             sample_rate,
             effect,
-            sample_rate as usize / 20,
+            (sample_rate / EQUALIZER_TAILS_A_SECOND) as usize,
             tempo_changes,
             cancellation,
         )?,
@@ -352,7 +352,7 @@ pub(crate) fn apply_insert_with_tempo_and_cancellation(
                 right,
                 sample_rate,
                 effect,
-                sample_rate as usize * 2,
+                (sample_rate * MODULATED_TAIL_SECONDS) as usize,
                 tempo_changes,
                 cancellation,
             )?
@@ -417,6 +417,32 @@ pub(crate) fn insert_is_bypassed(effect: &InsertEffect) -> bool {
     }
 }
 
+impl InsertEffect {
+    /// The most this insert adds past its input, in seconds, whatever automation, the tempo and
+    /// the sample rate do to it, bypassed or not: what a front end that cannot render first
+    /// charges a channel or a bus for it.
+    pub fn tail_seconds(&self) -> f64 {
+        match self {
+            Self::Waveshaper(_) | Self::Compressor(_) => 0.0,
+            Self::Delay(delay) => longest_tail_seconds(delay),
+            Self::Bitcrush(_) => {
+                f64::from(MOST_DOWNSAMPLING - 1) / f64::from(crate::patch::LOWEST_SAMPLE_RATE)
+            }
+            Self::Equalizer(_) => 1.0 / f64::from(EQUALIZER_TAILS_A_SECOND),
+            Self::Chorus(_) | Self::Flanger(_) | Self::Reverb(_) => {
+                f64::from(MODULATED_TAIL_SECONDS)
+            }
+        }
+    }
+}
+
+/// The tails the stateful inserts are given: an equalizer's a twentieth of a second, and a
+/// chorus's, a flanger's and a reverb's two seconds.
+const EQUALIZER_TAILS_A_SECOND: u32 = 20;
+const MODULATED_TAIL_SECONDS: u32 = 2;
+/// The most frames a bitcrush holds each crushed sample for.
+const MOST_DOWNSAMPLING: u8 = 64;
+
 pub(crate) fn insert_tail_frames(
     effect: &InsertEffect,
     sample_rate: u32,
@@ -430,9 +456,9 @@ pub(crate) fn insert_tail_frames(
             effect,
         ),
         InsertEffect::Bitcrush(effect) => usize::from(effect.downsample) - 1,
-        InsertEffect::Equalizer(_) => sample_rate as usize / 20,
+        InsertEffect::Equalizer(_) => (sample_rate / EQUALIZER_TAILS_A_SECOND) as usize,
         InsertEffect::Chorus(_) | InsertEffect::Flanger(_) | InsertEffect::Reverb(_) => {
-            sample_rate as usize * 2
+            (sample_rate * MODULATED_TAIL_SECONDS) as usize
         }
     }
 }
@@ -647,6 +673,51 @@ impl InsertProcessor {
 mod tests {
     use super::*;
     use crate::DelayMode;
+
+    #[test]
+    fn an_inserts_tail_is_never_under_what_it_allocates_at_any_rate_or_tempo() {
+        let effects = [
+            InsertEffect::Waveshaper(Waveshaper::default()),
+            InsertEffect::Compressor(Compressor::default()),
+            InsertEffect::Delay(Delay::default()),
+            InsertEffect::Delay(Delay {
+                beats_per_cycle: Some(64.0),
+                ..Delay::default()
+            }),
+            InsertEffect::Delay(Delay {
+                tail_seconds: 60.0,
+                ..Delay::default()
+            }),
+            InsertEffect::Bitcrush(Bitcrush {
+                downsample: MOST_DOWNSAMPLING,
+                ..Bitcrush::default()
+            }),
+            InsertEffect::Equalizer(Equalizer::default()),
+            InsertEffect::Chorus(Chorus::default()),
+            InsertEffect::Flanger(Flanger::default()),
+            InsertEffect::Reverb(Reverb::default()),
+        ];
+        for effect in &effects {
+            for sample_rate in [8_000, 44_100, 48_000, 192_000] {
+                for bpm in [1.0, 120.0] {
+                    let tempo = [SynthTempoChange {
+                        time_seconds: 0.0,
+                        bpm,
+                    }];
+                    let mut left = vec![0.0; 10];
+                    let mut right = vec![0.0; 10];
+                    apply_insert_with_tempo(&mut left, &mut right, sample_rate, effect, &tempo)
+                        .unwrap();
+                    let added = left.len() - 10;
+                    assert_eq!(added, insert_tail_frames(effect, sample_rate, &tempo));
+                    assert!(
+                        added as f64 <= effect.tail_seconds() * f64::from(sample_rate),
+                        "{effect:?} at {sample_rate}: {added}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn bitcrush_quantizes_downsamples_and_mixes_deterministically() {

@@ -340,15 +340,21 @@ pub fn begin_inspection(
     )))
 }
 
+/// What the application keeps of an inspection the worker answered.
+pub(crate) fn inspected(inspection: wire::Inspection) -> Inspected {
+    Inspected {
+        name: inspection.name,
+        midi_program: inspection.midi_program,
+        send_gains: inspection.send_gains,
+        crc: inspection.crc,
+        tail_seconds: inspection.tail_seconds,
+    }
+}
+
 impl InspectHandle for PageInspection {
     fn answer(&mut self) -> Option<Result<Inspected, String>> {
         Some(match self.0.outcome()? {
-            Ok(Answered::Inspected(inspection)) => Ok(Inspected {
-                name: inspection.name,
-                midi_program: inspection.midi_program,
-                send_gains: inspection.send_gains,
-                crc: inspection.crc,
-            }),
+            Ok(Answered::Inspected(inspection)) => Ok(inspected(inspection)),
             Ok(_) => Err(midi_evil::render_worker_failure(
                 &RenderWorkerFailure::CouldNotRead,
             )),

@@ -74,7 +74,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then fifty-seven negative controls, in both browsers, each run on the row that shows it and each
+# Then eighty-eight negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -183,6 +183,8 @@
 #                       an estimate that charges no loaded file, each posted file once however
 #                       many instruments parse it, or each only for the instruments parsing it,
 #                       so two patches together over the worker's bound are played;
+#   tails-uncharged     an estimate that reads no loaded file's tail, so a track more of a
+#                       patch with a long release than the estimate admits is played;
 #   assigned-to-the-selected
 #                       a load's first file assigned to the track selected when the load ends,
 #                       so a track selected during the inspections is changed;
@@ -223,7 +225,7 @@
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
 # under one row. Exit status 0 means every row held in both browsers
-# and all hundred and seventy-four controls (eighty-seven in each browser) failed as they must.
+# and all hundred and seventy-six controls (eighty-eight in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -714,6 +716,7 @@ declare -A gate_query=(
     [storage-written]=files-control=storage-written
     [crc-not-compared]=files-control=crc-not-compared
     [files-sizes-ignored]=files-control=files-sizes-ignored
+    [tails-uncharged]=files-control=tails-uncharged
     [file-counted-once]=files-control=file-counted-once
     [posted-file-left-out]=files-control=posted-file-left-out
     [assigned-to-the-selected]=files-control=assigned-to-the-selected
@@ -728,7 +731,8 @@ declare -A gate_query=(
 )
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
-controls_in_each_browser=87
+# The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
+controls_in_each_browser=88
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -900,6 +904,8 @@ for browser in $browsers; do
         "FAILED: the storage holds the loaded sound"
     must_fail sounds "$browser" crc-not-compared loaded-file-changed \
         "FAILED: Play with the file rewritten at the same length: nothing holding"
+    must_fail sounds "$browser" tails-uncharged long-release-many-tracks \
+        "tracks: nothing holding"
     must_fail sounds "$browser" files-sizes-ignored load-over-the-worker \
         "FAILED: Play of both.evil: nothing holding"
     must_fail sounds "$browser" file-counted-once load-over-the-worker \

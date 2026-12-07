@@ -8,6 +8,21 @@ pub(crate) fn delay_tail_frames(maximum_delay_frames: usize) -> usize {
     maximum_delay_frames * DELAY_TAIL_TAPS
 }
 
+/// The longest a delay's time can be made, by its own setting, the tempo or automation.
+const LONGEST_DELAY_SECONDS: f64 = 2.0;
+
+/// The most a delay may add past its input, in seconds, whatever the tempo and automation:
+/// its own tail when it gives one, else its taps at the longest delay time; and a frame at the
+/// lowest rate, which rounding the tail to frames may add.
+pub(crate) fn longest_tail_seconds(delay: &Delay) -> f64 {
+    let tail = if delay.tail_seconds > 0.0 {
+        f64::from(delay.tail_seconds)
+    } else {
+        DELAY_TAIL_TAPS as f64 * LONGEST_DELAY_SECONDS
+    };
+    tail + crate::patch::LOWEST_RATE_FRAME_SECONDS
+}
+
 pub(crate) fn allocated_tail_frames(
     sample_rate: u32,
     maximum_delay_frames: usize,

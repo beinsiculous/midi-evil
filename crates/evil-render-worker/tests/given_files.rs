@@ -83,6 +83,7 @@ fn an_inspections_request_and_its_answers_round_trip() {
         midi_program: Some(81),
         send_gains: [0.25, 0.5],
         crc: 0xDEAD_BEEF,
+        tail_seconds: 1.25,
     };
     assert_eq!(
         answer_round_trip(Answer::Inspected(inspection.clone())),
@@ -93,6 +94,7 @@ fn an_inspections_request_and_its_answers_round_trip() {
         midi_program: None,
         send_gains: [0.0, 0.0],
         crc: 7,
+        tail_seconds: 0.0,
     };
     assert_eq!(
         answer_round_trip(Answer::Inspected(no_program.clone())),
@@ -180,6 +182,7 @@ fn a_patch_and_a_kit_are_inspected_as_their_loaders_read_them() {
     assert_eq!(inspection.name, patch.name);
     assert_eq!(inspection.midi_program, patch.midi_program);
     assert_eq!(inspection.send_gains, patch.send_gains);
+    assert_eq!(inspection.tail_seconds, patch.tail_seconds());
     let given = GivenFile::new(SourceKind::Patch, "lead.json", LEAD.to_vec());
     assert_eq!(inspection.crc, given.crc);
     let Answer::Inspected(kit) = inspected(SourceKind::Kit, DRUMS) else {
@@ -187,12 +190,9 @@ fn a_patch_and_a_kit_are_inspected_as_their_loaders_read_them() {
     };
     let mut kits = MemorySources::default();
     kits.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
-    assert_eq!(
-        kit.name,
-        evil_render::load_drum_kit("drums.evilkit", &kits)
-            .unwrap()
-            .name
-    );
+    let loaded_kit = evil_render::load_drum_kit("drums.evilkit", &kits).unwrap();
+    assert_eq!(kit.name, loaded_kit.name);
+    assert_eq!(kit.tail_seconds, loaded_kit.tail_seconds());
     assert_eq!(kit.midi_program, None);
 }
 
