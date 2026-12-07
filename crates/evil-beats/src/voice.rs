@@ -31,13 +31,11 @@ impl PlaybackVoice {
         gate_seconds: Option<f64>,
     ) -> Self {
         let playback = pad.playback_range();
-        let tuning_rate = 2.0_f64.powf(f64::from(pad.tuning_semitones) / 12.0);
-        let source_seconds =
-            (playback.end - playback.start) as f64 / f64::from(pad.sample_rate) / tuning_rate;
+        let tuning_rate = pad.tuning_rate();
         let gate_seconds = gate_seconds.unwrap_or(if pad.loop_enabled {
             f64::INFINITY
         } else {
-            source_seconds
+            pad.tuned_source_seconds()
         });
         let position = match pad.direction {
             SampleDirection::Forward => playback.start as f64,

@@ -559,35 +559,31 @@ const ROWS = {
   },
 
   "export-midi-of-what-cannot-be": {
-    title: "Export MIDI of 20,000 notes in 20,000 parts fails at the worker's maximum in a render's words, the page alive and its edit kept, every frame but the one that ends the full worker within the bound; of sixteen melodic tracks in the export's words; of 100,000 parts too short to keep a note, stopped by Space if not ended in five seconds; frames within the bound and Play working after each",
+    title: "Export MIDI of 20,000 notes in 20,000 parts, over the laid-out work's bound, refused before a place in a render's words, no worker begun, the page alive and its edit kept, every frame within the bound; of sixteen melodic tracks in the export's words; of 200 parts too short to keep a note, at the laid-out work's bound, not refused, and stopped by Space if not ended in five seconds; frames within the bound and Play working after each",
     query: "generate=parts-20000-of-20000-notes&save-to=private",
     deadlineSeconds: 400,
     async run(probe) {
       await edit(probe, "an edit before the export");
       await nameTheNextPrivateFile(probe, "huge.mid");
-      let pressed = await makeFromTheMenu(probe, "Export MIDI…");
+      const endedBefore = (await published(probe)).workerEndedAt;
       let since = await probe.page.evaluate(() => performance.now());
-      let writes = await untilMatched(probe, sentence.couldNotExport, "the export past the worker's maximum", writesOf(pressed), 300000);
-      probe.check(matched(writes, `${sentence.couldNotExport}${sentence.outOfMemory}`), `the export past the worker's maximum failed otherwise: ${JSON.stringify(writes.slice(-2))}`);
-      // The frame in which the page ends the worker at its maximum is printed and not bounded:
-      // Chromium tears down a full worker's memory on the page's thread, the browser's own work,
-      // which no code of the page's can shorten or move. Every other frame keeps the bound.
-      const endedAt = Number((await published(probe)).workerEndedAt);
-      const { ending, longest: otherwise } = await framesBesideAnEnding(probe, since, endedAt);
-      probe.log(`    20,000 × 20,000: the frame that ended the worker ${Math.round(ending)} ms; the longest other frame after the command's to the failure ${Math.round(otherwise)} ms, ${JSON.stringify(await framesOver(probe, since))} over the bound; the browser's resident memory after ${Math.round(browserResidentKibibytes() / 1024)} MiB`);
-      probe.check(Number.isFinite(endedAt) && endedAt >= since, "the page did not say when it ended the worker");
-      probe.check(otherwise <= FRAME_BOUND_MILLISECONDS, `a frame of the export past the worker's maximum, not the one that ended it, took ${Math.round(otherwise)} ms`);
-      let longest;
-      probe.check((await probe.read()).unsaved, "the edit made before the failed export is gone");
-      await expectEmpty(probe, "huge.mid", "the export that failed");
-      await expectPlayWorks(probe, "after the export past the worker's maximum");
+      let pressed = await makeFromTheMenu(probe, "Export MIDI…");
+      let writes = await untilMatched(probe, sentence.tooMuch, "the export over the laid-out work", writesOf(pressed));
+      probe.check(!matched(writes, sentence.exporting), `the export over the laid-out work began: ${JSON.stringify(writes.slice(-2))}`);
+      probe.check((await privateSize(probe, "huge.mid")) === null, "a place was asked for the export over the laid-out work");
+      probe.check((await published(probe)).workerEndedAt === endedBefore, "the export over the laid-out work ran a worker");
+      let longest = await longestFrame(probe, since);
+      probe.log(`    20,000 × 20,000: refused; the longest frame ${Math.round(longest)} ms`);
+      probe.check(longest <= FRAME_BOUND_MILLISECONDS, `a frame of the export over the laid-out work took ${Math.round(longest)} ms`);
+      probe.check((await probe.read()).unsaved, "the edit made before the refused export is gone");
+      await expectPlayWorks(probe, "after the export over the laid-out work");
 
       await openWith(probe, "generate=sixteen-melodic-tracks&save-to=private");
       writes = await makeToAPrivateFile(probe, "Export MIDI…", "sixteen.mid", sentence.couldNotExport, "sixteen melodic tracks");
       probe.check(matched(writes, `${sentence.couldNotExport}project has `), `sixteen melodic tracks failed otherwise: ${JSON.stringify(writes.slice(-2))}`);
       await expectPlayWorks(probe, "after sixteen melodic tracks");
 
-      await openWith(probe, "generate=parts-100000-too-short&save-to=private");
+      await openWith(probe, "generate=parts-200-too-short&save-to=private");
       await nameTheNextPrivateFile(probe, "short.mid");
       pressed = await makeFromTheMenu(probe, "Export MIDI…");
       since = await probe.page.evaluate(() => performance.now());
@@ -601,11 +597,11 @@ const ROWS = {
         const stopped = await probe.press("Space", "Space, five seconds into the export");
         writes = await untilMatched(probe, /Export stopped\.|Exported|Could not export/, "Space during the export", writesOf(stopped), ANSWER_MILLISECONDS);
         if (matched(writes, sentence.exportStopped)) {
-          probe.log(`    100,000 parts too short: stopped by Space after five seconds`);
+          probe.log(`    200 parts too short, at the bound: stopped by Space after five seconds`);
         } else {
           // The export ended on its own as Space was pressed, and Space, the document's again,
           // played: the playback is stopped.
-          probe.log(`    100,000 parts too short: ended on its own at five seconds: ${JSON.stringify(writes.slice(-1))}`);
+          probe.log(`    200 parts too short, at the bound: ended on its own at five seconds: ${JSON.stringify(writes.slice(-1))}`);
           await writesFor(probe, 300);
           if ((await transportPhase(probe)) !== "stopped") {
             await probe.press("Space", "Space, stopping what the late Space played");
@@ -613,12 +609,13 @@ const ROWS = {
           }
         }
       } else {
-        probe.log(`    100,000 parts too short: ended within five seconds: ${JSON.stringify(writes.slice(-1))}`);
+        probe.log(`    200 parts too short, at the bound: ended within five seconds: ${JSON.stringify(writes.slice(-1))}`);
       }
+      probe.check(!matched(writes, sentence.tooMuch), `the export at the laid-out work's bound was refused: ${JSON.stringify(writes.slice(-2))}`);
       longest = await longestFrame(probe, since);
       const shortEndedAt = Number((await published(probe)).workerEndedAt);
       const beside = await framesBesideAnEnding(probe, since, shortEndedAt);
-      probe.log(`    100,000 parts too short: the longest frame ${Math.round(longest)} ms; the frame that ended the worker, ${Math.round(shortEndedAt - since)} ms after the command, ${Math.round(beside.ending)} ms; the longest other ${Math.round(beside.longest)} ms; over 30 ms: ${JSON.stringify(await probe.page.evaluate((from) => window.midiEvilAudio.framesOver(30, from), since))}`);
+      probe.log(`    200 parts too short, at the bound: the longest frame ${Math.round(longest)} ms; the frame that ended the worker, ${Math.round(shortEndedAt - since)} ms after the command, ${Math.round(beside.ending)} ms; the longest other ${Math.round(beside.longest)} ms; over 30 ms: ${JSON.stringify(await probe.page.evaluate((from) => window.midiEvilAudio.framesOver(30, from), since))}`);
       probe.check(longest <= FRAME_BOUND_MILLISECONDS, `a frame of the export of parts too short took ${Math.round(longest)} ms`);
       await expectPlayWorks(probe, "after the export of parts too short");
     },
@@ -1207,11 +1204,6 @@ function framesBesideAnEnding(probe, since, endedAt) {
     for (const wait of waits) if (wait !== ending) longest = Math.max(longest, wait.took);
     return { ending: ending?.took ?? 0, longest };
   }, [FRAME_BOUND_MILLISECONDS, since, endedAt]);
-}
-
-// The frames since `since` longer than the bound, each with when it ended after `since`.
-function framesOver(probe, since) {
-  return probe.page.evaluate(([bound, from]) => window.midiEvilAudio.framesOver(bound, from), [FRAME_BOUND_MILLISECONDS, since]);
 }
 
 function gateWordRead(probe) {

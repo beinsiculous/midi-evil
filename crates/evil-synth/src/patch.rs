@@ -14,6 +14,12 @@ use crate::{
 
 const MAX_DURATION_SECONDS: f32 = 60.0;
 
+/// The lowest sample rate a patch renders at.
+pub(crate) const LOWEST_SAMPLE_RATE: u32 = 8_000;
+
+/// A frame at the lowest rate: no less than what rounding a length to frames adds at any rate.
+pub(crate) const LOWEST_RATE_FRAME_SECONDS: f64 = 1.0 / LOWEST_SAMPLE_RATE as f64;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Patch {
@@ -208,6 +214,21 @@ impl Patch {
         send_gain_deltas(self, patchbay.values)
     }
 
+    /// The most a render of this patch's notes may allocate past the last note's end, in
+    /// seconds, whatever the project, the tempo and the automation: the amplitude release once
+    /// the performance routes are applied — a voice ends there, whatever its other envelopes
+    /// still hold — and the delay insert's longest tail, the waveshaper adding none; and a frame
+    /// at the lowest rate for the release's rounding to frames.
+    pub fn tail_seconds(&self) -> f64 {
+        let applied = self.with_applied_performance();
+        let release = f64::from(applied.envelope.release_seconds) + LOWEST_RATE_FRAME_SECONDS;
+        release
+            + applied
+                .delay
+                .as_ref()
+                .map_or(0.0, crate::delay::longest_tail_seconds)
+    }
+
     pub(crate) fn sync_ratio(&self) -> f32 {
         self.sync.as_ref().map_or(1.5, |sync| sync.ratio)
     }
@@ -291,7 +312,7 @@ impl Patch {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if !(8_000..=192_000).contains(&self.sample_rate) {
+        if !(LOWEST_SAMPLE_RATE..=192_000).contains(&self.sample_rate) {
             return Err(invalid("sample_rate must be between 8000 and 192000"));
         }
         if !self.duration_seconds.is_finite()

@@ -557,6 +557,7 @@ pub(super) fn inspected_in_this_process(
             midi_program: inspection.midi_program,
             send_gains: inspection.send_gains,
             crc: inspection.crc,
+            tail_seconds: inspection.tail_seconds,
         }),
         wire::AnswerForm::Failed(failure) => Err(failure.message),
         other => panic!("an inspection was answered with {other:?}"),

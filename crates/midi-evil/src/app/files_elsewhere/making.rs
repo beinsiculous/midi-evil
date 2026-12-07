@@ -208,7 +208,18 @@ impl StudioApp {
         // only once it is gathered, and judged again then.
         let platform = self.platform();
         let is_a_wav = matches!(to_make, FileToMake::Wav | FileToMake::SectionWav);
-        if is_a_wav && platform.wav_renders_too_much(&self.project, start_tick, end_tick, 0) {
+        let too_much_before_its_place = if is_a_wav {
+            platform.wav_renders_too_much(
+                &self.project,
+                self.sound_files_judged(),
+                start_tick,
+                end_tick,
+                0,
+            )
+        } else {
+            to_make == FileToMake::Midi && platform.exports_too_much(&self.project, 0)
+        };
+        if too_much_before_its_place {
             self.report(crate::speech::TOO_MUCH_TO_RENDER);
             return;
         }
@@ -272,10 +283,14 @@ impl StudioApp {
                 estimate.judge(self.files.zip_limits, request_bytes) != ZipJudgement::Fits
             }
             Some((_, None)) => false,
-            None if is_a_wav => {
-                platform.wav_renders_too_much(&self.project, start_tick, end_tick, request_bytes)
-            }
-            None => platform.exports_too_much(request_bytes),
+            None if is_a_wav => platform.wav_renders_too_much(
+                &self.project,
+                self.sound_files_judged(),
+                start_tick,
+                end_tick,
+                request_bytes,
+            ),
+            None => platform.exports_too_much(&self.project, request_bytes),
         };
         let made = match zip {
             Some((order, _)) => FileMade::Zip(order),
@@ -331,7 +346,9 @@ impl StudioApp {
                 .files_broken(Broken::EventsLeftOutOfTheTempoWork),
             names_slugged_for_every_entry: self.files_broken(Broken::NamesSluggedForEveryEntry),
         };
-        let Some(estimate) = ZipEstimate::of(&self.project, batch, broken) else {
+        let Some(estimate) =
+            ZipEstimate::of(&self.project, self.sound_files_judged(), batch, broken)
+        else {
             return Err(said::NOTHING_TO_EXPORT.to_owned());
         };
         let limits = self.files.zip_limits;

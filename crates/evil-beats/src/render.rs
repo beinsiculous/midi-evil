@@ -15,6 +15,12 @@ pub struct KitHit {
     pub velocity: u8,
 }
 
+/// The lowest rate a kit renders at.
+pub(crate) const LOWEST_SAMPLE_RATE: u32 = 8_000;
+
+/// The longest the bus filters ring once every voice has ended.
+pub(crate) const MAX_BUS_TAIL_SECONDS: u32 = 10;
+
 /// Render a complete kit through the same voice, playback and stereo panning
 /// model used by live performance.
 fn append_silence(
@@ -43,7 +49,7 @@ pub fn render_kit_with_cancellation(
 ) -> Result<StereoSound, Error> {
     cancellation.check()?;
     kit.validate()?;
-    if !(8_000..=192_000).contains(&sample_rate) {
+    if !(LOWEST_SAMPLE_RATE..=192_000).contains(&sample_rate) {
         return Err(Error::InvalidKit(
             "render sample rate must be 8000..=192000".to_owned(),
         ));
@@ -129,7 +135,6 @@ pub fn render_kit_with_cancellation(
         processed_frames += 1;
     }
 
-    const MAX_BUS_TAIL_SECONDS: u32 = 10;
     let tail_limit = (MAX_BUS_TAIL_SECONDS * sample_rate) as usize;
     let mut tail_frames = 0;
     while !buses.is_quiet() && tail_frames < tail_limit {
@@ -156,6 +161,75 @@ pub fn render_kit_with_cancellation(
 mod tests {
     use super::*;
     use crate::{DrumPad, KitPad};
+
+    /// The frames past the last hit's start a render of `kit` makes, against those its tail
+    /// allows, at `sample_rate`.
+    fn frames_past_the_last_hit(kit: &DrumKit, sample_rate: u32) -> (usize, f64) {
+        let last_start_seconds = 0.3;
+        let hits: Vec<KitHit> = (0..PAD_COUNT)
+            .flat_map(|pad_index| {
+                [0.0, last_start_seconds].map(|start_seconds| KitHit {
+                    pad_index,
+                    start_seconds,
+                    duration_seconds: None,
+                    velocity: 127,
+                })
+            })
+            .collect();
+        let rendered = render_kit(kit, &hits, sample_rate).unwrap().left.len();
+        let last_start_frame = (last_start_seconds * f64::from(sample_rate)).round() as usize;
+        (
+            rendered - last_start_frame,
+            kit.tail_seconds() * f64::from(sample_rate),
+        )
+    }
+
+    #[test]
+    fn a_kits_tail_holds_its_longest_pad_and_its_bus_filters_ring() {
+        let mut kit = crate::maxwell_kit().unwrap();
+        let mut tuned_down = KitPad::new(DrumPad::new(vec![0.5; 4_800], 48_000));
+        tuned_down.voice.tuning_semitones = -24.0;
+        tuned_down.voice.envelope.release_seconds = 1.5;
+        kit.pads[0] = Some(tuned_down);
+        let mut gated = KitPad::new(DrumPad::new(vec![0.5; 480], 48_000));
+        gated.gate_seconds = Some(0.75);
+        kit.pads[1] = Some(gated);
+        let mut muted = KitPad::new(DrumPad::new(vec![0.5; 480_000], 48_000));
+        muted.muted = true;
+        kit.pads[2] = Some(muted);
+        for sample_rate in [8_000, 44_100, 192_000] {
+            let (rendered, allowed) = frames_past_the_last_hit(&kit, sample_rate);
+            assert!(rendered as f64 <= allowed, "{rendered} > {allowed}");
+            // The tuned-down pad sounds 0.4 s at its tuning and releases for 1.5 s.
+            assert!(rendered as f64 >= 1.9 * f64::from(sample_rate) - 2.0);
+        }
+        kit.buses[2].filter = Some(crate::DrumFilter {
+            resonance: 1.0,
+            ..crate::DrumFilter::default()
+        });
+        for pad in kit.pads.iter_mut().flatten() {
+            pad.bus_sends[2] = 1.0;
+        }
+        for sample_rate in [8_000, 48_000] {
+            let (rendered, allowed) = frames_past_the_last_hit(&kit, sample_rate);
+            assert!(rendered as f64 <= allowed, "{rendered} > {allowed}");
+        }
+        assert!((kit.tail_seconds() - (1.9 + f64::from(MAX_BUS_TAIL_SECONDS))).abs() < 0.01);
+    }
+
+    #[test]
+    fn no_factory_kits_render_runs_past_its_tail() {
+        for kit in [crate::maxwell_kit(), crate::chiptune_kit()].map(Result::unwrap) {
+            for sample_rate in [8_000, 48_000, 192_000] {
+                let (rendered, allowed) = frames_past_the_last_hit(&kit, sample_rate);
+                assert!(
+                    rendered as f64 <= allowed,
+                    "{}: {rendered} > {allowed}",
+                    kit.name
+                );
+            }
+        }
+    }
 
     #[test]
     fn sparse_hit_silence_jump_checks_cancellation_without_changing_output() {
