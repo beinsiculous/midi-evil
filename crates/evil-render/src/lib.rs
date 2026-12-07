@@ -508,15 +508,26 @@ pub fn render_snapshot_scoped_range(
         ));
     }
     let mut input = scoped_project(&snapshot.project, scope)?;
-    let performance = input.to_performance()?;
-    let start_seconds = performance.seconds_at(start_tick);
-    let end_seconds = end_tick.map(|end| performance.seconds_at(end));
+    let timing = input.timing()?;
+    let start_seconds = timing.seconds_at(start_tick);
+    let end_seconds = end_tick.map(|end| timing.seconds_at(end));
     let sample_rate = snapshot.project.sample_rate;
     let start_frame = (start_seconds * f64::from(sample_rate)).round() as usize;
     let end_frame = end_seconds.map(|seconds| (seconds * f64::from(sample_rate)).round() as usize);
     if let Some(end) = end_tick {
         input.truncate_timeline(end);
     }
+    let performance = input.to_performance()?;
+    let note_count = performance
+        .tracks
+        .iter()
+        .flat_map(|track| &track.notes)
+        .filter(|note| {
+            note.start_tick < end_tick.unwrap_or(u64::MAX)
+                && note.start_tick.saturating_add(note.duration_ticks) > start_tick
+        })
+        .count();
+    drop(performance);
     let mut output = render_project_with_analysis_range(
         snapshot,
         &input,
@@ -533,15 +544,7 @@ pub fn render_snapshot_scoped_range(
     let end_frame = end_frame.unwrap_or(output.sound.left.len());
     output.sound.left = output.sound.left[start_frame..end_frame].to_vec();
     output.sound.right = output.sound.right[start_frame..end_frame].to_vec();
-    output.note_count = performance
-        .tracks
-        .iter()
-        .flat_map(|track| &track.notes)
-        .filter(|note| {
-            note.start_tick < end_tick.unwrap_or(u64::MAX)
-                && note.start_tick.saturating_add(note.duration_ticks) > start_tick
-        })
-        .count();
+    output.note_count = note_count;
     Ok(output)
 }
 
@@ -1000,6 +1003,55 @@ mod tests {
     }
 
     #[test]
+    fn long_empty_repeats_preserve_the_render_and_sparse_repeats_are_refused() {
+        use evil_project::{Part, Pattern};
+
+        let mut project = Project::new("Repeats");
+        project
+            .add_track(Track {
+                notes: vec![Note::default()],
+                ..Track::default()
+            })
+            .unwrap();
+        let sources = MemorySources::default();
+        let expected = render_project(&project, &sources).unwrap();
+        let pattern = project
+            .add_pattern(Pattern {
+                length_ticks: 480,
+                ..Pattern::default()
+            })
+            .unwrap();
+        let part_length = 1_000_000_000_000;
+        project
+            .add_part(
+                0,
+                Part {
+                    pattern,
+                    start_tick: 0,
+                    length_ticks: part_length,
+                },
+            )
+            .unwrap();
+
+        let rendered = render_project(&project, &sources).unwrap();
+        assert_eq!(rendered.note_count, 1);
+        assert_eq!(rendered.sound.left, expected.sound.left);
+        assert_eq!(rendered.sound.right, expected.sound.right);
+
+        project.patterns[pattern].notes.push(Note {
+            duration_ticks: 300,
+            ..Note::default()
+        });
+        assert_eq!(project.end_tick(), part_length + 140);
+        let error = render_project(&project, &sources).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("arrangement parts expand to too many events")
+        );
+    }
+
+    #[test]
     fn audition_uses_current_synthesis_parameters() {
         use evil_synth::{Delay, Filter, Lfo};
 
@@ -1124,6 +1176,40 @@ mod tests {
         assert_eq!(rest.sound.left, full.sound.left[24_000..]);
         assert_eq!(rest.note_count, 2);
         assert!(render_project_range(&project, Path::new("."), 960, Some(480)).is_err());
+    }
+
+    #[test]
+    fn a_section_expands_only_the_part_before_its_end() {
+        let mut project = Project::new("Long part");
+        let pattern = project
+            .add_pattern(evil_project::Pattern {
+                length_ticks: 120,
+                notes: (0..20)
+                    .map(|index| Note {
+                        pitch: 48 + index,
+                        start_tick: 119,
+                        duration_ticks: 1,
+                        ..Note::default()
+                    })
+                    .collect(),
+                ..evil_project::Pattern::default()
+            })
+            .unwrap();
+        project
+            .add_track(Track {
+                parts: vec![evil_project::Part {
+                    pattern,
+                    start_tick: 0,
+                    length_ticks: 120 * 1_000_000,
+                }],
+                ..Track::default()
+            })
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        let section = render_project_range(&project, Path::new("."), 0, Some(1_920)).unwrap();
+        assert_eq!(section.note_count, 320);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

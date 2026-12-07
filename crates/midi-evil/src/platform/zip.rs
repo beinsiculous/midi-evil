@@ -13,9 +13,10 @@ use evil_project::{Part, Pattern, Project, Track};
 
 use super::{
     EACH_TRACK_MEBIBYTES_A_MINUTE, KIT_TRACK_MEBIBYTES, KIT_TRACK_MEBIBYTES_A_MINUTE,
-    LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE, REQUEST_TIMES_OVER,
-    WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes, plays_a_kit,
-    uses_voice_controller_index, voice_controller_count,
+    LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE, RENDER_LIMIT_EVENTS,
+    REQUEST_TIMES_OVER, WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes,
+    direct_event_count, pattern_event_count, plays_a_kit, uses_voice_controller_index,
+    voice_controller_count,
 };
 use crate::render_elsewhere::ZipBatch;
 
@@ -27,11 +28,6 @@ const ZIP_LIMIT_BYTES: u64 = 3 * 1_024 * 1_024 * 1_024;
 /// The most entries a zip holds: the most at which the worker's work apart from rendering stayed
 /// under ten minutes on a project at the open limit, and its memory within the bound.
 const ZIP_LIMIT_ENTRIES: u64 = 5_000;
-
-/// The most events one entry may lay out — notes, bends, aftertouch, controllers and mixer
-/// automation, its parts repeated — at which a muted track of that many in a one-minute song
-/// kept the worker within its bound.
-const ZIP_LIMIT_EVENTS: u64 = 5_000_000;
 
 /// The most steps of the tempo-map walks a batch may take, about two minutes of the slower
 /// browser's: one pass per entry, a crop lookup for parts, and the remaining event lookups.
@@ -203,7 +199,7 @@ impl ZipEstimate {
                         .map(|note| note.start_tick.saturating_add(note.duration_ticks))
                         .max()
                         .unwrap_or(0);
-                    let mut events = direct_events(track);
+                    let mut events = direct_event_count(track, None);
                     let mut voice_controllers = if uses_controller_index {
                         voice_controller_count(&track.controllers, None)
                     } else {
@@ -332,7 +328,7 @@ impl ZipEstimate {
             ZipJudgement::TooManyEntries
         } else if self.costliest_entry_mebibytes + REQUEST_TIMES_OVER * request_mebibytes
             > ZIP_ENTRY_MEBIBYTES
-            || (!self.broken.events_unbounded && self.most_events > ZIP_LIMIT_EVENTS)
+            || (!self.broken.events_unbounded && self.most_events > RENDER_LIMIT_EVENTS)
             || (!self.broken.tempo_work_unbounded && self.tempo_work > ZIP_LIMIT_TEMPO_WORK)
         {
             ZipJudgement::TooMuchToRender
@@ -417,16 +413,7 @@ impl PatternFacts {
                 .max()
                 .unwrap_or(0),
             voice_controllers: voice_controller_count(&pattern.controllers, None),
-            events: [
-                pattern.notes.len(),
-                pattern.pitch_bends.len(),
-                pattern.aftertouch.len(),
-                pattern.controllers.len(),
-                pattern.mixer_automation.len(),
-            ]
-            .iter()
-            .map(|count| *count as u64)
-            .fold(0, u64::saturating_add),
+            events: pattern_event_count(pattern),
         }
     }
 }
@@ -468,20 +455,6 @@ fn laid_out_events(pattern: &Pattern, part: &Part) -> u64 {
         repeat_tick = repeat_tick.saturating_add(length_ticks);
     }
     events
-}
-
-/// A track's own events, its parts apart.
-fn direct_events(track: &Track) -> u64 {
-    [
-        track.notes.len(),
-        track.pitch_bends.len(),
-        track.aftertouch.len(),
-        track.controllers.len(),
-        track.mixer_automation.len(),
-    ]
-    .iter()
-    .map(|count| *count as u64)
-    .fold(0, u64::saturating_add)
 }
 
 /// The project's tempo map turned to seconds once, so a tick is turned to minutes by a search
@@ -878,16 +851,16 @@ mod tests {
 
     #[test]
     fn an_entry_over_the_events_limit_is_too_much_and_a_batch_is_judged_by_its_own_entries() {
-        let at = estimate(&repeated(1, ZIP_LIMIT_EVENTS), ZipBatch::Parts);
+        let at = estimate(&repeated(1, RENDER_LIMIT_EVENTS), ZipBatch::Parts);
         assert_eq!(at.judge(ZipLimits::default(), 0), ZipJudgement::Fits);
-        let over = estimate(&repeated(1, ZIP_LIMIT_EVENTS + 1), ZipBatch::Parts);
+        let over = estimate(&repeated(1, RENDER_LIMIT_EVENTS + 1), ZipBatch::Parts);
         assert_eq!(
             over.judge(ZipLimits::default(), 0),
             ZipJudgement::TooMuchToRender
         );
         // Three parts each within the limit, whose track's sum is not: their parts are made, and
         // their stem is not.
-        let three = repeated(3, ZIP_LIMIT_EVENTS / 2);
+        let three = repeated(3, RENDER_LIMIT_EVENTS / 2);
         assert_eq!(
             estimate(&three, ZipBatch::Parts).judge(ZipLimits::default(), 0),
             ZipJudgement::Fits
@@ -897,7 +870,7 @@ mod tests {
             ZipJudgement::TooMuchToRender
         );
         let unbounded = ZipEstimate::of(
-            &repeated(1, ZIP_LIMIT_EVENTS + 1),
+            &repeated(1, RENDER_LIMIT_EVENTS + 1),
             ZipBatch::Parts,
             EstimateBroken {
                 events_unbounded: true,
