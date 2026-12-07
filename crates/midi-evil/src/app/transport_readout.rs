@@ -282,7 +282,7 @@ impl StudioApp {
         self.tick_at_elapsed(started_at.elapsed().as_secs_f64() + offset_seconds)
     }
 
-    fn tick_at_elapsed(&self, elapsed: f64) -> u64 {
+    pub(super) fn tick_at_elapsed(&self, elapsed: f64) -> u64 {
         let (_, end_tick) = self.transport.range();
         crate::recording::recording_tick_at_elapsed(
             &self.project,

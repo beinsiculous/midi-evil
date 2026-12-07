@@ -2,6 +2,8 @@
 //! nothing; the ports are read only when asked for, since each reading opens a client of the
 //! system's MIDI; and a connection hands every message to its callback on midir's thread.
 
+use std::time::{Duration, Instant};
+
 use midir::{Ignore, MidiInput as OsMidiInput, MidiInputConnection};
 
 use crate::midi_ports::{
@@ -81,11 +83,24 @@ fn open(
     let found = input
         .find_port_by_id(&port.id)
         .ok_or_else(|| crate::speech::MIDI_INPUT_GONE.to_owned())?;
+    let mut anchor = None;
     input
         .connect(
             &found,
             "midi-evil-input",
-            move |_timestamp, bytes, _| on_message(bytes),
+            move |timestamp_micros, bytes, _| {
+                let now = Instant::now();
+                // midir's epoch is connection-specific, so pair it with the first receipt.
+                let (first_timestamp, first_receipt) =
+                    *anchor.get_or_insert((timestamp_micros, now));
+                let offset = Duration::from_micros(timestamp_micros.abs_diff(first_timestamp));
+                let received_at = if timestamp_micros < first_timestamp {
+                    first_receipt.checked_sub(offset)
+                } else {
+                    first_receipt.checked_add(offset)
+                };
+                on_message(bytes, received_at.unwrap_or(now).min(now));
+            },
             (),
         )
         .map_err(|error| error.to_string())

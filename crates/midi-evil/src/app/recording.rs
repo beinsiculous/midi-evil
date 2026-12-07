@@ -163,7 +163,16 @@ impl StudioApp {
         if events.is_empty() {
             return;
         }
-        self.record_input(&events);
+        if let Some(started_at) = self.recording_started_at {
+            for &(event, received_at) in &events {
+                if let Some(elapsed) = received_at.checked_duration_since(started_at) {
+                    let tick = self.tick_at_elapsed(elapsed.as_secs_f64());
+                    if let Some(recorder) = &mut self.recorder {
+                        recorder.input(event, tick, &self.project);
+                    }
+                }
+            }
+        }
         let Ok(instrument) = self.project.instrument_for_track(self.roll.selected_track) else {
             return;
         };
@@ -171,7 +180,7 @@ impl StudioApp {
             InstrumentSource::Synth { .. }
                 if matches!(self.view(), View::Synth | View::Keyboard) =>
             {
-                for event in events {
+                for (event, _) in events {
                     match event {
                         InputEvent::NoteOn { pitch, velocity } if velocity > 0 => {
                             self.pending_midi_notes.push(NoteEvent::On(pitch, velocity))
@@ -195,7 +204,7 @@ impl StudioApp {
                 }
             }
             InstrumentSource::DrumKit { base_note, .. } if self.view() == View::Pads => {
-                for event in events {
+                for (event, _) in events {
                     match event {
                         InputEvent::NoteOn { pitch, velocity }
                             if pitch >= *base_note && pitch - *base_note < 16 =>

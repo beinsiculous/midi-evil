@@ -113,11 +113,15 @@ impl ScriptedMidi {
 
     /// Sends `bytes` from `port` to every listener it has.
     pub(crate) fn send(&self, port: &str, bytes: &[u8]) {
+        self.send_at(port, bytes, web_time::Instant::now());
+    }
+
+    pub(crate) fn send_at(&self, port: &str, bytes: &[u8], received_at: web_time::Instant) {
         for opening in &mut self.0.borrow_mut().openings {
             if opening.port == port
                 && let Some(handler) = &mut opening.handler
             {
-                handler(bytes);
+                handler(bytes, received_at);
             }
         }
     }

@@ -153,7 +153,11 @@ fn the_chosen_port_is_said_when_it_opens_and_its_messages_reach_the_take() {
     midi.send("b", &note_on(60));
     midi.send("a", &note_on(61));
     assert_eq!(
-        input.poll(),
+        input
+            .poll()
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect::<Vec<_>>(),
         [InputEvent::NoteOn {
             pitch: 60,
             velocity: 100

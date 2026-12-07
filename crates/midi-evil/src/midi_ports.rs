@@ -41,8 +41,8 @@ pub enum MidiConnectionState {
     Failed(String),
 }
 
-/// What is handed each message an open port receives, as the bytes of one MIDI message.
-pub type MidiMessageHandler = Box<dyn FnMut(&[u8]) + Send>;
+/// Receives one MIDI message and its time on the recording clock’s monotonic timeline.
+pub type MidiMessageHandler = Box<dyn FnMut(&[u8], web_time::Instant) + Send>;
 
 pub trait MidiPorts {
     /// Asks for access to MIDI. A browser may ask the person; where access is already had, or

@@ -1,6 +1,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui;
+use web_time::Instant;
 
 use crate::accessibility::Accessible;
 use crate::midi_ports::{MidiConnection, MidiConnectionState, MidiPort, MidiPorts, MidiStanding};
@@ -23,8 +24,8 @@ pub struct MidiInput {
     chosen: Option<MidiPort>,
     connection: Option<Box<dyn MidiConnection>>,
     said_open: bool,
-    sender: Sender<InputEvent>,
-    receiver: Receiver<InputEvent>,
+    sender: Sender<(InputEvent, Instant)>,
+    receiver: Receiver<(InputEvent, Instant)>,
     /// The small label beside the control.
     message: String,
     description: Option<String>,
@@ -148,7 +149,7 @@ impl MidiInput {
         std::mem::take(&mut self.sentences)
     }
 
-    pub fn poll(&self) -> Vec<InputEvent> {
+    pub fn poll(&self) -> Vec<(InputEvent, Instant)> {
         let mut events = Vec::new();
         while let Ok(event) = self.receiver.try_recv() {
             events.push(event);
@@ -204,9 +205,9 @@ impl MidiInput {
             return;
         };
         let sender = self.sender.clone();
-        let forward = Box::new(move |bytes: &[u8]| {
+        let forward = Box::new(move |bytes: &[u8], received_at| {
             if let Some(event) = parse_message(bytes) {
-                let _ = sender.send(event);
+                let _ = sender.send((event, received_at));
             }
         });
         self.connection = Some(self.access.connect(&port, forward));

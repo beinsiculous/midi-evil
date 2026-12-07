@@ -1809,8 +1809,8 @@ batch in it.
      run on every wake;
    - the chosen port going — the desktop's existing sentence.
 6. **Record stops being refused**, and its reason goes. A take records what the chosen port
-   sends — notes, pitch bend, pressure and controllers — through the channel the desktop's
-   connection feeds, stamped as the desktop stamps them, when the frame reads them.
+   sends — notes, pitch bend, pressure and controllers — through the same queue on both
+   builds. Each message's input timestamp is mapped onto the take's monotonic clock.
 7. **A take keeps the desktop's rule for a preview it cannot have, and says it every time.**
    The recorder has its own clock, made when Record is pressed, and a take goes on without a
    preview: `render_job_queued_file_refuses_preview_but_recording_continues_independently`
@@ -1828,11 +1828,6 @@ batch in it.
    (`web-app-page-rows.mjs`), every row and test that hears Record's reason, the page's
    desktop-only list and its test, and the inventory's lines for Record, the MIDI input and
    "MIDI support could not be initialized".
-
-**Known, and W4's to end:** what a person plays while the page is rendering reaches the page
-when the render is done, and lands at the take's first moment. For three seconds in Firefox
-the page is not answering and nothing sounds; the sitting is told, and no row pretends
-otherwise.
 
 **What the first run may find:** whether Firefox answers `requestMIDIAccess` through a prompt
 Playwright can answer — it has the function: `web-smoke.sh`'s `asks-for-midi` control wraps

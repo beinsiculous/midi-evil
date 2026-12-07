@@ -302,6 +302,46 @@ fn the_chosen_port_removed_with_a_note_held_is_said_once_and_the_note_ends_with_
 }
 
 #[test]
+fn one_poll_records_a_second_of_midi_at_the_event_times() {
+    use std::time::Duration;
+
+    let midi = granted(&[("a", "Keys")]);
+    let mut harness = browser_reading(project_with(&[&[]]), &midi);
+    harness.play_on_a_scripted_output();
+    harness.app.record_quantize = false;
+    choose_by_keys(&mut harness, "Keys");
+    harness.click("Record");
+    frames_until_rendered(&mut harness);
+    assert!(harness.app.recording_started_at.is_some());
+
+    let started_at = web_time::Instant::now() - Duration::from_secs(2);
+    harness.app.recording_started_at = Some(started_at);
+    midi.send_at("a", &[0x90, 59, 100], started_at - Duration::from_millis(1));
+    midi.send_at("a", &[0x90, 60, 100], started_at);
+    midi.send_at("a", &[0x80, 60, 0], started_at + Duration::from_millis(250));
+    midi.send_at("a", &[0x90, 62, 100], started_at + Duration::from_secs(1));
+    midi.send_at(
+        "a",
+        &[0x80, 62, 0],
+        started_at + Duration::from_millis(1250),
+    );
+    spoken(&mut harness, vec![]);
+    harness.click("Stop take");
+
+    let notes = harness.notes(0);
+    let quarter = u64::from(harness.app.project.ticks_per_quarter);
+    assert_eq!(notes.len(), 2);
+    assert_eq!(
+        (notes[0].pitch, notes[0].start_tick, notes[0].duration_ticks),
+        (60, 0, quarter / 2)
+    );
+    assert_eq!(
+        (notes[1].pitch, notes[1].start_tick, notes[1].duration_ticks),
+        (62, 2 * quarter, quarter / 2)
+    );
+}
+
+#[test]
 fn a_refresh_during_a_take_asks_nothing_and_the_take_keeps_its_one_listener() {
     let midi = granted(&[("a", "Keys")]);
     let mut harness = browser_reading(project_with(&[&[]]), &midi);

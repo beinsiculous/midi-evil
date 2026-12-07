@@ -15,6 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use midi_evil::{
     MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
@@ -22,6 +23,7 @@ use midi_evil::{
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{MidiAccess, MidiMessageEvent, MidiPortConnectionState, MidiPortDeviceState};
+use web_time::Instant;
 
 use crate::describe;
 
@@ -240,10 +242,20 @@ impl Opened {
         let Some(mut on_message) = self.on_message.take() else {
             return;
         };
+        let performance = web_sys::window().and_then(|window| window.performance());
         let listener =
             Closure::<dyn FnMut(MidiMessageEvent)>::new(move |event: MidiMessageEvent| {
                 if let Ok(bytes) = event.data() {
-                    on_message(&bytes);
+                    let now = Instant::now();
+                    let received_at = performance
+                        .as_ref()
+                        .and_then(|clock| {
+                            Duration::try_from_secs_f64((clock.now() - event.time_stamp()) / 1000.0)
+                                .ok()
+                        })
+                        .and_then(|age| now.checked_sub(age))
+                        .unwrap_or(now);
+                    on_message(&bytes, received_at);
                 }
             });
         self.input
