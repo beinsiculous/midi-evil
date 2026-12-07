@@ -221,6 +221,8 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 96 | Tails, kept voices and laid-out work, draft 1 (plan) | deepseek | 9 | 9 | 0 | 0 | the events judgement placed after the estimate's own parts × notes walk | Export MIDI… left unbounded, and a take's end gathered unjudged |
 | 96 | Tails, kept voices and laid-out work, draft 1 (plan) | codex | 3 | 3 | 0 | 0 | track audio kept with its release tails across many tracks, which a cache budget never touches | empty repeats cost work and emit nothing |
 | 97 | Tails, kept voices and laid-out work, draft 2, the last look (plan) | codex | 5 | 5 | 0 | 0 | a route raises the rendered release past the stored one; delays and inserts extend it further | the exporter's own limits make a dense success row unattainable |
+| 98 | Tails, kept voices and laid-out work (code) | codex | 2 | 2 | 0 | 0 | the tempo limit removed on a measurement that had its notes before the changes | a kit synthesized on the page to learn its tail |
+| 98 | Tails, kept voices and laid-out work (code) | deepseek | 4 | 2 | 0 | 2 | a part naming a missing pattern divides by zero | a control with no row deferred and filed; a row said unhearable had been heard |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
