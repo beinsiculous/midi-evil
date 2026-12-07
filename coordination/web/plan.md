@@ -5047,8 +5047,7 @@ product) and gemini (the gate), three rounds. **The whole web gate was not run**
 ruling of 2026-12-07 ("only doing the full testing suite after batch 6"): it runs after W6, and
 its count of eighty-seven controls in each browser is unconfirmed until then. On the tree
 committed: the workspace's tests and checks, the `sounds` group in both browsers, the native
-gate. The branch was pushed before the merge so that compat could be run on it on Iroh,
-Jesse's to run. **The sitting passed**
+gate. Compat passed on Iroh on the pushed branch (Jesse, 2026-12-07). **The sitting passed**
 (Jesse, 2026-12-07, unitemised; `review/web-w5b3c/w5b3c-sitting.md`).
 
 What the building changed in this section:
