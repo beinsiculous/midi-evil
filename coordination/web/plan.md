@@ -5081,7 +5081,7 @@ What the building changed in this section:
   silent, very dense project whose track is on a loaded file is a frame of seconds; kept
   voices reachable by a loaded patch of long release (the next work).
 
-### Tails, kept voices and laid-out work — settled 2026-12-07
+### Tails, kept voices and laid-out work — DONE 2026-12-07
 
 Part: MIDI Evil. Issues: midi-evil#38, #46. One batch, one executor, built on `jesse` (the
 sound-files batch is merged: Load files…, `Inspected`, the wire at version 5, a kit term and a
@@ -5230,6 +5230,43 @@ evil-beats are the desktop's), compat on Iroh on the pushed branch.
 - The synth term reading 1–2% under a measured peak (#43) — closed here only if step 1's
   measurement re-fits the minutes' terms, and said so.
 - A sitting: nothing a person is shown changes but refusals already worded.
+
+**Landed 2026-12-07** as `506a734`, merged into `jesse` as `92c5fde`. Built by an Opus executor
+in a worktree of its own; reviewed in code mode by codex and deepseek, one round. **No browser
+gate row and no native gate was run**, by Jesse's rulings of 2026-12-07: both run once after
+W6, with the rows below that are not yet written. On the tree committed: the workspace's
+tests, clippy, the audit and the wasm checks. Compat passed on Iroh on the pushed branch
+(Jesse, 2026-12-07). No sitting: nothing a person is shown changed but refusals already worded.
+
+What the building changed in this section:
+
+- Other work landed twice on the same ground while this was built, and the batch was moved
+  onto it each time. The count of expanded events and its memory term are that work's, kept
+  under its names; the project's own expansion budget is five million on every platform,
+  and expansion skips empty patterns, so "a repeat is at least one unit" was dropped. The
+  browser's ceiling stays four million beside it: five million is a frame of 607 ms to lay
+  out in Firefox, four 461. The term is 387 MiB for five million events.
+- The kept voices' budget is 128 MiB, not 64: at 64 repeated long notes rendered two to nine
+  times slower on the desktop, at 128 within 3%. A 128-voice song fell from 1,196 MiB to 148.
+  Nothing was added to the estimate for it: near the bound the fitted terms hold it (908 MiB
+  against 997 at thirteen minutes with the voices full); a short song can pass its own
+  estimate (166 against 82) far under the bound. A voice past the budget is rendered again
+  from its first note's index, a random LFO's seed depending on it.
+- Tails: a one-second note on a 50 s release is 49 MiB a track; 73 such tracks are the most
+  admitted (757 MiB against 1,012). A loaded file's tail knows neither project nor tempo and
+  takes a delay at its longest. Auxiliary and filter envelopes allocate nothing and are left
+  out. The sends' tail is charged on the longest track.
+- Tempo work is not linear — each note walks the tempo map from its start (200,000 notes
+  against 80,000 changes: 13.4 s natively) — so the zip's limit stays, and Play and Render
+  WAV… are judged by the same rule. The first measurement, which read it as linear, had its
+  notes before the changes.
+- A built-in sound's tail is found once and kept, and asked only for instruments a track
+  plays: asking built a kit's sixteen pads for every instrument, 6.6 s for 512 unused ones.
+- Rows not written, filed with the deferred gates: `kept-voices-long-release`,
+  `over-the-laid-out-work`, `long-tails-in-a-zip`, `tail-from-a-route-and-a-delay`,
+  `work-beside-a-long-song`, `take-ended-over-the-limit`. Written: `long-release-many-tracks`
+  and its control. The gate's script counts eighty-eight controls in each browser,
+  unconfirmed by any whole run.
 
 ## The later batches — constraints, not yet sections
 

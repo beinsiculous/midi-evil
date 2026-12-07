@@ -96,6 +96,12 @@ impl LoadedFiles {
     }
 }
 
+impl crate::platform::SoundFiles for LoadedFiles {
+    fn tail_seconds(&self, kind: SourceKind, reference: &str) -> Option<f64> {
+        LoadedFiles::satisfying(self, kind, reference).map(|loaded| loaded.inspected.tail_seconds)
+    }
+}
+
 impl crate::render_elsewhere::GivenFiles for LoadedFiles {
     fn satisfying(&self, kind: SourceKind, reference: &str) -> Option<(HeldFile, u32)> {
         LoadedFiles::satisfying(self, kind, reference)
@@ -121,6 +127,7 @@ mod tests {
             midi_program: None,
             send_gains: [0.0; evil_synth::SEND_COUNT],
             crc,
+            tail_seconds: 0.0,
         }
     }
 

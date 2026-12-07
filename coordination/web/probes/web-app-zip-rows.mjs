@@ -671,7 +671,7 @@ const ROWS = {
   },
 
   "zip-too-many-events": {
-    title: "A muted minute's part repeating a one-tick pattern of a hundred notes: over the events' bound, refused before a place with the command's frame within its bound",
+    title: "A muted minute's part repeating a one-tick pattern of a hundred notes: over the laid-out work's bound, refused before a place with the command's frame within its bound",
     query: "generate=zip-repeating-pattern&save-to=private",
     async run(probe) {
       await expectRefusedBeforeAPlace(probe, "Track stems…", sentence.tooMuch, "the repeated pattern's stems");
