@@ -534,7 +534,12 @@ const ROWS = {
       const longest = await longestFrame(probe, since);
       const state = await published(probe);
       probe.log(`    the large export: longest frame ${Math.round(longest)} ms; wasm memory ${before.toFixed(1)} → ${(Number(state.wasmMemory) / 1048576).toFixed(1)} MiB; the worker's ${(Number(state.workerMemory ?? 0) / 1048576).toFixed(1)} MiB; ${await privateSize(probe, "large.mid")} bytes`);
-      const allowed = Math.max(FRAME_BOUND_MILLISECONDS, playLongest * 1.25);
+      const exportOnThePage = new URL(probe.url).searchParams.get("files-control") === "export-on-the-page";
+      // The production floor is not a margin for its control: an on-page export must cost a
+      // quarter more than the same project's Play, even when both are under 50 ms.
+      const allowed = exportOnThePage
+        ? playLongest * 1.25
+        : Math.max(FRAME_BOUND_MILLISECONDS, playLongest * 1.25);
       probe.check(longest <= allowed, `a frame from Export MIDI to its end took ${Math.round(longest)} ms, over ${Math.round(allowed)}`);
 
       await openWith(probe, `generate=notes-${EXPORT_NOTE_LIMIT + 1}&save-to=private`);
@@ -559,7 +564,7 @@ const ROWS = {
   },
 
   "export-midi-of-what-cannot-be": {
-    title: "Export MIDI of 20,000 notes in 20,000 parts, over the laid-out work's bound, refused before a place in a render's words, no worker begun, the page alive and its edit kept, every frame within the bound; of sixteen melodic tracks in the export's words; of 200 parts too short to keep a note, at the laid-out work's bound, not refused, and stopped by Space if not ended in five seconds; frames within the bound and Play working after each",
+    title: "Export MIDI of 20,000 notes in 20,000 parts, over the laid-out work's bound, refused before a place in a render's words, no worker begun, the page alive and its edit kept, every frame within the bound; of sixteen melodic tracks in the export's words; of 200 parts too short to keep a note, at the laid-out work's bound, not refused, and stopped by Space if not ended in five seconds; the worker's ending frame printed, every other frame within the bound and Play working after each",
     query: "generate=parts-20000-of-20000-notes&save-to=private",
     deadlineSeconds: 400,
     async run(probe) {
@@ -616,7 +621,9 @@ const ROWS = {
       const shortEndedAt = Number((await published(probe)).workerEndedAt);
       const beside = await framesBesideAnEnding(probe, since, shortEndedAt);
       probe.log(`    200 parts too short, at the bound: the longest frame ${Math.round(longest)} ms; the frame that ended the worker, ${Math.round(shortEndedAt - since)} ms after the command, ${Math.round(beside.ending)} ms; the longest other ${Math.round(beside.longest)} ms; over 30 ms: ${JSON.stringify(await probe.page.evaluate((from) => window.midiEvilAudio.framesOver(30, from), since))}`);
-      probe.check(longest <= FRAME_BOUND_MILLISECONDS, `a frame of the export of parts too short took ${Math.round(longest)} ms`);
+      // Reaping the worker can release its memory on the page's thread; only that frame is
+      // exempt, and every frame before or after it still has the ordinary bound.
+      probe.check(beside.longest <= FRAME_BOUND_MILLISECONDS, `a frame beside the export worker's end took ${Math.round(beside.longest)} ms`);
       await expectPlayWorks(probe, "after the export of parts too short");
     },
   },

@@ -3755,7 +3755,7 @@ file was not written reads it and finds it empty**.
 | `open-then-import` | a chooser to open left pending, then Import: one pick, the later; then Export begun: a file chosen in the chooser goes nowhere and nothing is said |
 | `export-midi` | by writing and by download, `bach`: the bytes equal the native export's; the name offered is `Untitled.mid`; `dirty`, name and place untouched, on a clean and on an unsaved document; a cancel; a project's name refused |
 | `export-midi-says-what-stays` | a project with native-only automation: the notice, written and downloaded |
-| `export-midi-of-what-cannot-be` | 20,000 notes × 20,000 parts: fails at the worker's maximum in W4's sentence, the page alive and its unsaved edit still there; sixteen melodic tracks: fails in the export's sentence; 20,000 notes in 100,000 parts too short to keep one: Space stops it if it has not ended in five seconds. The page's frames stay ordinary through each; Play works after each |
+| `export-midi-of-what-cannot-be` | 20,000 notes × 20,000 parts: fails at the worker's maximum in W4's sentence, the page alive and its unsaved edit still there; sixteen melodic tracks: fails in the export's sentence; 20,000 notes in 100,000 parts too short to keep one: Space stops it if it has not ended in five seconds. Apart from a worker's reaping frame, whose cost is printed, the page's frames stay ordinary through each; Play works after each |
 | `export-midi-large` | the most notes the export admits: written; its counts; frames and both memories printed |
 | `export-midi-with-a-muted-patch` | a muted track whose instrument is a patch file the application holds: exported, equal to the native export's bytes |
 | `export-then-save` | after an export and after a WAV, written: Save writes the project to the document's own place, or asks where if it has none; the made file is as it was made |
@@ -3780,7 +3780,7 @@ writes' and the last download's.
 
 Negative controls, each failing the row named: `export-marks-saved` fails `export-midi`;
 `export-on-the-page` (the bytes are made in the command's frame) fails
-`export-midi-of-what-cannot-be`; `wav-through-memory` (the worker answers with channels and
+`export-midi-large`; `wav-through-memory` (the worker answers with channels and
 the application makes the WAV) fails `render-wav-at-the-limit`;
 `import-adopts-without-looking-again` fails `import-then-edit`; `blob-kept` fails
 `render-wav-stopped`; `written-without-comparing` fails `render-wav-over-a-changed-file`;
@@ -3872,6 +3872,15 @@ What the building changed in this section:
 
 Left with an issue each: Play's silence estimate; the margin of `export-midi-large`'s frame
 bound in Chromium on a loaded machine.
+
+**The export-gate follow-up was verified 2026-12-07.** The production row keeps its 50 ms floor
+and quarter-over-Play allowance. Its on-page control drops the floor and must cost a quarter more
+than Play of the same project in the same run, so a control below 50 ms cannot pass merely by
+fitting the production budget. In three Chromium runs the real export took 18 ms and the control
+37–40 ms against a 27–29 ms bound; Firefox's control took 177 ms against 93 ms. Both targeted
+rows held in all four runs, and the control failed for the frame-time reason in both browsers. The 200-parts
+row now bounds every frame except the one that reaps its worker, whose cost it prints, matching
+the memory-release exemption above.
 
 ### W5b-3a — Recover rhythm from WAV — DONE 2026-12-05
 
