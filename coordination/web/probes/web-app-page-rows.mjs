@@ -2,6 +2,7 @@
 // keys-and-bridge group was owed. All of them run on the visitor's bundle: what a visitor gets is
 // what they judge. web-app-probe.mjs runs them.
 
+import { playAndHear } from "./web-app-playing-rows.mjs";
 import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // What the browser build leaves out, as the desktop names each on its control, and the stops only
@@ -51,6 +52,35 @@ function walk(probe, where, seen) {
     const found = leftOutIn(state.current);
     if (found) probe.fail(`the walk reached ${found}, which the browser leaves out (${where})`);
   });
+}
+
+// The application's page with its head given `meta`, served at `address`, and its module script
+// importing the application from `application` when that is named.
+function servedWith(probe, address, meta, application = null) {
+  return (page) =>
+    page.route(address, async (route) => {
+      const response = await route.fetch({ url: probe.settings.url });
+      let html = (await response.text()).replace("</head>", `${meta}\n</head>`);
+      if (application) html = html.replace('import init from "./evil_web.js";', `import init from "${application}";`);
+      await route.fulfill({ response, body: html });
+    });
+}
+
+// From a new project, a note in the roll and Space: heard, and every worker the page started is
+// at `expected`'s directory.
+async function playedWithWorkersFrom(probe, workers, expected, where) {
+  await newProjectFromTheMenu(probe);
+  await probe.pressUntil("Alt+PageDown", "Song,");
+  await probe.press("Enter", "Enter, into the roll");
+  await probe.press("Enter", "Enter, a note");
+  await playAndHear(probe, `Space, to play, ${where}`);
+  probe.log(`    ${where}: workers ${JSON.stringify(workers)}`);
+  // Firefox names a worker by the address as it was written, Chromium by the one it resolved.
+  const render = workers
+    .map((url) => new URL(url, probe.page.url()).href)
+    .filter((url) => new URL(url).pathname.endsWith("/worker.js"));
+  probe.check(render.length > 0, `${where}: Play started no worker`);
+  for (const url of render) probe.check(url.startsWith(expected), `${where}: the worker was started from ${url}, not from ${expected}`);
 }
 
 export const PAGE_ROWS = {
@@ -193,7 +223,8 @@ export const PAGE_ROWS = {
       probe.check(!page.text.includes("MIDI input from a device"), "the desktop-only list still names the MIDI input, which the browser shows");
       for (const shown of NOW_SHOWN) probe.check(!page.text.includes(shown), `the desktop-only list still names ${JSON.stringify(shown)}, which the browser shows`);
       probe.check(page.text.includes("Chromium and Firefox"), "the notes do not say which browsers the page was tested in");
-      probe.check(page.text.includes("a Mac's own shortcuts are not designed yet"), "the notes do not say a Mac's shortcuts are not designed");
+      probe.check(page.text.includes("a Mac’s own shortcuts are not designed yet"), "the notes do not say a Mac’s shortcuts are not designed");
+      probe.check(!/\w'\w/.test(page.text), "the page's text holds a straight apostrophe, which a site's prose refuses");
     },
   },
 
@@ -289,6 +320,58 @@ export const PAGE_ROWS = {
           probe.check(layout.floor === floors["100%"] || width !== 1366, `${where}: the canvas's least height is ${layout.floor} at this text size and ${floors["100%"]} at the page's`);
         }
       }
+    },
+  },
+
+  "bundle-base-from-the-meta": {
+    group: "page",
+    deadlineSeconds: 150,
+    title: "the bundle's address from the page's midi-evil-bundle meta: none and an empty one start the worker beside the page; one naming the bundle from a page elsewhere starts it there; one without its slash fails the start, in words, once",
+    opens: false,
+    async run(probe) {
+      const bundle = new URL("./", probe.settings.url).href;
+      for (const [where, meta] of [["no meta", ""], ["an empty meta", '<meta name="midi-evil-bundle" content="">']]) {
+        const workers = [];
+        await probe.open(probe.settings.url, {
+          before: async (page) => {
+            page.on("worker", (worker) => workers.push(worker.url()));
+            await servedWith(probe, probe.settings.url, meta)(page);
+          },
+        });
+        await playedWithWorkersFrom(probe, workers, bundle, where);
+      }
+      // A page in a directory of its own, naming the bundle's, beside which nothing is served.
+      const bundlePath = new URL(bundle).pathname;
+      const elsewhere = new URL("../elsewhere/index.html", bundle).href;
+      const workers = [];
+      await probe.open(elsewhere, {
+        before: async (page) => {
+          page.on("worker", (worker) => workers.push(worker.url()));
+          await servedWith(probe, elsewhere, `<meta name="midi-evil-bundle" content="${bundlePath}">`, `${bundlePath}evil_web.js`)(page);
+        },
+      });
+      await playedWithWorkersFrom(probe, workers, bundle, "a page elsewhere naming the bundle");
+      // The bundle named without its slash.
+      const unslashed = bundlePath.replace(/\/$/, "");
+      await probe.open(probe.settings.url, {
+        waitForEditor: false,
+        before: servedWith(probe, probe.settings.url, `<meta name="midi-evil-bundle" content="${unslashed}">`),
+      });
+      await probe.page.waitForFunction(() => document.getElementById("midi-evil-canvas").dataset.start !== "loading", null, { timeout: 60000 });
+      await probe.settle(200);
+      const failed = await probe.read();
+      const sentence = `MIDI Evil did not start: the bundle address the page names, ${unslashed}, does not end in a slash`;
+      probe.check(failed.current === sentence, `the bundle named without its slash: the current element says ${JSON.stringify(failed.current)}`);
+      probe.expectWrites(failed, [sentence], "the bundle named without its slash");
+      const shown = await probe.page.evaluate(() =>
+        ["midi-evil-canvas", "midi-evil-enter-first", "midi-evil-enter-last", "midi-evil-leave"].filter((id) => !document.getElementById(id).hidden),
+      );
+      probe.check(shown.length === 0, `the bundle named without its slash: ${shown.join(", ")} still shown`);
+      probe.check(await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.start) === "failed", "the bundle named without its slash: the start is not failed");
+      // The failure reaches the console as well, as every failure to start does; it is this row's.
+      const logged = probe.errors.filter((error) => error.includes(sentence));
+      probe.check(logged.length === 1, `the bundle named without its slash: the console logged the failure ${logged.length} times, not once`);
+      probe.errors = probe.errors.filter((error) => !error.includes(sentence));
     },
   },
 

@@ -110,7 +110,7 @@ export async function expectSilence(probe, since, label, seconds = 0.4) {
 // Space, then the transport read until playing and the sound heard. The sound is waited for, not
 // looked for once: a song may open with a rest longer than any fixed wait after the transport
 // reads playing.
-async function playAndHear(probe, label) {
+export async function playAndHear(probe, label) {
   const pressedAt = await pageNow(probe);
   await probe.press("Space", label);
   await readUntil(probe, "playing");
