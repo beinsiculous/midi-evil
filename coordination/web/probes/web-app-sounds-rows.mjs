@@ -40,6 +40,9 @@ const MUTED_PATCH_EXPORT = join(repository, "wasm-tests", "fixtures", "expected"
 const LOADED_LIMIT_BYTES = 64 * 1048576;
 const LOADED_PICK_LIMIT = 64;
 const HEARD_MILLISECONDS = 60000;
+// The most long-release tracks the estimate admits render for about two minutes in Firefox
+// before a sound: their row is about the estimate's bound, which holds, not the render's speed.
+const LONG_RELEASE_HEARD_MILLISECONDS = 180000;
 
 // The sentences crates/midi-evil/src/speech/sounds.rs says, and a render's failure before them.
 const COULD_NOT_RENDER = "Could not render audio: ";
@@ -223,17 +226,17 @@ async function toTheSong(probe) {
 }
 
 // Space, and the tap's first sound after it within the deadline.
-async function playUntilHeard(probe, label) {
+async function playUntilHeard(probe, label, milliseconds = HEARD_MILLISECONDS) {
   await toTheSong(probe);
   const playedAt = await pageNow(probe);
   await probe.page.keyboard.press("Space");
-  const until = Date.now() + HEARD_MILLISECONDS;
+  const until = Date.now() + milliseconds;
   let heardAt = Infinity;
   while (heardAt === Infinity && Date.now() < until) {
     await wait(50);
     heardAt = await firstSoundSince(probe, playedAt);
   }
-  probe.check(heardAt !== Infinity, `${label}: the tap heard nothing within ${HEARD_MILLISECONDS / 1000} s`);
+  probe.check(heardAt !== Infinity, `${label}: the tap heard nothing within ${milliseconds / 1000} s`);
   probe.log(`    ${label}: heard ${((heardAt - playedAt) / 1000).toFixed(2)} s after Play`);
   return heardAt;
 }
@@ -1197,7 +1200,7 @@ Object.assign(ROWS, {
       const song = longReleaseSong(`long-${tracks}`, tracks);
       const estimate = longReleaseEstimate(song, tracks, patch.length);
       await openSaying(probe, made(`long-${tracks}.evil`, song), `Opened long-${tracks}.evil, ${tracks} tracks`, `opening long-${tracks}.evil`);
-      await playUntilHeard(probe, `the ${tracks} tracks the estimate admits`);
+      await playUntilHeard(probe, `the ${tracks} tracks the estimate admits`, LONG_RELEASE_HEARD_MILLISECONDS);
       const played = await memories(probe);
       probe.log(`    MEASURED: ${tracks} tracks: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
       probe.check(played.worker <= estimate, `the ${tracks} tracks' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);

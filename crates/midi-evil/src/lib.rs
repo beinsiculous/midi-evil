@@ -82,10 +82,14 @@ pub use render_job::{RenderError, RenderStage, RenderSuccess};
 pub use speech::files::zip_not_taken;
 pub use speech::recovery::{draft_too_large, draft_worker_failure, recording_too_long};
 pub use speech::sounds::{INSPECTION_UNREAD, loaded_file_unread};
-pub use speech::{PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure};
+pub use speech::{
+    PlayingState, RenderWorkerFailure, hand_over_failed, render_worker_failure, start_failure,
+};
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};
 pub use worker_conversation::inspection_deadline;
-pub use worker_conversation::{WorkerConversation, WorkerEvent, WorkerStep, read_deadline};
+pub use worker_conversation::{
+    WorkerConversation, WorkerEvent, WorkerStep, read_deadline, worker_script_address,
+};
 
 /// The desktop application: reads the command line, hands the launch to a running copy when
 /// there is one, and otherwise opens the window and runs until it closes.
