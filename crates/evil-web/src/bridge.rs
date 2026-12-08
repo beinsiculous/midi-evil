@@ -22,6 +22,10 @@ const REPEAT_MARK: char = '\u{a0}';
 /// The id the adopted text entry carries, so the page, the keyboard and the gate find it.
 pub const TEXT_ENTRY_ID: &str = "midi-evil-text-entry";
 
+/// The ids of the page's current element and live region.
+pub const CURRENT_ID: &str = "midi-evil-current";
+pub const LIVE_ID: &str = "midi-evil-live";
+
 pub struct Bridge {
     canvas: web_sys::HtmlCanvasElement,
     current_element: web_sys::Element,
@@ -49,8 +53,8 @@ impl Bridge {
         };
         Ok(Self {
             canvas,
-            current_element: find("midi-evil-current")?,
-            live_element: find("midi-evil-live")?,
+            current_element: find(CURRENT_ID)?,
+            live_element: find(LIVE_ID)?,
             text_entry: None,
             text_entry_name: None,
             current: String::new(),
@@ -59,6 +63,10 @@ impl Bridge {
             page_focus_was_in_editor: false,
             attributes: Vec::new(),
         })
+    }
+
+    pub fn canvas(&self) -> &web_sys::HtmlCanvasElement {
+        &self.canvas
     }
 
     /// Whether the page's focus is on the canvas or the text entry.
@@ -164,7 +172,7 @@ impl Bridge {
         entry.set_id(TEXT_ENTRY_ID);
         entry.remove_attribute("autofocus")?;
         entry.set_attribute("tabindex", "-1")?;
-        entry.set_attribute("aria-describedby", "midi-evil-current")?;
+        entry.set_attribute("aria-describedby", CURRENT_ID)?;
         entry.set_attribute("aria-hidden", "true")?;
         let guarded = entry.clone();
         let refuse_while_hidden = Closure::<dyn FnMut()>::new(move || {
