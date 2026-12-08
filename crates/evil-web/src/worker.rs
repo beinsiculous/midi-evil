@@ -50,6 +50,14 @@ thread_local! {
     static RENDERS: RefCell<Vec<Weak<RefCell<Job>>>> = const { RefCell::new(Vec::new()) };
     /// Every zip begun, so the page's leaving can end the ones between their worker's phases.
     static ZIPS: RefCell<Vec<Weak<RefCell<ZipMaking>>>> = const { RefCell::new(Vec::new()) };
+    /// Where this release's worker script is, settled when the workstation starts.
+    static SCRIPT_ADDRESS: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Settles where every worker of this page is made from; `midi_evil::worker_script_address`
+/// makes it from what the page names.
+pub fn set_script_address(address: String) {
+    SCRIPT_ADDRESS.set(address);
 }
 
 /// Renders in the page's workers, waking the application's context when each render ends.
@@ -1198,16 +1206,14 @@ impl Job {
     }
 }
 
-/// A module worker from this release's script, whose address carries the release, so a cache
-/// holding another release's script is never asked for this one.
+/// A module worker from this release's script, at the address settled when the workstation
+/// started.
 fn make_worker() -> Result<Worker, String> {
     let options = WorkerOptions::new();
     options.set_type(WorkerType::Module);
-    Worker::new_with_options(
-        &format!("./worker.js?{}", evil_render_worker::BUILD_IDENTITY),
-        &options,
-    )
-    .map_err(|error| describe(&error))
+    SCRIPT_ADDRESS
+        .with_borrow(|address| Worker::new_with_options(address, &options))
+        .map_err(|error| describe(&error))
 }
 
 /// The three listeners a job hears its worker through, each holding the job only weakly.

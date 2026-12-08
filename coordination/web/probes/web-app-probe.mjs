@@ -11,6 +11,8 @@
 //   node web-app-probe.mjs --url http://127.0.0.1:PORT/bundle/index.html \
 //       --gate-url http://127.0.0.1:PORT/gate/index.html --browser chromium \
 //       [--group matrix] [--rows nine-steps,held-key] [--shows-desktop] [--marker TEXT]
+//       [--site-url http://127.0.0.1:PORT/midi-evil/play/] [--worker-marker TEXT] [--site-control NAME]
+//       [--synth-sounds N]
 //
 // The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the sound's in
 // web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
@@ -23,7 +25,13 @@
 // fresh page, on the bundle it names: the visitor's (--url) or the gate's (--gate-url), which
 // opens the row's fixture by `?fixture=`. --shows-desktop adds `?shows=desktop` to every page
 // of the gate's bundle, as the absence walk's negative control asks; --marker is the text only
-// the gate's bundle compiles in. Keys are Playwright's, delivered to
+// the gate's bundle compiles in, and --worker-marker the text only the gate's worker does;
+// --synth-sounds is the library's count of factory synth sounds, which rows that say a sound's
+// place read; without it the probe reads the count from the list itself with
+// synth-sound-count.sh, as the gate does, so a row run directly says the same. The
+// site's rows, in web-app-site-rows.mjs, run on the site's own page (--site-url), the visitor's
+// bundle as the site serves it; --site-control names one of that file's negative controls, which
+// changes the site's page alone. Keys are Playwright's, delivered to
 // the page past the browser's own shortcut handling, so what a browser itself does with a chord —
 // open a dialog, go back, print — is never shown here: the rows that hand a chord to the browser
 // show that the application never received it, did nothing and wrote nothing, and that the
@@ -35,8 +43,10 @@
 // rather than failing it — and nothing was judged; a row that outlives its deadline fails, so a
 // hang never stands in for a result.
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 import { installAudioTap } from "./web-app-audio-tap.mjs";
@@ -46,6 +56,7 @@ import { installMidiStandIn } from "./web-app-midi-stand-in.mjs";
 import { PAGE_ROWS } from "./web-app-page-rows.mjs";
 import { PLAYING_ROWS, preflightTheTap } from "./web-app-playing-rows.mjs";
 import { RECOVER_ROWS } from "./web-app-recover-rows.mjs";
+import { SITE_CONTROLS, SITE_ROWS } from "./web-app-site-rows.mjs";
 import { SOUNDS_ROWS } from "./web-app-sounds-rows.mjs";
 import { FILES_ROWS } from "./web-app-files-rows.mjs";
 import { MADE_FILES_ROWS } from "./web-app-made-files-rows.mjs";
@@ -67,6 +78,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(RECOVER_ROWS).map(([name, row]) => [name, { group: "recover", bundle: "gate", ...row }]),
     ...Object.entries(ZIP_ROWS).map(([name, row]) => [name, { group: "zip", bundle: "gate", ...row }]),
     ...Object.entries(SOUNDS_ROWS).map(([name, row]) => [name, { group: "sounds", bundle: "gate", ...row }]),
+    ...Object.entries(SITE_ROWS).map(([name, row]) => [name, { group: "site", bundle: "site", ...row }]),
   ],
 );
 
@@ -81,8 +93,18 @@ const VIEWPORT = { width: 1440, height: 900 };
 
 class ToolingFailure extends Error {}
 
+// The library's count of factory synth sounds, read from the list by the script the gate uses.
+function synthSoundsFromTheList() {
+  const script = join(dirname(fileURLToPath(import.meta.url)), "synth-sound-count.sh");
+  try {
+    return Number(execFileSync(script, { encoding: "utf8" }).trim());
+  } catch (error) {
+    throw new ToolingFailure(`the count of synth sounds could not be read: ${error.message}`);
+  }
+}
+
 function parseArguments(argv) {
-  const settings = { url: null, gateUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, howThePageSaves: false, marker: null, groupSeconds: null, gateQuery: null, savesBy: null };
+  const settings = { url: null, gateUrl: null, siteUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, howThePageSaves: false, marker: null, workerMarker: null, groupSeconds: null, gateQuery: null, siteControl: null, synthSounds: null, savesBy: null };
   const switches = { "--shows-desktop": "showsDesktop", "--midi-sends-nothing": "midiSendsNothing", "--how-the-page-saves": "howThePageSaves" };
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
@@ -101,13 +123,24 @@ function parseArguments(argv) {
     else if (flag === "--marker") settings.marker = value;
     else if (flag === "--group-seconds") settings.groupSeconds = Number(value);
     else if (flag === "--gate-query") settings.gateQuery = value;
+    else if (flag === "--site-url") settings.siteUrl = value;
+    else if (flag === "--worker-marker") settings.workerMarker = value;
+    else if (flag === "--site-control") settings.siteControl = value;
+    else if (flag === "--synth-sounds") settings.synthSounds = Number(value);
     else throw new ToolingFailure(`unknown argument ${flag}`);
   }
   if (!settings.url || !["chromium", "firefox"].includes(settings.browser)) {
-    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--how-the-page-saves] [--marker TEXT]");
+    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--how-the-page-saves] [--marker TEXT] [--worker-marker TEXT] [--site-url URL] [--site-control NAME] [--synth-sounds N, read from the list when not given]");
   }
+  if (settings.synthSounds === null) settings.synthSounds = synthSoundsFromTheList();
   for (const row of settings.rows ?? []) {
     if (!ROWS[row]) throw new ToolingFailure(`no row named ${row}`);
+  }
+  if (settings.synthSounds !== null && !(settings.synthSounds > 0)) {
+    throw new ToolingFailure("--synth-sounds needs the library's count of synth sounds");
+  }
+  if (settings.siteControl && !SITE_CONTROLS[settings.siteControl]) {
+    throw new ToolingFailure(`no site control named ${settings.siteControl}`);
   }
   if (settings.group && !Object.values(ROWS).some((row) => row.group === settings.group)) {
     throw new ToolingFailure(`no group named ${settings.group}`);
@@ -133,6 +166,10 @@ function selectedRows(settings) {
 // row's query may differ by how the page saves, given as a function of it.
 export function rowUrl(settings, row, query = row.query) {
   if (typeof query === "function") query = query({ savesBy: settings.savesBy });
+  if (row.bundle === "site") {
+    if (!settings.siteUrl) throw new ToolingFailure("a row on the site's page needs --site-url");
+    return settings.siteUrl;
+  }
   if (row.bundle !== "gate" && !settings.showsDesktop) return settings.url;
   if (!settings.gateUrl) throw new ToolingFailure("a row on the gate's bundle needs --gate-url");
   const parts = [
@@ -540,6 +577,8 @@ async function runRow(engine, settings, name, log) {
     const standIn = definition.group === "midi" ? definition.standIn !== false : Boolean(definition.standIn);
     probe.midiStandIn = standIn ? { ...definition.standIn, sendsNothing: settings.midiSendsNothing } : null;
     probe.permissions = definition.permissions ?? null;
+    // A site control changes the site's page alone; a row of another group is never run under one.
+    probe.siteControl = definition.group === "site" && settings.siteControl ? SITE_CONTROLS[settings.siteControl] : null;
     probe.ToolingFailure = ToolingFailure;
     let timer;
     // A row that walks every stop several times says so by a deadline of its own.
@@ -592,7 +631,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["playing", "midi", "worker", "files", "recover", "zip", "sounds"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["page", "playing", "midi", "worker", "files", "recover", "zip", "sounds", "site"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,
@@ -618,7 +657,8 @@ async function main() {
     }
     if (ROWS[name].sitting) console.log(`   (the sitting's: ${ROWS[name].sitting})`);
     if (ROWS[name].userAgent) console.log(`   (as a Mac: ${ROWS[name].userAgent})`);
-    console.log(`   (on the ${ROWS[name].bundle === "gate" ? "gate's" : "visitor's"} bundle${ROWS[name].fixture ? `, from ${ROWS[name].fixture}.evil` : ""})`);
+    const served = { gate: "the gate's bundle", site: "the site's page, the visitor's bundle" }[ROWS[name].bundle] ?? "the visitor's bundle";
+    console.log(`   (on ${served}${ROWS[name].fixture ? `, from ${ROWS[name].fixture}.evil` : ""})`);
     const started = Date.now();
     const failures = await runRow(engine, settings, name, (line) => console.log(line));
     const seconds = Math.round((Date.now() - started) / 1000);

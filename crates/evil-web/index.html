@@ -9,7 +9,12 @@
 <!-- The keyboard notes and what is desktop-only are static text, there before the application
      has downloaded and there if it never starts. They are the browser build's own tables, so the
      block that holds them is written by a test in the midi-evil crate, which fails when this page
-     holds anything else; the rest of the page is its own. -->
+     holds anything else; the rest of the page is its own.
+
+     Everything between the shell's two markers below is the shell, the one source of the editor's
+     page: scripts/sync_web_bundle.sh cuts it into the bundle as shell.html, and a site page places
+     it under a heading of its own, with this heading's id and text, and styles it by its own
+     wrapper. So the shell carries no style and names nothing outside itself but the heading. -->
 <style>
   :root { color-scheme: dark; }
   /* The page never scrolls: Space, the arrows, Home and End belong to the editor. Sizes are in
@@ -36,6 +41,7 @@
      text; the notes give up their height before it does. A window too short for it gives the
      floor up before the current element or Leave the editor is pushed out of sight. */
   #midi-evil-canvas { display: block; width: 100%; flex: 1 1 auto; min-height: min(240px, 40vh); }
+  #midi-evil-canvas[hidden] { display: none; }
   /* Set apart from the canvas by a gap, never a line: a capture of a canvas whose height is
      fractional takes in the next pixel row. */
   #midi-evil-current-section { margin-top: 0.25rem; padding: 0 1rem; flex: none; }
@@ -49,11 +55,12 @@
 </head>
 <body>
 <h1 id="midi-evil-heading" tabindex="-1">MIDI Evil</h1>
+<!-- The shell begins. -->
 <button id="midi-evil-notes-toggle" type="button" aria-expanded="false"
         aria-controls="midi-evil-notes">Keyboard notes, and what is desktop-only</button>
 <section id="midi-evil-notes" tabindex="0" aria-label="Keyboard notes, and what is desktop-only" hidden>
 <p>A music workstation in the browser. Tab into the editor; what it has focused is written under it.
-The editor takes the keys below and no others, so every other chord stays the browser's.</p>
+The editor takes the keys below and no others, so every other chord stays the browser’s.</p>
 <!-- From here to the line that ends it, the library's test the_page_holds_the_notes_the_browser_build_writes writes this text from the browser's tables: change those, and paste what the test prints. -->
 <h2>Keyboard notes</h2>
 <h3>Anywhere</h3>
@@ -68,17 +75,17 @@ The editor takes the keys below and no others, so every other chord stays the br
 </ul>
 <h3>Song (the arranger)</h3>
 <ul>
-<li>Left: previous part, then the track's unique timeline</li>
+<li>Left: previous part, then the track’s unique timeline</li>
 <li>Right: next part</li>
 <li>Up: track above, at the same point in the song</li>
 <li>Down: track below, at the same point in the song</li>
-<li>Home: the track's unique timeline</li>
-<li>End: the track's last part</li>
+<li>Home: the track’s unique timeline</li>
+<li>End: the track’s last part</li>
 <li>Control+Left: moves the part a bar earlier</li>
 <li>Control+Right: moves the part a bar later</li>
 <li>Enter: opens it in the piano roll</li>
 <li>Delete: removes the part</li>
-<li>B: starts playback at the part's first bar</li>
+<li>B: starts playback at the part’s first bar</li>
 <li>I: reads the transport</li>
 </ul>
 <h3>Piano roll</h3>
@@ -105,8 +112,8 @@ The editor takes the keys below and no others, so every other chord stays the br
 <li>The Mixer</li>
 <li>The Synth view and its patch lab</li>
 <li>The Keyboard view</li>
-<li>The Pads view; a drum track's notes are edited in the piano roll</li>
-<li>The Notes view's automation lanes</li>
+<li>The Pads view; a drum track’s notes are edited in the piano roll</li>
+<li>The Notes view’s automation lanes</li>
 <li>Relinking the MIDI file a project was imported from</li>
 <li>Moving a window by its title bar</li>
 <li>Resizing the side panel</li>
@@ -122,11 +129,11 @@ The editor takes the keys below and no others, so every other chord stays the br
 <!-- The end of what the library's saving test writes. -->
 <h2>Tested in</h2>
 <p>Chromium and Firefox on Linux, with the Orca screen reader. Safari has not been tested, and a
-Mac's own shortcuts are not designed yet: Control is the command key on every system.</p>
+Mac’s own shortcuts are not designed yet: Control is the command key on every system.</p>
 </section>
 <span id="midi-evil-enter-first" class="visually-hidden" tabindex="0"></span>
 <canvas id="midi-evil-canvas" role="application" aria-label="MIDI Evil editor"
-        aria-describedby="midi-evil-current"></canvas>
+        aria-describedby="midi-evil-current" data-start="loading"></canvas>
 <section id="midi-evil-current-section" aria-label="Current">
   <p id="midi-evil-current">Loading the editor</p>
 </section>
@@ -134,14 +141,26 @@ Mac's own shortcuts are not designed yet: Control is the command key on every sy
 <span id="midi-evil-enter-last" class="visually-hidden" tabindex="0"></span>
 <button id="midi-evil-leave" type="button">Leave the editor</button>
 <script>
-  // The notes open and close without the application, which may still be downloading.
-  const notesToggle = document.getElementById("midi-evil-notes-toggle");
-  const notes = document.getElementById("midi-evil-notes");
-  notesToggle.addEventListener("click", () => {
-    notes.hidden = !notes.hidden;
-    notesToggle.setAttribute("aria-expanded", String(!notes.hidden));
-  });
+  // In a block, so its names are not the page's: the shell shares a page with a site's scripts.
+  {
+    // The notes open and close without the application, which may still be downloading.
+    const notesToggle = document.getElementById("midi-evil-notes-toggle");
+    const notes = document.getElementById("midi-evil-notes");
+    notesToggle.addEventListener("click", () => {
+      notes.hidden = !notes.hidden;
+      notesToggle.setAttribute("aria-expanded", String(!notes.hidden));
+    });
+    // A start that failed, whoever ended it, leaves nothing inert in the Tab order: the editor and
+    // the stops around it are hidden, and the notes and the reason stay.
+    const canvas = document.getElementById("midi-evil-canvas");
+    const editor = ["midi-evil-enter-first", "midi-evil-canvas", "midi-evil-enter-last", "midi-evil-leave"];
+    new MutationObserver(() => {
+      if (canvas.dataset.start !== "failed") return;
+      for (const id of editor) document.getElementById(id).hidden = true;
+    }).observe(canvas, { attributes: true, attributeFilter: ["data-start"] });
+  }
 </script>
+<!-- The shell ends. -->
 <script type="module">
   // A module that cannot be fetched or compiled is reported the way the entry reports its own
   // failure to start, rather than left to whichever channel the browser picks for a rejection.

@@ -1,6 +1,6 @@
 # The native gate's rows for the arranger by keyboard, the track panel, the file commands, every
 # command's announced outcome and the record's nine steps. Sourced by native-gate.sh, whose run,
-# run_with, reach_roll, fixtures and failed it uses; it is not run on its own. A row that
+# run_with, reach_roll, fixtures, synth_sounds and failed it uses; it is not run on its own. A row that
 # only presses starts with F6, so that it waits, as every key does, for the window to have focus:
 # a window without it may not draw the frame an outcome is announced in.
 
@@ -19,10 +19,10 @@ run_with clean "Nine steps, 1 to 8: a new project, add an instrument, discover t
     --key ctrl+n --expect-announcement "New project, 1 track." \
     --press "Add a synth track" \
     --expect-announcement "Added Track 2, a synth track with the Lead sound." \
-    --expect-node "Sound: Lead, 7 of 66 synth sounds" \
+    --expect-node "Sound: Lead, 7 of $synth_sounds synth sounds" \
     --key F6 --expect-region Toolbar \
-    --key alt+Right --expect-announcement " 8 of 66 synth sounds" \
-    --key alt+Left --expect-announcement "Lead, 7 of 66 synth sounds" \
+    --key alt+Right --expect-announcement " 8 of $synth_sounds synth sounds" \
+    --key alt+Left --expect-announcement "Lead, 7 of $synth_sounds synth sounds" \
     --press "PIANO ROLL" --key F6 --key F6 --expect "Piano roll, empty" --expect-region Editor \
     --key Enter --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100" \
     --expect-announcement "Added." \
@@ -119,9 +119,9 @@ run_with clean "Track panel: rename, mute, re-assign a sound, each said once" \
     --key F6 --expect-region Toolbar --focus "Track name" --key x --expect-announcement-count "Renamed:0" \
     --key Tab --expect-announcement "Renamed Clean to " \
     --press "Mute track" --expect-announcement "muted." \
-    --expect-node "Sound: Lead, 7 of 66 synth sounds" \
+    --expect-node "Sound: Lead, 7 of $synth_sounds synth sounds" \
     --press "Mute track" --expect-announcement "unmuted." \
-    --press "Sound: Lead, 7 of 66 synth sounds; opens the sound library" \
+    --press "Sound: Lead, 7 of $synth_sounds synth sounds; opens the sound library" \
     --expect-announcement "The Sound library window is open" \
     --press "Bass   ·   FACTORY" --expect-announcement " assigned to " \
     --expect-node "Sound: Bass, "

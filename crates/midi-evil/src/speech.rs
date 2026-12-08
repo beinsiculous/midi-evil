@@ -361,6 +361,18 @@ pub fn hand_over_failed(reason: &str) -> String {
     format!("the sound could not be handed to the browser's audio: {reason}")
 }
 
+/// What a page says in place of the editor when the workstation could not start on it, with the
+/// reason.
+pub fn start_failure(reason: &str) -> String {
+    format!("MIDI Evil did not start: {reason}")
+}
+
+/// Why a page whose named bundle address is not a directory's cannot start: every file of the
+/// bundle is found by adding its name to that address.
+pub fn bundle_base_without_slash(base: &str) -> String {
+    format!("the bundle address the page names, {base}, does not end in a slash")
+}
+
 /// What a take says whenever it goes on without its preview, whatever the reason: the take is
 /// not lost with the sound, and saying only that the preview failed would leave a person to
 /// guess whether the take did.

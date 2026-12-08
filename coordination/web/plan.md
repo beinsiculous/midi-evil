@@ -5277,7 +5277,7 @@ What the building changed in this section:
   and its control. The gate's script counts eighty-eight controls in each browser,
   unconfirmed by any whole run.
 
-### W6 — the site page `/midi-evil/play/` — settled 2026-12-07
+### W6 — the site page `/midi-evil/play/` — DONE 2026-12-08
 
 Part: MIDI Evil and Studio. Issues: midi-evil#9 (W6), #23 (the inventory's failing lines),
 #50 (the deferred gates). Two repositories: `midi-evil` (the bundle, its sync, the gates) and
@@ -5457,6 +5457,43 @@ insiculous_web (read its `CLAUDE.md` and README first; its rules win there):
   keeps an inline script arriving through `set:html`; whether headless Chromium on the
   site's CI gives WebGL2 with the flags it has.
 Each is reported with what was done; a decision that cannot hold stops the batch.
+
+#### Landed — 2026-12-08
+
+- **Commits.** midi-evil `cafa306` (merged `129d36c`); the site `70888a5` (merged `a460c84`),
+  then the site's shipped lines after the sitting. The bundle is `midi-evil/v1`, record
+  `157d05fe6e791f852f6dad2d67516c428536c9a6998ee37d6ac6bf38bc233fa5`, build identity
+  `midi-evil-build-06bafa1c17f8d9fce6f2e8d688970dd7`; frozen trees `eddb48f6` (midi-evil) and
+  `d333b64b` (the site).
+- **The whole web gate** ran once, both browsers, thirteen groups, 17,824 s, on the tree before
+  review: every row held and all 182 controls (91 a browser, the count confirmed) failed as
+  they must, but for `long-release-many-tracks` in Firefox — the 73 admitted tracks are heard
+  at 123 s there, the worker at 757 MiB of an estimated 1012. The bound holds; the row's wait
+  is 180 s and the slow render is filed. After review's ten fixes the page, matrix, sounds and
+  site groups were rerun in both browsers and held with their 52 controls. The whole gate was
+  not rerun on the committed tree.
+- **The native gate** passed, every sequence, on `jesse` at `6d7d26d`, before this batch's
+  changes to the application crate (a start's failure sentence, the worker's address); it was
+  not rerun on them. Compatibility was not run: no shared crate changed.
+- **The site**: `npm run verify`, whole, on the first commit and again on the shipped lines.
+- **The sitting**: Jesse, 2026-12-08, the site's preview of the committed build, passed
+  (unitemised).
+- **D12's inventory.** The browser shows Song and Notes; every line of
+  `w-a2-inventory.md` that is shown has a row in a group that held in this run, and its
+  failing count is 0. Held back and listed on the page as desktop-only: the Mixer, the Synth
+  view, the Keyboard view, the Pads view, the Notes view's automation lanes, relinking a MIDI
+  file, moving a window by its title bar, resizing the side panel — each filed. The site group
+  asserts on the shipped bundle that no gate query changes anything and no gate marker is
+  present, and that Play's render runs in a worker started from the bundle.
+- **Review.** Plan rounds 99 and 100 (30 findings); code round 101 (codex, deepseek, gemini:
+  12 findings, 11 accepted). The fixes after round 101 had no second round; each has a test.
+- **Departures.** Versioned directories stand in for names hashed by content. The start's
+  deadline was not made settable for a row; a unit test of the timer and a real-time row hold
+  it. The page was noindex and unlinked until the sitting.
+- **Not done, filed.** Six rows of the deferred gates (four need a control in the platform's
+  estimate; `kept-voices-long-release` needs a seam in a shared crate;
+  `take-ended-over-the-limit` cannot fail on the page). Safari. Relink MIDI… in the browser.
+  The spike branch and its harness, kept until this shipped, can now go.
 
 #### Not in this batch
 

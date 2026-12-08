@@ -227,6 +227,9 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 99 | W6 draft 1 (plan) | deepseek | 13 | 12 | 1 | 0 | the gate's rows re-aimed at the site read a 404 as no marker found | a stale shell: the second copy was removed rather than checked |
 | 99 | W6 draft 1 (plan) | gemini | 9 | 9 | 0 | 0 | the fragment's contract contradicted itself: an attribute inside a cut that had to stay byte for byte | shipped claims committed before the sitting |
 | 100 | W6 draft 2, the last look (plan) | codex | 3 | 3 | 0 | 0 | a start that finishes after the loader's deadline runs behind the failure screen | the site's bundle not bound to the tree the gate froze |
+| 101 | W6 code, two repositories | codex | 4 | 4 | 0 | 0 | a tab opened in the background draws no frame, so the loader's deadline declared a healthy start failed | a reservation manifest that cannot be read counted as not reserved |
+| 101 | W6 code, two repositories | deepseek | 5 | 4 | 0 | 1 | the page group now plays and was not preflighted for the tap | rebutted: Firefox's own console line for a refused import, which the run in Firefox did not show |
+| 101 | W6 code, two repositories | gemini | 3 | 3 | 0 | 0 | the loader returned silently when the page named no bundle | the shell test tripping on a staging directory |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
