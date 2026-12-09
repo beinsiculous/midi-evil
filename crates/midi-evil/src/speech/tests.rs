@@ -53,11 +53,11 @@ fn a_shared_pattern_counts_from_the_pattern_and_an_edit_says_how_far_it_reaches(
     let origin = Origin::Pattern { sharing_parts: 3 };
     let note = note_at(62, 960, 480);
     assert_eq!(
-        roll_name(Some(&note), 1, COMMON_TIME, origin),
+        roll_name(Some(&note), 1, 1, COMMON_TIME, origin),
         "Piano roll, D 4, pattern bar 1 beat 3, 1 beat, velocity 100"
     );
     assert_eq!(
-        describe_outcome(Outcome::Deleted, origin).as_deref(),
+        describe_outcome(Outcome::Deleted { count: 1 }, origin).as_deref(),
         Some("Removed from 3 parts.")
     );
     assert_eq!(
@@ -72,17 +72,42 @@ fn a_shared_pattern_counts_from_the_pattern_and_an_edit_says_how_far_it_reaches(
 }
 
 #[test]
+fn several_selected_notes_are_counted_in_the_name_and_in_what_was_removed() {
+    let note = note_at(60, 0, 480);
+    assert_eq!(
+        roll_name(Some(&note), 5, 12, COMMON_TIME, Origin::Song),
+        "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100, 5 notes selected"
+    );
+    assert_eq!(
+        describe_outcome(Outcome::Deleted { count: 5 }, Origin::Song).as_deref(),
+        Some("Removed 5 notes.")
+    );
+    assert_eq!(
+        describe_outcome(
+            Outcome::Deleted { count: 5 },
+            Origin::Pattern { sharing_parts: 3 }
+        )
+        .as_deref(),
+        Some("Removed 5 notes from 3 parts.")
+    );
+    assert_eq!(
+        describe_outcome(Outcome::Deleted { count: 1 }, Origin::Song).as_deref(),
+        Some("Removed.")
+    );
+}
+
+#[test]
 fn the_name_carries_state_only_and_never_an_outcome() {
     let note = note_at(60, 0, 480);
     assert_eq!(
-        roll_name(None, 0, COMMON_TIME, Origin::Song),
+        roll_name(None, 0, 0, COMMON_TIME, Origin::Song),
         "Piano roll, empty"
     );
     assert_eq!(
-        roll_name(None, 4, COMMON_TIME, Origin::Song),
+        roll_name(None, 0, 4, COMMON_TIME, Origin::Song),
         "Piano roll, no note selected"
     );
-    let name = roll_name(Some(&note), 1, COMMON_TIME, Origin::Song).to_lowercase();
+    let name = roll_name(Some(&note), 1, 1, COMMON_TIME, Origin::Song).to_lowercase();
     for word in [
         "deleted", "removed", "already", "added", "cannot", "nothing",
     ] {
@@ -101,11 +126,13 @@ fn every_outcome_that_changes_no_note_has_words_of_its_own() {
         Outcome::AlreadyAtEnd,
         Outcome::AlreadyShortest,
         Outcome::AlreadyLongest,
+        Outcome::AlreadyAllSelected,
         Outcome::NoRoom,
         Outcome::NoSelection,
         Outcome::Empty,
         Outcome::Cleared,
         Outcome::SelectionReset,
+        Outcome::SelectionNarrowed,
     ] {
         assert!(
             describe_outcome(outcome, Origin::Song).is_some(),
@@ -308,9 +335,8 @@ fn the_key_help_names_every_chord_of_the_model_with_the_platform_command_key() {
                 ChordModifier::None => key.name().to_owned(),
                 ChordModifier::Shift => format!("Shift+{}", key.name()),
                 ChordModifier::Command => format!("{command_key}+{}", key.name()),
-                ChordModifier::CommandShift | ChordModifier::Alt => {
-                    unreachable!("the roll binds no {modifier:?} chord")
-                }
+                ChordModifier::CommandShift => format!("{command_key}+Shift+{}", key.name()),
+                ChordModifier::Alt => unreachable!("the roll binds no Alt chord"),
             };
             assert!(help.contains(&chord), "{chord:?} missing from {help:?}");
         }

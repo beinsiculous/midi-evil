@@ -1,15 +1,19 @@
-//! The roll's cursor: an identity, not a guess. Notes have no ids, and no comparison of the list
-//! before and after can tell a note from its twin, so the cursor is kept by whoever changes the
-//! list. The roll's own edits set it; undo restores it; a change of what is edited clears it;
-//! and only a change nobody accounted for — a whole-sequence operation, a take — is followed by
-//! value, under rules strict enough that it never lands on a different note.
+//! The roll's selection: identities, not guesses. Notes have no ids, and no comparison of the
+//! list before and after can tell a note from its twin, so the selection is kept by whoever
+//! changes the list. The roll's own edits set it; undo restores it; a change of what is edited
+//! clears it; and only a change nobody accounted for — a whole-sequence operation, a take — is
+//! followed by value, under rules strict enough that it never lands on a different note.
+
+use std::collections::HashMap;
 
 use evil_project::Note;
 
-/// What the roll is editing. A cursor is never compared across a different one.
+use super::edits::Selection;
+
+/// What the roll is editing. A selection is never compared across a different one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SequenceContext {
-    /// Counts documents opened, imported or started, so a cursor never survives into another.
+    /// Counts documents opened, imported or started, so a selection never survives into another.
     pub document: u64,
     pub track: usize,
     pub part: Option<usize>,
@@ -17,87 +21,116 @@ pub struct SequenceContext {
     pub pattern: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Cursor {
-    context: SequenceContext,
-    index: usize,
-}
-
-/// What reconciling the cursor with the notes found.
+/// What reconciling the selection with the notes found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reconciled {
     Unchanged,
     Followed,
-    /// The cursor was cleared by something other than the person's own selection.
+    /// Of several selected notes only the cursor's could be found again, and it alone is
+    /// selected now.
+    Narrowed,
+    /// The selection was cleared by something other than the person's own choice.
     Reset,
 }
 
-/// The cursor and the notes as the cursor last knew them.
+/// A selection after a change the roll did not make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Followed {
+    /// Every selected note, where it now is.
+    Whole(Selection),
+    /// The cursor's note alone: another selected note could not be proved the same note.
+    CursorOnly(Selection),
+    /// Not even the cursor's note could be.
+    Lost,
+}
+
+/// The selection and the notes as it last knew them.
 #[derive(Debug, Default)]
 pub struct CursorKeeper {
-    cursor: Option<Cursor>,
+    /// Never an empty selection: no selection is `None`.
+    kept: Option<(SequenceContext, Selection)>,
     seen: Option<(SequenceContext, Vec<Note>)>,
 }
+
+static NO_SELECTION: Selection = Selection::none();
 
 impl CursorKeeper {
     /// The cursor's index, only within the context it was set in.
     pub fn index(&self, context: SequenceContext) -> Option<usize> {
-        self.cursor
-            .filter(|cursor| cursor.context == context)
-            .map(|cursor| cursor.index)
+        self.selection(context).cursor()
     }
 
-    /// Sets the cursor after an edit the roll made itself, and takes the notes as they now are.
-    pub fn set(&mut self, context: SequenceContext, index: Option<usize>, notes: &[Note]) {
-        self.cursor = index
-            .filter(|&index| index < notes.len())
-            .map(|index| Cursor { context, index });
+    /// The selection, only within the context it was set in.
+    pub fn selection(&self, context: SequenceContext) -> &Selection {
+        match &self.kept {
+            Some((kept_context, selection)) if *kept_context == context => selection,
+            _ => &NO_SELECTION,
+        }
+    }
+
+    /// Sets the selection after an edit the roll made itself, and takes the notes as they now
+    /// are.
+    pub fn set_selection(
+        &mut self,
+        context: SequenceContext,
+        selection: Selection,
+        notes: &[Note],
+    ) {
+        let selection = selection.within(notes.len());
+        self.kept = (!selection.is_empty()).then_some((context, selection));
         self.seen = Some((context, notes.to_vec()));
     }
 
-    /// The person chose another track, part or document: no cursor, and nothing to say.
+    /// The person chose another track, part or document: no selection, and nothing to say.
     pub fn clear(&mut self) {
-        self.cursor = None;
+        self.kept = None;
         self.seen = None;
     }
 
-    /// Finds the cursor's note again after a change the roll did not make. Call it before the
-    /// cursor's index is used in a frame; it is cheap when nothing changed.
+    /// Finds the selected notes again after a change the roll did not make. Call it before the
+    /// selection is used in a frame; it is cheap when nothing changed.
     pub fn reconcile(&mut self, context: SequenceContext, notes: &[Note]) -> Reconciled {
-        let result = match (self.cursor, &self.seen) {
+        let result = match (self.kept.take(), &self.seen) {
             (None, _) => Reconciled::Unchanged,
-            (Some(cursor), _) if cursor.context != context => {
-                self.cursor = None;
-                let same_selection = cursor.context.document == context.document
-                    && cursor.context.track == context.track
-                    && cursor.context.part == context.part;
-                if same_selection {
+            (Some((kept_context, _)), _) if kept_context != context => {
+                let same_place = kept_context.document == context.document
+                    && kept_context.track == context.track
+                    && kept_context.part == context.part;
+                if same_place {
                     Reconciled::Reset
                 } else {
                     Reconciled::Unchanged
                 }
             }
-            (Some(_), Some((seen_context, seen_notes)))
+            (Some(kept), Some((seen_context, seen_notes)))
                 if *seen_context == context && seen_notes.as_slice() == notes =>
             {
+                self.kept = Some(kept);
                 Reconciled::Unchanged
             }
-            (Some(cursor), Some((seen_context, seen_notes))) if *seen_context == context => {
-                match follow(seen_notes, cursor.index, notes) {
-                    Some(index) => {
-                        self.cursor = Some(Cursor { context, index });
+            (Some((_, selection)), Some((seen_context, seen_notes)))
+                if *seen_context == context =>
+            {
+                match followed(seen_notes, &selection, notes) {
+                    Followed::Whole(selection) => {
+                        self.kept = Some((context, selection));
                         Reconciled::Followed
                     }
-                    None => {
-                        self.cursor = None;
-                        Reconciled::Reset
+                    Followed::CursorOnly(selection) => {
+                        self.kept = Some((context, selection));
+                        Reconciled::Narrowed
                     }
+                    Followed::Lost => Reconciled::Reset,
                 }
             }
-            (Some(cursor), _) if cursor.index < notes.len() => Reconciled::Unchanged,
-            (Some(_), _) => {
-                self.cursor = None;
-                Reconciled::Reset
+            (Some((_, selection)), _) => {
+                let selection = selection.within(notes.len());
+                if selection.is_empty() {
+                    Reconciled::Reset
+                } else {
+                    self.kept = Some((context, selection));
+                    Reconciled::Unchanged
+                }
             }
         };
         if self.seen.as_ref().is_none_or(|(seen_context, seen_notes)| {
@@ -109,36 +142,90 @@ impl CursorKeeper {
     }
 }
 
-/// Where a note is after a whole-sequence change that may re-sort the list. It follows only a
-/// note that was unique by value before and occurs once after; failing that, when the count is
-/// unchanged, a note unique by start and pitch on both sides (Clean overlaps shortens the notes
-/// it re-sorts). Anything else is `None`: the cursor is cleared rather than land on a twin.
-pub fn follow(before: &[Note], index: usize, after: &[Note]) -> Option<usize> {
-    let note = *before.get(index)?;
-    let equal_before = before.iter().filter(|other| **other == note).count();
-    let equal_after: Vec<usize> = positions(after, |other| *other == note);
-    if equal_before == 1 && equal_after.len() == 1 {
-        return equal_after.first().copied();
+/// The selection after a change the roll did not make: every selected note where it now is, when
+/// each can be proved the same note; the cursor's note alone when only it can; nothing when the
+/// cursor's cannot.
+pub fn followed(before: &[Note], selection: &Selection, after: &[Note]) -> Followed {
+    let found = follow_all(before, selection.notes(), after);
+    let now_at = |index: usize| {
+        let place = selection.notes().binary_search(&index).ok()?;
+        found[place]
+    };
+    let Some(cursor) = selection.cursor().and_then(now_at) else {
+        return Followed::Lost;
+    };
+    if found.iter().any(Option::is_none) {
+        return Followed::CursorOnly(Selection::one(cursor));
     }
-    if before.len() != after.len() {
-        return None;
-    }
-    let same_onset =
-        |other: &Note| other.start_tick == note.start_tick && other.pitch == note.pitch;
-    let onset_before = before.iter().filter(|other| same_onset(other)).count();
-    match positions(after, same_onset).as_slice() {
-        [index] if onset_before == 1 => Some(*index),
-        _ => None,
-    }
+    let anchor = selection.anchor().and_then(now_at).unwrap_or(cursor);
+    Followed::Whole(Selection::extended(
+        anchor,
+        cursor,
+        found.iter().copied().flatten(),
+    ))
 }
 
-fn positions(notes: &[Note], matches: impl Fn(&Note) -> bool) -> Vec<usize> {
-    notes
+/// Where notes are after a whole-sequence change that may re-sort the list. It follows only a
+/// note that was unique by value before and occurs once after; failing that, when the count is
+/// unchanged, a note unique by start and pitch on both sides (Clean overlaps shortens the notes
+/// it re-sorts). Anything else is `None`: a selection is dropped rather than land on a twin.
+/// Every index is answered from one pass over each list: asked note by note, a selection of
+/// every note of a long track would scan both lists once for each of them.
+fn follow_all(before: &[Note], indices: &[usize], after: &[Note]) -> Vec<Option<usize>> {
+    let value = |note: &Note| {
+        (
+            note.start_tick,
+            note.pitch,
+            note.duration_ticks,
+            note.velocity,
+        )
+    };
+    let onset = |note: &Note| (note.start_tick, note.pitch);
+    let values_before = occurrences(before.iter().map(value));
+    let values_after = occurrences(after.iter().map(value));
+    let onsets_before = occurrences(before.iter().map(onset));
+    let onsets_after = occurrences(after.iter().map(onset));
+    let once = |occurrence: Option<&Occurrence>| {
+        occurrence
+            .filter(|occurrence| occurrence.count == 1)
+            .map(|occurrence| occurrence.last_index)
+    };
+    indices
         .iter()
-        .enumerate()
-        .filter(|(_, note)| matches(note))
-        .map(|(index, _)| index)
+        .map(|&index| {
+            let note = before.get(index)?;
+            let by_value = once(values_before.get(&value(note)))
+                .and_then(|_| once(values_after.get(&value(note))));
+            by_value.or_else(|| {
+                if before.len() != after.len() {
+                    return None;
+                }
+                once(onsets_before.get(&onset(note)))
+                    .and_then(|_| once(onsets_after.get(&onset(note))))
+            })
+        })
         .collect()
+}
+
+/// How often a key occurs in a list, and where it occurred last.
+struct Occurrence {
+    count: usize,
+    last_index: usize,
+}
+
+fn occurrences<Key: std::hash::Hash + Eq>(
+    keys: impl Iterator<Item = Key>,
+) -> HashMap<Key, Occurrence> {
+    let mut occurrences = HashMap::new();
+    for (index, key) in keys.enumerate() {
+        let occurrence = occurrences.entry(key).or_insert(Occurrence {
+            count: 0,
+            last_index: index,
+        });
+        occurrence.count += 1;
+        occurrence.last_index = index;
+    }
+    occurrences
 }
 
 #[cfg(test)]
@@ -151,6 +238,16 @@ mod tests {
         part: None,
         pattern: None,
     };
+
+    fn follow(before: &[Note], index: usize, after: &[Note]) -> Option<usize> {
+        follow_all(before, &[index], after)[0]
+    }
+
+    impl CursorKeeper {
+        fn set(&mut self, context: SequenceContext, index: Option<usize>, notes: &[Note]) {
+            self.set_selection(context, Selection::of_cursor(index), notes);
+        }
+    }
 
     fn note_at(pitch: u8, start_tick: u64, duration_ticks: u64) -> Note {
         Note {
@@ -234,5 +331,62 @@ mod tests {
         let other_track = SequenceContext { track: 1, ..part };
         assert_eq!(keeper.reconcile(other_track, &notes), Reconciled::Unchanged);
         assert_eq!(keeper.index(other_track), None);
+    }
+
+    #[test]
+    fn a_selection_is_followed_whole_or_falls_back_to_its_cursor_or_is_reset() {
+        let high = note_at(72, 120, 120);
+        let middle = note_at(71, 120, 240);
+        let low = note_at(60, 0, 480);
+        let mut keeper = CursorKeeper::default();
+        keeper.set_selection(CONTEXT, Selection::of(1, [0, 1]), &[high, middle, low]);
+
+        let re_sorted = [low, middle, high];
+        assert_eq!(keeper.reconcile(CONTEXT, &re_sorted), Reconciled::Followed);
+        assert_eq!(keeper.selection(CONTEXT).notes(), [1, 2]);
+        assert_eq!(keeper.index(CONTEXT), Some(1));
+
+        // A twin of a selected note that is not the cursor's: only the cursor's can be proved.
+        let twinned = [low, middle, high, high];
+        assert_eq!(keeper.reconcile(CONTEXT, &twinned), Reconciled::Narrowed);
+        assert_eq!(keeper.selection(CONTEXT), &Selection::one(1));
+
+        keeper.set_selection(CONTEXT, Selection::of(1, [1, 2]), &re_sorted);
+        assert_eq!(keeper.reconcile(CONTEXT, &[low, high]), Reconciled::Reset);
+        assert!(keeper.selection(CONTEXT).is_empty());
+    }
+
+    #[test]
+    fn a_selection_is_only_ever_read_in_the_context_it_was_made_in() {
+        let notes = vec![note_at(60, 0, 480), note_at(62, 480, 480)];
+        let mut keeper = CursorKeeper::default();
+        keeper.set_selection(CONTEXT, Selection::of(0, [0, 1]), &notes);
+        let other_track = SequenceContext {
+            track: 1,
+            ..CONTEXT
+        };
+        assert!(keeper.selection(other_track).is_empty());
+        assert_eq!(keeper.selection(CONTEXT).len(), 2);
+        keeper.set_selection(CONTEXT, Selection::of(0, [0, 5]), &notes);
+        assert!(
+            keeper.selection(CONTEXT).is_empty(),
+            "an index past the notes is a selection made for other notes"
+        );
+    }
+
+    #[test]
+    fn every_note_of_a_long_list_is_followed_through_a_re_sort_in_one_pass() {
+        let before: Vec<Note> = (0..20_000u64)
+            .map(|index| note_at((index % 100) as u8, index * 10, 5))
+            .collect();
+        let after: Vec<Note> = before.iter().rev().copied().collect();
+        let every_index: Vec<usize> = (0..before.len()).collect();
+        let found = follow_all(&before, &every_index, &after);
+        assert!(
+            found
+                .iter()
+                .enumerate()
+                .all(|(index, now_at)| *now_at == Some(before.len() - 1 - index))
+        );
     }
 }

@@ -130,14 +130,30 @@ pub fn quantize_notes(
     selected: Option<usize>,
     length_ticks: Option<u64>,
 ) -> Result<(), Error> {
+    quantize_selected_notes(
+        sequence,
+        grid_ticks,
+        selected.as_ref().map(std::slice::from_ref),
+        length_ticks,
+    )
+}
+
+/// Snaps the starts and lengths of the selected notes, or of every note, to a straight grid.
+pub fn quantize_selected_notes(
+    sequence: &mut (impl EventSequence + ?Sized),
+    grid_ticks: u64,
+    selected: Option<&[usize]>,
+    length_ticks: Option<u64>,
+) -> Result<(), Error> {
     if grid_ticks == 0 {
         return Err(invalid("quantize grid must be greater than zero"));
     }
+    let membership = Membership::of(selected, sequence.notes().len());
     let updates: Result<Vec<_>, Error> = sequence
         .notes()
         .iter()
         .enumerate()
-        .filter(|(index, _)| selected.is_none_or(|selected| selected == *index))
+        .filter(|(index, _)| membership.holds(*index))
         .map(|(index, note)| {
             let start_tick =
                 note.start_tick.saturating_add(grid_ticks / 2) / grid_ticks * grid_ticks;
@@ -211,11 +227,12 @@ pub fn quantize_notes_advanced(
     length_ticks: Option<u64>,
 ) -> Result<(), Error> {
     let step_ticks = settings.step_ticks_f64(ticks_per_quarter)?;
+    let membership = Membership::of(selected, sequence.notes().len());
     let updates: Result<Vec<_>, Error> = sequence
         .notes()
         .iter()
         .enumerate()
-        .filter(|(index, _)| is_selected(*index, selected))
+        .filter(|(index, _)| membership.holds(*index))
         .map(|(index, note)| {
             let approx_step = (note.start_tick as f64 / step_ticks).floor().max(0.0) as u64;
             let mut best_target = swung_grid_tick(approx_step, step_ticks, settings.swing);
@@ -288,15 +305,16 @@ pub fn transpose_selected_notes(
     selected: Option<&[usize]>,
 ) -> Result<(), Error> {
     let notes = sequence.notes_mut();
+    let membership = Membership::of(selected, notes.len());
     if notes.iter().enumerate().any(|(index, note)| {
-        is_selected(index, selected) && !(0..=127).contains(&(i16::from(note.pitch) + semitones))
+        membership.holds(index) && !(0..=127).contains(&(i16::from(note.pitch) + semitones))
     }) {
         return Err(invalid(
             "transpose would move a note outside the MIDI range",
         ));
     }
     for (index, note) in notes.iter_mut().enumerate() {
-        if is_selected(index, selected) {
+        if membership.holds(index) {
             note.pitch = (i16::from(note.pitch) + semitones) as u8;
         }
     }
@@ -312,8 +330,9 @@ pub fn set_notes_velocity(
         return Err(invalid("note velocity must be between 1 and 127"));
     }
     let mut updated = 0;
+    let membership = Membership::of(selected, sequence.notes().len());
     for (index, note) in sequence.notes_mut().iter_mut().enumerate() {
-        if is_selected(index, selected) {
+        if membership.holds(index) {
             note.velocity = velocity;
             updated += 1;
         }
@@ -330,8 +349,9 @@ pub fn scale_notes_velocity(
         return Err(invalid("velocity scale factor must be finite and >= 0"));
     }
     let mut updated = 0;
+    let membership = Membership::of(selected, sequence.notes().len());
     for (index, note) in sequence.notes_mut().iter_mut().enumerate() {
-        if is_selected(index, selected) {
+        if membership.holds(index) {
             note.velocity = (f32::from(note.velocity) * factor)
                 .round()
                 .clamp(1.0, 127.0) as u8;
@@ -351,8 +371,9 @@ pub fn ramp_notes_velocity(
         return Err(invalid("velocity ramp endpoints must be between 1 and 127"));
     }
     let notes = sequence.notes_mut();
+    let membership = Membership::of(selected, notes.len());
     let mut targets: Vec<usize> = (0..notes.len())
-        .filter(|index| is_selected(*index, selected))
+        .filter(|index| membership.holds(*index))
         .collect();
     if targets.is_empty() {
         return Ok(0);
@@ -509,8 +530,28 @@ pub fn clear_midi_controller(
     original_len - controllers.len()
 }
 
-fn is_selected(index: usize, selected: Option<&[usize]>) -> bool {
-    selected.is_none_or(|indices| indices.contains(&index))
+/// Which notes an operation acts on: every note, or the selected ones. Built once per operation,
+/// because scanning the selected indices for each note makes a large selection quadratic.
+struct Membership(Option<Vec<bool>>);
+
+impl Membership {
+    fn of(selected: Option<&[usize]>, note_count: usize) -> Self {
+        Self(selected.map(|indices| {
+            let mut members = vec![false; note_count];
+            for &index in indices {
+                if let Some(member) = members.get_mut(index) {
+                    *member = true;
+                }
+            }
+            members
+        }))
+    }
+
+    fn holds(&self, index: usize) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|members| members.get(index).copied().unwrap_or(false))
+    }
 }
 
 fn swung_grid_tick(step: u64, step_ticks: f64, swing: f32) -> u64 {
@@ -589,6 +630,42 @@ mod tests {
         assert_eq!(track.notes[1].start_tick, 130);
         quantize_notes(&mut track, 120, None, Some(1920)).unwrap();
         assert_eq!(track.notes[1].start_tick, 120);
+    }
+
+    #[test]
+    fn quantize_and_transpose_reach_several_selected_notes_and_no_others() {
+        let mut track = Track {
+            notes: vec![note(60, 10, 20), note(62, 130, 20), note(64, 250, 20)],
+            ..Track::default()
+        };
+        quantize_selected_notes(&mut track, 120, Some(&[0, 2]), None).unwrap();
+        let starts: Vec<u64> = track.notes.iter().map(|note| note.start_tick).collect();
+        assert_eq!(starts, [0, 130, 240]);
+        transpose_selected_notes(&mut track, 12, Some(&[2, 0])).unwrap();
+        let pitches: Vec<u8> = track.notes.iter().map(|note| note.pitch).collect();
+        assert_eq!(pitches, [72, 62, 76]);
+        // An index past the end selects nothing, as it did when the indices were scanned.
+        transpose_selected_notes(&mut track, 1, Some(&[9])).unwrap();
+        assert_eq!(track.notes[0].pitch, 72);
+    }
+
+    #[test]
+    fn a_selection_of_every_note_of_a_large_track_is_transposed_and_quantized() {
+        let count = 50_000;
+        let mut track = Track {
+            notes: (0..count).map(|index| note(60, index * 7, 50)).collect(),
+            ..Track::default()
+        };
+        let every_note: Vec<usize> = (0..count as usize).collect();
+        transpose_selected_notes(&mut track, 1, Some(&every_note)).unwrap();
+        quantize_selected_notes(&mut track, 120, Some(&every_note), None).unwrap();
+        assert!(track.notes.iter().all(|note| note.pitch == 61));
+        assert!(
+            track
+                .notes
+                .iter()
+                .all(|note| note.start_tick.is_multiple_of(120) && note.duration_ticks == 120)
+        );
     }
 
     #[test]

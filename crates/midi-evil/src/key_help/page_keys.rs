@@ -5,7 +5,17 @@
 use eframe::egui;
 
 use super::{ChordModifier, Surface};
+use crate::piano_roll::edits::RollCommand;
 use crate::platform::Platform;
+
+/// What has focus, as far as the page's keys depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// A text being edited, or one that can only be read and selected.
+    Text,
+    Roll,
+    Elsewhere,
+}
 
 /// The modifiers a chord is pressed with, exactly: a page's key is held by the table only when
 /// these are the ones down.
@@ -82,19 +92,27 @@ fn text_entry_chords(system: egui::os::OperatingSystem) -> Vec<(Held, egui::Key)
 
 /// Every chord the application takes on this platform, for a page that must hand every other
 /// chord back to the browser: the application's own, the arranger's and the roll's, and, while a
-/// text field is being edited, the field's.
+/// text field is being edited, the field's. A roll chord a browser may give a meaning of its own
+/// anywhere else on the page is the application's only while the roll has focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyTable {
     chords: Vec<(Held, egui::Key)>,
 }
 
 impl KeyTable {
-    pub fn of(platform: Platform, editing_text: bool, system: egui::os::OperatingSystem) -> Self {
+    pub fn of(platform: Platform, focus: Focus, system: egui::os::OperatingSystem) -> Self {
+        let left_to_the_browser: Vec<_> = RollCommand::ALL
+            .into_iter()
+            .filter(|command| command.held_only_while_focused() && focus != Focus::Roll)
+            .map(RollCommand::chord)
+            .collect();
         let mut chords: Vec<_> = Surface::ALL
             .into_iter()
             .flat_map(|surface| surface.notes_on(platform))
+            .filter(|note| !left_to_the_browser.contains(&(note.modifier, note.key)))
             .map(|note| (Held::of(note.modifier), note.key))
             .collect();
+        let editing_text = focus == Focus::Text;
         if editing_text {
             chords.extend(text_entry_chords(system));
         }
@@ -135,6 +153,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn select_all_is_the_applications_only_where_something_answers_it() {
+        use egui::os::OperatingSystem::Nix;
+        let control_a = |focus| {
+            KeyTable::of(Platform::Browser, focus, Nix)
+                .holds(egui::Key::A, egui::Modifiers::COMMAND)
+        };
+        assert!(control_a(Focus::Roll), "the roll selects every note");
+        assert!(control_a(Focus::Text), "a field selects its text");
+        assert!(
+            !control_a(Focus::Elsewhere),
+            "on a button nothing would answer, so the chord stays the browser's"
+        );
+        let extends = |focus| {
+            KeyTable::of(Platform::Browser, focus, Nix).holds(
+                egui::Key::ArrowRight,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )
+        };
+        assert!(
+            extends(Focus::Roll) && !extends(Focus::Elsewhere),
+            "outside the roll a browser may extend a text selection with it"
+        );
+        let nudges = |focus| {
+            KeyTable::of(Platform::Browser, focus, Nix)
+                .holds(egui::Key::ArrowRight, egui::Modifiers::COMMAND)
+        };
+        assert!(
+            nudges(Focus::Roll) && nudges(Focus::Elsewhere),
+            "the roll's other chords are held wherever they were"
+        );
+    }
+
+    #[test]
     fn a_field_being_edited_keeps_its_systems_word_and_line_chords() {
         use egui::Key;
         use egui::os::OperatingSystem::{Mac, Nix};
@@ -145,7 +196,7 @@ mod tests {
             mac_cmd: logo,
             command,
         };
-        let mac = KeyTable::of(Platform::Browser, true, Mac);
+        let mac = KeyTable::of(Platform::Browser, Focus::Text, Mac);
         assert!(
             mac.holds(Key::A, held(false, false, true, true)),
             "Command+A"
@@ -170,7 +221,7 @@ mod tests {
             mac.holds(Key::ArrowLeft, held(false, true, true, true)),
             "Command+Shift+Left"
         );
-        let linux = KeyTable::of(Platform::Browser, true, Nix);
+        let linux = KeyTable::of(Platform::Browser, Focus::Text, Nix);
         assert!(
             linux.holds(Key::ArrowLeft, held(false, false, true, false)),
             "Control+Left"
@@ -187,7 +238,7 @@ mod tests {
             !linux.holds(Key::W, held(false, false, true, false)),
             "Control+W is the browser's"
         );
-        let outside = KeyTable::of(Platform::Browser, false, Nix);
+        let outside = KeyTable::of(Platform::Browser, Focus::Elsewhere, Nix);
         assert!(
             !outside.holds(Key::Space, held(false, false, false, true)),
             "logo+Space"

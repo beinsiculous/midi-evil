@@ -16,7 +16,7 @@ mod page_keys;
 mod page_notes_tests;
 #[cfg(test)]
 mod page_saving_tests;
-pub use page_keys::KeyTable;
+pub use page_keys::{Focus, KeyTable};
 
 /// The modifier half of a chord. `Command` is Control, or Command on macOS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

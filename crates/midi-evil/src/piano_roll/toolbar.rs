@@ -4,11 +4,16 @@
 use eframe::egui;
 use evil_project::{EventSequence, Note};
 
-use super::{EditedSequence, RollState, cursor, edits::RollCommand};
+use super::{
+    EditedSequence, RollState,
+    cursor::{self, Followed},
+    edits::{Outcome, RollCommand, Selection},
+};
 use crate::accessibility::Refusable;
 use crate::{announcer::Announcer, speech, theme};
 
-const ONE_NOTE_BUTTONS: [(RollCommand, &str); 6] = [
+const COMMAND_BUTTONS: [(RollCommand, &str); 7] = [
+    (RollCommand::SelectAll, "Select all"),
     (RollCommand::Earlier, "Earlier"),
     (RollCommand::Later, "Later"),
     (RollCommand::Shorter, "Shorter"),
@@ -25,7 +30,10 @@ pub fn show(
     announcer: &mut Announcer,
 ) {
     let context = edited.context;
-    let cursor = state.cursor.index(context);
+    let selection = state.cursor.selection(context).clone();
+    let cursor = selection.cursor();
+    // What an operation on the selection reaches: the selected notes, or every note.
+    let selected = (!selection.is_empty()).then(|| selection.notes());
     let mut pressed = None;
     ui.horizontal_wrapped(|ui| {
         theme::label(
@@ -46,13 +54,13 @@ pub fn show(
                 Operation {
                     done: "Quantized NOTES.",
                     keeps_order: KeepsOrder::Yes,
-                    reach: Reach::SelectedNoteElseAll,
+                    reach: Reach::SelectionElseAll,
                 },
                 |sequence| {
-                    let _ = evil_project::quantize_notes(
+                    let _ = evil_project::quantize_selected_notes(
                         sequence,
                         edited.grid.snap,
-                        cursor,
+                        selected,
                         edited.grid.pattern_length,
                     );
                 },
@@ -68,10 +76,11 @@ pub fn show(
                     Operation {
                         done: transposed(semitones),
                         keeps_order: KeepsOrder::Yes,
-                        reach: Reach::SelectedNoteElseAll,
+                        reach: Reach::SelectionElseAll,
                     },
                     |sequence| {
-                        let _ = evil_project::transpose_notes(sequence, semitones, cursor);
+                        let _ =
+                            evil_project::transpose_selected_notes(sequence, semitones, selected);
                     },
                 );
             }
@@ -93,11 +102,18 @@ pub fn show(
             );
         }
         if ui.button("Copy").clicked() {
-            state.clipboard = match cursor.and_then(|index| sequence.notes().get(index)) {
-                Some(note) => vec![*note],
-                None => sequence.notes().to_vec(),
+            let notes = sequence.notes();
+            state.clipboard = match selected {
+                Some(selected) => selected
+                    .iter()
+                    .filter_map(|&index| notes.get(index).copied())
+                    .collect(),
+                None => notes.to_vec(),
             };
-            announcer.announce(format!("Copied {}.", notes_counted(state.clipboard.len())));
+            announcer.announce(format!(
+                "Copied {}.",
+                speech::notes_counted(state.clipboard.len())
+            ));
         }
         if !state.clipboard.is_empty() && ui.button("Paste").clicked() {
             let first_pasted = paste(
@@ -106,9 +122,14 @@ pub fn show(
                 cursor,
                 edited.grid.pattern_length,
             );
+            // The pasted notes are the selection, so they can be placed together.
+            let pasted = match first_pasted {
+                Some(first) => Selection::of(first, first..sequence.notes().len()),
+                None => selection.clone(),
+            };
             state
                 .cursor
-                .set(context, first_pasted.or(cursor), sequence.notes());
+                .set_selection(context, pasted, sequence.notes());
             // After the roll's name, which the cursor's move to the first pasted note changes.
             announcer.announce_next_frame(match first_pasted {
                 Some(_) => "Pasted.",
@@ -116,8 +137,8 @@ pub fn show(
             });
         }
         ui.separator();
-        for (command, label) in ONE_NOTE_BUTTONS {
-            let refused = (command.edits_one_note() && cursor.is_none())
+        for (command, label) in COMMAND_BUTTONS {
+            let refused = (command.edits_the_selection() && cursor.is_none())
                 .then_some(speech::Unavailable::NoNoteSelected);
             let (_, key) = command.chord();
             let button = Refusable::add(ui, refused, egui::Button::new(label))
@@ -130,10 +151,13 @@ pub fn show(
             }
         }
         ui.label(
-            egui::RichText::new(if cursor.is_some() {
-                "Operations affect the selected note · Copy/Paste inserts after it"
-            } else {
-                "Operations affect all notes · Click to draw · Drag to move/resize"
+            egui::RichText::new(match selection.len() {
+                0 => "Operations affect all notes · Click to draw · Drag to move/resize".to_owned(),
+                1 => "Operations affect the selected note · Copy/Paste inserts after it".to_owned(),
+                count => format!(
+                    "Operations affect the {count} selected notes · Copy/Paste inserts after \
+                     the cursor's note"
+                ),
             })
             .size(11.0)
             .color(theme::MUTED),
@@ -147,13 +171,7 @@ pub fn show(
         // Focused, the roll's name says where the cursor is; from a button pressed elsewhere
         // nothing would, so the note goes with the outcome.
         if !roll_focused {
-            let notes = sequence.notes();
-            announcer.announce(speech::roll_name(
-                result.cursor.and_then(|index| notes.get(index)),
-                notes.len(),
-                edited.meter,
-                edited.origin,
-            ));
+            announcer.announce(edited.name_of(sequence.notes(), &result.selection));
         }
     }
 }
@@ -165,11 +183,11 @@ enum KeepsOrder {
     No,
 }
 
-/// Which notes an operation acts on: the editor's own operations act on the selected note when
-/// there is one; Clean overlaps acts on every note whatever is selected.
+/// Which notes an operation acts on: the editor's own operations act on the selected notes when
+/// there are any; Clean overlaps acts on every note whatever is selected.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
-    SelectedNoteElseAll,
+    SelectionElseAll,
     AllNotes,
 }
 
@@ -181,10 +199,10 @@ struct Operation {
     reach: Reach,
 }
 
-/// Runs an operation on the whole sequence and keeps the cursor on its note. When the operation
-/// keeps the order and drops no note, the index still names the same note; otherwise — a
-/// re-sort, or Quantize dropping notes past a pattern's end — the cursor follows only a note it
-/// can prove is the same, and is cleared, saying so, when it cannot.
+/// Runs an operation on the whole sequence and keeps the selection on its notes. When the
+/// operation keeps the order and drops no note, the indices still name the same notes; otherwise
+/// — a re-sort, or Quantize dropping notes past a pattern's end — the selection follows only
+/// notes it can prove are the same: all of them, or the cursor's alone, or none, saying so.
 fn whole_sequence(
     sequence: &mut dyn EventSequence,
     state: &mut RollState,
@@ -197,36 +215,38 @@ fn whole_sequence(
     }: Operation,
     operation: impl FnOnce(&mut dyn EventSequence),
 ) {
-    let cursor = state.cursor.index(edited.context);
+    let selection = state.cursor.selection(edited.context).clone();
     let before = sequence.notes().to_vec();
     operation(sequence);
     let after = sequence.notes();
     if after == before.as_slice() {
-        // Nothing changed, so nothing moved under the cursor.
+        // Nothing changed, so nothing moved under the selection.
         announcer.announce("Nothing changed.");
         return;
     }
     // A frame late, so that a selection reset, which a listener must hear, is heard first.
-    let notes = match (reach, cursor) {
-        (Reach::SelectedNoteElseAll, Some(_)) => "the selected note".to_owned(),
-        _ => format!("all {}", notes_counted(after.len())),
+    let notes = match (reach, selection.len()) {
+        (Reach::AllNotes, _) | (_, 0) => format!("all {}", speech::notes_counted(after.len())),
+        (_, 1) => "the selected note".to_owned(),
+        (_, count) => format!("the {count} selected notes"),
     };
     announcer.announce_next_frame(done.replace("NOTES", &notes));
-    let kept = cursor.and_then(|index| {
-        if keeps_order == KeepsOrder::Yes && after.len() == before.len() {
-            Some(index)
-        } else {
-            cursor::follow(&before, index, after)
-        }
-    });
-    if cursor.is_some()
-        && kept.is_none()
-        && let Some(text) =
-            speech::describe_outcome(super::edits::Outcome::SelectionReset, edited.origin)
+    let kept = if selection.is_empty()
+        || (keeps_order == KeepsOrder::Yes && after.len() == before.len())
     {
+        Followed::Whole(selection)
+    } else {
+        cursor::followed(&before, &selection, after)
+    };
+    let (kept, lost) = match kept {
+        Followed::Whole(selection) => (selection, None),
+        Followed::CursorOnly(selection) => (selection, Some(Outcome::SelectionNarrowed)),
+        Followed::Lost => (Selection::none(), Some(Outcome::SelectionReset)),
+    };
+    if let Some(text) = lost.and_then(|lost| speech::describe_outcome(lost, edited.origin)) {
         announcer.announce(text);
     }
-    state.cursor.set(edited.context, kept, after);
+    state.cursor.set_selection(edited.context, kept, after);
 }
 
 fn transposed(semitones: i16) -> &'static str {
@@ -235,14 +255,6 @@ fn transposed(semitones: i16) -> &'static str {
         1 => "Moved NOTES a semitone up.",
         -1 => "Moved NOTES a semitone down.",
         _ => "Moved NOTES an octave down.",
-    }
-}
-
-fn notes_counted(count: usize) -> String {
-    if count == 1 {
-        "1 note".to_owned()
-    } else {
-        format!("{count} notes")
     }
 }
 

@@ -3,7 +3,7 @@
 //! frame, and whether anything is unsaved.
 
 use super::*;
-use crate::key_help::KeyTable;
+use crate::key_help::{Focus, KeyTable};
 use crate::spoken::SpokenFrame;
 
 impl StudioApp {
@@ -28,7 +28,14 @@ impl StudioApp {
         let keys = if asking {
             KeyTable::question()
         } else {
-            KeyTable::of(crate::platform::of(context), editing_text, context.os())
+            let key_focus = if editing_text {
+                Focus::Text
+            } else if focus.is_some() && focus == self.roll.widget_id {
+                Focus::Roll
+            } else {
+                Focus::Elsewhere
+            };
+            KeyTable::of(crate::platform::of(context), key_focus, context.os())
         };
         SpokenFrame {
             focused: words.focused,

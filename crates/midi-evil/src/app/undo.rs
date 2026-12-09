@@ -3,15 +3,15 @@
 
 use super::*;
 use crate::history::{Gesture, Snapshot};
-use crate::piano_roll::edits::Outcome;
+use crate::piano_roll::edits::{Outcome, Selection};
 use crate::speech::{self, Origin};
 
 /// The editor's selection as undo stores it beside a project.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct EditorSelection {
     track: usize,
     part: Option<usize>,
-    cursor: Option<usize>,
+    notes: Selection,
 }
 
 /// The project and selection a frame began with. An edit made during the frame is recorded
@@ -47,7 +47,7 @@ impl StudioApp {
         EditorSelection {
             track: self.roll.selected_track,
             part: self.roll.selected_part,
-            cursor: self.roll.cursor.index(context),
+            notes: self.roll.cursor.selection(context).clone(),
         }
     }
 
@@ -204,7 +204,7 @@ impl StudioApp {
             }
         }
         let current = self.current_selection();
-        if let Some(snapshot) = self.history.undo(&self.project, current) {
+        if let Some(snapshot) = self.history.undo(&self.project, current.clone()) {
             self.restore_snapshot(snapshot, preserve_drafts, current);
             // After the focused editor's name, which the undo may have changed.
             self.report_after_the_name("Undid the last edit.");
@@ -222,7 +222,7 @@ impl StudioApp {
             return;
         }
         let current = self.current_selection();
-        if let Some(snapshot) = self.history.redo(&self.project, current) {
+        if let Some(snapshot) = self.history.redo(&self.project, current.clone()) {
             self.restore_snapshot(snapshot, preserve_drafts, current);
             self.report_after_the_name("Redid the edit.");
         }
@@ -254,12 +254,12 @@ impl StudioApp {
             selection.track,
             selection.part,
             self.document,
-            selection.cursor,
+            selection.notes,
         );
         self.keep_view_with_sound_kind();
         let restored = self.editor_selection();
-        if left.cursor.is_some()
-            && restored.cursor.is_none()
+        if !left.notes.is_empty()
+            && restored.notes.is_empty()
             && let Some(text) = speech::describe_outcome(Outcome::SelectionReset, Origin::Song)
         {
             self.announcer.announce(text);

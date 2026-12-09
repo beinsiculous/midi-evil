@@ -64,8 +64,8 @@ impl StudioApp {
             });
     }
 
-    /// The cursor's note, field by field. An edit here is the editor's own, so the cursor stays
-    /// on the note it edits even when a twin of it exists.
+    /// The cursor's note, field by field. An edit here is the editor's own, so the selection
+    /// stays on the notes it held even when a twin of one exists.
     fn note_inspector_fields(&mut self, ui: &mut egui::Ui) {
         let context = piano_roll::sequence_context(&self.project, &self.roll, self.document);
         let edited = EditedSequence::new(&self.project, context);
@@ -73,7 +73,8 @@ impl StudioApp {
             return;
         };
         piano_roll::reconcile(sequence, &mut self.roll, &edited, &mut self.announcer);
-        let cursor = self.roll.cursor.index(context);
+        let selection = self.roll.cursor.selection(context).clone();
+        let cursor = selection.cursor();
         let Some((note_index, mut note)) =
             cursor.and_then(|index| sequence.notes().get(index).map(|note| (index, *note)))
         else {
@@ -90,6 +91,12 @@ impl StudioApp {
         let mut remove = false;
         ui.horizontal_wrapped(|ui| {
             theme::label(ui, "NOTE");
+            if selection.len() > 1 {
+                ui.label(
+                    RichText::new(format!("the cursor's note; {} selected", selection.len()))
+                        .color(theme::MUTED),
+                );
+            }
             ui.label("Pitch");
             ui.add(egui::DragValue::new(&mut note.pitch).range(0..=127))
                 .named("Pitch");
@@ -110,7 +117,12 @@ impl StudioApp {
             ui.label("Length");
             ui.add(egui::DragValue::new(&mut note.duration_ticks).range(1..=1_000_000))
                 .named("Length in ticks");
-            remove = ui.button("Delete note").clicked();
+            // The button removes what Delete removes, and says how much that is.
+            let delete = match selection.len() {
+                1 => "Delete note".to_owned(),
+                count => format!("Delete {count} notes"),
+            };
+            remove = ui.button(delete).clicked();
         });
         if remove {
             piano_roll::run_command(
@@ -124,7 +136,7 @@ impl StudioApp {
             sequence.notes_mut()[note_index] = note;
             self.roll
                 .cursor
-                .set(context, Some(note_index), sequence.notes());
+                .set_selection(context, selection, sequence.notes());
         }
     }
 

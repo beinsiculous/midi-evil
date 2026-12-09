@@ -15,7 +15,7 @@ use evil_project::{EventSequence, Note, Project};
 use self::{
     cursor::{CursorKeeper, Reconciled, SequenceContext},
     drawing::{KEY_HEIGHT, KEYBOARD_WIDTH, RULER_HEIGHT},
-    edits::{EditGrid, Edited, MAX_PITCH, Outcome, RollCommand},
+    edits::{EditGrid, Edited, MAX_PITCH, Outcome, RollCommand, Selection},
 };
 use crate::{
     announcer::Announcer,
@@ -90,7 +90,7 @@ impl RollState {
         track: usize,
         part: Option<usize>,
         document: u64,
-        cursor: Option<usize>,
+        selection: Selection,
     ) {
         self.dragging_note = None;
         self.resizing_note = None;
@@ -102,7 +102,8 @@ impl RollState {
         }
         // One scroll: to the restored cursor's note, or to the middle of a newly shown sequence;
         // a cursor cancels a middle scroll something earlier in the frame asked for.
-        if cursor.is_some() {
+        let has_cursor = !selection.is_empty();
+        if has_cursor {
             self.scroll_to_middle = false;
         } else if track != self.selected_track || part != self.selected_part {
             self.scroll_to_middle = true;
@@ -112,8 +113,8 @@ impl RollState {
             part.filter(|part| *part < project.tracks[self.selected_track].parts.len());
         let context = sequence_context(project, self, document);
         let notes = sequence_notes(project, context);
-        self.cursor.set(context, cursor, notes);
-        self.scroll_to_cursor = cursor.is_some();
+        self.cursor.set_selection(context, selection, notes);
+        self.scroll_to_cursor = has_cursor;
     }
 
     pub fn pixels_per_tick(&self, ticks_per_quarter: u16) -> f32 {
@@ -236,30 +237,41 @@ impl EditedSequence {
         }
     }
 
-    /// The roll's name for the notes as they are: what its cursor is on.
+    /// The roll's name for the notes as they are: what its cursor is on, and how many notes are
+    /// selected with it.
     pub fn roll_name(&self, notes: &[Note], state: &RollState) -> String {
-        let cursor = state
-            .cursor
-            .index(self.context)
-            .and_then(|index| notes.get(index));
-        speech::roll_name(cursor, notes.len(), self.meter, self.origin)
+        self.name_of(notes, state.cursor.selection(self.context))
+    }
+
+    /// The roll's name with a selection that the roll's state may not hold yet.
+    pub fn name_of(&self, notes: &[Note], selection: &Selection) -> String {
+        let cursor = selection.cursor().and_then(|index| notes.get(index));
+        speech::roll_name(
+            cursor,
+            selection.len(),
+            notes.len(),
+            self.meter,
+            self.origin,
+        )
     }
 }
 
-/// Finds the cursor's note again after a change the roll did not make, and says so when the
-/// cursor had to be cleared.
+/// Finds the selected notes again after a change the roll did not make, and says so when the
+/// selection had to be cleared or narrowed to the cursor's note.
 pub fn reconcile(
     sequence: &dyn EventSequence,
     state: &mut RollState,
     edited: &EditedSequence,
     announcer: &mut Announcer,
 ) {
-    if state.cursor.reconcile(edited.context, sequence.notes()) == Reconciled::Reset {
-        announce(announcer, Outcome::SelectionReset, edited.origin);
+    match state.cursor.reconcile(edited.context, sequence.notes()) {
+        Reconciled::Reset => announce(announcer, Outcome::SelectionReset, edited.origin),
+        Reconciled::Narrowed => announce(announcer, Outcome::SelectionNarrowed, edited.origin),
+        Reconciled::Unchanged | Reconciled::Followed => {}
     }
 }
 
-/// Runs one command of the keyboard model on the cursor's note and announces its outcome.
+/// Runs one command of the keyboard model on the selection and announces its outcome.
 pub fn run_command(
     sequence: &mut dyn EventSequence,
     state: &mut RollState,
@@ -268,18 +280,23 @@ pub fn run_command(
     announcer: &mut Announcer,
 ) -> Edited {
     let cursor = state.cursor.index(edited.context);
-    let result = edits::apply(sequence.notes_mut(), cursor, command, edited.grid);
+    let result = edits::apply(
+        sequence.notes_mut(),
+        state.cursor.selection(edited.context),
+        command,
+        edited.grid,
+    );
     state
         .cursor
-        .set(edited.context, result.cursor, sequence.notes());
+        .set_selection(edited.context, result.selection.clone(), sequence.notes());
     // A refusal leaves the view alone; a move to another note, or an edit that may have taken
     // the note out of view, brings it back in view — and only as far as needed. After a deletion
     // the cursor's index can be the deleted note's own and still name a different, distant note.
-    state.scroll_to_cursor = result.cursor.is_some()
-        && (result.cursor != cursor
+    state.scroll_to_cursor = result.cursor().is_some()
+        && (result.cursor() != cursor
             || matches!(
                 result.outcome,
-                Outcome::Edited | Outcome::Added | Outcome::Deleted
+                Outcome::Edited | Outcome::Added | Outcome::Deleted { .. }
             ));
     announce(announcer, result.outcome, edited.origin);
     result
@@ -394,7 +411,7 @@ pub fn show(
             sequence.notes(),
             rect,
             pixels_per_tick,
-            cursor,
+            state.cursor.selection(edited.context),
             state.selected_track,
         );
         drawing::draw_keyboard(&full_painter, rect, visible_origin);
@@ -517,7 +534,7 @@ fn pointer_edits(
     if let Some(result) = result {
         state
             .cursor
-            .set(edited.context, result.cursor, sequence.notes());
+            .set_selection(edited.context, result.selection, sequence.notes());
         if result.outcome == Outcome::NoRoom {
             announce(announcer, result.outcome, edited.origin);
         }

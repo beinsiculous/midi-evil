@@ -3,12 +3,14 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use evil_project::{EventSequence, Note};
 
-use super::edits::MAX_PITCH;
+use super::edits::{MAX_PITCH, Selection};
 use crate::theme;
 
 pub const KEY_HEIGHT: f32 = 18.0;
 pub const KEYBOARD_WIDTH: f32 = 62.0;
 pub const RULER_HEIGHT: f32 = 26.0;
+/// The dark gap between a note and the ring that marks it as the cursor's.
+const CURSOR_RING_GAP: f32 = 2.0;
 
 pub fn draw_grid(
     painter: &egui::Painter,
@@ -64,7 +66,7 @@ pub fn draw_notes(
     notes: &[Note],
     rect: Rect,
     pixels_per_tick: f32,
-    cursor: Option<usize>,
+    selection: &Selection,
     track_index: usize,
 ) {
     for (index, note) in notes.iter().enumerate() {
@@ -72,7 +74,7 @@ pub fn draw_notes(
         painter.rect_filled(
             note_rect,
             2.0,
-            if cursor == Some(index) {
+            if selection.holds(index) {
                 theme::IVORY
             } else {
                 theme::track_color(track_index)
@@ -93,6 +95,18 @@ pub fn draw_notes(
                 theme::BACKGROUND,
             );
         }
+    }
+    // Among several selected notes the cursor's is marked by a shape, not a hue: a ring outside
+    // the note, so it is as large on the narrowest note as on any, drawn over its neighbours.
+    if selection.len() > 1
+        && let Some(note) = selection.cursor().and_then(|index| notes.get(index))
+    {
+        painter.rect_stroke(
+            note_rect(note, rect, pixels_per_tick).expand(CURSOR_RING_GAP),
+            3.0,
+            Stroke::new(1.0, theme::IVORY),
+            egui::StrokeKind::Outside,
+        );
     }
 }
 

@@ -1,7 +1,8 @@
 //! The roll's keyboard model and its edits. Every edit is a pure function of the notes, the
-//! cursor and the command, returning the new cursor and what happened; keys, the toolbar's
-//! buttons, the pointer and the inspector all call these, so the cursor is never guessed after
-//! an edit the roll made itself.
+//! selection and the command, returning the new selection and what happened; keys, the toolbar's
+//! buttons, the pointer and the inspector all call these, so the selection is never guessed after
+//! an edit the roll made itself. There is no mode: every edit acts on the selection, and a
+//! selection of one note is the cursor alone.
 
 use eframe::egui;
 use evil_project::Note;
@@ -27,6 +28,11 @@ pub enum RollCommand {
     Later,
     Shorter,
     Longer,
+    ExtendPrevious,
+    ExtendNext,
+    ExtendFirst,
+    ExtendLast,
+    SelectAll,
     Add,
     Delete,
     ClearSelection,
@@ -34,7 +40,7 @@ pub enum RollCommand {
 }
 
 impl RollCommand {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 21] = [
         Self::Previous,
         Self::Next,
         Self::First,
@@ -47,6 +53,11 @@ impl RollCommand {
         Self::Later,
         Self::Shorter,
         Self::Longer,
+        Self::ExtendPrevious,
+        Self::ExtendNext,
+        Self::ExtendFirst,
+        Self::ExtendLast,
+        Self::SelectAll,
         Self::Add,
         Self::Delete,
         Self::ClearSelection,
@@ -55,7 +66,7 @@ impl RollCommand {
 
     /// The one chord bound to this command: the key help and the key dispatch both read it.
     pub fn chord(self) -> (ChordModifier, egui::Key) {
-        use ChordModifier::{Command, None, Shift};
+        use ChordModifier::{Command, CommandShift, None, Shift};
         use egui::Key;
         match self {
             Self::Previous => (None, Key::ArrowLeft),
@@ -70,6 +81,13 @@ impl RollCommand {
             Self::Later => (Command, Key::ArrowRight),
             Self::Shorter => (Shift, Key::ArrowLeft),
             Self::Longer => (Shift, Key::ArrowRight),
+            // Shift with an arrow is taken by the lengths and the octaves, so a range is
+            // extended with both modifiers.
+            Self::ExtendPrevious => (CommandShift, Key::ArrowLeft),
+            Self::ExtendNext => (CommandShift, Key::ArrowRight),
+            Self::ExtendFirst => (CommandShift, Key::Home),
+            Self::ExtendLast => (CommandShift, Key::End),
+            Self::SelectAll => (Command, Key::A),
             Self::Add => (None, Key::Enter),
             Self::Delete => (None, Key::Delete),
             Self::ClearSelection => (None, Key::Escape),
@@ -82,7 +100,7 @@ impl RollCommand {
     /// The command a key press means, if the roll takes it. Modifiers must match exactly, so
     /// Right and Control+Right are never confused.
     pub fn from_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Self> {
-        let modifier = ChordModifier::of_editor_press(modifiers)?;
+        let modifier = ChordModifier::of_press(modifiers)?;
         Self::ALL
             .into_iter()
             .find(|command| command.chord() == (modifier, key))
@@ -103,14 +121,36 @@ impl RollCommand {
                 | Self::Later
                 | Self::Shorter
                 | Self::Longer
+                | Self::ExtendPrevious
+                | Self::ExtendNext
         )
     }
 
-    /// The commands that edit the cursor's note: without a cursor their buttons are disabled.
-    pub fn edits_one_note(self) -> bool {
+    /// The commands that edit the selected notes: with nothing selected their buttons are
+    /// disabled.
+    pub fn edits_the_selection(self) -> bool {
         matches!(
             self,
             Self::Earlier | Self::Later | Self::Shorter | Self::Longer | Self::Delete
+        )
+    }
+
+    /// A chord a browser may give a meaning of its own outside the roll — select all, a text
+    /// selection extended to the page's end: a page hands it to the application only while the
+    /// roll has focus, since nothing else would answer it.
+    pub fn held_only_while_focused(self) -> bool {
+        self == Self::SelectAll || self.extends()
+    }
+
+    /// The commands that walk the cursor through the notes, extending the selection or not.
+    fn walks(self) -> bool {
+        matches!(self, Self::Previous | Self::Next | Self::First | Self::Last) || self.extends()
+    }
+
+    fn extends(self) -> bool {
+        matches!(
+            self,
+            Self::ExtendPrevious | Self::ExtendNext | Self::ExtendFirst | Self::ExtendLast
         )
     }
 }
@@ -122,7 +162,9 @@ pub enum Outcome {
     Moved,
     Edited,
     Added,
-    Deleted,
+    Deleted {
+        count: usize,
+    },
     AlreadyFirst,
     AlreadyLast,
     AlreadyHighest,
@@ -131,11 +173,14 @@ pub enum Outcome {
     AlreadyAtEnd,
     AlreadyShortest,
     AlreadyLongest,
+    AlreadyAllSelected,
     NoRoom,
     NoSelection,
     Empty,
     Cleared,
     SelectionReset,
+    /// A change the roll did not make left only the cursor's note provably selected.
+    SelectionNarrowed,
 }
 
 /// The grid the edits move on.
@@ -147,16 +192,108 @@ pub struct EditGrid {
     pub pattern_length: Option<u64>,
 }
 
-/// The new cursor, an index into the notes as they are after the edit, and what happened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The notes an edit acts on, as indices into the notes. With one note it is what the cursor
+/// alone was. Its constructors keep it whole: no note without a cursor, the cursor and the anchor
+/// among the notes, the notes ascending and without repeats.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    /// The note the roll's name reads and the arrows walk from.
+    cursor: Option<usize>,
+    /// Where a range extension began; the cursor's note when nothing extended.
+    anchor: Option<usize>,
+    notes: Vec<usize>,
+}
+
+impl Selection {
+    pub const fn none() -> Self {
+        Self {
+            cursor: None,
+            anchor: None,
+            notes: Vec::new(),
+        }
+    }
+
+    pub fn one(index: usize) -> Self {
+        Self::extended(index, index, [])
+    }
+
+    /// The cursor alone, or nothing.
+    pub fn of_cursor(cursor: Option<usize>) -> Self {
+        cursor.map_or_else(Self::none, Self::one)
+    }
+
+    /// Several notes with the cursor on one of them, which a later extension starts from.
+    pub fn of(cursor: usize, notes: impl IntoIterator<Item = usize>) -> Self {
+        Self::extended(cursor, cursor, notes)
+    }
+
+    /// Several notes reached by extending from the anchor to the cursor.
+    pub fn extended(anchor: usize, cursor: usize, notes: impl IntoIterator<Item = usize>) -> Self {
+        let mut notes: Vec<usize> = notes.into_iter().chain([anchor, cursor]).collect();
+        notes.sort_unstable();
+        notes.dedup();
+        Self {
+            cursor: Some(cursor),
+            anchor: Some(anchor),
+            notes,
+        }
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Every selected note, ascending.
+    pub fn notes(&self) -> &[usize] {
+        &self.notes
+    }
+
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    pub fn holds(&self, index: usize) -> bool {
+        self.notes.binary_search(&index).is_ok()
+    }
+
+    /// The selection when every index names a note, and none when one does not: an index out of
+    /// range is a selection made for other notes.
+    pub fn within(self, note_count: usize) -> Self {
+        if self.notes.last().is_some_and(|&last| last >= note_count) {
+            Self::none()
+        } else {
+            self
+        }
+    }
+}
+
+/// The new selection, of indices into the notes as they are after the edit, and what happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edited {
-    pub cursor: Option<usize>,
+    pub selection: Selection,
     pub outcome: Outcome,
 }
 
 impl Edited {
+    /// An edit that leaves one note selected, or none.
     fn new(cursor: Option<usize>, outcome: Outcome) -> Self {
-        Self { cursor, outcome }
+        Self::selecting(Selection::of_cursor(cursor), outcome)
+    }
+
+    fn selecting(selection: Selection, outcome: Outcome) -> Self {
+        Self { selection, outcome }
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        self.selection.cursor()
     }
 }
 
@@ -167,96 +304,153 @@ pub fn walk_order(notes: &[Note]) -> Vec<usize> {
     order
 }
 
-/// Applies one command. A cursor out of range is treated as no cursor. Clearing the selection
-/// and reading the transport change no note and are the caller's to announce.
+/// Applies one command to the selection. A selection out of range is treated as none. Clearing
+/// the selection and reading the transport change no note and are the caller's to announce.
 pub fn apply(
     notes: &mut Vec<Note>,
-    cursor: Option<usize>,
+    selection: &Selection,
     command: RollCommand,
     grid: EditGrid,
 ) -> Edited {
-    let cursor = cursor.filter(|&index| index < notes.len());
+    let selection = selection.clone().within(notes.len());
     match command {
         RollCommand::ClearSelection => {
-            let outcome = if cursor.is_some() {
-                Outcome::Cleared
-            } else {
+            let outcome = if selection.is_empty() {
                 Outcome::NoSelection
+            } else {
+                Outcome::Cleared
             };
             return Edited::new(None, outcome);
         }
-        RollCommand::ReadTransport => return Edited::new(cursor, Outcome::Moved),
-        RollCommand::Add => return add_after(notes, cursor, grid),
+        RollCommand::ReadTransport => return Edited::selecting(selection, Outcome::Moved),
+        RollCommand::Add => return add_after(notes, selection, grid),
         _ => {}
     }
     if notes.is_empty() {
         return Edited::new(None, Outcome::Empty);
     }
     let order = walk_order(notes);
-    let place = cursor.and_then(|index| order.iter().position(|&walked| walked == index));
-    let last_place = order.len() - 1;
+    if command == RollCommand::SelectAll {
+        return select_all(notes.len(), &order, selection);
+    }
+    let place_of = |index: usize| order.iter().position(|&walked| walked == index);
+    let place = selection.cursor().and_then(place_of);
+    if command.walks() {
+        let target = match walk(command, place, order.len() - 1) {
+            Ok(target) => target,
+            Err(refusal) => return Edited::selecting(selection, refusal),
+        };
+        // An extension with nothing to extend from is the plain move.
+        let anchor = selection
+            .anchor()
+            .and_then(place_of)
+            .filter(|_| command.extends() && place.is_some());
+        let selection = match anchor {
+            Some(anchor) => Selection::extended(
+                order[anchor],
+                order[target],
+                order[anchor.min(target)..=anchor.max(target)]
+                    .iter()
+                    .copied(),
+            ),
+            None => Selection::one(order[target]),
+        };
+        return Edited::selecting(selection, Outcome::Moved);
+    }
+    let Some(place) = place else {
+        return Edited::new(None, Outcome::NoSelection);
+    };
+    if command == RollCommand::Delete {
+        return delete_selection(notes, &order, place, &selection);
+    }
+    let outcome = edit_selection(notes, selection.notes(), command, grid);
+    Edited::selecting(selection, outcome)
+}
+
+/// Where a walking command takes the cursor, as a place in walk order, or the refusal at the
+/// walk's end. With no cursor, a move forwards starts at the first note and one backwards at the
+/// last.
+fn walk(command: RollCommand, place: Option<usize>, last_place: usize) -> Result<usize, Outcome> {
+    use RollCommand::{
+        ExtendFirst, ExtendLast, ExtendNext, ExtendPrevious, First, Last, Next, Previous,
+    };
     match (command, place) {
-        (RollCommand::Next, None) | (RollCommand::First, None) => {
-            Edited::new(Some(order[0]), Outcome::Moved)
+        (Next | ExtendNext | First | ExtendFirst, None) => Ok(0),
+        (_, None) => Ok(last_place),
+        (Next | ExtendNext, Some(place)) if place < last_place => Ok(place + 1),
+        (Next | ExtendNext | Last | ExtendLast, Some(place)) if place == last_place => {
+            Err(Outcome::AlreadyLast)
         }
-        (RollCommand::Previous, None) | (RollCommand::Last, None) => {
-            Edited::new(Some(order[last_place]), Outcome::Moved)
-        }
-        (RollCommand::Next, Some(place)) if place < last_place => {
-            Edited::new(Some(order[place + 1]), Outcome::Moved)
-        }
-        (RollCommand::Next | RollCommand::Last, Some(place)) if place == last_place => {
-            Edited::new(cursor, Outcome::AlreadyLast)
-        }
-        (RollCommand::Last, Some(_)) => Edited::new(Some(order[last_place]), Outcome::Moved),
-        (RollCommand::Previous | RollCommand::First, Some(0)) => {
-            Edited::new(cursor, Outcome::AlreadyFirst)
-        }
-        (RollCommand::Previous, Some(place)) => Edited::new(Some(order[place - 1]), Outcome::Moved),
-        (RollCommand::First, Some(_)) => Edited::new(Some(order[0]), Outcome::Moved),
-        (RollCommand::Delete, Some(place)) => delete_at(notes, &order, place),
-        (_, Some(place)) => {
-            let index = order[place];
-            Edited::new(Some(index), edit_note(&mut notes[index], command, grid))
-        }
-        (_, None) => Edited::new(None, Outcome::NoSelection),
+        (Last | ExtendLast, Some(_)) => Ok(last_place),
+        (Previous | ExtendPrevious | First | ExtendFirst, Some(0)) => Err(Outcome::AlreadyFirst),
+        (Previous | ExtendPrevious, Some(place)) => Ok(place - 1),
+        (_, Some(_)) => Ok(0),
     }
 }
 
-/// Removes the note at `place` in walk order; the cursor goes to the next note, else the
-/// previous, else nowhere.
-fn delete_at(notes: &mut Vec<Note>, order: &[usize], place: usize) -> Edited {
-    let index = order[place];
-    let neighbour = order
-        .get(place + 1)
-        .or_else(|| place.checked_sub(1).and_then(|before| order.get(before)))
-        .map(|&other| if other > index { other - 1 } else { other });
-    notes.remove(index);
-    Edited::new(neighbour, Outcome::Deleted)
+/// Every note selected; the cursor stays where it is, or goes to the first note of the walk.
+fn select_all(note_count: usize, order: &[usize], selection: Selection) -> Edited {
+    if selection.len() == note_count {
+        return Edited::selecting(selection, Outcome::AlreadyAllSelected);
+    }
+    let cursor = selection.cursor().unwrap_or(order[0]);
+    Edited::selecting(Selection::of(cursor, 0..note_count), Outcome::Moved)
+}
+
+/// Removes every selected note; the cursor goes to the first surviving note after its own place
+/// in walk order, else the last one before it, else nowhere.
+fn delete_selection(
+    notes: &mut Vec<Note>,
+    order: &[usize],
+    place: usize,
+    selection: &Selection,
+) -> Edited {
+    let survives = |index: &&usize| !selection.holds(**index);
+    let neighbour = order[place + 1..]
+        .iter()
+        .find(survives)
+        .or_else(|| order[..place].iter().rev().find(survives))
+        .map(|&survivor| {
+            let removed_before = selection.notes().partition_point(|&index| index < survivor);
+            survivor - removed_before
+        });
+    let mut index = 0;
+    notes.retain(|_| {
+        let kept = !selection.holds(index);
+        index += 1;
+        kept
+    });
+    Edited::new(
+        neighbour,
+        Outcome::Deleted {
+            count: selection.len(),
+        },
+    )
 }
 
 /// A one-beat note after the cursor's note at its pitch, or middle C at tick 0 with no cursor.
-fn add_after(notes: &mut Vec<Note>, cursor: Option<usize>, grid: EditGrid) -> Edited {
-    let (pitch, start_tick) = match cursor {
+fn add_after(notes: &mut Vec<Note>, selection: Selection, grid: EditGrid) -> Edited {
+    let end_of_the_cursors_note = match selection.cursor() {
         Some(index) => {
             let after = notes[index];
-            match after.start_tick.checked_add(after.duration_ticks) {
-                Some(end) => (after.pitch, end),
-                None => return Edited::new(cursor, Outcome::NoRoom),
-            }
+            after
+                .start_tick
+                .checked_add(after.duration_ticks)
+                .map(|end| (after.pitch, end))
         }
-        None => (MIDDLE_C, 0),
+        None => Some((MIDDLE_C, 0)),
     };
-    match insert(notes, pitch, start_tick, grid.beat, grid) {
+    let added = end_of_the_cursors_note
+        .and_then(|(pitch, start_tick)| insert(notes, pitch, start_tick, grid.beat, grid));
+    match added {
         Some(index) => Edited::new(Some(index), Outcome::Added),
-        None => Edited::new(cursor, Outcome::NoRoom),
+        None => Edited::selecting(selection, Outcome::NoRoom),
     }
 }
 
 /// A one-beat note where the pointer clicked, kept inside a shared pattern.
 pub fn add_at(notes: &mut Vec<Note>, pitch: u8, start_tick: u64, grid: EditGrid) -> Edited {
-    let start_tick =
-        latest_start(grid, grid.beat).map_or(start_tick, |latest| start_tick.min(latest));
+    let start_tick = start_tick.min(latest_start(grid, grid.beat));
     match insert(notes, pitch.min(MAX_PITCH), start_tick, grid.beat, grid) {
         Some(index) => Edited::new(Some(index), Outcome::Added),
         None => Edited::new(None, Outcome::NoRoom),
@@ -301,8 +495,7 @@ pub fn move_to(
     let Some(note) = notes.get_mut(index) else {
         return Edited::new(None, Outcome::NoSelection);
     };
-    let start_tick =
-        latest_start(grid, note.duration_ticks).map_or(start_tick, |latest| start_tick.min(latest));
+    let start_tick = start_tick.min(latest_start(grid, note.duration_ticks));
     let pitch = pitch.min(MAX_PITCH);
     if note.pitch == pitch && note.start_tick == start_tick {
         return Edited::new(Some(index), Outcome::Moved);
@@ -328,76 +521,89 @@ pub fn resize_to(notes: &mut [Note], index: usize, end_tick: u64, grid: EditGrid
 }
 
 /// The last start a note may have: the pattern's last snap, or where its end would overflow.
-fn latest_start(grid: EditGrid, duration_ticks: u64) -> Option<u64> {
+fn latest_start(grid: EditGrid, duration_ticks: u64) -> u64 {
     let snap = grid.snap.max(1);
     match grid.pattern_length {
-        Some(length) => Some((length.saturating_sub(1) / snap) * snap),
-        None => Some(u64::MAX - duration_ticks),
+        Some(length) => (length.saturating_sub(1) / snap) * snap,
+        None => u64::MAX - duration_ticks,
     }
 }
 
-fn edit_note(note: &mut Note, command: RollCommand, grid: EditGrid) -> Outcome {
+/// Moves, transposes or resizes the selected notes as one, so they keep their places against
+/// each other and the cursor's note changes whenever any does — the roll's name, which reads it,
+/// always says an edit happened. One note stops at a limit, taking what is left of the step.
+/// Several take the whole step or none of it: a shortened step would transpose a chord by less
+/// than the octave asked for, or push notes that were on the grid off it.
+fn edit_selection(
+    notes: &mut [Note],
+    selected: &[usize],
+    command: RollCommand,
+    grid: EditGrid,
+) -> Outcome {
     let snap = grid.snap.max(1);
-    match command {
-        RollCommand::PitchUp | RollCommand::OctaveUp => {
-            if note.pitch >= MAX_PITCH {
-                return Outcome::AlreadyHighest;
-            }
-            let step = if command == RollCommand::OctaveUp {
-                12
-            } else {
-                1
-            };
-            note.pitch = note.pitch.saturating_add(step).min(MAX_PITCH);
+    let room_for_all = |room: &dyn Fn(&Note) -> u64| {
+        selected
+            .iter()
+            .map(|&index| room(&notes[index]))
+            .min()
+            .unwrap_or(0)
+    };
+    let octave = matches!(command, RollCommand::OctaveUp | RollCommand::OctaveDown);
+    let semitones = if octave { 12 } else { 1 };
+    let (wanted, room, refusal): (u64, u64, Outcome) = match command {
+        RollCommand::PitchUp | RollCommand::OctaveUp => (
+            semitones,
+            room_for_all(&|note| u64::from(MAX_PITCH - note.pitch)),
+            Outcome::AlreadyHighest,
+        ),
+        RollCommand::PitchDown | RollCommand::OctaveDown => (
+            semitones,
+            room_for_all(&|note| u64::from(note.pitch)),
+            Outcome::AlreadyLowest,
+        ),
+        RollCommand::Earlier => (
+            snap,
+            room_for_all(&|note| note.start_tick),
+            Outcome::AlreadyAtStart,
+        ),
+        RollCommand::Later => (
+            snap,
+            room_for_all(&|note| {
+                latest_start(grid, note.duration_ticks).saturating_sub(note.start_tick)
+            }),
+            Outcome::AlreadyAtEnd,
+        ),
+        RollCommand::Shorter => (
+            snap,
+            room_for_all(&|note| note.duration_ticks.saturating_sub(snap)),
+            Outcome::AlreadyShortest,
+        ),
+        // Only the end of the tick range stands in the way, and no note takes part of a snap.
+        RollCommand::Longer => (
+            snap,
+            room_for_all(&|note| {
+                let longest = u64::MAX - note.start_tick;
+                let room = longest.saturating_sub(note.duration_ticks);
+                if room >= snap { snap } else { 0 }
+            }),
+            Outcome::AlreadyLongest,
+        ),
+        _ => return Outcome::Moved,
+    };
+    let step = wanted.min(room);
+    if step == 0 || (selected.len() > 1 && step < wanted) {
+        return refusal;
+    }
+    for &index in selected {
+        let note = &mut notes[index];
+        match command {
+            RollCommand::PitchUp | RollCommand::OctaveUp => note.pitch += step as u8,
+            RollCommand::PitchDown | RollCommand::OctaveDown => note.pitch -= step as u8,
+            RollCommand::Earlier => note.start_tick -= step,
+            RollCommand::Later => note.start_tick += step,
+            RollCommand::Shorter => note.duration_ticks -= step,
+            _ => note.duration_ticks += step,
         }
-        RollCommand::PitchDown | RollCommand::OctaveDown => {
-            if note.pitch == 0 {
-                return Outcome::AlreadyLowest;
-            }
-            let step = if command == RollCommand::OctaveDown {
-                12
-            } else {
-                1
-            };
-            note.pitch = note.pitch.saturating_sub(step);
-        }
-        RollCommand::Earlier => {
-            if note.start_tick == 0 {
-                return Outcome::AlreadyAtStart;
-            }
-            note.start_tick = note.start_tick.saturating_sub(snap);
-        }
-        RollCommand::Later => {
-            let latest = latest_start(grid, note.duration_ticks).unwrap_or(note.start_tick);
-            if note.start_tick >= latest {
-                return Outcome::AlreadyAtEnd;
-            }
-            note.start_tick = note.start_tick.saturating_add(snap).min(latest);
-        }
-        RollCommand::Shorter => {
-            if note.duration_ticks <= snap {
-                return Outcome::AlreadyShortest;
-            }
-            note.duration_ticks = (note.duration_ticks - snap).max(snap);
-        }
-        RollCommand::Longer => {
-            let Some(longer) = note
-                .duration_ticks
-                .checked_add(snap)
-                .filter(|longer| note.start_tick.checked_add(*longer).is_some())
-            else {
-                return Outcome::AlreadyLongest;
-            };
-            note.duration_ticks = longer;
-        }
-        RollCommand::Previous
-        | RollCommand::Next
-        | RollCommand::First
-        | RollCommand::Last
-        | RollCommand::Add
-        | RollCommand::Delete
-        | RollCommand::ClearSelection
-        | RollCommand::ReadTransport => return Outcome::Moved,
     }
     Outcome::Edited
 }

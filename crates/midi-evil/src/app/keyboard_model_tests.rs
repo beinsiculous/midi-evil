@@ -369,3 +369,237 @@ fn undo_during_a_take_restores_the_cursor_from_when_the_take_began() {
         "where it was when the take began"
     );
 }
+
+const EXTEND: egui::Modifiers = egui::Modifiers {
+    shift: true,
+    ..CONTROL
+};
+
+/// Four notes a beat apart: C, D, E and F.
+fn four_notes() -> [evil_project::Note; 4] {
+    [
+        note_at(60, 0, 480),
+        note_at(62, 480, 480),
+        note_at(64, 960, 480),
+        note_at(65, 1_440, 480),
+    ]
+}
+
+fn pitches(harness: &Harness) -> Vec<u8> {
+    harness.notes(0).iter().map(|note| note.pitch).collect()
+}
+
+#[test]
+fn an_extended_selection_moves_together_and_one_undo_puts_back_the_notes_and_the_selection() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.run(vec![press(egui::Key::ArrowRight, EXTEND)]);
+    harness.key(press(egui::Key::ArrowRight, EXTEND));
+    assert_eq!(harness.selected(), [0, 1, 2]);
+    assert_eq!(harness.cursor(), Some(2));
+    assert_eq!(
+        harness.roll_name(),
+        "Piano roll, E 4, bar 1 beat 3, 1 beat, velocity 100, 3 notes selected"
+    );
+
+    harness.key(plain(egui::Key::ArrowUp));
+    assert_eq!(pitches(&harness), [61, 63, 65, 65]);
+    assert_eq!(harness.selected(), [0, 1, 2], "an edit keeps the selection");
+    assert!(
+        harness.roll_name().contains("F 4,"),
+        "the cursor's note moved with the others, so the name says the edit: {}",
+        harness.roll_name()
+    );
+
+    harness.key(press(egui::Key::Z, CONTROL));
+    assert_eq!(pitches(&harness), [60, 62, 64, 65]);
+    assert_eq!(harness.selected(), [0, 1, 2]);
+    assert_eq!(harness.cursor(), Some(2));
+
+    harness.key(press(egui::Key::ArrowLeft, EXTEND));
+    assert_eq!(
+        harness.selected(),
+        [0, 1],
+        "the run shrinks back toward its start"
+    );
+    harness.key(plain(egui::Key::ArrowRight));
+    assert_eq!(harness.selected(), [2], "a plain move is one note again");
+    assert!(!harness.roll_name().contains("selected"));
+}
+
+#[test]
+fn a_held_extension_repeats_and_is_one_name_at_rest() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.run_holding(vec![press(egui::Key::ArrowRight, EXTEND)]);
+    for _ in 0..2 {
+        harness.run_holding(vec![egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: EXTEND,
+        }]);
+    }
+    assert_eq!(harness.selected(), [0, 1, 2, 3]);
+    harness.run(vec![egui::Event::Key {
+        key: egui::Key::ArrowRight,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: EXTEND,
+    }]);
+    harness.run(vec![]);
+    assert!(
+        harness.roll_name().ends_with(", 4 notes selected"),
+        "{}",
+        harness.roll_name()
+    );
+}
+
+#[test]
+fn select_all_then_delete_empties_the_track_and_says_how_many_went() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.focus_roll();
+    harness.key(press(egui::Key::A, CONTROL));
+    assert_eq!(harness.selected(), [0, 1, 2, 3]);
+    assert!(harness.roll_name().ends_with(", 4 notes selected"));
+    harness.run(vec![press(egui::Key::A, CONTROL)]);
+    assert!(
+        harness
+            .announcements()
+            .contains(&"Every note is selected already.".to_owned())
+    );
+    harness.run(vec![plain(egui::Key::Delete)]);
+    assert!(
+        harness
+            .announcements()
+            .contains(&"Removed 4 notes.".to_owned())
+    );
+    assert!(harness.notes(0).is_empty());
+    harness.key(press(egui::Key::Z, CONTROL));
+    assert_eq!(harness.notes(0).len(), 4);
+    assert_eq!(
+        harness.selected(),
+        [0, 1, 2, 3],
+        "undo puts back what was selected"
+    );
+}
+
+#[test]
+fn the_toolbar_and_the_inspector_act_on_the_selected_notes_and_say_how_many() {
+    let mut harness = Harness::new(project_with(&[&[
+        note_at(60, 10, 470),
+        note_at(62, 490, 470),
+        note_at(64, 970, 470),
+    ]]));
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.key(press(egui::Key::ArrowRight, EXTEND));
+    let heard_after = |harness: &mut Harness, button: &str| {
+        harness.click(button);
+        let mut announced = harness.announcements();
+        harness.run(vec![]);
+        announced.extend(harness.announcements());
+        announced
+    };
+    assert!(
+        heard_after(&mut harness, "Quantize")
+            .contains(&"Quantized the 2 selected notes.".to_owned())
+    );
+    let starts: Vec<u64> = harness
+        .notes(0)
+        .iter()
+        .map(|note| note.start_tick)
+        .collect();
+    assert_eq!(starts, [0, 480, 970], "the third note was not selected");
+    assert!(
+        heard_after(&mut harness, "+1")
+            .contains(&"Moved the 2 selected notes a semitone up.".to_owned())
+    );
+    assert_eq!(pitches(&harness), [61, 63, 64]);
+    assert_eq!(harness.selected(), [0, 1]);
+
+    assert!(heard_after(&mut harness, "Copy").contains(&"Copied 2 notes.".to_owned()));
+    harness.click("Paste");
+    harness.run(vec![]);
+    assert_eq!(harness.notes(0).len(), 5);
+    assert_eq!(
+        harness.selected(),
+        [3, 4],
+        "the pasted notes are the selection"
+    );
+
+    harness.click("Delete 2 notes");
+    harness.run(vec![]);
+    assert_eq!(pitches(&harness), [61, 63, 64]);
+}
+
+#[test]
+fn the_select_all_button_does_what_its_chord_does() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.run(vec![]);
+    harness.click("Select all");
+    harness.run(vec![]);
+    assert_eq!(harness.selected(), [0, 1, 2, 3]);
+}
+
+#[test]
+fn clean_overlaps_re_sorts_the_notes_and_the_selection_follows_every_one_of_them() {
+    let mut harness = Harness::new(project_with(&[&[
+        note_at(60, 0, 960),
+        note_at(60, 480, 480),
+        note_at(62, 0, 480),
+    ]]));
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.key(press(egui::Key::ArrowRight, EXTEND));
+    assert_eq!(
+        harness.selected(),
+        [0, 2],
+        "the two notes that start the bar"
+    );
+    harness.click("Clean overlaps");
+    harness.run(vec![]);
+    assert_eq!(
+        harness.notes(0),
+        [
+            note_at(60, 0, 480),
+            note_at(62, 0, 480),
+            note_at(60, 480, 480)
+        ]
+    );
+    assert_eq!(
+        harness.selected(),
+        [0, 1],
+        "the same two notes, where the re-sort put them"
+    );
+    assert_eq!(harness.cursor(), Some(1));
+}
+
+#[test]
+fn a_selection_narrowed_to_the_cursors_note_by_a_re_sort_is_announced() {
+    // Two notes no value can tell apart, and a third: after Clean overlaps the twin cannot be
+    // proved the same note, and the cursor's can.
+    let mut harness = Harness::new(project_with(&[&[
+        note_at(60, 0, 480),
+        note_at(60, 0, 480),
+        note_at(62, 240, 480),
+        note_at(62, 480, 480),
+    ]]));
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.key(press(egui::Key::ArrowRight, EXTEND));
+    assert_eq!(harness.selected(), [1, 2]);
+    harness.click("Clean overlaps");
+    assert!(
+        harness
+            .announcements()
+            .contains(&"Only the cursor's note is still selected.".to_owned())
+    );
+    assert_eq!(harness.selected(), [2]);
+    assert_eq!(harness.notes(0)[2], note_at(62, 240, 240));
+}

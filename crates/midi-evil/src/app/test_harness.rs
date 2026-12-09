@@ -1233,6 +1233,13 @@ impl Harness {
         self.app.roll.cursor.index(context)
     }
 
+    /// Every selected note of the sequence the roll shows.
+    pub(super) fn selected(&self) -> Vec<usize> {
+        let context =
+            piano_roll::sequence_context(&self.app.project, &self.app.roll, self.app.document);
+        self.app.roll.cursor.selection(context).notes().to_vec()
+    }
+
     pub(super) fn notes(&self, track: usize) -> &[evil_project::Note] {
         &self.app.project.tracks[track].notes
     }

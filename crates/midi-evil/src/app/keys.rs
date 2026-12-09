@@ -253,7 +253,7 @@ impl StudioApp {
         );
         if matches!(
             result.outcome,
-            Outcome::Edited | Outcome::Added | Outcome::Deleted
+            Outcome::Edited | Outcome::Added | Outcome::Deleted { .. }
         ) {
             self.dirty = true;
         }

@@ -248,9 +248,9 @@ fn a_restored_cursor_is_one_scroll_not_two() {
         state.scroll_to_middle,
         "a fresh roll asks to scroll to the middle"
     );
-    state.restore(&project, 1, None, 0, Some(0));
+    state.restore(&project, 1, None, 0, Selection::one(0));
     assert!(state.scroll_to_cursor && !state.scroll_to_middle);
     state.scroll_to_cursor = false;
-    state.restore(&project, 0, None, 0, None);
+    state.restore(&project, 0, None, 0, Selection::none());
     assert!(state.scroll_to_middle && !state.scroll_to_cursor);
 }

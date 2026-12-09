@@ -106,15 +106,35 @@ pub fn describe_note(note: &Note, meter: Meter, origin: Origin) -> String {
     )
 }
 
-/// The roll's accessible name: what the cursor is on now, and nothing else. What a key did is
-/// an outcome, announced separately, so the name never says "deleted" or "already".
-pub fn roll_name(cursor: Option<&Note>, note_count: usize, meter: Meter, origin: Origin) -> String {
+/// The roll's accessible name: what the cursor is on now and how many notes are selected with
+/// it, and nothing else. What a key did is an outcome, announced separately, so the name never
+/// says "deleted" or "already".
+pub fn roll_name(
+    cursor: Option<&Note>,
+    selected_count: usize,
+    note_count: usize,
+    meter: Meter,
+    origin: Origin,
+) -> String {
     let state = match cursor {
+        Some(note) if selected_count > 1 => format!(
+            "{}, {selected_count} notes selected",
+            describe_note(note, meter, origin)
+        ),
         Some(note) => describe_note(note, meter, origin),
         None if note_count == 0 => "empty".to_owned(),
         None => "no note selected".to_owned(),
     };
     format!("Piano roll, {state}")
+}
+
+/// "1 note", "5 notes".
+pub fn notes_counted(count: usize) -> String {
+    if count == 1 {
+        "1 note".to_owned()
+    } else {
+        format!("{count} notes")
+    }
 }
 
 /// What one edit did, for the polite announcement. `None` when the roll's name alone says it.
@@ -130,8 +150,12 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
         (Outcome::Edited, Some(parts)) => format!("Changed in {parts} parts."),
         (Outcome::Added, None) => "Added.".to_owned(),
         (Outcome::Added, Some(parts)) => format!("Added to {parts} parts."),
-        (Outcome::Deleted, None) => "Removed.".to_owned(),
-        (Outcome::Deleted, Some(parts)) => format!("Removed from {parts} parts."),
+        (Outcome::Deleted { count: 1 }, None) => "Removed.".to_owned(),
+        (Outcome::Deleted { count: 1 }, Some(parts)) => format!("Removed from {parts} parts."),
+        (Outcome::Deleted { count }, None) => format!("Removed {}.", notes_counted(count)),
+        (Outcome::Deleted { count }, Some(parts)) => {
+            format!("Removed {} from {parts} parts.", notes_counted(count))
+        }
         (Outcome::AlreadyFirst, _) => "Nothing before this one.".to_owned(),
         (Outcome::AlreadyLast, _) => "Nothing after this one.".to_owned(),
         (Outcome::AlreadyHighest, _) => "Cannot go higher.".to_owned(),
@@ -140,6 +164,7 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
         (Outcome::AlreadyAtEnd, _) => "Cannot move later.".to_owned(),
         (Outcome::AlreadyShortest, _) => "Cannot be shorter.".to_owned(),
         (Outcome::AlreadyLongest, _) => "Cannot be longer.".to_owned(),
+        (Outcome::AlreadyAllSelected, _) => "Every note is selected already.".to_owned(),
         (Outcome::NoRoom, _) => "Nothing added: the pattern ends here.".to_owned(),
         (Outcome::NoSelection, _) => unavailable_reason(Unavailable::NoNoteSelected).to_owned(),
         (Outcome::Empty, _) => "Nothing here yet.".to_owned(),
@@ -147,6 +172,7 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
             "No note selected; Quantize, transpose and Copy apply to all notes.".to_owned()
         }
         (Outcome::SelectionReset, _) => "The selection was reset.".to_owned(),
+        (Outcome::SelectionNarrowed, _) => "Only the cursor's note is still selected.".to_owned(),
     };
     Some(text)
 }
@@ -563,7 +589,9 @@ pub fn describe_song_outcome(outcome: &SongOutcome, meter: Meter) -> Option<Stri
         SongOutcome::NoTrackAbove => "No track above.".to_owned(),
         SongOutcome::NoTrackBelow => "No track below.".to_owned(),
         SongOutcome::NoPart => unavailable_reason(Unavailable::NoPartSelected).to_owned(),
-        SongOutcome::Removed => return describe_outcome(Outcome::Deleted, Origin::Song),
+        SongOutcome::Removed => {
+            return describe_outcome(Outcome::Deleted { count: 1 }, Origin::Song);
+        }
         SongOutcome::PartAdded { pattern } => {
             format!("Added a part playing the new {pattern}.")
         }
@@ -645,12 +673,17 @@ pub fn roll_command_action(command: RollCommand) -> &'static str {
         RollCommand::PitchDown => "a semitone lower",
         RollCommand::OctaveUp => "an octave higher",
         RollCommand::OctaveDown => "an octave lower",
-        RollCommand::Earlier => "moves the note earlier",
-        RollCommand::Later => "moves the note later",
+        RollCommand::Earlier => "moves the selection earlier",
+        RollCommand::Later => "moves the selection later",
         RollCommand::Shorter => "shorter",
         RollCommand::Longer => "longer",
+        RollCommand::ExtendPrevious => "extends the selection to the previous note",
+        RollCommand::ExtendNext => "extends the selection to the next note",
+        RollCommand::ExtendFirst => "extends the selection to the first note",
+        RollCommand::ExtendLast => "extends the selection to the last note",
+        RollCommand::SelectAll => "selects every note",
         RollCommand::Add => "adds a note",
-        RollCommand::Delete => "removes the note",
+        RollCommand::Delete => "removes the selection",
         RollCommand::ClearSelection => "clears the selection",
         RollCommand::ReadTransport => "reads the transport",
     }

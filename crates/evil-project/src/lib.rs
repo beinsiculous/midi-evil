@@ -27,9 +27,10 @@ pub use pattern::{Part, Pattern};
 pub use sequence::{
     EventSequence, GridModifier, QuantizeSettings, clean_identical_events, clean_overlaps,
     clear_controller_events, clear_midi_controller, invert_note_selection, quantize_notes,
-    quantize_notes_advanced, ramp_notes_velocity, scale_notes_velocity, select_all_notes,
-    select_same_pitch_notes, set_notes_velocity, thin_aftertouch, thin_controller_events,
-    thin_mixer_automation, thin_pitch_bends, transpose_notes, transpose_selected_notes,
+    quantize_notes_advanced, quantize_selected_notes, ramp_notes_velocity, scale_notes_velocity,
+    select_all_notes, select_same_pitch_notes, set_notes_velocity, thin_aftertouch,
+    thin_controller_events, thin_mixer_automation, thin_pitch_bends, transpose_notes,
+    transpose_selected_notes,
 };
 
 pub const FORMAT_NAME: &str = "midi-evil-project";
