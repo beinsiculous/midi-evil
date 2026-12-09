@@ -1,8 +1,10 @@
-//! Undo and redo, and the selection that travels with each snapshot. Notes have no ids, so the
-//! cursor cannot be found again by comparing notes after an undo; the snapshot carries it.
+//! Undo and redo, and the selection that travels with each snapshot. Notes and automation points
+//! have no ids, so neither the roll's cursor nor the lane's can be found again by comparing them
+//! after an undo; the snapshot carries both.
 
 use super::*;
 use crate::history::{Gesture, Snapshot};
+use crate::lane::{self, LaneContext};
 use crate::piano_roll::edits::Outcome;
 use crate::speech::{self, Origin};
 
@@ -12,6 +14,8 @@ pub(super) struct EditorSelection {
     track: usize,
     part: Option<usize>,
     cursor: Option<usize>,
+    /// The lane shown, and its cursor there; `None` when no lane was shown.
+    lane: Option<(LaneContext, Option<usize>)>,
 }
 
 /// The project and selection a frame began with. An edit made during the frame is recorded
@@ -24,11 +28,12 @@ pub(super) struct FrameStart {
     base: Option<PathBuf>,
 }
 
-/// The hold that is going on, and which chord holds it.
+/// The hold that is going on, which chord holds it and the editor it began in.
 pub(super) struct HeldGesture {
     gesture: Gesture,
     key: egui::Key,
     modifiers: egui::Modifiers,
+    editor: egui::Id,
 }
 
 impl From<Project> for FrameStart {
@@ -44,20 +49,29 @@ impl From<Project> for FrameStart {
 impl StudioApp {
     pub(super) fn editor_selection(&self) -> EditorSelection {
         let context = piano_roll::sequence_context(&self.project, &self.roll, self.document);
+        let lane = self
+            .lane_shown()
+            .then(|| automation::lane_context(&self.project, context, &self.automation))
+            .flatten()
+            .map(|lane| (lane, self.automation.editor.cursor.index(lane)));
         EditorSelection {
             track: self.roll.selected_track,
             part: self.roll.selected_part,
             cursor: self.roll.cursor.index(context),
+            lane,
         }
     }
 
-    /// The selection as undo must store it: the cursor found again first, since a take or any
-    /// other change the roll did not make may have re-sorted the notes under it.
+    /// The selection as undo must store it: each cursor found again first, since a take or any
+    /// other change its editor did not make may have re-sorted what it points into.
     fn current_selection(&mut self) -> EditorSelection {
         let context = piano_roll::sequence_context(&self.project, &self.roll, self.document);
         let edited = piano_roll::EditedSequence::new(&self.project, context);
         if let Some(sequence) = piano_roll::sequence_mut(&mut self.project, context) {
             piano_roll::reconcile(sequence, &mut self.roll, &edited, &mut self.announcer);
+        }
+        if let Some((shown, editor, announcer)) = self.shown_lane() {
+            lane::reconcile(&shown, &shown.adapter.points(), editor, announcer);
         }
         self.editor_selection()
     }
@@ -78,25 +92,26 @@ impl StudioApp {
         });
     }
 
-    /// A key's part in undo. A fresh press of one of the focused roll's repeating chords opens a
-    /// gesture, whose edits the history keeps as one entry; only that chord's repeats continue
-    /// it. Its release, a fresh press of anything, or a repeat of another chord ends it.
+    /// A key's part in undo. A fresh press of one of the focused editor's repeating chords
+    /// opens a gesture, whose edits the history keeps as one entry; `repeating_in` names that
+    /// editor when the chord is one of its repeating chords. Only that chord's repeats in that
+    /// same editor continue it. Its release, a fresh press of anything, a repeat of another
+    /// chord, or the repeat arriving in another editor ends it.
     pub(super) fn track_gesture(
         &mut self,
         key: egui::Key,
         modifiers: egui::Modifiers,
         pressed: bool,
         repeat: bool,
-        roll_repeating_chord: bool,
+        repeating_in: Option<egui::Id>,
     ) {
         // Modifier presses change pointer sensitivity without ending its history gesture.
         if self.parameter_gesture.is_some() && crate::controls::is_modifier_key(key) {
             return;
         }
-        let same_chord = self
-            .held_gesture
-            .as_ref()
-            .is_some_and(|held| held.key == key && held.modifiers == modifiers);
+        let same_chord = self.held_gesture.as_ref().is_some_and(|held| {
+            held.key == key && held.modifiers == modifiers && repeating_in == Some(held.editor)
+        });
         let ends_it = if pressed {
             !(repeat && same_chord)
         } else {
@@ -107,13 +122,30 @@ impl StudioApp {
         if ends_it {
             self.end_gesture();
         }
-        if pressed && !repeat && roll_repeating_chord {
+        if pressed
+            && !repeat
+            && let Some(editor) = repeating_in
+        {
             self.gestures_started += 1;
             self.held_gesture = Some(HeldGesture {
                 gesture: Gesture::new(self.gestures_started),
                 key,
                 modifiers,
+                editor,
             });
+        }
+    }
+
+    /// A hold belongs to the editor it began in: once focus is anywhere else, another editor
+    /// included, whatever the held key does next is not its gesture. `focused_editor` is the
+    /// focused widget when it is one of the editors that takes keys now, else nothing.
+    pub(super) fn end_gesture_unless_held_in(&mut self, focused_editor: Option<egui::Id>) {
+        if self
+            .held_gesture
+            .as_ref()
+            .is_some_and(|held| Some(held.editor) != focused_editor)
+        {
+            self.end_gesture();
         }
     }
 
@@ -257,9 +289,26 @@ impl StudioApp {
             selection.cursor,
         );
         self.keep_view_with_sound_kind();
+        if let Some((shown, editor, _)) = self.shown_lane() {
+            let points = shown.adapter.points();
+            match selection.lane {
+                // The lane the snapshot was taken in: its cursor is restored, as the roll's is.
+                Some((context, cursor)) if context == shown.context => {
+                    editor.restore(context, cursor, &points);
+                }
+                // Another lane was shown then; this one's cursor is found again, as after any
+                // change it did not make, and said below if it is lost.
+                _ => {
+                    editor.cursor.reconcile(shown.context, &points);
+                }
+            }
+        }
         let restored = self.editor_selection();
-        if left.cursor.is_some()
-            && restored.cursor.is_none()
+        let lane_cursor =
+            |selection: EditorSelection| selection.lane.and_then(|(_, cursor)| cursor);
+        let lost =
+            |left: Option<usize>, restored: Option<usize>| left.is_some() && restored.is_none();
+        if (lost(left.cursor, restored.cursor) || lost(lane_cursor(left), lane_cursor(restored)))
             && let Some(text) = speech::describe_outcome(Outcome::SelectionReset, Origin::Song)
         {
             self.announcer.announce(text);

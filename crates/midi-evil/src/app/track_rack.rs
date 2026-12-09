@@ -13,7 +13,7 @@ impl StudioApp {
             .default_size(252.0)
             .min_size(225.0)
             .max_size(340.0)
-            .resizable(platform::shows(ui.ctx(), Shown::ResizingTheSidePanel))
+            .resizable(platform::shows(ui.ctx(), Shown::ResizingPanels))
             .frame(theme::panel())
             .show(ui, |ui| {
                 regions::group(ui, Region::SidePanel, |ui| self.track_rack(ui));

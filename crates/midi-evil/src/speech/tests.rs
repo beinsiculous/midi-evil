@@ -167,6 +167,8 @@ fn every_unavailable_control_has_a_reason() {
         Unavailable::WhileRecording,
         Unavailable::NoTrack,
         Unavailable::NoOtherSound,
+        Unavailable::NoPointSelected,
+        Unavailable::NothingToRampTo,
     ] {
         assert!(!unavailable_reason(reason).is_empty(), "{reason:?}");
     }
@@ -175,6 +177,48 @@ fn every_unavailable_control_has_a_reason() {
         describe_outcome(Outcome::NoSelection, Origin::Song).as_deref(),
         "a disabled one-note button and its chord give the same reason"
     );
+    assert_eq!(
+        Some(unavailable_reason(Unavailable::NoPointSelected)),
+        describe_lane_outcome(Outcome::NoSelection, Origin::Song).as_deref(),
+        "a disabled one-point button and its chord give the same reason"
+    );
+}
+
+#[test]
+fn a_lanes_name_says_its_cursors_point_or_how_many_it_holds_and_its_values_read_truly() {
+    let point = describe_lane_point(1, 3, 480, &bend_words(1024.0), COMMON_TIME, Origin::Song);
+    assert_eq!(point, "point 2 of 3, bar 1 beat 2, bend 1024");
+    assert_eq!(
+        lane_name(AUTOMATION_LANE, "Pitch bend", Some(&point), 3),
+        "Automation lane, Pitch bend, point 2 of 3, bar 1 beat 2, bend 1024"
+    );
+    assert_eq!(
+        lane_name(AUTOMATION_LANE, "Pitch bend", None, 1),
+        "Automation lane, Pitch bend, 1 point"
+    );
+    assert_eq!(
+        lane_state(Some(&point), 3),
+        "Point 2 of 3, bar 1 beat 2, bend 1024"
+    );
+    assert_eq!(lane_state(None, 0), "No points yet.");
+    assert_eq!(lane_state(None, 2), "No point selected.");
+    assert_eq!(lane_value_words(0.25, 2), "value 0.25");
+    assert_eq!(lane_value_words(0.5, 3), "value 0.5");
+    assert_eq!(lane_value_words(-0.001, 2), "value 0");
+    assert_eq!(lane_value_words(64.0, 0), "value 64");
+    assert_eq!(ramped(1, Origin::Song), "Ramped with 1 point.");
+    assert_eq!(
+        ramped(3, Origin::Pattern { sharing_parts: 2 }),
+        "Ramped with 3 points in 2 parts."
+    );
+    assert_eq!(
+        ramped(3, Origin::Pattern { sharing_parts: 1 }),
+        "Ramped with 3 points."
+    );
+    let hint = lane_hint("Control", "Shares piano-roll zoom");
+    assert!(hint.starts_with("Click or Enter to add"), "{hint}");
+    assert!(hint.contains("Delete to remove"), "{hint}");
+    assert!(hint.ends_with("Shares piano-roll zoom"), "{hint}");
 }
 
 #[test]

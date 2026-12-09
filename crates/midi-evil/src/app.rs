@@ -34,6 +34,8 @@ mod keyboard_model_tests;
 mod keyboard_page;
 mod keys;
 #[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
 mod load_files_elsewhere_tests;
 #[cfg(test)]
 mod midi_input_tests;
@@ -1701,11 +1703,11 @@ impl eframe::App for StudioApp {
             root.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
+        // Set again as the lane is drawn.
+        self.automation.editor.drawn = false;
         if self.view() == View::Notes {
             self.note_inspector(root);
-            if self.show_automation {
-                self.automation_panel(root);
-            }
+            self.automation_panel(root);
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
@@ -1729,6 +1731,7 @@ impl eframe::App for StudioApp {
             widget.is_some_and(|widget| root.ctx().memory(|memory| memory.has_focus(widget)))
         };
         self.roll.had_focus = has_focus(self.roll.widget_id);
+        self.automation.editor.had_focus = has_focus(self.automation.editor.widget_id);
         self.song.had_focus = has_focus(self.song.widget_id);
         let parameter_was_held = self.parameter_gesture.is_some();
         self.parameter_gesture = crate::controls::project_gesture(root.ctx());

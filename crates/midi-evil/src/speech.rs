@@ -7,6 +7,7 @@ use evil_project::{Note, Project};
 use crate::arranger::cursor::{self as arranger_cursor, SongCursor};
 use crate::arranger::edits::{SongCommand, SongOutcome};
 use crate::key_help::{self, AppCommand};
+use crate::lane::edits::LaneCommand;
 use crate::midi_ports::MidiStanding;
 use crate::piano_roll::edits::{Outcome, RollCommand};
 use crate::platform::{Platform, Shown};
@@ -120,12 +121,17 @@ pub fn roll_name(cursor: Option<&Note>, note_count: usize, meter: Meter, origin:
 /// What one edit did, for the polite announcement. `None` when the roll's name alone says it.
 /// An edit to a pattern that several parts share says how far it reached, because a listener
 /// cannot see the repeated blocks.
-pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
-    let reach = match origin {
+/// How many parts an edit reached, when it reached more than the one shown: the parts that play
+/// a shared pattern.
+fn parts_reached(origin: Origin) -> Option<usize> {
+    match origin {
         Origin::Pattern { sharing_parts } if sharing_parts > 1 => Some(sharing_parts),
         _ => None,
-    };
-    let text = match (outcome, reach) {
+    }
+}
+
+pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
+    let text = match (outcome, parts_reached(origin)) {
         (Outcome::Moved, _) | (Outcome::Edited, None) => return None,
         (Outcome::Edited, Some(parts)) => format!("Changed in {parts} parts."),
         (Outcome::Added, None) => "Added.".to_owned(),
@@ -156,6 +162,120 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
 pub fn describe_lane(kind: &str, automates: &str, point_count: usize) -> String {
     let points = if point_count == 1 { "point" } else { "points" };
     format!("{kind}, {automates}, {point_count} {points}")
+}
+
+/// How each lane's name begins.
+pub const AUTOMATION_LANE: &str = "Automation lane";
+pub const MIXER_AUTOMATION_LANE: &str = "Mixer automation lane";
+
+/// "point 2 of 3, bar 1 beat 2, bend 1024": a lane's point, where it is among the lane's points
+/// and in time, and its value in the lane's own words.
+pub fn describe_lane_point(
+    place: usize,
+    point_count: usize,
+    tick: u64,
+    value: &str,
+    meter: Meter,
+    origin: Origin,
+) -> String {
+    format!(
+        "point {} of {point_count}, {}, {value}",
+        place + 1,
+        position(tick, meter, origin)
+    )
+}
+
+/// A lane's accessible name: what its cursor is on now, or, with no cursor, how many points it
+/// holds. Like the roll's, it never says what a key did.
+pub fn lane_name(kind: &str, automates: &str, point: Option<&str>, point_count: usize) -> String {
+    match point {
+        Some(point) => format!("{kind}, {automates}, {point}"),
+        None => describe_lane(kind, automates, point_count),
+    }
+}
+
+/// Where a lane's cursor is, said as a sentence of its own: after a button's command, whose
+/// button keeps the focus, so the lane's name is not heard.
+pub fn lane_state(point: Option<&str>, point_count: usize) -> String {
+    match point {
+        Some(point) => {
+            let mut letters = point.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+        None if point_count == 0 => LANE_EMPTY.to_owned(),
+        None => NO_POINT_SELECTED.to_owned(),
+    }
+}
+
+const LANE_EMPTY: &str = "No points yet.";
+const NO_POINT_SELECTED: &str = "No point selected.";
+
+/// What one lane edit did. The roll's words wherever the meaning is the same; a lane's own where
+/// the roll's would speak of notes or of the roll's own commands.
+pub fn describe_lane_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
+    match outcome {
+        Outcome::NoSelection => Some(unavailable_reason(Unavailable::NoPointSelected).to_owned()),
+        Outcome::Empty => Some(LANE_EMPTY.to_owned()),
+        Outcome::Cleared => Some(NO_POINT_SELECTED.to_owned()),
+        other => describe_outcome(other, origin),
+    }
+}
+
+/// "bend 1024": a pitch bend point's value.
+pub fn bend_words(value: f64) -> String {
+    format!("bend {}", value.round() as i64)
+}
+
+/// "value 64", "value 0.25": a lane's value with at most `decimals` decimals and no trailing
+/// zeros.
+pub fn lane_value_words(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    let text = if text == "-0" { "0" } else { text };
+    format!("value {text}")
+}
+
+/// What "Ramp to next" did, and in how many parts when the lane is a shared pattern's.
+pub fn ramped(added: usize, origin: Origin) -> String {
+    let points = match added {
+        1 => "1 point".to_owned(),
+        count => format!("{count} points"),
+    };
+    match parts_reached(origin) {
+        Some(parts) => format!("Ramped with {points} in {parts} parts."),
+        None => format!("Ramped with {points}."),
+    }
+}
+
+/// The hint line under a lane's controls: the pointer's gestures and the keys that do the same,
+/// from the lane's table, then what is particular to the lane.
+pub fn lane_hint(command_key: &str, particular: &str) -> String {
+    let chord = |command: LaneCommand| {
+        let (modifier, key) = command.chord();
+        format!(
+            "{}{}",
+            modifier.prefix(command_key),
+            key_help::key_name(key)
+        )
+    };
+    format!(
+        "Click or {} to add · {}/{} to select · Drag, {}/{} or {}/{} to move · {} to remove · \
+         {particular}",
+        chord(LaneCommand::Add),
+        chord(LaneCommand::Previous),
+        chord(LaneCommand::Next),
+        chord(LaneCommand::ValueUp),
+        chord(LaneCommand::ValueDown),
+        chord(LaneCommand::Earlier),
+        chord(LaneCommand::Later),
+        chord(LaneCommand::Delete),
+    )
 }
 
 /// What the transport is doing, for the readout and for a person asking from inside an editor.
@@ -231,6 +351,8 @@ pub const TRANSPORT_READOUT_HELP: &str = "Enter reads the transport again";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     NoNoteSelected,
+    NoPointSelected,
+    NothingToRampTo,
     NothingToUndo,
     NothingToRedo,
     WhileRecording,
@@ -242,6 +364,8 @@ pub enum Unavailable {
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
     match reason {
         Unavailable::NoNoteSelected => "Select a note first.",
+        Unavailable::NoPointSelected => "Select a point first.",
+        Unavailable::NothingToRampTo => "No later point far enough away to ramp to.",
         Unavailable::NothingToUndo => "Nothing to undo.",
         Unavailable::NothingToRedo => "Nothing to redo.",
         Unavailable::WhileRecording => "Not while recording.",
@@ -439,7 +563,7 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::ExportRow => "The export row",
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",
-        Shown::ResizingTheSidePanel => "Resizing the side panel",
+        Shown::ResizingPanels => "Resizing the side panel",
     }
 }
 
@@ -638,6 +762,11 @@ pub fn song_key_help_on(command_key: &str, platform: Platform) -> String {
     key_help::editor_description(key_help::Surface::Song, command_key, platform)
 }
 
+/// The lane's accessible description, from its table.
+pub fn lane_key_help_on(command_key: &str, platform: Platform) -> String {
+    key_help::editor_description(key_help::Surface::Lane, command_key, platform)
+}
+
 /// The name of the key that `Modifiers::command` stands for on this platform.
 pub fn platform_command_key() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -665,6 +794,25 @@ pub fn roll_command_action(command: RollCommand) -> &'static str {
         RollCommand::Delete => "removes the note",
         RollCommand::ClearSelection => "clears the selection",
         RollCommand::ReadTransport => "reads the transport",
+    }
+}
+
+pub fn lane_command_action(command: LaneCommand) -> &'static str {
+    match command {
+        LaneCommand::Previous => "previous point",
+        LaneCommand::Next => "next point",
+        LaneCommand::First => "first point",
+        LaneCommand::Last => "last point",
+        LaneCommand::ValueUp => "raises the value a step",
+        LaneCommand::ValueDown => "lowers the value a step",
+        LaneCommand::ValueUpFar => "raises the value a large step",
+        LaneCommand::ValueDownFar => "lowers the value a large step",
+        LaneCommand::Earlier => "moves the point earlier",
+        LaneCommand::Later => "moves the point later",
+        LaneCommand::Add => "adds a point",
+        LaneCommand::Delete => "removes the point",
+        LaneCommand::ClearSelection => "clears the selection",
+        LaneCommand::ReadTransport => "reads the transport",
     }
 }
 
@@ -696,7 +844,17 @@ pub fn song_command_action(command: SongCommand) -> &'static str {
     }
 }
 
-pub fn app_command_action(command: AppCommand) -> &'static str {
+/// The regions F6 moves between, as a sentence lists them: the Automation panel is one only
+/// where the platform shows it.
+pub fn regions_listed(platform: Platform) -> &'static str {
+    if platform.shows(Shown::Automation) {
+        "the toolbar, the side panel, the editor and the Automation panel"
+    } else {
+        "the toolbar, the side panel and the editor"
+    }
+}
+
+pub fn app_command_action(command: AppCommand, platform: Platform) -> &'static str {
     match command {
         AppCommand::NewProject => "a new project",
         AppCommand::OpenProject => "opens a project",
@@ -707,6 +865,9 @@ pub fn app_command_action(command: AppCommand) -> &'static str {
         AppCommand::NextSound => "the next sound for the selected track",
         AppCommand::PlayOrStop => {
             "plays or stops the song, where the focused control does not take Space"
+        }
+        AppCommand::NextRegion if platform.shows(Shown::Automation) => {
+            "the next region: the toolbar, the side panel, the editor, the Automation panel"
         }
         AppCommand::NextRegion => "the next region: the toolbar, the side panel, the editor",
         AppCommand::PreviousRegion => "the region before",

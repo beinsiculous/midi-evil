@@ -40,7 +40,9 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   each; `three-notes` — three, the second overlapping the first; `same-pitch-overlap` — two
   overlapping notes at one pitch; `long` — sixty-four one-beat notes, half a minute at 120 beats
   a minute; `tempo` — one note at 90 beats a minute; `lane-point` — two notes and one pitch-bend
-  point; `clean` and `saved` — one note each, nothing unsaved; `arrangement` — two tracks, the
+  point; `lanes` — two notes, three pitch-bend points (0 at beat 1, 1024 at beat 2, −1024 at
+  beat 3), and a Bitcrush insert whose bits and the channel's gain each have one point, for the
+  lane rows, which only the native gate runs; `clean` and `saved` — one note each, nothing unsaved; `arrangement` — two tracks, the
   first playing one shared pattern in bars 1 and 3, the second a unique timeline of one note;
   `bach-at-the-limit` — the Bach invention played again and again from its start and cut at 180
   bars, eleven and a quarter minutes, the most of it the browser's render worker is estimated to
@@ -161,7 +163,7 @@ check, each with every other clause satisfied so only that clause can refuse; a 
 of them satisfied, which must get past the check; and the probe's own check called without the
 launcher — each requiring the desktop's screen-reader flag and settings files to be unchanged;
 then W0's sequence, the transport's step included, and its five edges; then the rows found in
-W0's review, R-1 to R-22, and the instrument list's; then, from
+W0's review, R-1 to R-22, the automation lanes' L-1 to L-6, and the instrument list's; then, from
 `native-gate-arranger-and-files.sh`, which it sources, the record's nine steps, the Song, track
 panel and file sequences, and a row for each announced command that needs no dialog — each in a
 fresh application. The ninth step, save, is two rows of its own: an edit saved with Control+S to

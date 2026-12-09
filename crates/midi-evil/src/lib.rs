@@ -12,6 +12,7 @@ mod automation;
 mod beats;
 mod beats_player;
 mod controls;
+mod cursor_keeper;
 mod custom_editors;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_midi;
@@ -24,6 +25,7 @@ mod instance;
 mod instruments;
 mod key_help;
 mod keyboard;
+mod lane;
 mod launch;
 mod live_player;
 mod midi_input;

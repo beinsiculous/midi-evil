@@ -90,8 +90,7 @@ pub struct KeyTable {
 
 impl KeyTable {
     pub fn of(platform: Platform, editing_text: bool, system: egui::os::OperatingSystem) -> Self {
-        let mut chords: Vec<_> = Surface::ALL
-            .into_iter()
+        let mut chords: Vec<_> = Surface::shown_on(platform)
             .flat_map(|surface| surface.notes_on(platform))
             .map(|note| (Held::of(note.modifier), note.key))
             .collect();

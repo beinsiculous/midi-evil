@@ -179,7 +179,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 27] = [
+const FIXTURES: [(&str, &str); 28] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -215,6 +215,10 @@ const FIXTURES: [(&str, &str); 27] = [
     (
         "lane-point",
         include_str!("../../../coordination/web/probes/fixtures/lane-point.evil"),
+    ),
+    (
+        "lanes",
+        include_str!("../../../coordination/web/probes/fixtures/lanes.evil"),
     ),
     (
         "large-kit",
