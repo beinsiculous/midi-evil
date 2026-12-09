@@ -5,6 +5,7 @@
 pub mod cursor;
 mod drawing;
 pub mod edits;
+mod pointer;
 mod toolbar;
 
 pub(crate) use drawing::snap_tick;
@@ -16,6 +17,7 @@ use self::{
     cursor::{CursorKeeper, Reconciled, SequenceContext},
     drawing::{KEY_HEIGHT, KEYBOARD_WIDTH, RULER_HEIGHT},
     edits::{EditGrid, Edited, MAX_PITCH, Outcome, RollCommand, Selection},
+    pointer::{Canvas, Marquee},
 };
 use crate::{
     announcer::Announcer,
@@ -31,7 +33,17 @@ pub struct RollState {
     pub cursor: CursorKeeper,
     clipboard: Vec<Note>,
     dragging_note: Option<usize>,
+    /// How far into the dragged note the press landed, in ticks: the note keeps that much of
+    /// itself before the pointer, so it moves as far as the pointer does and no further.
+    grab_offset_ticks: u64,
     resizing_note: Option<usize>,
+    marquee: Option<Marquee>,
+    /// The toolbar's toggle: the pointer adds to the selection as it does with Shift held, for
+    /// a pointer that cannot hold a key or drag.
+    adding_to_selection: bool,
+    /// Whether the press that began the pointer's gesture adds to the selection: what was held
+    /// when the button went down, not when it came up.
+    press_adds: bool,
     zoom: f32,
     scroll_to_middle: bool,
     scroll_to_cursor: bool,
@@ -51,7 +63,11 @@ impl Default for RollState {
             cursor: CursorKeeper::default(),
             clipboard: Vec::new(),
             dragging_note: None,
+            grab_offset_ticks: 0,
             resizing_note: None,
+            marquee: None,
+            adding_to_selection: false,
+            press_adds: false,
             zoom: 1.0,
             scroll_to_middle: true,
             scroll_to_cursor: false,
@@ -67,16 +83,27 @@ impl RollState {
         self.selected_track = index;
         self.selected_part = None;
         self.cursor.clear();
+        self.end_gestures();
+        self.scroll_to_middle = true;
+    }
+
+    /// Drops a drag in progress: what it held was a place among notes no longer shown.
+    fn end_gestures(&mut self) {
+        self.end_note_drags();
+        self.marquee = None;
+    }
+
+    /// Drops a drag that holds a note by its index, when the notes were removed or reordered
+    /// under it: the index would name another note. A marquee holds no index and goes on.
+    fn end_note_drags(&mut self) {
         self.dragging_note = None;
         self.resizing_note = None;
-        self.scroll_to_middle = true;
     }
 
     pub fn select_part(&mut self, track: usize, part: Option<usize>) {
         if self.selected_track != track || self.selected_part != part {
             self.cursor.clear();
-            self.dragging_note = None;
-            self.resizing_note = None;
+            self.end_gestures();
             self.scroll_to_middle = true;
         }
         self.selected_track = track;
@@ -92,8 +119,7 @@ impl RollState {
         document: u64,
         selection: Selection,
     ) {
-        self.dragging_note = None;
-        self.resizing_note = None;
+        self.end_gestures();
         if project.tracks.is_empty() {
             self.selected_track = 0;
             self.selected_part = None;
@@ -264,7 +290,11 @@ pub fn reconcile(
     edited: &EditedSequence,
     announcer: &mut Announcer,
 ) {
-    match state.cursor.reconcile(edited.context, sequence.notes()) {
+    let reconciled = state.cursor.reconcile(edited.context, sequence.notes());
+    if reconciled != Reconciled::Unchanged {
+        state.end_note_drags();
+    }
+    match reconciled {
         Reconciled::Reset => announce(announcer, Outcome::SelectionReset, edited.origin),
         Reconciled::Narrowed => announce(announcer, Outcome::SelectionNarrowed, edited.origin),
         Reconciled::Unchanged | Reconciled::Followed => {}
@@ -289,6 +319,9 @@ pub fn run_command(
     state
         .cursor
         .set_selection(edited.context, result.selection.clone(), sequence.notes());
+    if matches!(result.outcome, Outcome::Deleted { .. }) {
+        state.end_note_drags();
+    }
     // A refusal leaves the view alone; a move to another note, or an edit that may have taken
     // the note out of view, brings it back in view — and only as far as needed. After a deletion
     // the cursor's index can be the deleted note's own and still name a different, distant note.
@@ -393,7 +426,7 @@ pub fn show(
             rect,
             pixels_per_tick,
         };
-        pointer_edits(ui, &response, canvas, edited, sequence, state, announcer);
+        pointer::edit(ui, &response, canvas, edited, sequence, state, announcer);
 
         let painter = full_painter.with_clip_rect(edit_area.intersect(full_painter.clip_rect()));
         painter.rect_filled(rect, 0.0, theme::BACKGROUND);
@@ -406,14 +439,21 @@ pub fn show(
             pixels_per_tick,
         );
         let cursor = state.cursor.index(edited.context);
+        let marquee = pointer::marquee_preview(state, edited, sequence.notes(), canvas);
         drawing::draw_notes(
             &painter,
             sequence.notes(),
             rect,
             pixels_per_tick,
-            state.cursor.selection(edited.context),
+            match &marquee {
+                Some((_, selecting)) => selecting,
+                None => state.cursor.selection(edited.context),
+            },
             state.selected_track,
         );
+        if let Some((marquee, _)) = marquee {
+            drawing::draw_marquee(&painter, marquee);
+        }
         drawing::draw_keyboard(&full_painter, rect, visible_origin);
         drawing::draw_ruler(
             &full_painter,
@@ -451,94 +491,6 @@ pub fn show(
     });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll_area.id, "Piano roll");
     original_notes != sequence.notes()
-}
-
-/// Where the canvas is: the visible edit area, the whole grid, and its scale.
-#[derive(Clone, Copy)]
-struct Canvas {
-    edit_area: Rect,
-    rect: Rect,
-    pixels_per_tick: f32,
-}
-
-/// The pointer's gestures, through the same edits as the keys.
-fn pointer_edits(
-    ui: &egui::Ui,
-    response: &egui::Response,
-    canvas: Canvas,
-    edited: &EditedSequence,
-    sequence: &mut dyn EventSequence,
-    state: &mut RollState,
-    announcer: &mut Announcer,
-) {
-    let Canvas {
-        edit_area,
-        rect,
-        pixels_per_tick,
-    } = canvas;
-    let snap = edited.grid.snap;
-    let mut result = None;
-    if response.drag_started()
-        && let Some(position) = ui.input(|input| input.pointer.press_origin())
-        && edit_area.contains(position)
-    {
-        let index = drawing::note_at(sequence, position, rect, pixels_per_tick);
-        let near_end = index.is_some_and(|index| {
-            let note = &sequence.notes()[index];
-            (position.x - drawing::note_rect(note, rect, pixels_per_tick).max.x).abs() <= 4.0
-        });
-        state.resizing_note = index.filter(|_| near_end);
-        state.dragging_note = index.filter(|_| !near_end);
-        result = Some(edits::select(sequence.notes(), index));
-    }
-    if response.dragged()
-        && let Some(position) = response.interact_pointer_pos()
-    {
-        let (pitch, tick) = drawing::position_to_note(position, rect, pixels_per_tick, snap);
-        if let Some(index) = state.dragging_note {
-            result = Some(edits::move_to(
-                sequence.notes_mut(),
-                index,
-                pitch,
-                tick,
-                edited.grid,
-            ));
-        } else if let Some(index) = state.resizing_note {
-            result = Some(edits::resize_to(
-                sequence.notes_mut(),
-                index,
-                tick,
-                edited.grid,
-            ));
-        }
-    }
-    if response.drag_stopped() {
-        state.dragging_note = None;
-        state.resizing_note = None;
-    }
-    if response.clicked_by(egui::PointerButton::Primary)
-        && let Some(position) = response.interact_pointer_pos()
-        && edit_area.contains(position)
-    {
-        result = Some(
-            match drawing::note_at(sequence, position, rect, pixels_per_tick) {
-                Some(index) => edits::select(sequence.notes(), Some(index)),
-                None => {
-                    let (pitch, start_tick) =
-                        drawing::position_to_note(position, rect, pixels_per_tick, snap);
-                    edits::add_at(sequence.notes_mut(), pitch, start_tick, edited.grid)
-                }
-            },
-        );
-    }
-    if let Some(result) = result {
-        state
-            .cursor
-            .set_selection(edited.context, result.selection, sequence.notes());
-        if result.outcome == Outcome::NoRoom {
-            announce(announcer, result.outcome, edited.origin);
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,228 @@
+//! The pointer's gestures on the roll's canvas, through the same edits as the keys: a click
+//! selects or draws a note, a drag moves or resizes one, and a drag from empty space selects the
+//! notes its rectangle touches.
+
+use eframe::egui::{self, Rect, Vec2};
+use evil_project::{EventSequence, Note};
+
+use super::{
+    EditedSequence, RollState, announce, drawing,
+    edits::{self, Outcome, Selection},
+};
+use crate::announcer::Announcer;
+
+/// How near a note's end, in points, a press resizes it rather than moves it.
+const RESIZE_REACH: f32 = 4.0;
+
+/// Where the canvas is: the visible edit area, the whole grid, and its scale.
+#[derive(Clone, Copy)]
+pub(super) struct Canvas {
+    pub edit_area: Rect,
+    pub rect: Rect,
+    pub pixels_per_tick: f32,
+}
+
+/// A rectangle being dragged out from empty space. It holds places and never notes: what it
+/// touches is read from the notes as they are, so nothing that changes them under the drag can
+/// leave it naming another note.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Marquee {
+    /// Where the press was, from the grid's origin, so a scroll under the drag does not move it.
+    pressed: Vec2,
+    /// Where the pointer is, from the same origin.
+    pointer: Vec2,
+    /// Whether the notes it touches join the selection or replace it.
+    adding: bool,
+}
+
+impl Marquee {
+    fn rect(self, canvas: Canvas) -> Rect {
+        Rect::from_two_pos(
+            canvas.rect.min + self.pressed,
+            canvas.rect.min + self.pointer,
+        )
+    }
+
+    /// The notes whose painted rectangles it touches.
+    fn touched(self, notes: &[Note], canvas: Canvas) -> Vec<usize> {
+        let rect = self.rect(canvas);
+        notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| {
+                rect.intersects(drawing::note_rect(
+                    note,
+                    canvas.rect,
+                    canvas.pixels_per_tick,
+                ))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn selecting(self, notes: &[Note], selection: &Selection, canvas: Canvas) -> Selection {
+        edits::select_touched(notes, selection, &self.touched(notes, canvas), self.adding).selection
+    }
+}
+
+/// A marquee in progress: its rectangle, and the selection releasing it now would make. The
+/// roll paints both; its selection, and so its name, changes once, at the release.
+pub(super) fn marquee_preview(
+    state: &RollState,
+    edited: &EditedSequence,
+    notes: &[Note],
+    canvas: Canvas,
+) -> Option<(Rect, Selection)> {
+    let marquee = state.marquee?;
+    let held = state.cursor.selection(edited.context);
+    Some((marquee.rect(canvas), marquee.selecting(notes, held, canvas)))
+}
+
+/// Acts on this frame's pointer gestures.
+pub(super) fn edit(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    canvas: Canvas,
+    edited: &EditedSequence,
+    sequence: &mut dyn EventSequence,
+    state: &mut RollState,
+    announcer: &mut Announcer,
+) {
+    let Canvas {
+        edit_area,
+        rect,
+        pixels_per_tick,
+    } = canvas;
+    let snap = edited.grid.snap;
+    // A held Shift or Command, or the toolbar's toggle for a pointer that can hold neither: read
+    // when the button goes down, so letting the key go before the button changes nothing.
+    if ui.input(|input| input.pointer.primary_pressed()) {
+        state.press_adds = state.adding_to_selection
+            || ui.input(|input| input.modifiers.shift || input.modifiers.command);
+    }
+    let adding = state.press_adds;
+    let mut result = None;
+    if response.drag_started()
+        && let Some(position) = ui.input(|input| input.pointer.press_origin())
+        && edit_area.contains(position)
+    {
+        // A drag whose end never arrived leaves nothing for this one to trip over.
+        state.end_gestures();
+        let notes = sequence.notes();
+        match drawing::note_at(sequence, position, rect, pixels_per_tick) {
+            None => {
+                let pressed = position - rect.min;
+                state.marquee = Some(Marquee {
+                    pressed,
+                    pointer: pressed,
+                    adding,
+                });
+            }
+            Some(index) => {
+                let end = drawing::note_rect(&notes[index], rect, pixels_per_tick)
+                    .max
+                    .x;
+                if (position.x - end).abs() <= RESIZE_REACH {
+                    state.resizing_note = Some(index);
+                    result = Some(edits::select(notes, Some(index)));
+                } else {
+                    state.dragging_note = Some(index);
+                    state.grab_offset_ticks = drawing::tick_at(position, rect, pixels_per_tick)
+                        .saturating_sub(notes[index].start_tick);
+                    let held = state.cursor.selection(edited.context);
+                    result = Some(edits::grab(notes, held, index, adding));
+                }
+            }
+        }
+    }
+    // The rectangle takes the pointer's last place from the frame the button comes up in.
+    if (response.dragged() || response.drag_stopped())
+        && let Some(marquee) = &mut state.marquee
+        && let Some(position) = response.interact_pointer_pos()
+    {
+        marquee.pointer = position - rect.min;
+    }
+    if response.dragged()
+        && let Some(position) = response.interact_pointer_pos()
+    {
+        if let Some(index) = state.dragging_note {
+            let pitch = drawing::pitch_at(position, rect);
+            let start_tick = drawing::snap_tick(
+                drawing::tick_at(position, rect, pixels_per_tick)
+                    .saturating_sub(state.grab_offset_ticks),
+                snap,
+            );
+            // The grab of this frame, when the drag began in it, is the selection that moves.
+            let held = match &result {
+                Some(grabbed) => grabbed.selection.clone(),
+                None => state.cursor.selection(edited.context).clone(),
+            };
+            result = Some(edits::move_selection_to(
+                sequence.notes_mut(),
+                &held,
+                index,
+                pitch,
+                start_tick,
+                edited.grid,
+            ));
+        } else if let Some(index) = state.resizing_note {
+            let (_, tick) = drawing::position_to_note(position, rect, pixels_per_tick, snap);
+            result = Some(edits::resize_to(
+                sequence.notes_mut(),
+                index,
+                tick,
+                edited.grid,
+            ));
+        }
+    }
+    if response.drag_stopped() {
+        state.dragging_note = None;
+        state.resizing_note = None;
+        if let Some(marquee) = state.marquee.take() {
+            // Joined to the selection as it is now, not as it was when the drag began.
+            let notes = sequence.notes();
+            let held = state.cursor.selection(edited.context);
+            result = Some(edits::Edited {
+                selection: marquee.selecting(notes, held, canvas),
+                outcome: Outcome::Moved,
+            });
+        }
+    }
+    if response.clicked_by(egui::PointerButton::Primary)
+        && let Some(position) = response.interact_pointer_pos()
+        && edit_area.contains(position)
+    {
+        let held = state.cursor.selection(edited.context);
+        result = match drawing::note_at(sequence, position, rect, pixels_per_tick) {
+            Some(index) if adding => Some(edits::toggle(sequence.notes(), held, index)),
+            Some(index) => Some(edits::select(sequence.notes(), Some(index))),
+            // Someone adding to a selection is selecting: a stray note is the worse surprise,
+            // and a click that does nothing says why.
+            None if adding => Some(edits::Edited {
+                selection: held.clone(),
+                outcome: Outcome::NoNoteDrawn,
+            }),
+            None => {
+                let (pitch, start_tick) =
+                    drawing::position_to_note(position, rect, pixels_per_tick, snap);
+                Some(edits::add_at(
+                    sequence.notes_mut(),
+                    pitch,
+                    start_tick,
+                    edited.grid,
+                ))
+            }
+        };
+    }
+    if let Some(result) = result {
+        state
+            .cursor
+            .set_selection(edited.context, result.selection, sequence.notes());
+        if matches!(result.outcome, Outcome::NoRoom | Outcome::NoNoteDrawn) {
+            announce(announcer, result.outcome, edited.origin);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

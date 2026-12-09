@@ -547,6 +547,18 @@ fn the_select_all_button_does_what_its_chord_does() {
 }
 
 #[test]
+fn the_add_to_selection_toggle_is_a_named_control_that_says_whether_it_is_on() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.run(vec![]);
+    let toggled = |harness: &Harness| harness.node("Add to selection").1.toggled();
+    assert_eq!(toggled(&harness), Some(accesskit::Toggled::False));
+    harness.click("Add to selection");
+    harness.run(vec![]);
+    assert_eq!(toggled(&harness), Some(accesskit::Toggled::True));
+    assert_eq!(pitches(&harness), [60, 62, 64, 65], "it edits no note");
+}
+
+#[test]
 fn clean_overlaps_re_sorts_the_notes_and_the_selection_follows_every_one_of_them() {
     let mut harness = Harness::new(project_with(&[&[
         note_at(60, 0, 960),

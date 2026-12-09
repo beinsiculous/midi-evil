@@ -128,6 +128,7 @@ fn every_outcome_that_changes_no_note_has_words_of_its_own() {
         Outcome::AlreadyLongest,
         Outcome::AlreadyAllSelected,
         Outcome::NoRoom,
+        Outcome::NoNoteDrawn,
         Outcome::NoSelection,
         Outcome::Empty,
         Outcome::Cleared,

@@ -166,6 +166,9 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
         (Outcome::AlreadyLongest, _) => "Cannot be longer.".to_owned(),
         (Outcome::AlreadyAllSelected, _) => "Every note is selected already.".to_owned(),
         (Outcome::NoRoom, _) => "Nothing added: the pattern ends here.".to_owned(),
+        (Outcome::NoNoteDrawn, _) => {
+            "No note drawn: the pointer is adding to the selection.".to_owned()
+        }
         (Outcome::NoSelection, _) => unavailable_reason(Unavailable::NoNoteSelected).to_owned(),
         (Outcome::Empty, _) => "Nothing here yet.".to_owned(),
         (Outcome::Cleared, _) => {

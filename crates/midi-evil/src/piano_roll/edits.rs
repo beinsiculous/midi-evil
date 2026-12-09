@@ -175,6 +175,8 @@ pub enum Outcome {
     AlreadyLongest,
     AlreadyAllSelected,
     NoRoom,
+    /// A click on empty space while the pointer adds to the selection: it draws nothing.
+    NoNoteDrawn,
     NoSelection,
     Empty,
     Cleared,
@@ -484,25 +486,172 @@ pub fn select(notes: &[Note], index: Option<usize>) -> Edited {
     Edited::new(index.filter(|&index| index < notes.len()), Outcome::Moved)
 }
 
-/// The pointer dragging a note to a pitch and a snapped start.
-pub fn move_to(
+/// The pointer pressing on a note to drag it. A note already selected takes the cursor and the
+/// selection stays, so the drag moves all of it; another note joins the selection when the
+/// pointer is adding, and is the whole selection when it is not.
+pub fn grab(notes: &[Note], selection: &Selection, index: usize, adding: bool) -> Edited {
+    if index >= notes.len() {
+        return Edited::new(None, Outcome::Moved);
+    }
+    let selection = selection.clone().within(notes.len());
+    let kept = selection.holds(index) || adding;
+    let grabbed = if kept {
+        Selection::of(index, selection.notes().iter().copied())
+    } else {
+        Selection::one(index)
+    };
+    Edited::selecting(grabbed, Outcome::Moved)
+}
+
+/// The pointer clicking a note while it adds to the selection: a note outside the selection
+/// joins it and takes the cursor; a note inside leaves it, and when that was the cursor's the
+/// cursor goes to the first note left in walk order.
+pub fn toggle(notes: &[Note], selection: &Selection, index: usize) -> Edited {
+    let selection = selection.clone().within(notes.len());
+    if index >= notes.len() {
+        return Edited::selecting(selection, Outcome::Moved);
+    }
+    if !selection.holds(index) {
+        let joined = Selection::of(index, selection.notes().iter().copied());
+        return Edited::selecting(joined, Outcome::Moved);
+    }
+    let left: Vec<usize> = selection
+        .notes()
+        .iter()
+        .copied()
+        .filter(|&held| held != index)
+        .collect();
+    let still_held = |held: &usize| *held != index;
+    let Some(cursor) = selection
+        .cursor()
+        .filter(still_held)
+        .or_else(|| first_in_walk_order(notes, &left))
+    else {
+        return Edited::new(None, Outcome::Moved);
+    };
+    let anchor = selection.anchor().filter(still_held).unwrap_or(cursor);
+    Edited::selecting(Selection::extended(anchor, cursor, left), Outcome::Moved)
+}
+
+/// The pointer releasing a rectangle dragged over the notes it touched: they are the selection,
+/// or join it when the pointer is adding. The cursor stays on its note when that is still
+/// selected, and goes to the first selected note in walk order when it is not.
+pub fn select_touched(
+    notes: &[Note],
+    selection: &Selection,
+    touched: &[usize],
+    adding: bool,
+) -> Edited {
+    let selection = selection.clone().within(notes.len());
+    let mut selected: Vec<usize> = touched
+        .iter()
+        .copied()
+        .filter(|&index| index < notes.len())
+        .collect();
+    if adding {
+        selected.extend_from_slice(selection.notes());
+    }
+    let Some(cursor) = selection
+        .cursor()
+        .filter(|cursor| selected.contains(cursor))
+        .or_else(|| first_in_walk_order(notes, &selected))
+    else {
+        return Edited::new(None, Outcome::Moved);
+    };
+    Edited::selecting(Selection::of(cursor, selected), Outcome::Moved)
+}
+
+fn first_in_walk_order(notes: &[Note], indices: &[usize]) -> Option<usize> {
+    indices
+        .iter()
+        .copied()
+        .min_by_key(|&index| (notes[index].start_tick, notes[index].pitch, index))
+}
+
+/// The pointer dragging a note to a pitch and a snapped start. A note selected with others
+/// takes them along, each keeping its place against it: in pitch as far as every one of them
+/// has room for, and in time to the snap nearest the pointer that every one of them can follow
+/// it to, so notes that were on the grid stay on it. A note dragged alone goes as far as its
+/// own limit.
+pub fn move_selection_to(
     notes: &mut [Note],
-    index: usize,
+    selection: &Selection,
+    grabbed: usize,
     pitch: u8,
     start_tick: u64,
     grid: EditGrid,
 ) -> Edited {
-    let Some(note) = notes.get_mut(index) else {
+    let Some(note) = notes.get(grabbed).copied() else {
         return Edited::new(None, Outcome::NoSelection);
     };
-    let start_tick = start_tick.min(latest_start(grid, note.duration_ticks));
     let pitch = pitch.min(MAX_PITCH);
-    if note.pitch == pitch && note.start_tick == start_tick {
-        return Edited::new(Some(index), Outcome::Moved);
+    let selection = selection.clone().within(notes.len());
+    if selection.len() < 2 || !selection.holds(grabbed) {
+        let start_tick = start_tick.min(latest_start(grid, note.duration_ticks));
+        if note.pitch == pitch && note.start_tick == start_tick {
+            return Edited::new(Some(grabbed), Outcome::Moved);
+        }
+        notes[grabbed].pitch = pitch;
+        notes[grabbed].start_tick = start_tick;
+        return Edited::new(Some(grabbed), Outcome::Edited);
     }
-    note.pitch = pitch;
-    note.start_tick = start_tick;
-    Edited::new(Some(index), Outcome::Edited)
+    let moved = Selection::of(grabbed, selection.notes().iter().copied());
+    let room = |of: &dyn Fn(&Note) -> u64| {
+        selection
+            .notes()
+            .iter()
+            .map(|&index| of(&notes[index]))
+            .min()
+            .unwrap_or(0)
+    };
+    let snap = grid.snap.max(1);
+    let later = start_tick >= note.start_tick;
+    let ticks = if later {
+        whole_snaps_within(
+            start_tick - note.start_tick,
+            room(&|note| latest_start(grid, note.duration_ticks).saturating_sub(note.start_tick)),
+            snap,
+        )
+    } else {
+        whole_snaps_within(
+            note.start_tick - start_tick,
+            room(&|note| note.start_tick),
+            snap,
+        )
+    };
+    let higher = pitch >= note.pitch;
+    let semitones = if higher {
+        u64::from(pitch - note.pitch).min(room(&|note| u64::from(MAX_PITCH - note.pitch)))
+    } else {
+        u64::from(note.pitch - pitch).min(room(&|note| u64::from(note.pitch)))
+    } as u8;
+    if ticks == 0 && semitones == 0 {
+        return Edited::selecting(moved, Outcome::Moved);
+    }
+    for &index in selection.notes() {
+        let note = &mut notes[index];
+        if later {
+            note.start_tick += ticks;
+        } else {
+            note.start_tick -= ticks;
+        }
+        if higher {
+            note.pitch += semitones;
+        } else {
+            note.pitch -= semitones;
+        }
+    }
+    Edited::selecting(moved, Outcome::Edited)
+}
+
+/// The distance wanted when there is room for it, and otherwise the distance less the fewest
+/// whole snaps that bring it inside the room.
+fn whole_snaps_within(wanted: u64, room: u64, snap: u64) -> u64 {
+    if wanted <= room {
+        return wanted;
+    }
+    let back = (wanted - room).div_ceil(snap).saturating_mul(snap);
+    wanted.saturating_sub(back)
 }
 
 /// The pointer dragging a note's end to a snapped tick; never shorter than one snap.

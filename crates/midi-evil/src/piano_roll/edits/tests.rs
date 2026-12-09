@@ -251,7 +251,7 @@ fn the_pointer_edits_stay_inside_a_pattern_and_keep_a_snap_of_length() {
     );
     assert_eq!(notes[0].start_tick, 1_800);
     assert_eq!(
-        move_to(&mut notes, 0, 62, 9_999, pattern).outcome,
+        move_selection_to(&mut notes, &Selection::one(0), 0, 62, 9_999, pattern).outcome,
         Outcome::Edited
     );
     assert_eq!((notes[0].pitch, notes[0].start_tick), (62, 1_800));
@@ -556,4 +556,192 @@ fn a_selection_holds_its_cursor_and_its_anchor_sorted_and_once() {
     assert!(selection.holds(5) && !selection.holds(3));
     assert!(Selection::none().is_empty());
     assert_eq!(Selection::of_cursor(Some(3)), Selection::one(3));
+}
+
+#[test]
+fn a_press_on_a_note_keeps_a_selection_that_holds_it_and_replaces_one_that_does_not() {
+    let notes = scale();
+    let held = selected(1, &[1, 2, 3]);
+    assert_eq!(
+        grab(&notes, &held, 3, false).selection,
+        selected(3, &[1, 2, 3]),
+        "the cursor goes to the note under the pointer"
+    );
+    assert_eq!(grab(&notes, &held, 0, false).selection, Selection::one(0));
+    assert_eq!(
+        grab(&notes, &held, 0, true).selection,
+        selected(0, &[0, 1, 2, 3]),
+        "adding, it joins them"
+    );
+    assert_eq!(grab(&notes, &held, 9, true).selection, Selection::none());
+    assert_eq!(
+        grab(&notes, &selected(1, &[1, 9]), 2, true).selection,
+        Selection::one(2),
+        "a selection made for other notes is none"
+    );
+}
+
+#[test]
+fn a_toggled_note_joins_or_leaves_and_the_cursor_is_never_left_on_a_note_taken_out() {
+    // Walk order is 1, 2, 0: the first note listed starts last.
+    let notes = vec![
+        note_at(64, 480, 120),
+        note_at(60, 0, 120),
+        note_at(62, 0, 120),
+    ];
+    let joined = toggle(&notes, &Selection::one(0), 2).selection;
+    assert_eq!(joined, selected(2, &[0, 2]));
+    let all = toggle(&notes, &joined, 1).selection;
+    assert_eq!(all, selected(1, &[0, 1, 2]));
+    assert_eq!(
+        toggle(&notes, &all, 1).selection,
+        selected(2, &[0, 2]),
+        "the cursor's note taken out: the first left in walk order, not in the list"
+    );
+    assert_eq!(
+        toggle(&notes, &all, 0).selection,
+        selected(1, &[1, 2]),
+        "another note taken out leaves the cursor where it was"
+    );
+    let extended = Selection::extended(0, 2, [0, 1, 2]);
+    assert_eq!(
+        toggle(&notes, &extended, 0).selection.anchor(),
+        Some(2),
+        "an anchor taken out is the cursor's note"
+    );
+    assert_eq!(
+        toggle(&notes, &Selection::one(1), 1).selection,
+        Selection::none()
+    );
+    assert_eq!(
+        toggle(&notes, &Selection::none(), 1).selection,
+        Selection::one(1)
+    );
+    assert_eq!(toggle(&notes, &joined, 7).selection, joined);
+}
+
+#[test]
+fn the_notes_a_rectangle_touched_replace_the_selection_or_join_it() {
+    let notes = vec![
+        note_at(64, 480, 120),
+        note_at(60, 0, 120),
+        note_at(62, 0, 120),
+    ];
+    let held = selected(0, &[0, 1]);
+    assert_eq!(
+        select_touched(&notes, &held, &[2, 0], false).selection,
+        selected(0, &[0, 2]),
+        "the cursor stays on a note still selected"
+    );
+    assert_eq!(
+        select_touched(&notes, &held, &[2, 1], false).selection,
+        selected(1, &[1, 2]),
+        "and goes to the first in walk order when its note is not"
+    );
+    assert_eq!(
+        select_touched(&notes, &held, &[2], true).selection,
+        selected(0, &[0, 1, 2])
+    );
+    assert_eq!(
+        select_touched(&notes, &held, &[], true).selection,
+        held,
+        "adding nothing changes nothing"
+    );
+    assert_eq!(
+        select_touched(&notes, &held, &[], false).selection,
+        Selection::none()
+    );
+    assert_eq!(
+        select_touched(&notes, &selected(0, &[0, 8]), &[2, 5], true).selection,
+        Selection::one(2),
+        "neither a stale selection nor a stale touch names a note"
+    );
+}
+
+#[test]
+fn a_dragged_note_takes_the_selection_with_it_and_every_note_keeps_its_place_against_it() {
+    let places = |notes: &[Note]| {
+        notes
+            .iter()
+            .map(|note| (note.pitch, note.start_tick))
+            .collect::<Vec<_>>()
+    };
+    let mut notes = vec![
+        note_at(60, 240, 120),
+        note_at(64, 480, 120),
+        note_at(67, 960, 120),
+        note_at(72, 1_440, 120),
+    ];
+    let chord = selected(0, &[0, 1, 2]);
+    let moved = move_selection_to(&mut notes, &chord, 1, 66, 720, GRID);
+    assert_eq!(moved.outcome, Outcome::Edited);
+    assert_eq!(moved.selection, selected(1, &[0, 1, 2]));
+    assert_eq!(
+        places(&notes),
+        [(62, 480), (66, 720), (69, 1_200), (72, 1_440)],
+        "the note outside the selection stays"
+    );
+    assert_eq!(
+        move_selection_to(&mut notes, &chord, 1, 66, 720, GRID).outcome,
+        Outcome::Moved,
+        "a pointer that has not left the note's place changes nothing"
+    );
+
+    // The earliest note has four snaps before it: the held note stops four snaps back, on a
+    // grid line, not at the tick the pointer asked for and not short of it by a part of a snap.
+    move_selection_to(&mut notes, &chord, 1, 66, 0, GRID);
+    assert_eq!(places(&notes)[..3], [(62, 0), (66, 240), (69, 720)]);
+    notes[0].start_tick = 60;
+    move_selection_to(&mut notes, &chord, 1, 66, 0, GRID);
+    assert_eq!(
+        places(&notes)[..3],
+        [(62, 60), (66, 240), (69, 720)],
+        "sixty ticks of room is less than a snap, so nothing moves"
+    );
+    move_selection_to(&mut notes, &chord, 1, 66, 60, GRID);
+    assert_eq!(
+        places(&notes)[..3],
+        [(62, 0), (66, 180), (69, 660)],
+        "a place the pointer asked for and every note can reach is taken as it is"
+    );
+
+    // In pitch the selection goes as far as its highest and lowest notes have room for.
+    move_selection_to(&mut notes, &chord, 1, 127, 180, GRID);
+    assert_eq!(places(&notes)[..3], [(120, 0), (124, 180), (127, 660)]);
+    move_selection_to(&mut notes, &chord, 1, 0, 180, GRID);
+    assert_eq!(places(&notes)[..3], [(0, 0), (4, 180), (7, 660)]);
+
+    // A note outside the selection, or one selected alone, is dragged alone.
+    let alone = move_selection_to(&mut notes, &chord, 3, 70, 1_200, GRID);
+    assert_eq!(alone.selection, Selection::one(3));
+    assert_eq!(places(&notes), [(0, 0), (4, 180), (7, 660), (70, 1_200)]);
+    assert_eq!(
+        move_selection_to(&mut notes, &chord, 9, 70, 1_200, GRID).outcome,
+        Outcome::NoSelection
+    );
+}
+
+#[test]
+fn a_dragged_selection_stops_together_at_a_patterns_last_start() {
+    let pattern = EditGrid {
+        pattern_length: Some(1_920),
+        ..GRID
+    };
+    let mut notes = vec![
+        note_at(60, 480, 120),
+        note_at(62, 960, 120),
+        note_at(64, 1_440, 120),
+    ];
+    let all = selected(0, &[0, 1, 2]);
+    // The last note has three snaps before the pattern's last start, 1,800.
+    let moved = move_selection_to(&mut notes, &all, 0, 60, 5_040, pattern);
+    assert_eq!(moved.outcome, Outcome::Edited);
+    assert_eq!(
+        notes.iter().map(|note| note.start_tick).collect::<Vec<_>>(),
+        [840, 1_320, 1_800]
+    );
+    assert_eq!(
+        move_selection_to(&mut notes, &all, 0, 60, 5_040, pattern).outcome,
+        Outcome::Moved
+    );
 }

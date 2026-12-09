@@ -12,6 +12,9 @@ use super::{
 use crate::accessibility::Refusable;
 use crate::{announcer::Announcer, speech, theme};
 
+/// The toggle that makes the pointer add to the selection without a key held.
+const ADD_TO_SELECTION: &str = "Add to selection";
+
 const COMMAND_BUTTONS: [(RollCommand, &str); 7] = [
     (RollCommand::SelectAll, "Select all"),
     (RollCommand::Earlier, "Earlier"),
@@ -149,20 +152,43 @@ pub fn show(
             if let Some(reason) = button.refusal() {
                 announcer.announce(reason);
             }
+            if command == RollCommand::SelectAll {
+                // Framed like its neighbours whether on or off, so it reads as a control; the
+                // selected state is what a screen reader hears as pressed.
+                let adding =
+                    egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
+                if ui
+                    .add(adding)
+                    .on_hover_text(
+                        "Clicking a note adds it to the selection or takes it out, and dragging \
+                         over notes adds them, as with Shift held. Clicking empty space draws \
+                         no note.",
+                    )
+                    .clicked()
+                {
+                    state.adding_to_selection = !state.adding_to_selection;
+                }
+            }
         }
-        ui.label(
-            egui::RichText::new(match selection.len() {
-                0 => "Operations affect all notes · Click to draw · Drag to move/resize".to_owned(),
-                1 => "Operations affect the selected note · Copy/Paste inserts after it".to_owned(),
-                count => format!(
-                    "Operations affect the {count} selected notes · Copy/Paste inserts after \
-                     the cursor's note"
-                ),
-            })
-            .size(11.0)
-            .color(theme::MUTED),
-        );
     });
+    // On a line of its own, cut short where it does not fit: wrapped among the buttons, a hint
+    // that changes length with the selection moves the canvas under the pointer.
+    let hint = match (state.adding_to_selection, selection.len()) {
+        (true, _) => "Click a note to add or remove it · Drag over notes to add them · Turn \
+                      Add to selection off to draw"
+            .to_owned(),
+        (false, 0) => "Operations affect all notes · Click to draw · Drag a note to move or \
+                       resize · Drag from empty space to select"
+            .to_owned(),
+        (false, 1) => {
+            "Operations affect the selected note · Copy/Paste inserts after it".to_owned()
+        }
+        (false, count) => format!(
+            "Operations affect the {count} selected notes · Copy/Paste inserts after the \
+             cursor's note"
+        ),
+    };
+    ui.add(egui::Label::new(egui::RichText::new(hint).size(11.0).color(theme::MUTED)).truncate());
     if let Some(command) = pressed {
         let roll_focused = state
             .widget_id

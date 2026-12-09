@@ -110,6 +110,18 @@ pub fn draw_notes(
     }
 }
 
+/// The rectangle a drag from empty space selects with: an outline, and a wash faint enough that
+/// the notes under it keep their colours.
+pub fn draw_marquee(painter: &egui::Painter, marquee: Rect) {
+    painter.rect_filled(marquee, 0.0, theme::IVORY.gamma_multiply(0.08));
+    painter.rect_stroke(
+        marquee,
+        0.0,
+        Stroke::new(1.0, theme::IVORY),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub fn draw_keyboard(painter: &egui::Painter, grid: Rect, visible: Pos2) {
     let keyboard = Rect::from_min_max(
         Pos2::new(visible.x, visible.y + RULER_HEIGHT),
@@ -236,11 +248,18 @@ pub fn note_at(
 }
 
 pub fn position_to_note(position: Pos2, rect: Rect, pixels_per_tick: f32, snap: u64) -> (u8, u64) {
-    let raw_tick = ((position.x - rect.left()) / pixels_per_tick).max(0.0) as u64;
-    (pitch_at(position, rect), snap_tick(raw_tick, snap))
+    (
+        pitch_at(position, rect),
+        snap_tick(tick_at(position, rect, pixels_per_tick), snap),
+    )
 }
 
-fn pitch_at(position: Pos2, rect: Rect) -> u8 {
+/// The tick under a position, before any snapping.
+pub fn tick_at(position: Pos2, rect: Rect, pixels_per_tick: f32) -> u64 {
+    ((position.x - rect.left()) / pixels_per_tick).max(0.0) as u64
+}
+
+pub fn pitch_at(position: Pos2, rect: Rect) -> u8 {
     let row = ((position.y - rect.top()) / KEY_HEIGHT).clamp(0.0, 127.0) as u8;
     MAX_PITCH - row
 }
