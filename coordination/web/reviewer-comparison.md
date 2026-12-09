@@ -232,6 +232,14 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 101 | W6 code, two repositories | gemini | 3 | 3 | 0 | 0 | the loader returned silently when the page named no bundle | the shell test tripping on a staging directory |
 | 102 | the five owed gate rows (code) | deepseek | 4 | 2 | 0 | 2 | a row's title gave its control's margin as a hundredth where it is a fiftieth | rebutted: a control predicted to trap the worker, and a wait predicted too short, both against a run that had measured them |
 | 102 | the five owed gate rows (code) | gemini | 0 | 0 | 0 | 0 | none; its tools were blocked and it read only the diff | — |
+| 103 | the Automation panel, draft 1 (plan) | codex | 5 | 5 | 0 | 0 | a value edit that removes and re-adds an event reorders the events sharing its tick, which breaks an RPN's sequence on export | a selection with no control equivalent to the pointer's |
+| 103 | the Automation panel, draft 1 (plan) | deepseek | 16 | 16 | 0 | 0 | undo taken before a lane key in one frame leaves the cursor on an event that is gone | the lane's cursor lost across undo, which draft 1 had refused |
+| 104 | the Automation panel, draft 2 (plan) | codex | 2 | 2 | 0 | 0 | a position in tick order is not the nth stored event when the stored list is unsorted | a button's command silent with the canvas unfocused |
+| 104 | the Automation panel, draft 2 (plan) | deepseek | 7 | 7 | 0 | 0 | adding a tick step overflows at the top of the range | its file arrived without its first four findings: print mode kept only the final message, so it was asked again |
+| 105 | the Automation panel, draft 3 (plan) | deepseek | 8 | 8 | 0 | 0 | the undo snapshot stored a cursor that had not been reconciled | Add could write a point at or after a pattern's length |
+| 106 | the Automation panel, A-1 (code) | codex | 2 | 1 | 1 | 0 | the status named the mixer parameter remembered, not the lane resolved | refuted: "does not compile", of a diff the planner sent in two halves |
+| 106 | the Automation panel, A-1 (code) | deepseek | 8 | 6 | 2 | 0 | a hidden panel's lane takes a key for one frame | refuted twice the same way; the planner's lesson again is to send the whole diff |
+| 107 | the Automation panel, A-1, the whole diff (code) | codex | 1 | 1 | 0 | 0 | a held key's undo entry survives focus moving to another editor | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on
