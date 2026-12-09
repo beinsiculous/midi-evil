@@ -408,6 +408,29 @@ impl RenderBuffers {
 /// with no bound; at it, within three hundredths.
 pub const KEPT_VOICES_LIMIT_BYTES: usize = 128 * 1_048_576;
 
+/// The browser gate's negative control: every voice a render meets kept, whatever its bytes.
+#[cfg(feature = "gate")]
+static KEPT_VOICES_UNBOUNDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Has the renders that follow keep every voice they meet whatever its bytes, or, given `false`,
+/// keep within `KEPT_VOICES_LIMIT_BYTES` again: the browser gate's negative control for the
+/// budget, compiled into the gate's bundle alone.
+#[cfg(feature = "gate")]
+pub fn keep_voices_unbounded_for_the_gate(unbounded: bool) {
+    KEPT_VOICES_UNBOUNDED.store(unbounded, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The most bytes of rendered voices a track's render keeps: the budget, unless the gate's
+/// negative control has lifted it.
+fn kept_voices_limit_bytes() -> usize {
+    #[cfg(feature = "gate")]
+    if KEPT_VOICES_UNBOUNDED.load(std::sync::atomic::Ordering::Relaxed) {
+        return usize::MAX;
+    }
+    KEPT_VOICES_LIMIT_BYTES
+}
+
 /// The most voices a track's render looks up: past it, every note renders its own voice.
 const KEPT_VOICES_LIMIT: usize = 128;
 
@@ -616,7 +639,7 @@ fn render_notes_channels_with_cancellation<const STEREO: bool>(
         controllers,
         tempo_changes,
         cancellation,
-        KEPT_VOICES_LIMIT_BYTES,
+        kept_voices_limit_bytes(),
     )
 }
 
@@ -4257,6 +4280,11 @@ mod tests {
         });
         assert_eq!(frames_and_allowed(&patch).0, short);
         assert!((patch.tail_seconds() - 0.1).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_render_keeps_voices_within_the_budget_by_default() {
+        assert_eq!(kept_voices_limit_bytes(), KEPT_VOICES_LIMIT_BYTES);
     }
 
     /// Renders `notes` keeping no more than `limit_bytes` of voices, mono.

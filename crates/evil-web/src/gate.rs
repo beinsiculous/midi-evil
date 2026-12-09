@@ -48,7 +48,8 @@
 //!   how the page saves, which the gate takes from it rather than from the browser's name;
 //! - the negative controls, each the application doing what it must not: `render=in-place`,
 //!   `hand-over=one-copy`, `hand-over=through-memory`, `hand-over=ignores-stop`,
-//!   `take-clock=press` and `device-watch=during-hand-over`; and the files' `files-control=`
+//!   `take-clock=press`, `device-watch=during-hand-over` and `kept-voices=unbounded`, whose
+//!   worker keeps every voice a render meets whatever its bytes; and the files' `files-control=`
 //!   `marks-saved-without-comparing`, `snapshot-replaces-the-live-project`,
 //!   `question-takes-no-focus`, `question-lets-commands-through`, `body-from-the-live-project`,
 //!   `adopts-without-looking-again`, `import-adopts-without-looking-again`, `export-marks-saved`,
@@ -80,7 +81,9 @@
 //!   `muted-track-left-out-of-the-estimate`, `time-read-when-the-place-is-ready`,
 //!   `pattern-read-for-every-part`, `zip-beside-an-unsettled-write`, `events-bound-skipped`,
 //!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work`,
-//!   `take-judged-once`, `tails-uncharged` and `names-slugged-for-every-entry`; the sound files' `files-control=` the application's
+//!   `take-judged-once`, `tails-uncharged`, `names-slugged-for-every-entry`,
+//!   `archive-counted-without-tails`, `work-uncounted` and `work-term-left-out`; the sound files'
+//!   `files-control=` the application's
 //!   `files-sizes-ignored`, `file-counted-once`, `posted-file-left-out`,
 //!   `reference-compared-whole`, `reference-split-on-slash-alone`, `loaded-emptied-at-adoption`,
 //!   `reference-rewritten-where-satisfied`, `assigned-to-the-selected`,
@@ -88,7 +91,8 @@
 //!   `chooser-is-an-operation`, `storage-written`, `aliases-are-choices`,
 //!   `waiting-requests-files-let-go`, `export-gathers-every-instrument` and
 //!   `gathered-by-mute-alone`, and the page's `crc-not-compared`, whose
-//!   worker parses a loaded file without comparing its CRC-32,
+//!   worker parses a loaded file without comparing its CRC-32, `tail-from-the-stored-envelope`,
+//!   whose inspection's worker answers a patch's tail as its stored envelope's release alone,
 //!   `pick-inspected-in-one-request`, whose inspection's worker is given every file the page
 //!   holds, `bytes-read-on-the-page`, whose page reads each inspected file into the application's
 //!   memory and keeps it, `copy-kept-per-play`, whose page does so with every file each
@@ -321,6 +325,11 @@ struct Settings {
     copy_kept_per_play: bool,
     /// The negative control whose zip looks for its files only once its store is open.
     zip_files_taken_once_begun: bool,
+    /// The negative control whose inspections answer a patch's tail as its stored envelope's
+    /// release alone.
+    tail_from_the_stored_envelope: bool,
+    /// The negative control whose renders keep every voice they meet, whatever its bytes.
+    kept_voices_unbounded: bool,
 }
 
 /// A route in progress, and what it has found.
@@ -402,6 +411,9 @@ pub fn application(
             == Some("copy-kept-per-play"),
         zip_files_taken_once_begun: query(&search, "files-control").as_deref()
             == Some("zip-files-taken-once-begun"),
+        tail_from_the_stored_envelope: query(&search, "files-control").as_deref()
+            == Some("tail-from-the-stored-envelope"),
+        kept_voices_unbounded: query(&search, "kept-voices").as_deref() == Some("unbounded"),
     };
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
@@ -629,6 +641,9 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "waiting-requests-files-let-go" => FilesBroken::WaitingRequestsFilesLetGo,
         "export-gathers-every-instrument" => FilesBroken::ExportGathersEveryInstrument,
         "gathered-by-mute-alone" => FilesBroken::GatheredByMuteAlone,
+        "work-uncounted" => FilesBroken::WorkUncounted,
+        "work-term-left-out" => FilesBroken::WorkTermLeftOut,
+        "archive-counted-without-tails" => FilesBroken::ArchiveCountedWithoutTails,
         _ => return None,
     })
 }
@@ -1713,6 +1728,25 @@ pub fn read_stand_in() -> Option<&'static str> {
 /// Whether a render's worker is to parse its loaded files without comparing their CRC-32.
 pub fn crc_uncompared() -> bool {
     SETTINGS.with(|settings| settings.borrow().crc_uncompared)
+}
+
+/// The names of the negative controls the page's query asks of every worker, said beside each
+/// request: inspections that answer a patch's tail as its stored envelope's release alone, and
+/// renders that keep every voice they meet.
+pub fn worker_controls() -> Vec<&'static str> {
+    SETTINGS.with(|settings| {
+        let settings = settings.borrow();
+        [
+            (
+                settings.tail_from_the_stored_envelope,
+                "tailFromTheStoredEnvelope",
+            ),
+            (settings.kept_voices_unbounded, "keptVoicesUnbounded"),
+        ]
+        .into_iter()
+        .filter_map(|(asked, name)| asked.then_some(name))
+        .collect()
+    })
 }
 
 /// Whether an inspection's worker is to be given every file the page holds, as a pick's files

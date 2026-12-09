@@ -337,6 +337,22 @@ pub fn set_crc_uncompared(uncompared: bool) {
     crate::work::leave_crc_uncompared(uncompared);
 }
 
+/// Whether the next inspections answer a patch's tail as its stored envelope's release alone: the
+/// gate's negative control for a tail its performance routes and its delay lengthen.
+#[cfg(feature = "gate")]
+#[wasm_bindgen]
+pub fn set_tail_from_the_stored_envelope(stored_alone: bool) {
+    crate::work::answer_tails_from_the_stored_envelope(stored_alone);
+}
+
+/// Whether the next renders keep every voice they meet, whatever its bytes: the gate's negative
+/// control for the kept voices' budget.
+#[cfg(feature = "gate")]
+#[wasm_bindgen]
+pub fn set_kept_voices_unbounded(unbounded: bool) {
+    evil_synth::keep_voices_unbounded_for_the_gate(unbounded);
+}
+
 /// What the gate asks the next zips to do wrong, by the names of its stand-ins and its negative
 /// controls, separated by commas: `fail-entry-N` fails the render of the plan's entry N, counted
 /// from one, and `panic-entry-N` panics as it reaches it; `crc-of-zeros`, `size-wrong-in-the-directory`, `bytes-limit-unheld`,

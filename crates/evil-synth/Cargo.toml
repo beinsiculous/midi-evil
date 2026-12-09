@@ -10,6 +10,12 @@ include.workspace = true
 description = "Deterministic original synthesis, effects, and stereo rendering for MIDI Evil"
 readme = "README.md"
 
+[features]
+# The browser gate's negative control for the kept voices' budget, and nothing else. The gate's
+# render worker asks for it; every other build, the desktop and a visitor's bundle among them, is
+# built without it.
+gate = []
+
 [dependencies]
 evil-performance = { path = "../evil-performance", version = "0.1.0" }
 hound = "3"

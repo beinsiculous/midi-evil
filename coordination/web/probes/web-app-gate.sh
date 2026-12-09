@@ -12,8 +12,9 @@
 # WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox; the recover
 # group, which drafts recordings at the browser's limit, WEB_APP_RECOVER_TIMEOUT_SECONDS, default
 # 1500; the zip group, which makes zips of 3 GiB, WEB_APP_ZIP_TIMEOUT_SECONDS, default 7200; the
-# sounds group, which loads files at the browser's limit, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default
-# 1800, twice its longest row's deadline and over twice what its rows took in Firefox; the site
+# sounds group, which loads files at the browser's limit and renders songs at the estimate's
+# bound, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default 3600, over twice the 1554 s its rows took in
+# Firefox; the site
 # group, two of whose rows wait out the page's own minute-long deadline,
 # WEB_APP_SITE_TIMEOUT_SECONDS, default 1200), and a group that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
@@ -85,7 +86,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then ninety-one negative controls, in both browsers, each run on the row that shows it and each
+# Then ninety-six negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -196,6 +197,20 @@
 #                       so two patches together over the worker's bound are played;
 #   tails-uncharged     an estimate that reads no loaded file's tail, so a track more of a
 #                       patch with a long release than the estimate admits is played;
+#   tail-from-the-stored-envelope
+#                       an inspection that answers a patch's tail as its stored release alone,
+#                       so a track more than the estimate admits of a patch whose release a
+#                       route raises and whose delay rings a minute is played;
+#   kept-voices-unbounded
+#                       a render that keeps every voice it meets whatever its bytes, so a track
+#                       of 128 voices, each of fifty seconds' release and none alike, peaks
+#                       over its estimate;
+#   work-uncounted      no laid-out work counted, so a part an event over the ceiling is played;
+#   work-term-left-out  the work bounded but left out of the estimate, so work at the ceiling
+#                       beside a song at the minutes' limit is played;
+#   archive-counted-without-tails
+#                       a zip's archive counted without its stems' tails, so stems whose tails
+#                       pass the zip's size are begun;
 #   assigned-to-the-selected
 #                       a load's first file assigned to the track selected when the load ends,
 #                       so a track selected during the inspections is changed;
@@ -248,7 +263,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all hundred and eighty-two controls (ninety-one in each browser) failed as they must.
+# and all hundred and ninety-two controls (ninety-six in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -521,7 +536,7 @@ worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
 recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
 zip_timeout=${WEB_APP_ZIP_TIMEOUT_SECONDS:-7200}
-sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-1800}
+sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-3600}
 site_timeout=${WEB_APP_SITE_TIMEOUT_SECONDS:-1200}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
@@ -860,6 +875,11 @@ declare -A gate_query=(
     [crc-not-compared]=files-control=crc-not-compared
     [files-sizes-ignored]=files-control=files-sizes-ignored
     [tails-uncharged]=files-control=tails-uncharged
+    [tail-from-the-stored-envelope]=files-control=tail-from-the-stored-envelope
+    [kept-voices-unbounded]=kept-voices=unbounded
+    [work-uncounted]=files-control=work-uncounted
+    [work-term-left-out]=files-control=work-term-left-out
+    [archive-counted-without-tails]=files-control=archive-counted-without-tails
     [file-counted-once]=files-control=file-counted-once
     [posted-file-left-out]=files-control=posted-file-left-out
     [assigned-to-the-selected]=files-control=assigned-to-the-selected
@@ -883,7 +903,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=91
+controls_in_each_browser=96
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1057,6 +1077,16 @@ for browser in $browsers; do
         "FAILED: Play with the file rewritten at the same length: nothing holding"
     must_fail sounds "$browser" tails-uncharged long-release-many-tracks \
         "tracks: nothing holding"
+    must_fail sounds "$browser" tail-from-the-stored-envelope tail-from-a-route-and-a-delay \
+        "routed tracks: nothing holding"
+    must_fail sounds "$browser" kept-voices-unbounded kept-voices-long-release \
+        "FAILED: the 128 voices' worker reached"
+    must_fail sounds "$browser" work-uncounted over-the-laid-out-work \
+        "FAILED: Play of the work an event over the ceiling: nothing holding"
+    must_fail sounds "$browser" work-term-left-out work-beside-a-long-song \
+        "FAILED: Play of the work beside a song at the limit: nothing holding"
+    must_fail sounds "$browser" archive-counted-without-tails long-tails-in-a-zip \
+        "FAILED: the long tails' stems: nothing holding"
     must_fail sounds "$browser" files-sizes-ignored load-over-the-worker \
         "FAILED: Play of both.evil: nothing holding"
     must_fail sounds "$browser" file-counted-once load-over-the-worker \

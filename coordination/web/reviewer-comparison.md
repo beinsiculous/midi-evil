@@ -230,6 +230,8 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 101 | W6 code, two repositories | codex | 4 | 4 | 0 | 0 | a tab opened in the background draws no frame, so the loader's deadline declared a healthy start failed | a reservation manifest that cannot be read counted as not reserved |
 | 101 | W6 code, two repositories | deepseek | 5 | 4 | 0 | 1 | the page group now plays and was not preflighted for the tap | rebutted: Firefox's own console line for a refused import, which the run in Firefox did not show |
 | 101 | W6 code, two repositories | gemini | 3 | 3 | 0 | 0 | the loader returned silently when the page named no bundle | the shell test tripping on a staging directory |
+| 102 | the five owed gate rows (code) | deepseek | 4 | 2 | 0 | 2 | a row's title gave its control's margin as a hundredth where it is a fiftieth | rebutted: a control predicted to trap the worker, and a wait predicted too short, both against a run that had measured them |
+| 102 | the five owed gate rows (code) | gemini | 0 | 0 | 0 | 0 | none; its tools were blocked and it read only the diff | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

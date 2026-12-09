@@ -141,6 +141,13 @@ pub enum Broken {
     /// A render of a range sends every unmuted track's file, though the worker resolves only the
     /// tracks with something to play before the range's end.
     GatheredByMuteAlone,
+    /// A render's, a WAV's and an export's judges count no laid-out work: neither bounded nor
+    /// charged.
+    WorkUncounted,
+    /// A render's and a WAV's estimates leave out the laid-out work's term, its bound still held.
+    WorkTermLeftOut,
+    /// A zip's archive is counted without its entries' tails, though each entry is charged them.
+    ArchiveCountedWithoutTails,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -449,6 +456,15 @@ impl StudioApp {
             &crate::platform::NoSoundFiles
         } else {
             self.files.loaded()
+        }
+    }
+
+    /// How the platform's judges of a render, a WAV and an export count the laid-out work: wrongly,
+    /// where a negative control of the gate's asks.
+    pub(super) fn work_judged(&self) -> crate::platform::WorkBroken {
+        crate::platform::WorkBroken {
+            uncounted: self.files_broken(Broken::WorkUncounted),
+            term_left_out: self.files_broken(Broken::WorkTermLeftOut),
         }
     }
 

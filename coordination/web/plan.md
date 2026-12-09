@@ -5227,7 +5227,8 @@ Rows with a control each, both browsers, in `sounds` and `worker`:
   by the estimate; the most the estimate admits renders inside it. Control: the work's term
   left out.
 - `take-ended-over-the-limit`: a take that carries the project over, then Play: refused, the
-  take kept. Control: no second judgement.
+  take kept. Control: no second judgement. Dropped by Jesse's ruling of 2026-12-08: no row is
+  written for it.
 - The zip's rows at its events' edge re-fitted to the shared count.
 
 By Jesse's ruling of 2026-12-07 the whole web gate is not run: the groups touched (`sounds`,
@@ -5276,6 +5277,23 @@ What the building changed in this section:
   `work-beside-a-long-song`, `take-ended-over-the-limit`. Written: `long-release-many-tracks`
   and its control. The gate's script counts eighty-eight controls in each browser,
   unconfirmed by any whole run.
+- **The owed rows, written 2026-12-08.** `over-the-laid-out-work`, `work-beside-a-long-song`,
+  `long-tails-in-a-zip`, `tail-from-a-route-and-a-delay` and `kept-voices-long-release`, each
+  with its control, in the sounds group; `take-ended-over-the-limit` dropped by Jesse's ruling
+  (nothing in the browser ends a take with a preview, so its control cannot fail on the page;
+  the native test stands). The absence and sounds groups held in both browsers with their 58
+  controls (96 a browser in the gate now); the whole web gate and the native gate were not
+  rerun. Measured peaks against estimates, MiB: the work at the ceiling 211 of 362; the work
+  beside a song 732 of 1023; the routed and delayed tail 202 of 1020; the 128 kept voices 850
+  of 1016, and 1378 with the budget unbounded. Departures: the kept-voices row spreads its
+  128 notes twelve beats apart, since the plan's short song cannot pass its own estimate, and
+  its control goes over the estimate where the plan expected memory to run out; the work
+  beside a song shares one track with it, since a second track's own minutes kept the song
+  refused without the work's term. Firefox is heard at 106 to 220 s on these, so the
+  kept-voices row waits 450 s. `evil-synth` gained a `gate` feature, off by default, that
+  lifts the kept-voices limit for the control; the compatibility workspace was run for it on
+  Iroh before the merge. Review: round 102, deepseek and gemini; four findings, two accepted,
+  two rebutted by the measured run.
 
 ### W6 — the site page `/midi-evil/play/` — DONE 2026-12-08
 
@@ -5473,8 +5491,9 @@ Each is reported with what was done; a decision that cannot hold stops the batch
   site groups were rerun in both browsers and held with their 52 controls. The whole gate was
   not rerun on the committed tree.
 - **The native gate** passed, every sequence, on `jesse` at `6d7d26d`, before this batch's
-  changes to the application crate (a start's failure sentence, the worker's address); it was
-  not rerun on them. Compatibility was not run: no shared crate changed.
+  changes to the application crate (a start's failure sentence, the worker's address), and
+  again, every sequence, on the shipped tree at `d1bb9ff` the same day. Compatibility was not
+  run: no shared crate changed.
 - **The site**: `npm run verify`, whole, on the first commit and again on the shipped lines.
 - **The sitting**: Jesse, 2026-12-08, the site's preview of the committed build, passed
   (unitemised).

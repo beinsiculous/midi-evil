@@ -94,6 +94,7 @@ pub(crate) struct EstimateBroken {
     pub(crate) tempo_work_unbounded: bool,
     pub(crate) events_left_out_of_the_tempo_work: bool,
     pub(crate) names_slugged_for_every_entry: bool,
+    pub(crate) archive_without_tails: bool,
 }
 
 /// What a zip's batch is estimated to be, before its request is gathered.
@@ -171,6 +172,11 @@ impl ZipEstimate {
             let uses_controller_index = uses_voice_controller_index(project, track);
             let kit = plays_a_kit(project, track);
             let tail = song.tail(track) + song.send_tail;
+            let archived_tail = if broken.archive_without_tails {
+                0.0
+            } else {
+                tail
+            };
             let (stem_bytes, track_slug) = stem_name_bytes(track_index, &track.name);
             let parts = track.parts.iter().map(|part| {
                 let (facts, laid_out) = facts_of(part);
@@ -220,7 +226,8 @@ impl ZipEstimate {
                     } else {
                         stem_bytes
                     };
-                    let bytes = (timing.minutes_to(bound_tick) + tail) * WAV_BYTES_A_MINUTE;
+                    let bytes =
+                        (timing.minutes_to(bound_tick) + archived_tail) * WAV_BYTES_A_MINUTE;
                     estimate.count(name_bytes, bytes, events, &mut all_events);
                     if estimated {
                         estimate.charge(
@@ -255,7 +262,7 @@ impl ZipEstimate {
                             part_name_bytes(track_index, track_slug, part_index, pattern_slug)
                         };
                         let end_tick = part.start_tick.saturating_add(part.length_ticks);
-                        let bytes = (timing.minutes_to(end_tick) + tail
+                        let bytes = (timing.minutes_to(end_tick) + archived_tail
                             - timing.minutes_to(part.start_tick))
                             * WAV_BYTES_A_MINUTE;
                         estimate.count(name_bytes, bytes, facts.events, &mut all_events);
@@ -1334,6 +1341,21 @@ mod tests {
         // A minute and ten seconds of tail on each: 300 stems of about 13.6 MB.
         assert_eq!(judged(&LoadedTail(70.0)), ZipJudgement::TooLarge);
         assert_eq!(judged(&NoSoundFiles), ZipJudgement::Fits);
+        // The gate's control counts the archive without the tails each entry is still charged.
+        let without_tails = ZipEstimate::of(
+            &project,
+            &LoadedTail(70.0),
+            ZipBatch::Stems,
+            EstimateBroken {
+                archive_without_tails: true,
+                ..EstimateBroken::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            without_tails.judge(ZipLimits::default(), 0),
+            ZipJudgement::Fits
+        );
     }
 
     #[test]
@@ -1353,8 +1375,15 @@ mod tests {
         assert_eq!(estimate(&project, ZipBatch::Stems).most_events, 1);
         assert_eq!(estimate(&project, ZipBatch::Parts).most_events, 0);
         let browser = crate::platform::Platform::Browser;
-        assert!(!browser.renders_too_much(&project, &NoSoundFiles, None, 0));
-        assert!(!browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, 0));
-        assert!(!browser.exports_too_much(&project, 0));
+        assert!(!browser.renders_too_much(&project, &NoSoundFiles, None, 0, Default::default()));
+        assert!(!browser.wav_renders_too_much(
+            &project,
+            &NoSoundFiles,
+            0,
+            None,
+            0,
+            Default::default()
+        ));
+        assert!(!browser.exports_too_much(&project, 0, Default::default()));
     }
 }

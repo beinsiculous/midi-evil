@@ -907,7 +907,13 @@ impl StudioApp {
         let PendingRender::Preview { end_tick, .. } = action else {
             return false;
         };
-        platform.renders_too_much(&self.project, self.sound_files_judged(), *end_tick, 0)
+        platform.renders_too_much(
+            &self.project,
+            self.sound_files_judged(),
+            *end_tick,
+            0,
+            self.work_judged(),
+        )
     }
 
     /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
@@ -925,6 +931,7 @@ impl StudioApp {
             self.sound_files_judged(),
             end_tick,
             request_bytes,
+            self.work_judged(),
         )
     }
 
