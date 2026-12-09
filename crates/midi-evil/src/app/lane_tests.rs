@@ -1220,3 +1220,132 @@ mod the_gates_lane_rows {
         assert_eq!(harness.notes(0).len(), 2);
     }
 }
+
+#[test]
+fn the_automation_toggle_keeps_the_focus_as_it_shows_and_hides_the_panel() {
+    for platform in [
+        crate::platform::Platform::Desktop,
+        crate::platform::Platform::Browser,
+    ] {
+        let project = project_with(&[&[note_at(60, 0, 480), note_at(62, 480, 480)]]);
+        let mut harness = match platform {
+            crate::platform::Platform::Desktop => Harness::new(project),
+            crate::platform::Platform::Browser => super::front_end_tests::browser(project),
+        };
+        harness.app.select_view(View::Notes);
+        harness.run(vec![]);
+        harness.action(automation_toggle(&harness), accesskit::Action::Focus, None);
+        harness.run(vec![]);
+        let toggle = harness.focused();
+        assert!(toggle.is_some(), "{platform:?}: the toggle takes the focus");
+        for shown in [true, false] {
+            harness.key(plain(egui::Key::Enter));
+            assert_eq!(harness.app.show_automation, shown, "{platform:?}");
+            assert_eq!(
+                harness.focused(),
+                toggle,
+                "{platform:?}: the toggle kept the focus as the panel was {}",
+                if shown { "shown" } else { "hidden" }
+            );
+        }
+    }
+}
+
+#[test]
+fn the_side_panels_automation_button_says_it_showed_the_panel() {
+    for platform in [
+        crate::platform::Platform::Desktop,
+        crate::platform::Platform::Browser,
+    ] {
+        let project = project_with(&[&[note_at(60, 0, 480)]]);
+        let mut harness = match platform {
+            crate::platform::Platform::Desktop => Harness::new(project),
+            crate::platform::Platform::Browser => super::front_end_tests::browser(project),
+        };
+        harness.run(vec![]);
+        let button = harness
+            .output
+            .platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|update| update.nodes.iter())
+            .find(|(_, node)| node.label() == Some("Automation") && node.toggled().is_none())
+            .map(|(id, _)| *id)
+            .expect("the side panel draws its Automation button");
+        harness.action(button, accesskit::Action::Focus, None);
+        let frame = super::front_end_tests::spoken(&mut harness, vec![plain(egui::Key::Enter)]);
+        assert!(harness.app.show_automation, "{platform:?}");
+        assert_eq!(
+            frame.announcement.as_deref(),
+            Some(crate::speech::AUTOMATION_PANEL_SHOWN),
+            "{platform:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lane_too_long_for_its_panel_names_its_scroll_bar_on_both_platforms() {
+    for platform in [
+        crate::platform::Platform::Desktop,
+        crate::platform::Platform::Browser,
+    ] {
+        let mut project = project_with(&[&[note_at(60, 0, 480)]]);
+        project.tracks[0].pitch_bends = (0..400).map(|index| bend(index * 480, 0)).collect();
+        let mut harness = match platform {
+            crate::platform::Platform::Desktop => Harness::new(project),
+            crate::platform::Platform::Browser => super::front_end_tests::browser(project),
+        };
+        harness.app.select_view(View::Notes);
+        harness.app.show_automation = true;
+        harness.run(vec![]);
+        harness.run(vec![]);
+        let bars: Vec<String> = harness
+            .nodes()
+            .iter()
+            .filter_map(|node| node.label().map(str::to_owned))
+            .filter(|name| name.contains("scroll bar"))
+            .collect();
+        assert!(
+            bars.iter()
+                .any(|name| name == "Automation lane, horizontal scroll bar"),
+            "{platform:?}: the scroll bars named are {bars:?}"
+        );
+    }
+}
+
+#[test]
+fn every_list_the_lane_controls_open_is_named() {
+    let mut harness = lane_harness(&[bend(0, 0)]);
+    for (lane, list, menu) in [
+        (LaneKind::PitchBend, "Automation lane kind", "Lane kinds"),
+        (
+            LaneKind::Controller { number: 1 },
+            "Controller",
+            "Controllers",
+        ),
+        (
+            LaneKind::Controller { number: 1 },
+            "Ramp grid",
+            "Ramp grids",
+        ),
+        (
+            LaneKind::Mixer(MixerParameter::Gain),
+            "Mixer parameter",
+            "Mixer parameters",
+        ),
+    ] {
+        choose(&mut harness, lane);
+        harness.click(list);
+        harness.run(vec![]);
+        let unnamed: Vec<_> = harness
+            .nodes()
+            .into_iter()
+            .filter(|node| node.supports_action(accesskit::Action::Focus))
+            .filter(|node| node.label().is_none_or(str::is_empty) && node.labelled_by().is_empty())
+            .map(|node| format!("{:?}", node.role()))
+            .collect();
+        assert_eq!(unnamed, Vec::<String>::new(), "{list} open");
+        assert_eq!(harness.node(menu).1.role(), accesskit::Role::Menu, "{list}");
+        harness.key(plain(egui::Key::Escape));
+    }
+}

@@ -58,12 +58,11 @@ pub enum Shown {
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
 /// its line: the views that have no keyboard model yet, the controls that need a file, a device
 /// or a renderer a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 8] = [
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 7] = [
     Shown::View(View::Mixer),
     Shown::View(View::Synth),
     Shown::View(View::Keyboard),
     Shown::View(View::Pads),
-    Shown::Automation,
     Shown::RelinkMidi,
     Shown::MovingWindows,
     Shown::ResizingPanels,

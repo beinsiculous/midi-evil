@@ -1716,11 +1716,15 @@ impl eframe::App for StudioApp {
             self.note_inspector(root);
             self.automation_panel(root);
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
-            .show(root, |ui| {
-                regions::group(ui, Region::Editor, |ui| self.editor(ui));
-            });
+        // Under an id of its own: a panel shown or hidden above would otherwise shift every id
+        // the editor's controls are given, and the control that showed it would lose the focus.
+        root.scope_builder(egui::UiBuilder::new().id(egui::Id::new("editor")), |root| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
+                .show(root, |ui| {
+                    regions::group(ui, Region::Editor, |ui| self.editor(ui));
+                });
+        });
         self.sync_sound_drafts();
         self.about_window(root.ctx());
         self.sound_browser(root.ctx());

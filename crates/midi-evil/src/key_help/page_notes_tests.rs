@@ -90,3 +90,35 @@ fn the_notes_say_space_plays_and_b_starts_at_the_bar_and_name_no_chord_a_browser
         }
     }
 }
+
+#[test]
+fn the_page_holds_the_lanes_chords_and_no_longer_lists_the_lanes_as_desktop_only() {
+    use crate::lane::edits::LaneCommand;
+    let notes = page_notes();
+    let lane = notes
+        .split(&format!("<h3>{}</h3>", Surface::Lane.title()))
+        .nth(1)
+        .and_then(|after| after.split("</ul>").next())
+        .expect("the page's notes have no section for the automation lane");
+    for command in LaneCommand::ALL {
+        let (modifier, key) = command.chord();
+        let note = KeyNote {
+            modifier,
+            key,
+            action: speech::lane_command_action(command),
+        };
+        let line = format!(
+            "<li>{}: {}</li>",
+            note.chord("Control"),
+            escaped(note.action)
+        );
+        assert!(
+            lane.contains(&line),
+            "{command:?}: the lane's notes lack {line}"
+        );
+    }
+    assert!(
+        !notes.contains(&escaped(speech::left_out_name(Shown::Automation))),
+        "the desktop-only list still names the automation lanes"
+    );
+}

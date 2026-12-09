@@ -164,6 +164,9 @@ pub fn describe_lane(kind: &str, automates: &str, point_count: usize) -> String 
     format!("{kind}, {automates}, {point_count} {points}")
 }
 
+/// What the side panel's Automation button did, said where the focus stays on the button.
+pub const AUTOMATION_PANEL_SHOWN: &str = "The Automation panel is shown, below the piano roll.";
+
 /// How each lane's name begins.
 pub const AUTOMATION_LANE: &str = "Automation lane";
 pub const MIXER_AUTOMATION_LANE: &str = "Mixer automation lane";
@@ -563,7 +566,7 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::ExportRow => "The export row",
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",
-        Shown::ResizingPanels => "Resizing the side panel",
+        Shown::ResizingPanels => "Resizing the side panel or the Automation panel",
     }
 }
 
@@ -844,14 +847,36 @@ pub fn song_command_action(command: SongCommand) -> &'static str {
     }
 }
 
+/// The regions F6 moves between where the Automation panel is shown, and where it is not: the
+/// one place they are listed, as macros so the key table's static sentence is built from them.
+macro_rules! regions_with_the_automation_panel {
+    () => {
+        "the toolbar, the side panel, the editor and the Automation panel"
+    };
+}
+macro_rules! regions_without_the_automation_panel {
+    () => {
+        "the toolbar, the side panel and the editor"
+    };
+}
+
 /// The regions F6 moves between, as a sentence lists them: the Automation panel is one only
 /// where the platform shows it.
 pub fn regions_listed(platform: Platform) -> &'static str {
     if platform.shows(Shown::Automation) {
-        "the toolbar, the side panel, the editor and the Automation panel"
+        regions_with_the_automation_panel!()
     } else {
-        "the toolbar, the side panel and the editor"
+        regions_without_the_automation_panel!()
     }
+}
+
+/// "The piano roll is open. F6 moves between the toolbar, the side panel, the editor and the
+/// Automation panel.": what Start composing says, naming the regions this platform has.
+pub fn piano_roll_opened(next_region_chord: &str, platform: Platform) -> String {
+    format!(
+        "The piano roll is open. {next_region_chord} moves between {}.",
+        regions_listed(platform)
+    )
 }
 
 pub fn app_command_action(command: AppCommand, platform: Platform) -> &'static str {
@@ -867,9 +892,11 @@ pub fn app_command_action(command: AppCommand, platform: Platform) -> &'static s
             "plays or stops the song, where the focused control does not take Space"
         }
         AppCommand::NextRegion if platform.shows(Shown::Automation) => {
-            "the next region: the toolbar, the side panel, the editor, the Automation panel"
+            concat!("the next region: ", regions_with_the_automation_panel!())
         }
-        AppCommand::NextRegion => "the next region: the toolbar, the side panel, the editor",
+        AppCommand::NextRegion => {
+            concat!("the next region: ", regions_without_the_automation_panel!())
+        }
         AppCommand::PreviousRegion => "the region before",
     }
 }

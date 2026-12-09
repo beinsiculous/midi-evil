@@ -2,10 +2,12 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in thirteen groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in fourteen groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's synth sounds there and back,
-# WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
+# WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the lanes group, two of whose rows hold keys on a
+# lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the playing group,
+# which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
@@ -21,6 +23,10 @@
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
 #                    native row opens, on the gate's bundle;
+#   lanes            the automation lanes: the native gate's lane rows, the buttons under the
+#                    lane pressed with no chord, the mixer lane chosen by keys, undo, and keys
+#                    held on a lane of twenty thousand points with its frames timed, on the
+#                    gate's bundle;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
 #                    toolbar, the track panel and the windows, the same way;
 #   absence          what the browser build leaves out is not there, on the visitor's bundle;
@@ -86,7 +92,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then ninety-six negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and four negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -242,9 +248,28 @@
 #   failed-state-shown  the site's page with the canvas never hidden, so a failed start leaves the
 #                       editor showing;
 #   gate-bundle-served  the site's page given the gate's bundle in place of the visitor's, so the
-#                       gate's queries are obeyed and its markers found.
+#                       gate's queries are obeyed and its markers found;
+#   lane-passed-by-tab  the page turns a Tab from the lane's kind list into a Shift+Tab, so Tab
+#                       never reaches the lane;
+#   buttons-heard-as-nothing
+#                       the live region ignores a write while a button under the lane is
+#                       current, so a pressed button is heard saying nothing;
+#   lane-delete-swallowed
+#                       the page keeps Delete from the application while a lane is current, so
+#                       the lane's Delete takes nothing, on its own row and on R-4's;
+#   lane-names-unwritten
+#                       the live region ignores a write that names the mixer lane, so its value
+#                       changes are not heard;
+#   held-name-written   the page writes the current element again on each repeat of a held
+#                       Right, so a name is heard while the key is held;
+#   frames-held-by-the-nudge
+#                       the page holds its thread for 120 ms on each repeat of a held Up, so the
+#                       held nudge's slowest twentieth fails the frame bound and its longest
+#                       frame twice it;
+#   undo-unheard        the live region ignores a write that says an edit was undone.
 # The first three are copies of the visitor's bundle with one line put into the page,
-# play-never-pressed a copy of the gate's bundle with one line put into its page,
+# play-never-pressed and the lanes' seven copies of the gate's bundle with one line put into the
+# page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
 # and the rest the gate's bundle with a setting of its query, the files' controls each by
@@ -263,7 +288,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all hundred and ninety-two controls (ninety-six in each browser) failed as they must.
+# and all two hundred and eight controls (one hundred and four in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -420,6 +445,13 @@ control live-never-written '<script>Object.defineProperty(document.getElementByI
 control current-stale '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); let writes = 0; Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { if (writes++ === 0) descriptor.set.call(current, text); } }); })();</script>'
 control binds-not-bound '<script>window.addEventListener("keydown", (event) => { if (event.ctrlKey && event.key.toLowerCase() === "o") { event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); } }, true);</script>'
 control play-never-pressed '<script>window.addEventListener("keydown", (event) => { if (event.key === " ") event.stopImmediatePropagation(); }, true);</script>' gate
+control lane-passed-by-tab '<script>window.addEventListener("keydown", (event) => { if (event.key === "Tab" && !event.shiftKey && event.isTrusted && document.getElementById("midi-evil-current").textContent.startsWith("Automation lane kind")) { event.stopImmediatePropagation(); event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true })); } }, true);</script>' gate
+control buttons-heard-as-nothing '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { const current = document.getElementById("midi-evil-current").textContent; if (!/^(Previous point|Next point|Point earlier|Point later|Add point|Delete point), button/.test(current) || /, button/.test(text)) descriptor.set.call(live, text); } }); })();</script>' gate
+control lane-delete-swallowed '<script>window.addEventListener("keydown", (event) => { if (event.key === "Delete" && /^(Mixer automation lane|Automation lane), /.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
+control lane-names-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Mixer automation lane")) descriptor.set.call(live, text); } }); })();</script>' gate
+control held-name-written '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowRight" && event.repeat) document.getElementById("midi-evil-live").textContent = document.getElementById("midi-evil-current").textContent; }, true);</script>' gate
+control frames-held-by-the-nudge '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowUp" && event.repeat) { const until = performance.now() + 120; while (performance.now() < until) {} } }, true);</script>' gate
+control undo-unheard '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Undid the last edit.")) descriptor.set.call(live, text); } }); })();</script>' gate
 # The gate's bundle with the line that says a trap happened taken out of its worker script.
 cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
 python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
@@ -530,6 +562,7 @@ fi
 base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
 matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
+lanes_timeout=${WEB_APP_LANES_TIMEOUT_SECONDS:-600}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
@@ -542,6 +575,7 @@ site_timeout=${WEB_APP_SITE_TIMEOUT_SECONDS:-1200}
 seconds_for() {
     case $1 in
         matrix) echo "$matrix_timeout" ;;
+        lanes) echo "$lanes_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
         worker) echo "$worker_timeout" ;;
@@ -580,7 +614,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover zip sounds site"
+every_group="keys-and-bridge matrix lanes surfaces absence page playing midi worker files recover zip sounds site"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -777,7 +811,7 @@ must_fail() {
     elif [ "$control" = midi-sends-nothing ]; then
         page=bundle
         flags=(--midi-sends-nothing)
-    elif [ "$control" = worker-swallows-its-trap ]; then
+    elif [ "$control" = worker-swallows-its-trap ] || [ -n "${gate_page_control[$control]:-}" ]; then
         page=bundle
         flags=(--gate-url "$base/$control/index.html")
     elif [ -n "${gate_query[$control]:-}" ]; then
@@ -893,6 +927,17 @@ declare -A gate_query=(
     [gathered-by-mute-alone]=files-control=gathered-by-mute-alone
 )
 
+# The controls that are a copy of the gate's page with one line put into it.
+declare -A gate_page_control=(
+    [lane-passed-by-tab]=yes
+    [buttons-heard-as-nothing]=yes
+    [lane-delete-swallowed]=yes
+    [lane-names-unwritten]=yes
+    [held-name-written]=yes
+    [frames-held-by-the-nudge]=yes
+    [undo-unheard]=yes
+)
+
 # The controls that are the site's page with a change web-app-site-rows.mjs makes before its
 # scripts run.
 declare -A site_control=(
@@ -903,7 +948,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=96
+controls_in_each_browser=104
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -933,6 +978,23 @@ for browser in $browsers; do
         "FAILED: Control+o was cancelled" "FAILED: Control+o, which is the browser's: $saved_writes writes, not 0"
     must_fail absence "$browser" shows-desktop absence-walk \
         "FAILED: the walk reached MIXER, which the browser leaves out"
+    must_fail lanes "$browser" lane-passed-by-tab lane-reach-by-tab \
+        "FAILED: Tab never reached a control beginning \"Automation lane, Pitch bend, 3 points\""
+    must_fail lanes "$browser" buttons-heard-as-nothing lane-buttons-without-chords \
+        "FAILED: Next point: 0 writes, not 1"
+    must_fail lanes "$browser" lane-delete-swallowed lane-pitch-bend-edits \
+        "FAILED: after Delete the current element says"
+    must_fail matrix "$browser" lane-delete-swallowed r4-roll-beside-a-lane \
+        "FAILED: after Delete the current element says"
+    must_fail lanes "$browser" lane-names-unwritten lane-mixer-edits \
+        "FAILED: ArrowUp: 0 writes, not 1"
+    must_fail lanes "$browser" held-name-written lane-hold-right \
+        "FAILED: while ArrowRight is held:"
+    must_fail lanes "$browser" frames-held-by-the-nudge lane-held-nudge-timed \
+        "FAILED: the slowest twentieth of the held nudge's frames on 20,000 points starts at" \
+        "FAILED: a frame of the held nudge on 20,000 points took"
+    must_fail lanes "$browser" undo-unheard lane-undo \
+        "FAILED: Control+z: 0 writes, not 1"
     must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
     must_fail midi "$browser" midi-sends-nothing a-take \
