@@ -240,6 +240,9 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 106 | the Automation panel, A-1 (code) | codex | 2 | 1 | 1 | 0 | the status named the mixer parameter remembered, not the lane resolved | refuted: "does not compile", of a diff the planner sent in two halves |
 | 106 | the Automation panel, A-1 (code) | deepseek | 8 | 6 | 2 | 0 | a hidden panel's lane takes a key for one frame | refuted twice the same way; the planner's lesson again is to send the whole diff |
 | 107 | the Automation panel, A-1, the whole diff (code) | codex | 1 | 1 | 0 | 0 | a held key's undo entry survives focus moving to another editor | — |
+| 108 | the Automation panel, A-2, two repositories (code) | codex | 0 | 0 | 0 | 0 | none; a static read from the base checkout, its sandbox would not start in a worktree outside the working set | — |
+| 108 | the Automation panel, A-2, two repositories (code) | deepseek | 3 | 3 | 0 | 0 | Start composing still named three regions after the fourth arrived, and a gate row pinned the wrong sentence | a frame row that judged frames after the key's release and passed Firefox by 3 ms |
+| 109 | the Automation panel, A-2, the final whole diff (code) | codex | 0 | 0 | 0 | 0 | none | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

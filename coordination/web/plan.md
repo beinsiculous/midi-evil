@@ -5519,7 +5519,7 @@ Each is reported with what was done; a decision that cannot hold stops the batch
 Safari; a service worker or offline use; names hashed by content; any new editing surface;
 the main navigation; a devlog post.
 
-## The Automation panel by keyboard, announced, and shown in the browser (`#21`) — A-1 DONE 2026-12-09
+## The Automation panel by keyboard, announced, and shown in the browser (`#21`) — DONE 2026-12-09
 
 Settled on paper 2026-12-08 after rounds 103–105 (`rebuttal-1.md`, `rebuttal-2.md`, `rebuttal-3.md`). Author: Claude (planner). Base: `jesse` at `d1bb9ff`.
 
@@ -5898,6 +5898,40 @@ Known and left: after focus moves between editors in the middle of a hold, the r
 continue in the second editor are an undo entry each. Filed from the batch: `#65` (a list item
 chosen by an accessibility press leaves its list open) and `#66` (the pointer and the Tick
 field can put two points at one tick; the keys cannot).
+
+### Landed — A-2
+
+A-2 landed on `jesse` at `faad9d9` on 2026-12-09 (the batch is `5d97101`), and the site's half on
+the site's `jesse` at `af26a45` (the batch is `f394309`): bundle v2, a candidate recorded and not
+reserved until the site's own deploy, with `/midi-evil/play/` asking for it and `/midi-evil/`
+naming the lanes.
+
+Run on the batch's tree: the cargo gates (723 tests in the application's crate), the package
+audit, the wasm check and tests, the probe self-check, and in Chromium and Firefox the `lanes`,
+`matrix`, `page`, `absence`, `keys-and-bridge`, `site` and `surfaces` groups, their controls
+failing as they must. The site's `npm run verify` ran whole on the site's branch and again on a
+trial merge with the site's `jesse`, which had moved under it. **Not run: the whole web gate, and
+the native gate** — though two things changed on the desktop: the editor's panel draws under a
+stable id, and Start composing names four regions. No shared crate changed.
+
+Three faults the plan did not foresee, found by driving the panel and fixed on both platforms:
+the Notes view's Automation toggle lost the focus as it showed the panel, because the bottom
+panel shifted every id in the editor; the side panel's Automation button changed the view and
+said nothing; the four lists the lane's controls open were unnamed.
+
+The code review is `review/web-automation/code-rebuttal-a2.md`: rounds 108 and 109, three
+findings, all taken. Start composing still named three regions, a miss of A-1's, where the
+fourth arrived; the regions are now listed in one place. The held nudge on a 20,000-point lane
+is timed from press to release and judged twice — the slowest twentieth against the 50 ms frame
+bound, the longest frame against twice it. In three Firefox runs back to back the longest frame
+was 42, 35 and 51 ms and the slowest twentieth 33 to 34 ms; Chromium draws the same hold at
+17 ms. One late frame is the scheduler's; a lane that slowed would move the twentieth.
+
+**The sitting passed on 2026-12-09** (`review/web-automation/a2-sitting.md`; Jesse: "sitting
+passed, keep on going", unitemised). Known, filed and left: a pointer drag writes the name on
+every frame (`#68`); Escape from an open list leaves nothing focused (`#69`); Tab reaches the
+panel's controls before the editor's (`#70`); the line under the canvas wraps and moves the
+panel (`#71`); a typed tick says the field, not where the point went (`#72`).
 
 ## The later batches — constraints, not yet sections
 
