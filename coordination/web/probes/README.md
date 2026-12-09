@@ -422,14 +422,14 @@ recordings given through the chooser or, made by the row's script as a `Blob`, t
 limit), **zip** (`web-app-zip-rows.mjs`, under `WEB_APP_ZIP_TIMEOUT_SECONDS`, default 7200: Track
 stems… and Arrangement parts…, each a zip of WAVs written to one place, and what is refused before a
 place is asked for) and **sounds** (`web-app-sounds-rows.mjs`, under `WEB_APP_SOUNDS_TIMEOUT_SECONDS`, default
-1800: Load files… and the sound library, patches and kits given several at once through the
+3600: Load files… and the sound library, patches and kits given several at once through the
 chooser, each inspected in a worker of its own and held by the page for the visit) and **site**
 (`web-app-site-rows.mjs`, under `WEB_APP_SITE_TIMEOUT_SECONDS`, default 1200: the site's own page,
 `/midi-evil/play/`, from the site's built `dist/` — `MIDI_EVIL_SITE` names the checkout, by default
 `insiculous_web` beside the main checkout — served at the root of an origin of its own; each row
 enters by focusing the page's heading, reads the bundle's address from the page's
 `midi-evil-bundle` meta and the ids from the `shell.json` the page carries; the group refuses to
-start on a site whose bundle is not of this tree or not what the site recorded). Then ninety-one
+start on a site whose bundle is not of this tree or not what the site recorded). Then ninety-six
 negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
@@ -441,11 +441,11 @@ files' each by `files-control=` and its name, and the drafts' by `draft-control=
 site's three the site's page with a change `web-app-site-rows.mjs` makes before its scripts run
 (`--site-control`). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but ninety-one in each browser. How the page saves — by writing where the browser has a save picker,
+controls but ninety-six in each browser. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all ninety-one controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all ninety-six controls
 in each failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names

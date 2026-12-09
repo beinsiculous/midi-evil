@@ -16,7 +16,7 @@ import {
   sentence as files, untilWritten, wait, writesFor, writesOf,
 } from "./web-app-files-rows.mjs";
 import {
-  gateWordFor, madeSentence, makeByDownload, makeFromTheMenu, makeToAPrivateFile, openWith, privateBytes, sampleResident,
+  gateWordFor, madeSentence, makeByDownload, makeFromTheMenu, makeToAPrivateFile, openWith, privateBytes, privateSize, sampleResident,
   toTheTransport, untilMatched, untilPhase,
 } from "./web-app-made-files-rows.mjs";
 import { expectFixture } from "./web-app-matrix-rows.mjs";
@@ -26,7 +26,9 @@ import {
 } from "./web-app-playing-rows.mjs";
 import { enterTheEditor, plain } from "./web-app-rows.mjs";
 import { browserResidentKibibytes } from "./web-app-worker-rows.mjs";
-import { readZip, untilWaitedFor, wavProblem, zipByDownload, zipCommand, zipSentence } from "./web-app-zip-rows.mjs";
+import {
+  expectRefusedBeforeAPlace, readZip, untilWaitedFor, wavProblem, zipByDownload, zipCommand, zipSentence,
+} from "./web-app-zip-rows.mjs";
 
 const probes = dirname(fileURLToPath(import.meta.url));
 const repository = join(probes, "..", "..", "..");
@@ -41,7 +43,8 @@ const LOADED_LIMIT_BYTES = 64 * 1048576;
 const LOADED_PICK_LIMIT = 64;
 const HEARD_MILLISECONDS = 60000;
 // The most long-release tracks the estimate admits render for about two minutes in Firefox
-// before a sound: their row is about the estimate's bound, which holds, not the render's speed.
+// before a sound, and so may any song the estimate admits near its bound or the laid-out work's
+// ceiling: those rows are about the bound, which holds, not the render's speed.
 const LONG_RELEASE_HEARD_MILLISECONDS = 180000;
 
 // The sentences crates/midi-evil/src/speech/sounds.rs says, and a render's failure before them.
@@ -441,26 +444,217 @@ function longReleasePatch() {
 }
 const LONG_RELEASE_TAIL_SECONDS = 50.000125;
 
-// A song at 48 kHz of `tracks` tracks, each of one one-second note on `long.json`.
-function longReleaseSong(name, tracks) {
-  const note = { pitch: 60, velocity: 100, start_tick: 0, duration_ticks: 960 };
+// The lead patch with a stored release of a second that its performance knob, at its stored
+// value, raises by a route to eleven, and a delay that rings a minute; and its tail as
+// `Patch::tail_seconds` finds it: the raised release, the delay's tail and a frame at the lowest
+// rate for each. Should the patch's code change, the row fails at a track more than it admits,
+// the estimate here no longer the page's.
+function routedDelayPatch() {
+  const lead = JSON.parse(LEAD.toString("utf8"));
+  return Buffer.from(JSON.stringify({
+    ...lead,
+    name: "Routed",
+    envelope: { ...lead.envelope, release_seconds: 1 },
+    performance: { values: [0.5, 0.5, 0.5, 0.5, 1], routes: [{ source: "knob", destination: "amp_release", depth: 10 }] },
+    delay: { time_seconds: 0.5, feedback: 0.5, mix: 0.3, tail_seconds: 60 },
+  }));
+}
+const ROUTED_DELAY_TAIL_SECONDS = 71.00025;
+
+// One track at 48 kHz on `long.json` of 128 one-second notes, each of a pitch and a velocity of
+// its own, `beats` beats apart at 120 beats a minute: every note's voice a buffer of the note and
+// fifty seconds of release, and none the same as another's.
+function keptVoicesSong(name, beats) {
   return Buffer.from(JSON.stringify({
     ...MISSING_PATCH,
     name,
     sample_rate: 48000,
     instruments: [{ name: "Long", source: { type: "synth", patch: "long.json" } }],
+    tracks: [{
+      name: "Voices",
+      instrument: 0,
+      notes: Array.from({ length: KEPT_VOICES }, (_, index) => ({ pitch: index, velocity: 1 + (index % 127), start_tick: index * beats * 480, duration_ticks: 960 })),
+    }],
+  }));
+}
+// The voices a track's render looks up, as crates/evil-synth/src/render.rs holds it.
+const KEPT_VOICES = 128;
+// A song of them at the estimate's bound renders for about 221 seconds in Firefox before a sound,
+// and 60 in Chromium, every voice its own: the wait is twice Firefox's, since the row is about the
+// bound, which holds, not the render's speed.
+const KEPT_VOICES_HEARD_MILLISECONDS = 450000;
+
+// The estimate of `keptVoicesSong` of notes `beats` beats apart, given its patch of
+// `patchBytes`: one track to its last note's end and the patch's tail, the request and the posted
+// patch, and a unit of work a note. The kept voices are not charged: they live while their track
+// renders, before the mix and the output the longest track is charged for.
+function keptVoicesEstimate(song, beats, patchBytes) {
+  const minutes = ((KEPT_VOICES - 1) * beats / 2 + 1 + LONG_RELEASE_TAIL_SECONDS) / 60;
+  return (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * minutes
+    + REQUEST_TIMES_OVER * (song.length + 2 * patchBytes) / MEBIBYTE
+    + EXPANDED_EVENT_MEBIBYTES * KEPT_VOICES;
+}
+
+// The laid-out work's ceiling, as crates/midi-evil/src/platform/work.rs holds it, and the WAV's
+// bytes a minute, as crates/midi-evil/src/platform.rs charges them.
+const RENDER_LIMIT_EVENTS = 4_000_000;
+const WAV_BYTES_MEBIBYTES_A_MINUTE = 31.2;
+// The lead preset's tail as `evil_render::built_in_tail_seconds` finds it. Should the preset
+// change, the work rows' most admitted song is refused, the estimate here no longer the page's.
+const LEAD_TAIL_SECONDS = 0.120125;
+// The notes of the work's pattern, each laid out once for every tick of its part.
+const WORK_PATTERN_NOTES = 100;
+
+// A project at 48 kHz of one track on the lead preset: a song of `beats` notes a beat long, one a
+// beat at 120 beats a minute; unless `repeats` is none, the work, one part `repeats` ticks long of
+// a one-tick pattern of a hundred one-tick notes, laid out once a tick; and `direct` more notes,
+// each an event over it. The song and the work share the track, so the work adds no track's
+// minutes to the song's, and the estimate tells them apart by its work's term alone.
+function workSong(name, { beats = 0, repeats, direct = 0 }) {
+  const note = (startTick, durationTicks) => ({ pitch: 60, velocity: 100, start_tick: startTick, duration_ticks: durationTicks });
+  return Buffer.from(JSON.stringify({
+    ...MISSING_PATCH,
+    name,
+    sample_rate: 48000,
+    instruments: [{ name: "Lead", source: { type: "synth", patch: "lead" } }],
+    patterns: [{ name: "Work", length_ticks: 1, notes: Array.from({ length: WORK_PATTERN_NOTES }, () => note(0, 1)) }],
+    tracks: [{
+      name: "Work",
+      instrument: 0,
+      notes: [...Array.from({ length: beats }, (_, beat) => note(beat * 480, 480)), ...Array.from({ length: direct }, () => note(0, 1))],
+      parts: repeats > 0 ? [{ pattern: 0, start_tick: 0, length_ticks: repeats }] : [],
+    }],
+  }));
+}
+
+// The events `workSong` lays out.
+function workEvents({ beats = 0, repeats, direct = 0 }) {
+  return beats + WORK_PATTERN_NOTES * repeats + direct;
+}
+
+// The estimate of Play of `workSong`, as crates/midi-evil/src/platform.rs makes it: its track to
+// its song's or its part's end, whichever is later, and the lead's tail, the request, and a unit
+// of work an event; with `wav`, the WAV's bytes to the longest track's end besides. The
+// request is counted at the file's length, which is under the text the page sends, so the
+// estimate here is never over the page's.
+function workEstimate(shape, { wav = false } = {}) {
+  const minutes = Math.max(shape.repeats / 480, shape.beats ?? 0) / 120 + LEAD_TAIL_SECONDS / 60;
+  return (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * minutes
+    + REQUEST_TIMES_OVER * workSong("estimated", shape).length / MEBIBYTE
+    + EXPANDED_EVENT_MEBIBYTES * workEvents(shape)
+    + (wav ? WAV_BYTES_MEBIBYTES_A_MINUTE * minutes : 0);
+}
+
+// The most beats of song beside the work's `repeats(beats)` the estimate admits, with a mebibyte
+// to spare.
+function mostBeatsBeside(repeats) {
+  let beats = 1;
+  while (workEstimate({ beats: beats + 1, repeats: repeats(beats + 1) }) <= WORKER_BOUND_MEBIBYTES - 1) beats += 1;
+  return beats;
+}
+
+// Render WAV… or Export MIDI… of the open project to the private file `name`: refused as too
+// much, no place made, no worker begun, the command's frame within its bound. False when it was
+// admitted, for the row to end there.
+async function makingRefused(probe, item, name, label) {
+  await nameTheNextPrivateFile(probe, name);
+  const endedBefore = (await published(probe)).workerEndedAt;
+  const since = await pageNow(probe);
+  const pressed = await makeFromTheMenu(probe, item);
+  const writes = await untilMatched(probe, madeSentence.tooMuch, label, writesOf(pressed), ANSWER_MILLISECONDS);
+  if (!saidIn(writes, madeSentence.tooMuch)) return false;
+  probe.check(!saidIn(writes, madeSentence.rendering) && !saidIn(writes, madeSentence.exporting), `${label} began: ${JSON.stringify(writes.slice(-2))}`);
+  probe.check((await privateSize(probe, name)) === null, `${label}: a place was made for ${name}`);
+  probe.check((await published(probe)).workerEndedAt === endedBefore && (await counts(probe)).workers === 0, `${label} ran a worker`);
+  const longest = await longestFrame(probe, since);
+  probe.log(`    ${label}: refused, the longest frame ${Math.round(longest)} ms`);
+  probe.check(longest <= COMMAND_FRAME_MILLISECONDS, `${label}: a frame took ${Math.round(longest)} ms, over ${COMMAND_FRAME_MILLISECONDS}`);
+  return true;
+}
+
+// The worker's peak beside the estimate it is held within, printed and judged.
+async function peakWithin(probe, estimate, label) {
+  const played = await memories(probe);
+  probe.log(`    MEASURED: ${label}: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
+  probe.check(played.worker <= estimate, `${label}: the worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
+}
+
+// The zip's limit on its archive, and what a stem's sound is counted at, as
+// crates/midi-evil/src/platform/zip.rs holds them: a stem is sixteen-bit stereo at 48 kHz, after
+// its local header, its record in the directory and its WAV header; its two names, never empty,
+// are left uncounted, so the count here is never over the page's.
+const ZIP_LIMIT_BYTES = 3 * 1073741824;
+const ZIP_STEM_OVERHEAD_BYTES = 30 + 46 + 44;
+const STEM_BYTES_A_SECOND = 48000 * 4;
+
+// A song at 48 kHz of `tracks` tracks, each of one one-second note on the patch `patch`.
+function longReleaseSong(name, tracks, patch = "long.json") {
+  const note = { pitch: 60, velocity: 100, start_tick: 0, duration_ticks: 960 };
+  return Buffer.from(JSON.stringify({
+    ...MISSING_PATCH,
+    name,
+    sample_rate: 48000,
+    instruments: [{ name: "Long", source: { type: "synth", patch } }],
     tracks: Array.from({ length: tracks }, (_, index) => ({ name: `T${index + 1}`, instrument: 0, notes: [note] })),
   }));
 }
 
 // The estimate of a long-release song of `tracks` tracks, as crates/midi-evil/src/platform.rs
-// makes it: every track sounds its note and the patch's tail, the longest charged in full and
-// each besides, the request and the posted patch, and a unit of work a note.
-function longReleaseEstimate(song, tracks, patchBytes) {
-  const minutes = (1 + LONG_RELEASE_TAIL_SECONDS) / 60;
+// makes it: every track sounds its note and the patch's tail of `tailSeconds`, the longest
+// charged in full and each besides, the request and the posted patch, and a unit of work a note.
+function longReleaseEstimate(song, tracks, patchBytes, tailSeconds = LONG_RELEASE_TAIL_SECONDS) {
+  const minutes = (1 + tailSeconds) / 60;
   return LONGEST_TRACK_MEBIBYTES_A_MINUTE * minutes + EACH_TRACK_MEBIBYTES_A_MINUTE * tracks * minutes
     + REQUEST_TIMES_OVER * (song.length + 2 * patchBytes) / MEBIBYTE
     + EXPANDED_EVENT_MEBIBYTES * tracks;
+}
+
+// The most tracks of `longReleaseSong` on a patch of `patchBytes` whose tail is `tailSeconds` that
+// the estimate admits, with a mebibyte to spare.
+function mostLongReleaseTracks(patchBytes, tailSeconds, patch) {
+  let tracks = 1;
+  while (longReleaseEstimate(longReleaseSong("most", tracks + 1, patch), tracks + 1, patchBytes, tailSeconds) <= WORKER_BOUND_MEBIBYTES - 1) tracks += 1;
+  return tracks;
+}
+
+// Space on the project `bytes`, opened as `name` with `tracks` tracks: refused as too much, no
+// worker started, the frame within its bound. False when it was admitted, for the row to end
+// there rather than go on beside a render.
+async function playRefused(probe, name, bytes, tracks, label) {
+  await openSaying(probe, made(name, bytes), `Opened ${name}, ${tracks} ${tracks === 1 ? "track" : "tracks"}`, `opening ${name}`);
+  await toTheSong(probe);
+  const since = await pageNow(probe);
+  await probe.page.keyboard.press("Space");
+  const writes = await untilWritten(probe, said.tooMuchToPlay, label);
+  if (!saidIn(writes, said.tooMuchToPlay)) return false;
+  probe.check(!saidIn(writes, "Rendering"), `${label} began a render: ${JSON.stringify(writes)}`);
+  probe.check((await counts(probe)).workers === 0, `${label} started a worker`);
+  const longest = await longestFrame(probe, since);
+  probe.log(`    ${label}: refused, the longest frame ${Math.round(longest)} ms`);
+  probe.check(longest <= COMMAND_FRAME_MILLISECONDS, `${label}: a frame took ${Math.round(longest)} ms, over ${COMMAND_FRAME_MILLISECONDS}`);
+  return true;
+}
+
+// Space, and the tap's first sound after it, or the render's failure, whichever is first within
+// `milliseconds`: the failure's sentence, or null when it was heard.
+async function heardOrFailed(probe, label, milliseconds) {
+  await toTheSong(probe);
+  const playedAt = await pageNow(probe);
+  await probe.page.keyboard.press("Space");
+  const until = Date.now() + milliseconds;
+  const writes = [];
+  while (Date.now() < until) {
+    await wait(50);
+    writes.push(...(await probe.read()).writes.map(plain));
+    const failure = writes.find((write) => write.includes(COULD_NOT_RENDER));
+    if (failure) return failure;
+    const heardAt = await firstSoundSince(probe, playedAt);
+    if (heardAt !== Infinity) {
+      probe.log(`    ${label}: heard ${((heardAt - playedAt) / 1000).toFixed(2)} s after Play`);
+      return null;
+    }
+  }
+  return `the tap heard nothing within ${milliseconds / 1000} s`;
 }
 
 function kitSongEstimate(song, beats, kitBytes) {
@@ -1172,30 +1366,14 @@ Object.assign(ROWS, {
     async run(probe) {
       await expectFixture(probe, "missing-patch", 1);
       const patch = longReleasePatch();
-      const playRefused = async (tracks) => {
-        const name = `long-${tracks}.evil`;
-        await openSaying(probe, made(name, longReleaseSong(name.replace(".evil", ""), tracks)), `Opened ${name}, ${tracks} tracks`, `opening ${name}`);
-        await toTheSong(probe);
-        const since = await pageNow(probe);
-        await probe.page.keyboard.press("Space");
-        const writes = await untilWritten(probe, said.tooMuchToPlay, `Play of ${tracks} tracks`);
-        // Admitted, it renders: the row ends there rather than play a larger song after it.
-        if (!saidIn(writes, said.tooMuchToPlay)) return false;
-        probe.check(!saidIn(writes, "Rendering"), `Play of ${tracks} tracks began a render: ${JSON.stringify(writes)}`);
-        probe.check((await counts(probe)).workers === 0, `Play of ${tracks} tracks started a worker`);
-        const longest = await longestFrame(probe, since);
-        probe.log(`    Play of ${tracks} tracks: refused, the longest frame ${Math.round(longest)} ms`);
-        probe.check(longest <= COMMAND_FRAME_MILLISECONDS, `Play of ${tracks} tracks: a frame took ${Math.round(longest)} ms, over ${COMMAND_FRAME_MILLISECONDS}`);
-        return true;
-      };
+      const longRefused = (tracks) => playRefused(probe, `long-${tracks}.evil`, longReleaseSong(`long-${tracks}`, tracks), tracks, `Play of ${tracks} tracks`);
       await loadAndSay(probe, [made("long.json", patch)], said.loaded(1), "loading long.json");
       await untilNoWorker(probe, "after the load");
-      let tracks = 1;
-      while (longReleaseEstimate(longReleaseSong("most", tracks + 1), tracks + 1, patch.length) <= WORKER_BOUND_MEBIBYTES - 1) tracks += 1;
+      const tracks = mostLongReleaseTracks(patch.length, LONG_RELEASE_TAIL_SECONDS);
       // A track more first: uncharged, its tails are about a gibibyte, where five hundred and
-      // twelve tracks' would be several.
-      if (!(await playRefused(tracks + 1))) return;
-      if (!(await playRefused(512))) return;
+      // twelve tracks' would be several. Admitted, it renders: the row ends there.
+      if (!(await longRefused(tracks + 1))) return;
+      if (!(await longRefused(512))) return;
 
       const song = longReleaseSong(`long-${tracks}`, tracks);
       const estimate = longReleaseEstimate(song, tracks, patch.length);
@@ -1205,6 +1383,130 @@ Object.assign(ROWS, {
       probe.log(`    MEASURED: ${tracks} tracks: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
       probe.check(played.worker <= estimate, `the ${tracks} tracks' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
       await stopAndSilence(probe, `Space, to stop the ${tracks} tracks`);
+    },
+  },
+
+  "tail-from-a-route-and-a-delay": {
+    title: "Tracks of a one-second note on a loaded patch whose release a route raises to eleven seconds and whose delay rings a minute: a track more than the estimate admits refused at Play, no worker, the frame within its bound; the most it admits heard, the worker's peak within the estimate",
+    fixture: "missing-patch",
+    deadlineSeconds: 600,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const patch = routedDelayPatch();
+      await loadAndSay(probe, [made("routed.json", patch)], said.loaded(1), "loading routed.json");
+      await untilNoWorker(probe, "after the load");
+      const tracks = mostLongReleaseTracks(patch.length, ROUTED_DELAY_TAIL_SECONDS, "routed.json");
+      const over = tracks + 1;
+      if (!(await playRefused(probe, `routed-${over}.evil`, longReleaseSong(`routed-${over}`, over, "routed.json"), over, `Play of ${over} routed tracks`))) return;
+
+      const song = longReleaseSong(`routed-${tracks}`, tracks, "routed.json");
+      const estimate = longReleaseEstimate(song, tracks, patch.length, ROUTED_DELAY_TAIL_SECONDS);
+      await openSaying(probe, made(`routed-${tracks}.evil`, song), `Opened routed-${tracks}.evil, ${tracks} tracks`, `opening routed-${tracks}.evil`);
+      await playUntilHeard(probe, `the ${tracks} routed tracks the estimate admits`, LONG_RELEASE_HEARD_MILLISECONDS);
+      const played = await memories(probe);
+      probe.log(`    MEASURED: ${tracks} routed tracks: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
+      probe.check(played.worker <= estimate, `the ${tracks} routed tracks' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
+      await stopAndSilence(probe, `Space, to stop the ${tracks} routed tracks`);
+    },
+  },
+
+  "kept-voices-long-release": {
+    title: "One track of 128 one-second notes, each of its own pitch and velocity, on a loaded patch of fifty seconds' release, spread as far as the estimate admits: heard, the worker's peak within the estimate though no two voices are alike",
+    fixture: "missing-patch",
+    deadlineSeconds: 600,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const patch = longReleasePatch();
+      await loadAndSay(probe, [made("long.json", patch)], said.loaded(1), "loading long.json");
+      await untilNoWorker(probe, "after the load");
+      let beats = 1;
+      while (keptVoicesEstimate(keptVoicesSong("most", beats + 1), beats + 1, patch.length) <= WORKER_BOUND_MEBIBYTES - 1) beats += 1;
+      const song = keptVoicesSong(`voices-${beats}`, beats);
+      const estimate = keptVoicesEstimate(song, beats, patch.length);
+      probe.log(`    the song: ${KEPT_VOICES} notes ${beats} beats apart, ${(((KEPT_VOICES - 1) * beats / 2 + 1 + LONG_RELEASE_TAIL_SECONDS) / 60).toFixed(2)} minutes, estimated at ${estimate.toFixed(1)} MiB`);
+      await openSaying(probe, made(`voices-${beats}.evil`, song), `Opened voices-${beats}.evil, 1 track`, `opening voices-${beats}.evil`);
+      const failure = await heardOrFailed(probe, `the ${KEPT_VOICES} voices`, KEPT_VOICES_HEARD_MILLISECONDS);
+      if (!probe.check(failure === null, `the ${KEPT_VOICES} voices were not heard: ${failure}`)) return;
+      const played = await memories(probe);
+      probe.log(`    MEASURED: ${KEPT_VOICES} voices: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
+      probe.check(played.worker <= estimate, `the ${KEPT_VOICES} voices' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
+      await stopAndSilence(probe, `Space, to stop the ${KEPT_VOICES} voices`);
+    },
+  },
+
+  "long-tails-in-a-zip": {
+    title: "Track stems… of tracks of a one-second note on a loaded patch of fifty seconds' release, each stem well within the worker and the stems without their tails a fiftieth of the zip's limit, but with them over it: refused before a place is asked for, in the size's sentence, the command's frame within its bound",
+    fixture: "missing-patch",
+    query: "save-to=private",
+    deadlineSeconds: 300,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const patch = longReleasePatch();
+      await loadAndSay(probe, [made("long.json", patch)], said.loaded(1), "loading long.json");
+      await untilNoWorker(probe, "after the load");
+      const stemBytes = (seconds) => ZIP_STEM_OVERHEAD_BYTES + Math.ceil(seconds * STEM_BYTES_A_SECOND);
+      const withTails = stemBytes(1 + LONG_RELEASE_TAIL_SECONDS);
+      // The fewest stems whose archive, counted with no names at all, passes the limit.
+      const tracks = Math.floor(ZIP_LIMIT_BYTES / withTails) + 1;
+      probe.log(`    ${tracks} stems: ${((tracks * withTails) / 1048576).toFixed(0)} MiB with their tails, ${((tracks * stemBytes(1)) / 1048576).toFixed(0)} MiB without`);
+      await openSaying(probe, made(`tails-${tracks}.evil`, longReleaseSong(`tails-${tracks}`, tracks)), `Opened tails-${tracks}.evil, ${tracks} tracks`, `opening tails-${tracks}.evil`);
+      await expectRefusedBeforeAPlace(probe, "Track stems…", zipSentence.tooLarge("stems", ZIP_LIMIT_BYTES / 1048576), "the long tails' stems");
+    },
+  },
+
+  "over-the-laid-out-work": {
+    title: "One part of a hundred notes on 40,000 one-tick repeats and an event of the track's own, one over the laid-out work's ceiling: refused at Play, Render WAV… and Export MIDI… with no worker and the frame within its bound; without the event, at the ceiling, Play heard and the WAV made, each worker's peak within its estimate; and Export MIDI… made of a part at the ceiling of one send's automation a tick, which emits no MIDI event, and one note",
+    fixture: "missing-patch",
+    query: "save-to=private",
+    deadlineSeconds: 600,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const at = { repeats: RENDER_LIMIT_EVENTS / WORK_PATTERN_NOTES };
+      const over = { ...at, direct: 1 };
+      probe.log(`    the work at the ceiling: ${workEvents(at)} events; over it: ${workEvents(over)}`);
+      if (!(await playRefused(probe, "work-over.evil", workSong("work-over", over), 1, "Play of the work an event over the ceiling"))) return;
+      if (!(await makingRefused(probe, "Render WAV…", "work-over.wav", "Render WAV… of the work an event over the ceiling"))) return;
+      if (!(await makingRefused(probe, "Export MIDI…", "work-over.mid", "Export MIDI… of the work an event over the ceiling"))) return;
+
+      await openSaying(probe, made("work-at.evil", workSong("work-at", at)), "Opened work-at.evil, 1 track", "opening work-at.evil");
+      await playUntilHeard(probe, "Play of the work at the ceiling", LONG_RELEASE_HEARD_MILLISECONDS);
+      await peakWithin(probe, workEstimate(at), "Play of the work at the ceiling");
+      await stopAndSilence(probe, "Space, to stop the work at the ceiling");
+      await untilNoWorker(probe, "after the work at the ceiling played");
+      await makeToAPrivateFile(probe, "Render WAV…", "work-at.wav", madeSentence.rendered("work-at.wav"), "Render WAV… of the work at the ceiling", LONG_RELEASE_HEARD_MILLISECONDS);
+      await peakWithin(probe, workEstimate(at, { wav: true }), "the WAV of the work at the ceiling");
+
+      // A send's automation lays out as an event and is not a MIDI one, so the export at the
+      // ceiling writes one note, far inside the exporter's own limits.
+      const automated = JSON.parse(workSong("work-automated", { repeats: RENDER_LIMIT_EVENTS - 1, direct: 1 }).toString("utf8"));
+      automated.patterns[0] = { name: "Send", length_ticks: 1, mixer_automation: [{ tick: 0, parameter: { send_gain: { bus: 0 } }, value: 0.5 }] };
+      await openSaying(probe, made("work-automated.evil", Buffer.from(JSON.stringify(automated))), "Opened work-automated.evil, 1 track", "opening work-automated.evil");
+      const writes = await makeToAPrivateFile(probe, "Export MIDI…", "work-automated.mid", /Exported|Could not export|Too much/, "Export MIDI… of the automation at the ceiling", LONG_RELEASE_HEARD_MILLISECONDS);
+      probe.log(`    Export MIDI… of the automation at the ceiling: ${JSON.stringify(writes.slice(-1))}`);
+      probe.check(writes.some((write) => madeSentence.exported("work-automated.mid").test(write)), `Export MIDI… of the automation at the ceiling was not made: ${JSON.stringify(writes.slice(-2))}`);
+    },
+  },
+
+  "work-beside-a-long-song": {
+    title: "A song at the estimate's minutes' limit beside a part at the laid-out work's ceiling: refused at Play by the estimate, no worker, the frame within its bound; the longest song the estimate admits beside the most work heard, the worker's peak within the estimate",
+    fixture: "missing-patch",
+    deadlineSeconds: 600,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const besideTheWork = (beats) => Math.floor((RENDER_LIMIT_EVENTS - beats) / WORK_PATTERN_NOTES);
+      const songBeats = mostBeatsBeside(() => 0);
+      const refused = { beats: songBeats, repeats: besideTheWork(songBeats) };
+      probe.log(`    a song of ${songBeats} beats, estimated alone at ${workEstimate({ beats: songBeats, repeats: 0 }).toFixed(1)} MiB, beside ${workEvents(refused) - songBeats} events of work: ${workEvents(refused)} in all, estimated at ${workEstimate(refused).toFixed(1)}`);
+      if (!(await playRefused(probe, "work-beside.evil", workSong("work-beside", refused), 1, "Play of the work beside a song at the limit"))) return;
+
+      const mostBeats = mostBeatsBeside(besideTheWork);
+      const admitted = { beats: mostBeats, repeats: besideTheWork(mostBeats) };
+      const estimate = workEstimate(admitted);
+      probe.log(`    the most admitted: a song of ${mostBeats} beats beside ${workEvents(admitted) - mostBeats} events of work, estimated at ${estimate.toFixed(1)} MiB`);
+      await openSaying(probe, made("work-most.evil", workSong("work-most", admitted)), "Opened work-most.evil, 1 track", "opening work-most.evil");
+      await playUntilHeard(probe, "Play of the most work beside a song", LONG_RELEASE_HEARD_MILLISECONDS);
+      await peakWithin(probe, estimate, "Play of the most work beside a song");
+      await stopAndSilence(probe, "Space, to stop the most work beside a song");
     },
   },
 

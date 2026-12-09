@@ -68,6 +68,8 @@ pub use performance::{
     PerformanceDestination, PerformancePatchbay, PerformanceRoute, PerformanceSource,
 };
 pub use presets::{PRESET_NAMES, preset};
+#[cfg(feature = "gate")]
+pub use render::keep_voices_unbounded_for_the_gate;
 pub use render::{
     KEPT_VOICES_LIMIT_BYTES, RenderedSound, SynthAftertouch, SynthController, SynthNote,
     SynthPitchBend, SynthTempoChange, controller_is_voice_automation, render, render_notes,

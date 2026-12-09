@@ -1123,6 +1123,10 @@ impl Job {
                     .and_then(|_| Reflect::set(&message, &"readStandIn".into(), &stand_in.into()));
             }
         }
+        #[cfg(feature = "gate")]
+        for name in crate::gate::worker_controls() {
+            posted = posted.and_then(|_| Reflect::set(&message, &name.into(), &true.into()));
+        }
         let posted = posted.and_then(|_| worker.post_message_with_transfer(&message, &transfer));
         match posted {
             Ok(()) => {

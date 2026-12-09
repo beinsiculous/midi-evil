@@ -97,24 +97,30 @@ impl Platform {
     /// sound files' tails read from `files`. The browser renders in a worker whose memory is
     /// bounded, so it renders what that memory is estimated to hold with room to spare, and no
     /// more work than the page lays out in a frame; the desktop renders on a thread of its own
-    /// and renders anything.
+    /// and renders anything. `work` is how the laid-out work is counted: rightly, but under a
+    /// negative control of the gate's.
     pub fn renders_too_much(
         self,
         project: &Project,
         files: &dyn SoundFiles,
         end_tick: Option<u64>,
         request_bytes: usize,
+        work: WorkBroken,
     ) -> bool {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                let events = expanded_event_count(project, end_tick, false);
+                let events = work.counted(|| expanded_event_count(project, end_tick, false));
                 events > RENDER_LIMIT_EVENTS
                     || render_tempo_work(project, events) > TEMPO_WORK_LIMIT
                     || {
                         let song = Judged::of(project, SongFacts::of(project), files);
-                        estimated_worker_mebibytes(&song, end_tick, request_bytes, events)
-                            > BROWSER_WORKER_MEBIBYTES
+                        estimated_worker_mebibytes(
+                            &song,
+                            end_tick,
+                            request_bytes,
+                            work.charged(events),
+                        ) > BROWSER_WORKER_MEBIBYTES
                     }
             }
         }
@@ -131,17 +137,23 @@ impl Platform {
         start_tick: u64,
         end_tick: Option<u64>,
         request_bytes: usize,
+        work: WorkBroken,
     ) -> bool {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                let events = expanded_event_count(project, end_tick, false);
+                let events = work.counted(|| expanded_event_count(project, end_tick, false));
                 events > RENDER_LIMIT_EVENTS
                     || render_tempo_work(project, events) > TEMPO_WORK_LIMIT
                     || {
                         let song = Judged::of(project, SongFacts::of(project), files);
-                        estimated_wav_mebibytes(&song, start_tick, end_tick, request_bytes, events)
-                            > BROWSER_WORKER_MEBIBYTES
+                        estimated_wav_mebibytes(
+                            &song,
+                            start_tick,
+                            end_tick,
+                            request_bytes,
+                            work.charged(events),
+                        ) > BROWSER_WORKER_MEBIBYTES
                     }
             }
         }
@@ -150,11 +162,16 @@ impl Platform {
     /// Whether an export of `project`'s Standard MIDI File that sends `request_bytes` is more
     /// than this platform makes: it lays out every track, muted ones too, and renders no sound,
     /// so its worker holds the request alone.
-    pub fn exports_too_much(self, project: &Project, request_bytes: usize) -> bool {
+    pub fn exports_too_much(
+        self,
+        project: &Project,
+        request_bytes: usize,
+        work: WorkBroken,
+    ) -> bool {
         match self {
             Self::Desktop => false,
             Self::Browser => {
-                expanded_event_count(project, None, true) > RENDER_LIMIT_EVENTS
+                work.counted(|| expanded_event_count(project, None, true)) > RENDER_LIMIT_EVENTS
                     || request_mebibytes(request_bytes) > BROWSER_WORKER_MEBIBYTES
             }
         }
@@ -205,6 +222,28 @@ impl Platform {
     /// from it.
     pub fn keeps_the_place_of_an_ended_edit(self) -> bool {
         self == Self::Browser
+    }
+}
+
+/// Each way a negative control of the gate's breaks how the judges of a render, a WAV and an
+/// export count the laid-out work, to see a row fail; none, outside the gate's bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorkBroken {
+    /// No laid-out work counted: neither bounded nor charged.
+    pub uncounted: bool,
+    /// The work bounded, but its term left out of the estimate.
+    pub term_left_out: bool,
+}
+
+impl WorkBroken {
+    /// The events `count` finds, or none where the work is not counted.
+    fn counted(self, count: impl FnOnce() -> u64) -> u64 {
+        if self.uncounted { 0 } else { count() }
+    }
+
+    /// The events the estimate charges of `events`.
+    fn charged(self, events: u64) -> u64 {
+        if self.term_left_out { 0 } else { events }
     }
 }
 
@@ -645,7 +684,13 @@ mod tests {
     fn the_bach_invention_is_three_and_three_eighths_track_minutes() {
         let minutes = track_minutes(&fixture("bach"), None);
         assert!((minutes - 3.375).abs() < 1e-9, "{minutes}");
-        assert!(!Platform::Browser.renders_too_much(&fixture("bach"), &NoSoundFiles, None, 0));
+        assert!(!Platform::Browser.renders_too_much(
+            &fixture("bach"),
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
     }
 
     #[test]
@@ -735,16 +780,40 @@ mod tests {
                 "{name}: {estimate}"
             );
             assert!(
-                !Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, bytes),
+                !Platform::Browser.renders_too_much(
+                    &project,
+                    &NoSoundFiles,
+                    None,
+                    bytes,
+                    Default::default()
+                ),
                 "{name}"
             );
         }
         let longer = fixture("chords-over-the-limit");
         let bytes = request_bytes(&longer);
-        assert!(Platform::Browser.renders_too_much(&longer, &NoSoundFiles, None, bytes));
+        assert!(Platform::Browser.renders_too_much(
+            &longer,
+            &NoSoundFiles,
+            None,
+            bytes,
+            Default::default()
+        ));
         let bar = longer.bar_ticks();
-        assert!(!Platform::Browser.renders_too_much(&longer, &NoSoundFiles, Some(2 * bar), bytes));
-        assert!(!Platform::Desktop.renders_too_much(&longer, &NoSoundFiles, None, bytes));
+        assert!(!Platform::Browser.renders_too_much(
+            &longer,
+            &NoSoundFiles,
+            Some(2 * bar),
+            bytes,
+            Default::default()
+        ));
+        assert!(!Platform::Desktop.renders_too_much(
+            &longer,
+            &NoSoundFiles,
+            None,
+            bytes,
+            Default::default()
+        ));
     }
 
     #[test]
@@ -755,7 +824,8 @@ mod tests {
             &project,
             &NoSoundFiles,
             None,
-            request_bytes(&project)
+            request_bytes(&project),
+            Default::default()
         ));
     }
 
@@ -794,16 +864,37 @@ mod tests {
     fn a_wav_of_a_fixture_play_admits_may_be_refused_and_the_desktop_refuses_none() {
         let project = fixture("one-track-at-the-limit");
         let bytes = request_bytes(&project);
-        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, bytes));
-        assert!(Platform::Browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, bytes));
-        assert!(!Platform::Desktop.wav_renders_too_much(&project, &NoSoundFiles, 0, None, bytes));
+        assert!(!Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            bytes,
+            Default::default()
+        ));
+        assert!(Platform::Browser.wav_renders_too_much(
+            &project,
+            &NoSoundFiles,
+            0,
+            None,
+            bytes,
+            Default::default()
+        ));
+        assert!(!Platform::Desktop.wav_renders_too_much(
+            &project,
+            &NoSoundFiles,
+            0,
+            None,
+            bytes,
+            Default::default()
+        ));
         let bach = fixture("bach");
         assert!(!Platform::Browser.wav_renders_too_much(
             &bach,
             &NoSoundFiles,
             0,
             None,
-            request_bytes(&bach)
+            request_bytes(&bach),
+            Default::default()
         ));
     }
 
@@ -826,7 +917,8 @@ mod tests {
                 &NoSoundFiles,
                 0,
                 None,
-                bytes
+                bytes,
+                Default::default()
             ));
         }
         let quiet = fixture("quiet-for-a-section");
@@ -845,13 +937,27 @@ mod tests {
             &NoSoundFiles,
             start,
             admitted,
-            bytes
+            bytes,
+            Default::default()
         ));
         let estimate = wav_estimate(&quiet, start, admitted, bytes);
         assert!(estimate > BROWSER_WORKER_MEBIBYTES - 35.0, "{estimate}");
         let (start, longer) = section(QUIET_SECTION_END_BAR + 1);
-        assert!(Platform::Browser.wav_renders_too_much(&quiet, &NoSoundFiles, start, longer, 0));
-        assert!(!Platform::Browser.renders_too_much(&quiet, &NoSoundFiles, longer, bytes));
+        assert!(Platform::Browser.wav_renders_too_much(
+            &quiet,
+            &NoSoundFiles,
+            start,
+            longer,
+            0,
+            Default::default()
+        ));
+        assert!(!Platform::Browser.renders_too_much(
+            &quiet,
+            &NoSoundFiles,
+            longer,
+            bytes,
+            Default::default()
+        ));
     }
 
     fn one_track_of(minutes: u64, sample_rate: u32) -> Project {
@@ -946,7 +1052,8 @@ mod tests {
             &silent,
             &NoSoundFiles,
             Some(47 * 120 * 480),
-            0
+            0,
+            Default::default()
         ));
     }
 
@@ -1020,17 +1127,29 @@ mod tests {
         let without = render_estimate(&project, None, 0);
         let with = render_estimate(&project, None, 100 * 1_048_576);
         assert!((with - without - 450.0).abs() < 1e-6, "{with}");
-        assert!(Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 400 * 1_048_576));
-        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+        assert!(Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            400 * 1_048_576,
+            Default::default()
+        ));
+        assert!(!Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
     }
 
     #[test]
     fn an_export_is_judged_by_its_request_alone_and_only_in_the_browser() {
         let mebibyte = 1_048_576;
         let project = Project::new("Export");
-        assert!(!Platform::Browser.exports_too_much(&project, 227 * mebibyte));
-        assert!(Platform::Browser.exports_too_much(&project, 228 * mebibyte));
-        assert!(!Platform::Desktop.exports_too_much(&project, usize::MAX));
+        assert!(!Platform::Browser.exports_too_much(&project, 227 * mebibyte, Default::default()));
+        assert!(Platform::Browser.exports_too_much(&project, 228 * mebibyte, Default::default()));
+        assert!(!Platform::Desktop.exports_too_much(&project, usize::MAX, Default::default()));
     }
 
     #[test]
@@ -1199,12 +1318,30 @@ mod tests {
         }
         let browser = Platform::Browser;
         let most = short_notes_on_a_loaded_patch(73, false);
-        assert!(!browser.renders_too_much(&most, &tail, None, request_bytes(&most)));
+        assert!(!browser.renders_too_much(
+            &most,
+            &tail,
+            None,
+            request_bytes(&most),
+            Default::default()
+        ));
         let many = short_notes_on_a_loaded_patch(512, false);
-        assert!(browser.renders_too_much(&many, &tail, None, request_bytes(&many)));
+        assert!(browser.renders_too_much(
+            &many,
+            &tail,
+            None,
+            request_bytes(&many),
+            Default::default()
+        ));
         // Without the tail, which charged nothing for it before, five hundred and twelve tracks
         // that keep over four gibibytes are admitted.
-        assert!(!browser.renders_too_much(&many, &NoSoundFiles, None, request_bytes(&many)));
+        assert!(!browser.renders_too_much(
+            &many,
+            &NoSoundFiles,
+            None,
+            request_bytes(&many),
+            Default::default()
+        ));
     }
 
     #[test]
@@ -1277,25 +1414,57 @@ mod tests {
         };
 
         let at_the_bound = dense(20, RENDER_LIMIT_EVENTS / 20);
-        assert!(!Platform::Browser.renders_too_much(&at_the_bound, &NoSoundFiles, None, 0));
+        assert!(!Platform::Browser.renders_too_much(
+            &at_the_bound,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
         let estimate = render_estimate(&at_the_bound, None, 0);
         let events = expanded_event_mebibytes(RENDER_LIMIT_EVENTS);
         assert!((estimate - events).abs() < 1e-6, "{estimate}");
 
         let over_the_bound = dense(20_000, RENDER_LIMIT_EVENTS / 20 + 1);
         let started = std::time::Instant::now();
-        assert!(Platform::Browser.renders_too_much(&over_the_bound, &NoSoundFiles, None, 0));
-        assert!(Platform::Browser.wav_renders_too_much(&over_the_bound, &NoSoundFiles, 0, None, 0));
+        assert!(Platform::Browser.renders_too_much(
+            &over_the_bound,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
+        assert!(Platform::Browser.wav_renders_too_much(
+            &over_the_bound,
+            &NoSoundFiles,
+            0,
+            None,
+            0,
+            Default::default()
+        ));
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
-        assert!(!Platform::Browser.renders_too_much(&over_the_bound, &NoSoundFiles, Some(10), 0));
+        assert!(!Platform::Browser.renders_too_much(
+            &over_the_bound,
+            &NoSoundFiles,
+            Some(10),
+            0,
+            Default::default()
+        ));
         assert!(!Platform::Browser.wav_renders_too_much(
             &over_the_bound,
             &NoSoundFiles,
             0,
             Some(10),
-            0
+            0,
+            Default::default()
         ));
-        assert!(!Platform::Desktop.renders_too_much(&over_the_bound, &NoSoundFiles, None, 0));
+        assert!(!Platform::Desktop.renders_too_much(
+            &over_the_bound,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
     }
 
     #[test]
@@ -1335,11 +1504,17 @@ mod tests {
         assert_eq!(render_tempo_work(&at, 166_666), TEMPO_WORK_LIMIT);
         let over = walking(166_667);
         let browser = Platform::Browser;
-        assert!(!browser.renders_too_much(&at, &NoSoundFiles, None, 0));
-        assert!(!browser.wav_renders_too_much(&at, &NoSoundFiles, 0, None, 0));
-        assert!(browser.renders_too_much(&over, &NoSoundFiles, None, 0));
-        assert!(browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0));
-        assert!(!Platform::Desktop.renders_too_much(&over, &NoSoundFiles, None, 0));
+        assert!(!browser.renders_too_much(&at, &NoSoundFiles, None, 0, Default::default()));
+        assert!(!browser.wav_renders_too_much(&at, &NoSoundFiles, 0, None, 0, Default::default()));
+        assert!(browser.renders_too_much(&over, &NoSoundFiles, None, 0, Default::default()));
+        assert!(browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0, Default::default()));
+        assert!(!Platform::Desktop.renders_too_much(
+            &over,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
     }
 
     #[test]
@@ -1367,9 +1542,21 @@ mod tests {
         let estimate = render_estimate(&project, None, 0);
         assert!(estimate >= 194.5, "{estimate}");
         // Its song's note puts it over the ceiling; a part fewer is under it, and admitted.
-        assert!(Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+        assert!(Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
         project.tracks[0].parts.pop();
-        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
+        assert!(!Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
     }
 
     #[test]
@@ -1381,8 +1568,21 @@ mod tests {
                 .unwrap();
         }
         TAILS_ASKED.with(|asked| asked.set(0));
-        assert!(!Platform::Browser.renders_too_much(&project, &NoSoundFiles, None, 0));
-        assert!(!Platform::Browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, 0));
+        assert!(!Platform::Browser.renders_too_much(
+            &project,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
+        assert!(!Platform::Browser.wav_renders_too_much(
+            &project,
+            &NoSoundFiles,
+            0,
+            None,
+            0,
+            Default::default()
+        ));
         assert_eq!(
             TAILS_ASKED.with(std::cell::Cell::get),
             2,
