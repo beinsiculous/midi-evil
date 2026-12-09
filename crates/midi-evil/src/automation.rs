@@ -378,7 +378,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
     ui.horizontal_wrapped(|ui| {
         theme::label(ui, "AUTOMATION");
         let previous_lane = state.lane;
-        egui::ComboBox::from_id_salt("automation-lane")
+        let kinds = egui::ComboBox::from_id_salt("automation-lane")
             .selected_text(state.lane.label())
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut state.lane, Lane::PitchBend, "Pitch bend");
@@ -393,6 +393,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
             })
             .response
             .named("Automation lane kind");
+        crate::accessibility::name_menu(ui.ctx(), &kinds, "Lane kinds");
         if state.lane != previous_lane {
             state.clear_selection();
         }
@@ -409,7 +410,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
             }
             Lane::Controller => {
                 let previous = state.controller;
-                egui::ComboBox::from_id_salt("automation-controller")
+                let controllers = egui::ComboBox::from_id_salt("automation-controller")
                     .selected_text(controller_name(state.controller).unwrap_or("Custom controller"))
                     .show_ui(ui, |ui| {
                         for controller in [1, 11, 20, 21, 22, 23, 24, 25, 64, 6, 38, 100, 101] {
@@ -425,6 +426,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                     })
                     .response
                     .named("Controller");
+                crate::accessibility::name_menu(ui.ctx(), &controllers, "Controllers");
                 if state.controller != previous {
                     state.clear_selection();
                 }
@@ -437,7 +439,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                     state.clear_selection();
                 }
                 ui.label("Ramp grid");
-                egui::ComboBox::from_id_salt("automation-ramp-grid")
+                let grid = egui::ComboBox::from_id_salt("automation-ramp-grid")
                     .selected_text(format!("1/{}", state.ramp_division))
                     .show_ui(ui, |ui| {
                         for division in [4, 8, 16, 32, 64] {
@@ -451,6 +453,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                     .response
                     .named("Ramp grid")
                     .on_hover_text("Note grid for points inserted by Ramp to next");
+                crate::accessibility::name_menu(ui.ctx(), &grid, "Ramp grids");
             }
             _ => {}
         }

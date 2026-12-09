@@ -520,27 +520,39 @@ mod tests {
         }
     }
 
+    /// Both platforms, each judged by its own list of what it shows.
+    const PLATFORMS: [Platform; 2] = [Platform::Desktop, Platform::Browser];
+
     #[test]
     fn the_lanes_notes_are_written_only_where_the_platform_shows_the_panel() {
         let title = Surface::Lane.title();
-        assert!(help_text("Control", |_| true).contains(title));
-        assert!(!help_text_on("Control", Platform::Browser, |_| true).contains(title));
+        for platform in PLATFORMS {
+            assert_eq!(
+                help_text_on("Control", platform, |_| true).contains(title),
+                platform.shows(Shown::Automation),
+                "{platform:?}"
+            );
+        }
     }
 
     #[test]
     fn the_regions_named_include_the_automation_panel_only_where_the_platform_shows_it() {
         let panel = "the Automation panel";
-        for surface in [Surface::Roll, Surface::Song] {
-            let desktop = editor_description(surface, "Control", Platform::Desktop);
-            assert!(desktop.contains(panel), "{desktop}");
-            let browser = editor_description(surface, "Control", Platform::Browser);
-            assert!(
-                browser.contains("move between the toolbar, the side panel and the editor;"),
-                "{browser}"
+        for platform in PLATFORMS {
+            let shown = platform.shows(Shown::Automation);
+            for surface in [Surface::Roll, Surface::Song] {
+                let description = editor_description(surface, "Control", platform);
+                let without = description
+                    .contains("move between the toolbar, the side panel and the editor;");
+                assert_eq!(description.contains(panel), shown, "{description}");
+                assert_eq!(without, !shown, "{description}");
+            }
+            assert_eq!(
+                help_text_on("Control", platform, |_| true).contains(panel),
+                shown,
+                "{platform:?}"
             );
         }
-        assert!(help_text("Control", |_| true).contains(panel));
-        assert!(!help_text_on("Control", Platform::Browser, |_| true).contains(panel));
     }
 
     #[test]

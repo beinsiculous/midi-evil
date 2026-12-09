@@ -119,7 +119,7 @@ pub(crate) fn show_parameter_choice(
     let (selected_title, shown_parameter) = (shown.title.clone(), shown.parameter);
     ui.horizontal_wrapped(|ui| {
         theme::label(ui, "NATIVE MIXER PARAMETER");
-        egui::ComboBox::from_id_salt("mixer-automation-parameter")
+        let parameters = egui::ComboBox::from_id_salt("mixer-automation-parameter")
             .selected_text(selected_title)
             .show_ui(ui, |ui| {
                 for target in &targets {
@@ -134,6 +134,7 @@ pub(crate) fn show_parameter_choice(
             })
             .response
             .named("Mixer parameter");
+        crate::accessibility::name_menu(ui.ctx(), &parameters, "Mixer parameters");
     });
 }
 

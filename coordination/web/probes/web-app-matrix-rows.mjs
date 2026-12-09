@@ -34,8 +34,19 @@ async function intoTheRoll(probe, project, tracks) {
 
 const bach = (probe) => intoTheRoll(probe, "bach-invention-02", 2);
 
+// What the side panel's Automation button says, the focus staying on it.
+export const PANEL_SHOWN = "The Automation panel is shown, below the piano roll.";
+
+// The fixture, then the side panel's Automation button, which shows the Notes view with the
+// Automation panel below the roll; then the region chord to the roll.
+export async function showTheLanes(probe, project, tracks) {
+  await expectFixture(probe, project, tracks);
+  await pressByTab(probe, "Automation, button", [PANEL_SHOWN]);
+  return probe.pressUntil("Alt+PageDown", "Piano roll");
+}
+
 // A key, and what must then be current and written; `writes` of null leaves the writes unjudged.
-async function step(probe, chord, current, writes = null) {
+export async function step(probe, chord, current, writes = null) {
   const state = await probe.press(chord);
   if (current !== null) {
     probe.check(plain(state.current).includes(current), `after ${chord} the current element says ${JSON.stringify(state.current)}, not ${JSON.stringify(current)}`);
@@ -54,7 +65,7 @@ async function pressFromTheRoll(probe, name, writes = null) {
 }
 
 // A control anywhere, reached by Tab from where egui's focus is, and pressed with Enter.
-async function pressByTab(probe, name, writes = null) {
+export async function pressByTab(probe, name, writes = null) {
   await probe.pressUntil("Tab", name);
   const pressed = await probe.press("Enter", `Enter on ${name}`);
   if (writes !== null) probe.expectWrites(pressed, writes, name);
@@ -70,8 +81,9 @@ async function pressedAndAnswered(probe, name) {
 }
 
 // A held key: pressed, repeated, then released. Nothing is written while it repeats; returns
-// every write from the first press to the release, and the state at rest.
-async function hold(probe, key, repeats) {
+// every write from the first press to the release, the state at rest, and the page's clock
+// when the key was let go.
+export async function hold(probe, key, repeats) {
   await probe.page.keyboard.down(key);
   await probe.settle();
   const first = await probe.read();
@@ -83,11 +95,12 @@ async function hold(probe, key, repeats) {
   const held = await probe.read();
   probe.describe(`${key} held`, held);
   probe.expectWrites(held, [], `while ${key} is held`);
+  const releasedAt = await probe.page.evaluate(() => performance.now());
   await probe.page.keyboard.up(key);
   await probe.settle(200);
   const rested = await probe.read();
   probe.describe(`${key} released`, rested);
-  return { writes: [...first.writes, ...rested.writes].map(plain), rested };
+  return { writes: [...first.writes, ...rested.writes].map(plain), rested, releasedAt };
 }
 
 // The browser's own chords, every one of which the roll's description must name, and the ones a
@@ -196,18 +209,19 @@ export const MATRIX_ROWS = {
     },
   },
 
-  "r4-no-automation-lane": {
-    title: "R-4, not applicable: the Automation panel is absent; Delete in the roll takes the note, and no stop is a lane",
+  "r4-roll-beside-a-lane": {
+    title: "R-4 both ways: the roll and an automation lane, each with a cursor; Delete in the roll takes the note and the point stays, Delete in the lane takes the point and the note stays",
     fixture: "lane-point",
     async run(probe) {
-      await intoTheRoll(probe, "Lane point", 1);
+      await showTheLanes(probe, "Lane point", 1);
       await step(probe, "ArrowRight", "Piano roll, C 4, bar 1 beat 1");
+      await step(probe, "Alt+PageDown", "Automation lane, Pitch bend, 1 point");
+      await step(probe, "ArrowRight", "Automation lane, Pitch bend, point 1 of 1, bar 1 beat 2, bend 0");
+      await step(probe, "Alt+PageUp", "Piano roll, C 4, bar 1 beat 1");
       await step(probe, "Delete", "Piano roll, D 4, bar 1 beat 2", ["Removed. Piano roll, D 4, bar 1 beat 2"]);
-      for (let count = 0; count < 40; count += 1) {
-        const state = await probe.press("Tab");
-        if (state.activeId === "midi-evil-leave") break;
-        probe.check(!/automation/i.test(plain(state.current)), `a stop names the automation: ${state.current}`);
-      }
+      await step(probe, "Alt+PageDown", "Automation lane, Pitch bend, point 1 of 1, bar 1 beat 2, bend 0");
+      await step(probe, "Delete", "Automation lane, Pitch bend, 0 points", ["Removed."]);
+      await step(probe, "Alt+PageUp", "Piano roll, D 4, bar 1 beat 2");
     },
   },
 
@@ -687,7 +701,7 @@ export const MATRIX_ROWS = {
       await probe.pressUntil("Shift+Tab", "About MIDI Evil, button");
       await step(probe, "Enter", null, ["The About window is open; Tab reaches it."]);
       // The window closes with the button that had the focus: one write says both.
-      await pressByTab(probe, "Start composing", ["The piano roll is open. Alt+Page Down moves between the toolbar, the side panel and the editor. Nothing in the editor has focus"]);
+      await pressByTab(probe, "Start composing", ["The piano roll is open. Alt+Page Down moves between the toolbar, the side panel, the editor and the Automation panel. Nothing in the editor has focus"]);
       if (chromium) {
         await probe.cdp.send("Page.setInterceptFileChooserDialog", { enabled: false });
         probe.page.on("filechooser", probe.takesChoosers);

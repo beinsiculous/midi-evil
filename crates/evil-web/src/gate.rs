@@ -14,6 +14,7 @@
 //!   until an allocation fails and says how far it got;
 //! - `give=large-kit`: the application given a kit of about 32 MiB, loaded as `large.evilkit`;
 //!   `generate=`, a project in place of a fixture: `notes-N`, N notes in one minute;
+//!   `lane-points-N`, a track whose pitch-bend lane holds N points a sixteenth apart;
 //!   `parts-20000-of-20000-notes`, a pattern of 20,000 notes in 20,000 parts;
 //!   `parts-100000-too-short`, that pattern in 100,000 parts too short to keep a note of it;
 //!   `parts-200-too-short`, that pattern in 200 such parts, the laid-out work's bound; and
@@ -990,6 +991,12 @@ fn generated(name: &str) -> Result<String, JsValue> {
     {
         return many_notes(name, notes);
     }
+    if let Some(points) = name
+        .strip_prefix("lane-points-")
+        .and_then(|count| count.parse().ok())
+    {
+        return lane_of_points(name, points);
+    }
     if let Some(shape) = name.strip_prefix("zip-shared-long-name-") {
         let (parts, kibibytes) = shape
             .split_once('-')
@@ -1526,6 +1533,40 @@ fn many_notes(name: &str, notes: u64) -> Result<String, JsValue> {
     Ok(project
         .to_json_pretty()
         .map_err(|error| error.to_string())?)
+}
+
+/// One track of two notes whose pitch-bend lane holds `points` points a sixteenth apart, each at
+/// the centre: a lane far denser than any written by hand, for the held nudge's frames. Made here
+/// rather than tracked, since at that size it is hundreds of kilobytes of text.
+fn lane_of_points(name: &str, points: u64) -> Result<String, JsValue> {
+    let mut project = evil_project::Project::new(name);
+    let instrument = project
+        .add_instrument(evil_project::Instrument::synth("Lead", "lead"))
+        .map_err(|error| error.to_string())?;
+    project
+        .add_track(evil_project::Track {
+            name: "Lead".to_owned(),
+            instrument,
+            notes: [60, 62]
+                .into_iter()
+                .enumerate()
+                .map(|(index, pitch)| evil_project::Note {
+                    pitch,
+                    velocity: 100,
+                    start_tick: index as u64 * 480,
+                    duration_ticks: 480,
+                })
+                .collect(),
+            pitch_bends: (0..points)
+                .map(|index| evil_project::PitchBend {
+                    tick: index * 120,
+                    value: 0,
+                })
+                .collect(),
+            ..evil_project::Track::default()
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(serde_json::to_string(&project).map_err(|error| error.to_string())?)
 }
 
 /// Holds `bytes` as the page holds a file picked under `name`, inspects it as a worker does but on

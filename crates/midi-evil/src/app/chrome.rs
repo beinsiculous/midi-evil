@@ -395,10 +395,10 @@ impl StudioApp {
         if start {
             self.show_about = false;
             self.select_view(View::Notes);
-            self.report(format!(
-                "The piano roll is open. {} moves between the toolbar, the side panel and the \
-                 editor.",
-                key_help::next_region_chord(crate::platform::of(context))
+            let platform = crate::platform::of(context);
+            self.report(crate::speech::piano_roll_opened(
+                &key_help::next_region_chord(platform),
+                platform,
             ));
         }
         if open {

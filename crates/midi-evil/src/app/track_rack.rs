@@ -280,9 +280,11 @@ impl StudioApp {
         if to_mixer {
             self.select_view(View::Mixer);
         }
+        // The button changes the view under the focus, which stays on it: said, or nothing is.
         if to_lanes {
             self.select_view(View::Notes);
             self.show_automation = true;
+            self.report(crate::speech::AUTOMATION_PANEL_SHOWN);
         }
         if let Some(page) = synth_page {
             self.select_view(View::Synth);
