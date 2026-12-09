@@ -1,5 +1,6 @@
-//! The window's three regions — the toolbar, the side panel and the editor — each a named group
-//! in the accessibility tree, and F6 / Shift+F6 to move between them. A widget's region is the
+//! The window's regions — the toolbar, the side panel, the editor and the Automation panel, in
+//! `Region::ORDER` — each a named group in the accessibility tree, and F6 / Shift+F6 to move
+//! between them; a region with nothing focusable in it, such as a hidden panel's, is passed by. A widget's region is the
 //! one whose panel built it, recorded while the panel runs; never guessed from where it is
 //! drawn, because a scroll canvas's rectangle can lie anywhere.
 
@@ -10,16 +11,23 @@ pub enum Region {
     Toolbar,
     SidePanel,
     Editor,
+    Automation,
 }
 
 impl Region {
-    pub const ORDER: [Self; 3] = [Self::Toolbar, Self::SidePanel, Self::Editor];
+    pub const ORDER: [Self; 4] = [
+        Self::Toolbar,
+        Self::SidePanel,
+        Self::Editor,
+        Self::Automation,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Toolbar => "Toolbar",
             Self::SidePanel => "Side panel",
             Self::Editor => "Editor",
+            Self::Automation => "Automation panel",
         }
     }
 
@@ -28,6 +36,7 @@ impl Region {
             Self::Toolbar => 0,
             Self::SidePanel => 1,
             Self::Editor => 2,
+            Self::Automation => 3,
         }
     }
 
@@ -46,8 +55,8 @@ struct RegionStops {
 
 #[derive(Debug, Default, Clone)]
 struct Regions {
-    building: [RegionStops; 3],
-    built: [RegionStops; 3],
+    building: [RegionStops; Region::ORDER.len()],
+    built: [RegionStops; Region::ORDER.len()],
 }
 
 impl Regions {

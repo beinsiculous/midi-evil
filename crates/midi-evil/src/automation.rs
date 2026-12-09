@@ -1,23 +1,22 @@
-use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
-use evil_project::EventSequence;
+//! The Notes view's Automation panel: the choice of lane, its controls and warnings, and "Ramp
+//! to next". The lane itself — canvas, cursor, commands and inspector — is the shared lane
+//! editor's; this module builds the adapter it edits through, for the MIDI lanes here and for the
+//! mixer's in `mixer_automation`.
 
-use crate::piano_roll::{self, RollState};
-use crate::theme;
+use eframe::egui::{self, Color32};
+use evil_project::{EventSequence, Project};
+
+use crate::accessibility::{Accessible, Refusable};
+use crate::announcer::Announcer;
+use crate::lane::{self, LaneContext, LaneEditor, LaneKind, LanePoints, ShownLane, edits};
+use crate::mixer_automation::{MixerAutomationState, MixerLane, MixerTarget};
+use crate::piano_roll::{self, EditedSequence, RollState, cursor::SequenceContext};
+use crate::{speech, theme};
 
 mod points;
 
-use points::{
-    add_point, next_point, point_at, points, ramp_controller_to_next, ramp_grid, remove_selected,
-    selected_index, selected_point, update_point,
-};
-pub(crate) use points::{insert_ordered, update_ordered};
+use points::{MidiKind, MidiLane, ramp_grid};
 
-const LANE_HEIGHT: f32 = 104.0;
-const POINT_RADIUS: f32 = 4.0;
-const HIT_RADIUS: f32 = 9.0;
-const GRID_COLOR: Color32 = theme::BORDER;
-const LINE_COLOR: Color32 = theme::PURPLE;
-const SELECTED_COLOR: Color32 = theme::IVORY;
 const WARNING_COLOR: Color32 = Color32::from_rgb(255, 190, 90);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,96 +43,227 @@ impl Lane {
 #[derive(Debug)]
 pub struct AutomationState {
     lane: Lane,
-    mixer: crate::mixer_automation::MixerAutomationState,
+    mixer: MixerAutomationState,
     controller: u8,
     poly_note: u8,
     ramp_division: u8,
-    track_index: usize,
-    part_index: Option<usize>,
-    selected: Option<usize>,
-    dragging: bool,
+    /// The lane editor: its cursor, its canvas and its focus.
+    pub editor: LaneEditor,
 }
 
 impl Default for AutomationState {
     fn default() -> Self {
         Self {
             lane: Lane::PitchBend,
-            mixer: crate::mixer_automation::MixerAutomationState::default(),
+            mixer: MixerAutomationState::default(),
             controller: 1,
             poly_note: 60,
             ramp_division: 16,
-            track_index: 0,
-            part_index: None,
-            selected: None,
-            dragging: false,
+            editor: LaneEditor::default(),
         }
     }
 }
 
 impl AutomationState {
     pub fn clear_selection(&mut self) {
-        self.selected = None;
-        self.dragging = false;
-        self.mixer.clear_selection();
+        self.editor.clear();
     }
 
-    fn title(&self) -> String {
+    /// What a MIDI lane automates, as its name says it; a mixer lane's is its target's title.
+    fn midi_title(&self) -> String {
         match self.lane {
             Lane::Controller => format!("CC {}", self.controller),
-            Lane::Mixer => self.mixer.title(),
             _ => self.lane.label().to_owned(),
+        }
+    }
+
+    /// Chooses the lane as its controls would.
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, lane: LaneKind) {
+        self.lane = match lane {
+            LaneKind::PitchBend => Lane::PitchBend,
+            LaneKind::ChannelAftertouch => Lane::ChannelAftertouch,
+            LaneKind::PolyAftertouch { note } => {
+                self.poly_note = note;
+                Lane::PolyAftertouch
+            }
+            LaneKind::Controller { number } => {
+                self.controller = number;
+                Lane::Controller
+            }
+            LaneKind::Mixer(parameter) => {
+                self.mixer = MixerAutomationState::choosing(parameter);
+                Lane::Mixer
+            }
+        };
+        self.clear_selection();
+    }
+
+    /// The MIDI lane chosen, when the lane chosen is not the mixer's.
+    fn midi_kind(&self) -> Option<MidiKind> {
+        match self.lane {
+            Lane::PitchBend => Some(MidiKind::PitchBend),
+            Lane::ChannelAftertouch => Some(MidiKind::ChannelAftertouch),
+            Lane::PolyAftertouch => Some(MidiKind::PolyAftertouch(self.poly_note)),
+            Lane::Controller => Some(MidiKind::Controller(self.controller)),
+            Lane::Mixer => None,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Point {
-    index: usize,
-    tick: u64,
-    value: i32,
+/// The mixer parameter the panel shows on its mixer lane. One that is no longer there — removed
+/// by a redo or in the Mixer view — is shown as channel gain, so no lane is built over a
+/// parameter the track's mixer does not list.
+fn mixer_target(
+    project: &Project,
+    context: SequenceContext,
+    state: &AutomationState,
+) -> Option<MixerTarget> {
+    (state.lane == Lane::Mixer)
+        .then(|| crate::mixer_automation::shown(project, context.track, &state.mixer))
 }
 
+/// What the lane the panel shows over the sequence `context` names automates.
+fn lane_kind(state: &AutomationState, mixer: Option<&MixerTarget>) -> Option<LaneKind> {
+    match (state.midi_kind(), mixer) {
+        (Some(midi), _) => Some(midi.lane_kind()),
+        (None, Some(target)) => Some(LaneKind::Mixer(target.parameter)),
+        (None, None) => None,
+    }
+}
+
+/// The context the lane's cursor is kept in, as undo stores it.
+pub fn lane_context(
+    project: &Project,
+    context: SequenceContext,
+    state: &AutomationState,
+) -> Option<LaneContext> {
+    project.tracks.get(context.track)?;
+    let mixer = mixer_target(project, context, state);
+    Some(LaneContext {
+        sequence: context,
+        lane: lane_kind(state, mixer.as_ref())?,
+    })
+}
+
+/// The lane the panel shows, over the sequence `context` names: the one function that builds
+/// the adapter, for the draw and the key dispatch alike, so a key arriving before the draw edits
+/// the lane the draw is about to show.
+pub fn shown_lane<'a>(
+    project: &'a mut Project,
+    context: SequenceContext,
+    state: &AutomationState,
+) -> Option<ShownLane<'a>> {
+    project.tracks.get(context.track)?;
+    let mixer = mixer_target(project, context, state);
+    let lane = lane_kind(state, mixer.as_ref())?;
+    let edited = EditedSequence::new(project, context);
+    let ticks_per_quarter = project.ticks_per_quarter.max(1);
+    let sequence = piano_roll::sequence_mut(project, context)?;
+    let timeline_ticks = edited
+        .grid
+        .pattern_length
+        .unwrap_or_else(|| piano_roll::timeline_ticks(&*sequence, ticks_per_quarter));
+    let (adapter, kind, automates): (Box<dyn LanePoints + 'a>, &'static str, String) =
+        match (mixer, state.midi_kind()) {
+            (Some(target), _) => (
+                Box::new(MixerLane::new(
+                    sequence,
+                    target.parameter,
+                    f64::from(target.value),
+                )),
+                speech::MIXER_AUTOMATION_LANE,
+                target.title,
+            ),
+            (None, Some(midi)) => (
+                Box::new(MidiLane::new(sequence, midi)),
+                speech::AUTOMATION_LANE,
+                state.midi_title(),
+            ),
+            (None, None) => return None,
+        };
+    Some(ShownLane {
+        adapter,
+        context: LaneContext {
+            sequence: context,
+            lane,
+        },
+        kind,
+        automates,
+        edited,
+        timeline_ticks,
+    })
+}
+
+/// Shows the panel: the lane's controls, its canvas and its inspector. Returns the status line
+/// when the points changed.
 pub fn show(
     ui: &mut egui::Ui,
-    project: &mut evil_project::Project,
+    project: &mut Project,
     state: &mut AutomationState,
     roll: &RollState,
-) -> bool {
-    let track_index = roll.selected_track;
-    let Some(track) = project.tracks.get(track_index) else {
+    document: u64,
+    announcer: &mut Announcer,
+) -> Option<String> {
+    let context = piano_roll::sequence_context(project, roll, document);
+    if project.tracks.get(context.track).is_none() {
         state.clear_selection();
-        return false;
-    };
-    let part_index = roll
-        .selected_part
-        .filter(|index| *index < track.parts.len());
-    if state.track_index != track_index || state.part_index != part_index {
-        state.track_index = track_index;
-        state.part_index = part_index;
-        state.clear_selection();
+        return None;
     }
-
     show_lane_controls(ui, state);
-    let context = piano_roll::RollContext::new(project);
-    let pattern_index = part_index.map(|index| track.parts[index].pattern);
-    let mixer_targets =
-        (state.lane == Lane::Mixer).then(|| crate::mixer_automation::targets(project, track_index));
-    let pattern_length = pattern_index.map(|index| project.patterns[index].length_ticks);
-    let sequence: &mut dyn EventSequence = match pattern_index {
-        Some(index) => &mut project.patterns[index],
-        None => &mut project.tracks[track_index],
-    };
-    if let Some(targets) = mixer_targets {
-        return crate::mixer_automation::show(
+    let command_key = speech::platform_command_key();
+    let particulars = if state.lane == Lane::Mixer {
+        crate::mixer_automation::show_parameter_choice(
             ui,
-            sequence,
+            project,
+            context.track,
             &mut state.mixer,
-            &targets,
-            roll,
-            context,
-            pattern_length,
         );
+        "Linear ramps · Gain/pan export as CC 7/10; effect/send lanes stay in .evil"
+    } else {
+        if let Some(sequence) = piano_roll::sequence_mut(project, context) {
+            show_warnings(ui, sequence, state);
+        }
+        "Shares piano-roll zoom"
+    };
+    ui.label(
+        egui::RichText::new(speech::lane_hint(command_key, particulars))
+            .small()
+            .color(theme::MUTED),
+    );
+    let pixels_per_tick = roll.pixels_per_tick(project.ticks_per_quarter.max(1));
+    // Not "automation-lane": that is the lane kind's list, and a scroll area with its id
+    // would take its focus.
+    let scroll_salt = if state.lane == Lane::Mixer {
+        "mixer-automation-lane"
+    } else {
+        "midi-automation-lane"
+    };
+    let ramp_division = (state.lane == Lane::Controller).then_some(state.ramp_division);
+    let mut shown = shown_lane(project, context, state)?;
+    let editor = &mut state.editor;
+    let mut changed = lane::show(
+        ui,
+        &mut shown,
+        editor,
+        announcer,
+        pixels_per_tick,
+        scroll_salt,
+    );
+    changed |= lane::show_inspector(ui, &mut shown, editor, announcer);
+    if let Some(division) = ramp_division {
+        changed |= show_ramp(ui, &mut shown, editor, division, announcer);
     }
+    if !changed {
+        return None;
+    }
+    let (lane, automates) = (shown.context.lane, shown.automates.clone());
+    drop(shown);
+    let sequence = piano_roll::sequence_mut(project, context)?;
+    Some(edit_status(lane, &automates, sequence))
+}
+
+fn show_warnings(ui: &mut egui::Ui, sequence: &dyn EventSequence, state: &AutomationState) {
     let unsupported = unsupported_controller_count(sequence);
     if unsupported > 0 {
         ui.colored_label(
@@ -154,54 +284,60 @@ pub fn show(
             ),
         );
     }
-    ui.label(
-        egui::RichText::new(
-            "Click to add · Drag to move · Delete to remove · Shares piano-roll zoom",
-        )
-        .small()
-        .color(theme::MUTED),
-    );
-
-    let ticks_per_quarter = context.ticks_per_quarter.max(1);
-    let beat = u64::from(ticks_per_quarter);
-    let bar = context.bar_ticks;
-    let snap = (beat / 4).max(1);
-    let timeline_ticks =
-        pattern_length.unwrap_or_else(|| piano_roll::timeline_ticks(sequence, ticks_per_quarter));
-    let pixels_per_tick = roll.pixels_per_tick(ticks_per_quarter);
-    let mut changed = egui::ScrollArea::both()
-        .auto_shrink([false, false])
-        .max_height(LANE_HEIGHT + 16.0)
-        .show(ui, |ui| {
-            show_lane(
-                ui,
-                sequence,
-                state,
-                timeline_ticks,
-                pixels_per_tick,
-                snap,
-                beat,
-                bar,
-            )
-        })
-        .inner;
-    changed |= show_point_inspector(ui, sequence, state, pattern_length, ticks_per_quarter);
-    changed
 }
 
-pub fn edit_status(track: &dyn EventSequence, state: &AutomationState) -> String {
-    if state.lane == Lane::Mixer {
-        return format!("{} automation edited", state.title());
+/// "Ramp to next": the lane's own command, over the adapter's operations. The cursor stays on
+/// the point it ramped from.
+fn show_ramp(
+    ui: &mut egui::Ui,
+    shown: &mut ShownLane,
+    editor: &mut LaneEditor,
+    division: u8,
+    announcer: &mut Announcer,
+) -> bool {
+    let points = shown.adapter.points();
+    let cursor = editor.cursor.index(shown.context);
+    let grid = ramp_grid(shown.edited.meter.ticks_per_quarter.max(1), division);
+    let refused = match cursor {
+        None => Some(speech::Unavailable::NoPointSelected),
+        Some(_) if !edits::can_ramp(&points, cursor, grid) => {
+            Some(speech::Unavailable::NothingToRampTo)
+        }
+        Some(_) => None,
+    };
+    let button = Refusable::add(ui, refused, egui::Button::new("Ramp to next")).on_hover_text(
+        "Replace this CC segment with linearly interpolated points on the ramp grid",
+    );
+    if let Some(reason) = button.refusal() {
+        announcer.announce(reason);
     }
-    let unsupported = unsupported_controller_count(track);
+    let Some(position) = cursor.filter(|_| button.clicked()) else {
+        return false;
+    };
+    let Some(added) = edits::ramp_to_next(shown.adapter.as_mut(), &points, position, grid) else {
+        return false;
+    };
+    editor
+        .cursor
+        .set(shown.context, Some(position), &shown.adapter.points());
+    announcer.announce(speech::ramped(added, shown.edited.origin));
+    added > 0
+}
+
+/// The status line after an edit: what the lane automates, as its name says it, and for a MIDI
+/// lane how many controller events export keeps that the renderer does not play.
+pub fn edit_status(lane: LaneKind, automates: &str, sequence: &dyn EventSequence) -> String {
+    let unsupported = match lane {
+        LaneKind::Mixer(_) => 0,
+        _ => unsupported_controller_count(sequence),
+    };
     if unsupported > 0 {
         format!(
-            "{} automation edited; {} CC/RPN event(s) preserved for MIDI export but not rendered",
-            state.title(),
-            unsupported
+            "{automates} automation edited; {unsupported} CC/RPN event(s) preserved for MIDI \
+             export but not rendered"
         )
     } else {
-        format!("{} automation edited", state.title())
+        format!("{automates} automation edited")
     }
 }
 
@@ -254,7 +390,9 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                 ui.selectable_value(&mut state.lane, Lane::PolyAftertouch, "Poly aftertouch");
                 ui.selectable_value(&mut state.lane, Lane::Controller, "Controller (CC/RPN)");
                 ui.selectable_value(&mut state.lane, Lane::Mixer, "Mixer (native)");
-            });
+            })
+            .response
+            .named("Automation lane kind");
         if state.lane != previous_lane {
             state.clear_selection();
         }
@@ -263,6 +401,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                 ui.label("Note");
                 if ui
                     .add(egui::DragValue::new(&mut state.poly_note).range(0..=127))
+                    .named("Poly aftertouch note")
                     .changed()
                 {
                     state.clear_selection();
@@ -283,13 +422,16 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                                 ),
                             );
                         }
-                    });
+                    })
+                    .response
+                    .named("Controller");
                 if state.controller != previous {
                     state.clear_selection();
                 }
                 ui.label("CC");
                 if ui
                     .add(egui::DragValue::new(&mut state.controller).range(0..=127))
+                    .named("Controller number")
                     .changed()
                 {
                     state.clear_selection();
@@ -307,244 +449,12 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                         }
                     })
                     .response
+                    .named("Ramp grid")
                     .on_hover_text("Note grid for points inserted by Ramp to next");
             }
             _ => {}
         }
     });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn show_lane(
-    ui: &mut egui::Ui,
-    track: &mut dyn EventSequence,
-    state: &mut AutomationState,
-    timeline_ticks: u64,
-    pixels_per_tick: f32,
-    snap: u64,
-    beat: u64,
-    bar: u64,
-) -> bool {
-    let size = Vec2::new(timeline_ticks as f32 * pixels_per_tick, LANE_HEIGHT);
-    let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
-    // A lane painter never takes focus by itself; without it a clicked point could not be
-    // deleted, or the Delete would go to whichever editor still had focus.
-    if response.clicked_by(egui::PointerButton::Primary) || response.drag_started() {
-        response.request_focus();
-    }
-    let rect = response.rect;
-    painter.rect_filled(rect, 0.0, theme::BACKGROUND);
-    draw_grid(
-        &painter,
-        rect,
-        timeline_ticks,
-        pixels_per_tick,
-        beat,
-        bar,
-        state.lane,
-    );
-
-    let points = points(track, state);
-    crate::custom_editors::register(ui.ctx(), response.id);
-    let name = crate::speech::describe_lane("Automation lane", &state.title(), points.len());
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(egui::accesskit::Role::Canvas);
-        node.set_label(name);
-    });
-    for pair in points.windows(2) {
-        let from = point_position(pair[0], rect, pixels_per_tick, state.lane);
-        let to = point_position(pair[1], rect, pixels_per_tick, state.lane);
-        let corner = Pos2::new(to.x, from.y);
-        painter.line_segment([from, corner], Stroke::new(1.5, LINE_COLOR));
-        painter.line_segment([corner, to], Stroke::new(1.5, LINE_COLOR));
-    }
-    for point in &points {
-        let selected = state.selected == Some(point.index);
-        painter.circle_filled(
-            point_position(*point, rect, pixels_per_tick, state.lane),
-            if selected {
-                POINT_RADIUS + 1.0
-            } else {
-                POINT_RADIUS
-            },
-            if selected { SELECTED_COLOR } else { LINE_COLOR },
-        );
-    }
-
-    let mut changed = false;
-    if response.drag_started()
-        && let Some(position) = ui.input(|input| input.pointer.press_origin())
-    {
-        state.selected =
-            point_at(&points, position, rect, pixels_per_tick, state.lane).map(|point| point.index);
-        state.dragging = state.selected.is_some();
-    }
-    if response.dragged()
-        && state.dragging
-        && let Some(position) = response.interact_pointer_pos()
-        && let Some(index) = selected_index(track, state)
-    {
-        let tick = position_to_tick(position, rect, pixels_per_tick, snap)
-            .min(timeline_ticks.saturating_sub(1));
-        let value = value_at(position, rect, state.lane);
-        if let Some(point) = points.iter().copied().find(|point| point.index == index)
-            && (point.tick != tick || point.value != value)
-        {
-            state.selected = update_point(track, state, index, tick, value);
-            changed = true;
-        }
-    }
-    if response.drag_stopped() {
-        state.dragging = false;
-    }
-    if response.clicked()
-        && let Some(position) = response.interact_pointer_pos()
-    {
-        if let Some(point) = point_at(&points, position, rect, pixels_per_tick, state.lane) {
-            state.selected = Some(point.index);
-        } else {
-            let tick = position_to_tick(position, rect, pixels_per_tick, snap)
-                .min(timeline_ticks.saturating_sub(1));
-            let value = value_at(position, rect, state.lane);
-            state.selected = Some(add_point(track, state, tick, value));
-            changed = true;
-        }
-    }
-    // Delete belongs to the focused editor alone, so one key can never delete in two places.
-    if response.has_focus()
-        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
-        && remove_selected(track, state)
-    {
-        changed = true;
-    }
-    changed
-}
-
-fn show_point_inspector(
-    ui: &mut egui::Ui,
-    track: &mut dyn EventSequence,
-    state: &mut AutomationState,
-    length_ticks: Option<u64>,
-    ticks_per_quarter: u16,
-) -> bool {
-    let Some(point) = selected_point(track, state) else {
-        ui.label("No automation point selected");
-        return false;
-    };
-    let mut tick = point.tick;
-    let mut value = point.value;
-    let mut changed = false;
-    let mut remove = false;
-    let mut ramp = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(state.title());
-        ui.label("Tick");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut tick)
-                    .range(0..=length_ticks.unwrap_or(u64::MAX).saturating_sub(1)),
-            )
-            .changed();
-        ui.label("Value");
-        changed |= match state.lane {
-            Lane::PitchBend => ui
-                .add(egui::DragValue::new(&mut value).range(-8192..=8191))
-                .changed(),
-            _ => ui
-                .add(egui::DragValue::new(&mut value).range(0..=127))
-                .changed(),
-        };
-        remove = ui.button("Delete point").clicked();
-        if state.lane == Lane::Controller {
-            let grid = ramp_grid(ticks_per_quarter, state.ramp_division);
-            let has_room = next_point(track, state, point)
-                .is_some_and(|next| next.tick > point.tick && grid < next.tick - point.tick);
-            ramp = ui
-                .add_enabled(has_room, egui::Button::new("Ramp to next"))
-                .on_hover_text(
-                    "Replace this CC segment with linearly interpolated points on the ramp grid",
-                )
-                .clicked();
-        }
-    });
-    if remove {
-        return remove_selected(track, state);
-    }
-    if changed {
-        state.selected = update_point(track, state, point.index, tick, value);
-    }
-    if ramp {
-        return ramp_controller_to_next(
-            track,
-            state,
-            ramp_grid(ticks_per_quarter, state.ramp_division),
-        )
-        .is_some();
-    }
-    changed
-}
-
-fn point_position(point: Point, rect: Rect, pixels_per_tick: f32, lane: Lane) -> Pos2 {
-    Pos2::new(
-        rect.left() + point.tick as f32 * pixels_per_tick,
-        value_position(point.value, rect, lane),
-    )
-}
-
-pub(crate) fn position_to_tick(position: Pos2, rect: Rect, pixels_per_tick: f32, snap: u64) -> u64 {
-    let tick = ((position.x - rect.left()) / pixels_per_tick).max(0.0) as u64;
-    piano_roll::snap_tick(tick, snap)
-}
-
-fn value_at(position: Pos2, rect: Rect, lane: Lane) -> i32 {
-    let normalized = ((rect.bottom() - position.y) / rect.height()).clamp(0.0, 1.0);
-    match lane {
-        Lane::PitchBend => (-8192.0 + normalized * 16_383.0).round() as i32,
-        _ => (normalized * 127.0).round() as i32,
-    }
-}
-
-fn value_position(value: i32, rect: Rect, lane: Lane) -> f32 {
-    let normalized = match lane {
-        Lane::PitchBend => (value + 8192) as f32 / 16_383.0,
-        _ => value as f32 / 127.0,
-    }
-    .clamp(0.0, 1.0);
-    rect.bottom() - normalized * rect.height()
-}
-
-fn draw_grid(
-    painter: &egui::Painter,
-    rect: Rect,
-    timeline_ticks: u64,
-    pixels_per_tick: f32,
-    beat: u64,
-    bar: u64,
-    lane: Lane,
-) {
-    for division in 0..=4 {
-        let y = rect.top() + rect.height() * division as f32 / 4.0;
-        painter.line_segment(
-            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(0.5, GRID_COLOR),
-        );
-    }
-    let mut tick = 0;
-    while tick <= timeline_ticks {
-        let x = rect.left() + tick as f32 * pixels_per_tick;
-        painter.line_segment(
-            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(if tick % bar == 0 { 1.0 } else { 0.5 }, GRID_COLOR),
-        );
-        tick += beat;
-    }
-    if lane == Lane::PitchBend {
-        let y = value_position(0, rect, lane);
-        painter.line_segment(
-            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(1.0, Color32::from_rgb(90, 115, 125)),
-        );
-    }
 }
 
 fn unsupported_controller_count(track: &dyn EventSequence) -> usize {
@@ -582,4 +492,4 @@ fn controller_name(controller: u8) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

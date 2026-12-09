@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22, then the record's nine steps, the per-surface sequences and a
-# row for each announced command that needs no dialog, every sequence in a fresh application
-# through run-probe.sh, and prints the transcript. Every
+# its five edges, then R-1 to R-22 and the automation lanes' L-1 to L-6, then the record's nine
+# steps, the per-surface sequences and a row for each announced command that needs no dialog,
+# every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
 # what the row says. What keys cannot show from outside — which of two identical notes a Delete
 # took, a lane point clicked with a pointer — the crate's unit and integration tests prove; those
@@ -228,6 +228,94 @@ run_with lane-point "R-4: the roll focused beside an automation lane with a poin
     --key Right --expect "Piano roll, C 4, bar 1 beat 1" \
     --key Delete --expect "Piano roll, D 4, bar 1 beat 2" --expect-announcement "Removed." \
     --expect-node "Automation lane, Pitch bend, 1 point"
+
+################ the automation lanes
+# One editor edits every lane, MIDI and mixer alike. Its panel is a region of its own, after the
+# editor, whose F6 stop is the lane: the rows reach the roll with F6 and the lane with one F6
+# more. A list chosen from by a press stays open, and keys wait behind it, so each choice is
+# followed by Escape. The same keys on the same fixtures, frame by frame,
+# are the crate's the_gates_lane_rows tests (app/lane_tests.rs), which hold every name and
+# announcement below; a pointer's click and drag, a dragged field and the twenty-thousand-point
+# hold are the crate's tests alone.
+reach_lane=(--key F6 --expect "Automation lane, Pitch bend" --expect-region "Automation panel")
+to_lanes=(--press "PIANO ROLL" --press-in "Side panel|Automation")
+
+run_with lanes "L-1: F6 to the roll, F6 on to the pitch-bend lane; Right, End and Home, and the edges of both" \
+    "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
+    --expect "Automation lane, Pitch bend, 3 points" --expect-description "Tab leaves the lane" \
+    --key Right --expect "Automation lane, Pitch bend, point 1 of 3, bar 1 beat 1, bend 0" \
+    --key End --expect "point 3 of 3, bar 1 beat 3, bend -1024" \
+    --key End --expect-same-name --expect-announcement "Nothing after this one." \
+    --key Home --expect "point 1 of 3, bar 1 beat 1, bend 0" \
+    --key Home --expect-same-name --expect-announcement "Nothing before this one."
+
+run_with lanes "L-2: Up, Shift+Up and Down on a point's value; Control+Left at the start, Control+Right, Enter, and the lowest bend" \
+    "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
+    --key Right --key Up --expect "point 1 of 3, bar 1 beat 1, bend 128" \
+    --key shift+Up --expect "bend 1152" \
+    --key Down --expect "bend 1024" \
+    --key ctrl+Left --expect-same-name --expect-announcement "Cannot move earlier." \
+    --key ctrl+Right --expect "point 1 of 3, bar 1 beat 1.25, bend 1024" \
+    --key Enter --expect "point 2 of 4, bar 1 beat 1.5, bend 1024" --expect-announcement "Added." \
+    --key End --key shift+Down --key shift+Down --key shift+Down --key shift+Down \
+    --key shift+Down --key shift+Down --key shift+Down \
+    --expect "point 4 of 4, bar 1 beat 3, bend -8192" \
+    --key shift+Down --expect-same-name --expect-announcement "Cannot go lower."
+
+run_with lanes "L-3: Right held along the lane: the name rests while held and is heard once at rest" \
+    "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
+    --key Right --expect "point 1 of 3" \
+    --hold Right:5 --expect-hold-name-changes 0 --expect-release-name-changes 1 \
+    --expect "point 3 of 3, bar 1 beat 3, bend -1024" \
+    --expect-announcement-count "Nothing after this one.:1"
+
+run_with lanes "L-4: Delete moves to the point that followed, Control+Z restores it and the cursor, Escape clears it; the row's buttons keep focus and say the point" \
+    "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
+    --key Right --key Right --expect "point 2 of 3, bar 1 beat 2, bend 1024" \
+    --key Delete --expect "point 2 of 2, bar 1 beat 3, bend -1024" --expect-announcement "Removed." \
+    --key ctrl+z --expect "point 2 of 3, bar 1 beat 2, bend 1024" \
+    --expect-announcement "Undid the last edit." \
+    --key Escape --expect "Automation lane, Pitch bend, 3 points" \
+    --expect-announcement "No point selected." \
+    --key Tab --expect "Previous point" \
+    --key Space --expect "Previous point" \
+    --expect-announcement "Point 3 of 3, bar 1 beat 3, bend -1024" \
+    --key Tab --expect "Next point" \
+    --key Space --expect "Next point" --expect-announcement "Nothing after this one." \
+    --key Tab --expect "Point earlier" \
+    --key Space --expect "Point earlier" \
+    --expect-announcement "Point 3 of 3, bar 1 beat 2.75, bend -1024" \
+    --key shift+Tab --key shift+Tab --key shift+Tab \
+    --expect "Automation lane, Pitch bend, point 3 of 3" \
+    --key Escape --expect "Automation lane, Pitch bend, 3 points" \
+    --key Escape --expect-not "Automation lane"
+
+run_with lanes "L-5: the mixer lane: channel gain in hundredths, then a whole-number insert parameter, Bitcrush's bits" \
+    "${to_lanes[@]}" --press "Automation lane kind" --press "Mixer (native)" --key Escape \
+    "${reach_roll[@]}" \
+    --key F6 --expect "Mixer automation lane, Channel gain, 1 point" \
+    --expect-region "Automation panel" \
+    --key Right \
+    --expect "Mixer automation lane, Channel gain, point 1 of 1, bar 1 beat 1, value 0.5" \
+    --key Up --expect "value 0.51" \
+    --key shift+Up --expect "value 0.61" \
+    --press "Mixer parameter" --press "Insert 1 · Bitcrush · Bits" --key Escape \
+    "${reach_roll[@]}" \
+    --key F6 --expect "Mixer automation lane, Insert 1 · Bitcrush · Bits, 1 point" \
+    --expect-region "Automation panel" \
+    --key Right --expect "point 1 of 1, bar 1 beat 1, value 8" \
+    --key Up --expect "value 9" \
+    --key shift+Up --expect "value 13"
+
+# The other way round from R-4, on its fixture: the lane focused, its Delete takes the point and
+# the roll's note and cursor stay.
+run_with lane-point "L-6, R-4 reversed: the lane focused beside the roll's cursor; Delete takes the point, the note stays" \
+    "${to_lanes[@]}" "${reach_roll[@]}" \
+    --key Right --expect "Piano roll, C 4, bar 1 beat 1" \
+    "${reach_lane[@]}" --expect "Automation lane, Pitch bend, 1 point" \
+    --key Right --expect "Automation lane, Pitch bend, point 1 of 1, bar 1 beat 2, bend 0" \
+    --key Delete --expect "Automation lane, Pitch bend, 0 points" --expect-announcement "Removed." \
+    --expect-node "Piano roll, C 4, bar 1 beat 1"
 
 run "R-6: in an empty pattern, add a note and undo the add: the selection was reset" \
     --press "+ Pattern part" --press "PIANO ROLL" "${reach_roll[@]}" \

@@ -188,21 +188,6 @@ pub fn bar_ticks(project: &Project) -> u64 {
     Meter::of(project).bar_ticks()
 }
 
-#[derive(Clone, Copy)]
-pub struct RollContext {
-    pub ticks_per_quarter: u16,
-    pub bar_ticks: u64,
-}
-
-impl RollContext {
-    pub fn new(project: &Project) -> Self {
-        Self {
-            ticks_per_quarter: project.ticks_per_quarter,
-            bar_ticks: bar_ticks(project),
-        }
-    }
-}
-
 /// Everything about the sequence the roll edits that is not its notes.
 #[derive(Debug, Clone, Copy)]
 pub struct EditedSequence {

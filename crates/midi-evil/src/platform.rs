@@ -50,8 +50,9 @@ pub enum Shown {
     LoadSoundFiles,
     /// Moving a window by its title bar, which is then a stop of its own.
     MovingWindows,
-    /// Dragging the side panel's edge to resize it, which is then a stop of its own.
-    ResizingTheSidePanel,
+    /// Dragging the side panel's edge or the Automation panel's to resize it, each then a stop
+    /// of its own.
+    ResizingPanels,
 }
 
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
@@ -65,7 +66,7 @@ const LEFT_OUT_OF_THE_BROWSER: [Shown; 8] = [
     Shown::Automation,
     Shown::RelinkMidi,
     Shown::MovingWindows,
-    Shown::ResizingTheSidePanel,
+    Shown::ResizingPanels,
 ];
 
 impl Platform {
@@ -76,6 +77,11 @@ impl Platform {
         } else {
             Self::Desktop
         }
+    }
+
+    /// Whether this platform shows `thing`.
+    pub fn shows(self, thing: Shown) -> bool {
+        !self.left_out().contains(&thing)
     }
 
     /// What this platform leaves out of what the desktop shows.
@@ -560,10 +566,7 @@ pub fn install_shown(context: &egui::Context, platform: Platform) {
 /// Whether this context draws `thing`.
 pub fn shows(context: &egui::Context, thing: Shown) -> bool {
     let shown_as = context.data(|data| data.get_temp(shown_memory_id()));
-    !shown_as
-        .unwrap_or_else(|| of(context))
-        .left_out()
-        .contains(&thing)
+    shown_as.unwrap_or_else(|| of(context)).shows(thing)
 }
 
 #[cfg(test)]

@@ -6,6 +6,8 @@
 
 use evil_project::Note;
 
+use crate::cursor_keeper::CursorRules;
+
 /// What the roll is editing. A cursor is never compared across a different one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SequenceContext {
@@ -17,95 +19,27 @@ pub struct SequenceContext {
     pub pattern: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Cursor {
-    context: SequenceContext,
-    index: usize,
+impl SequenceContext {
+    /// The same document, track and part, whatever pattern the part now plays.
+    pub fn is_the_same_part(self, other: Self) -> bool {
+        self.document == other.document && self.track == other.track && self.part == other.part
+    }
 }
 
-/// What reconciling the cursor with the notes found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reconciled {
-    Unchanged,
-    Followed,
-    /// The cursor was cleared by something other than the person's own selection.
-    Reset,
-}
+pub use crate::cursor_keeper::Reconciled;
 
-/// The cursor and the notes as the cursor last knew them.
-#[derive(Debug, Default)]
-pub struct CursorKeeper {
-    cursor: Option<Cursor>,
-    seen: Option<(SequenceContext, Vec<Note>)>,
-}
+/// The roll's keeper: a cursor on a note of the sequence a context names.
+pub type CursorKeeper = crate::cursor_keeper::CursorKeeper<Note, SequenceContext>;
 
-impl CursorKeeper {
-    /// The cursor's index, only within the context it was set in.
-    pub fn index(&self, context: SequenceContext) -> Option<usize> {
-        self.cursor
-            .filter(|cursor| cursor.context == context)
-            .map(|cursor| cursor.index)
+impl CursorRules<Note> for SequenceContext {
+    /// Another pattern under the same part — an arranger command made it unique — is not the
+    /// person's choice; another track, part or document is.
+    fn change_is_a_reset(from: Self, to: Self) -> bool {
+        from.is_the_same_part(to)
     }
 
-    /// Sets the cursor after an edit the roll made itself, and takes the notes as they now are.
-    pub fn set(&mut self, context: SequenceContext, index: Option<usize>, notes: &[Note]) {
-        self.cursor = index
-            .filter(|&index| index < notes.len())
-            .map(|index| Cursor { context, index });
-        self.seen = Some((context, notes.to_vec()));
-    }
-
-    /// The person chose another track, part or document: no cursor, and nothing to say.
-    pub fn clear(&mut self) {
-        self.cursor = None;
-        self.seen = None;
-    }
-
-    /// Finds the cursor's note again after a change the roll did not make. Call it before the
-    /// cursor's index is used in a frame; it is cheap when nothing changed.
-    pub fn reconcile(&mut self, context: SequenceContext, notes: &[Note]) -> Reconciled {
-        let result = match (self.cursor, &self.seen) {
-            (None, _) => Reconciled::Unchanged,
-            (Some(cursor), _) if cursor.context != context => {
-                self.cursor = None;
-                let same_selection = cursor.context.document == context.document
-                    && cursor.context.track == context.track
-                    && cursor.context.part == context.part;
-                if same_selection {
-                    Reconciled::Reset
-                } else {
-                    Reconciled::Unchanged
-                }
-            }
-            (Some(_), Some((seen_context, seen_notes)))
-                if *seen_context == context && seen_notes.as_slice() == notes =>
-            {
-                Reconciled::Unchanged
-            }
-            (Some(cursor), Some((seen_context, seen_notes))) if *seen_context == context => {
-                match follow(seen_notes, cursor.index, notes) {
-                    Some(index) => {
-                        self.cursor = Some(Cursor { context, index });
-                        Reconciled::Followed
-                    }
-                    None => {
-                        self.cursor = None;
-                        Reconciled::Reset
-                    }
-                }
-            }
-            (Some(cursor), _) if cursor.index < notes.len() => Reconciled::Unchanged,
-            (Some(_), _) => {
-                self.cursor = None;
-                Reconciled::Reset
-            }
-        };
-        if self.seen.as_ref().is_none_or(|(seen_context, seen_notes)| {
-            *seen_context != context || seen_notes.as_slice() != notes
-        }) {
-            self.seen = Some((context, notes.to_vec()));
-        }
-        result
+    fn follow(before: &[Note], index: usize, after: &[Note]) -> Option<usize> {
+        follow(before, index, after)
     }
 }
 
