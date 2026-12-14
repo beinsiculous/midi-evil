@@ -5227,7 +5227,8 @@ Rows with a control each, both browsers, in `sounds` and `worker`:
   by the estimate; the most the estimate admits renders inside it. Control: the work's term
   left out.
 - `take-ended-over-the-limit`: a take that carries the project over, then Play: refused, the
-  take kept. Control: no second judgement.
+  take kept. Control: no second judgement. Dropped by Jesse's ruling of 2026-12-08: no row is
+  written for it.
 - The zip's rows at its events' edge re-fitted to the shared count.
 
 By Jesse's ruling of 2026-12-07 the whole web gate is not run: the groups touched (`sounds`,
@@ -5276,8 +5277,25 @@ What the building changed in this section:
   `work-beside-a-long-song`, `take-ended-over-the-limit`. Written: `long-release-many-tracks`
   and its control. The gate's script counts eighty-eight controls in each browser,
   unconfirmed by any whole run.
+- **The owed rows, written 2026-12-08.** `over-the-laid-out-work`, `work-beside-a-long-song`,
+  `long-tails-in-a-zip`, `tail-from-a-route-and-a-delay` and `kept-voices-long-release`, each
+  with its control, in the sounds group; `take-ended-over-the-limit` dropped by Jesse's ruling
+  (nothing in the browser ends a take with a preview, so its control cannot fail on the page;
+  the native test stands). The absence and sounds groups held in both browsers with their 58
+  controls (96 a browser in the gate now); the whole web gate and the native gate were not
+  rerun. Measured peaks against estimates, MiB: the work at the ceiling 211 of 362; the work
+  beside a song 732 of 1023; the routed and delayed tail 202 of 1020; the 128 kept voices 850
+  of 1016, and 1378 with the budget unbounded. Departures: the kept-voices row spreads its
+  128 notes twelve beats apart, since the plan's short song cannot pass its own estimate, and
+  its control goes over the estimate where the plan expected memory to run out; the work
+  beside a song shares one track with it, since a second track's own minutes kept the song
+  refused without the work's term. Firefox is heard at 106 to 220 s on these, so the
+  kept-voices row waits 450 s. `evil-synth` gained a `gate` feature, off by default, that
+  lifts the kept-voices limit for the control; the compatibility workspace was run for it on
+  Iroh before the merge. Review: round 102, deepseek and gemini; four findings, two accepted,
+  two rebutted by the measured run.
 
-### W6 — the site page `/midi-evil/play/` — settled 2026-12-07
+### W6 — the site page `/midi-evil/play/` — DONE 2026-12-08
 
 Part: MIDI Evil and Studio. Issues: midi-evil#9 (W6), #23 (the inventory's failing lines),
 #50 (the deferred gates). Two repositories: `midi-evil` (the bundle, its sync, the gates) and
@@ -5458,10 +5476,462 @@ insiculous_web (read its `CLAUDE.md` and README first; its rules win there):
   site's CI gives WebGL2 with the flags it has.
 Each is reported with what was done; a decision that cannot hold stops the batch.
 
+#### Landed — 2026-12-08
+
+- **Commits.** midi-evil `cafa306` (merged `129d36c`); the site `70888a5` (merged `a460c84`),
+  then the site's shipped lines after the sitting. The bundle is `midi-evil/v1`, record
+  `157d05fe6e791f852f6dad2d67516c428536c9a6998ee37d6ac6bf38bc233fa5`, build identity
+  `midi-evil-build-06bafa1c17f8d9fce6f2e8d688970dd7`; frozen trees `eddb48f6` (midi-evil) and
+  `d333b64b` (the site).
+- **The whole web gate** ran once, both browsers, thirteen groups, 17,824 s, on the tree before
+  review: every row held and all 182 controls (91 a browser, the count confirmed) failed as
+  they must, but for `long-release-many-tracks` in Firefox — the 73 admitted tracks are heard
+  at 123 s there, the worker at 757 MiB of an estimated 1012. The bound holds; the row's wait
+  is 180 s and the slow render is filed. After review's ten fixes the page, matrix, sounds and
+  site groups were rerun in both browsers and held with their 52 controls. The whole gate was
+  not rerun on the committed tree.
+- **The native gate** passed, every sequence, on `jesse` at `6d7d26d`, before this batch's
+  changes to the application crate (a start's failure sentence, the worker's address), and
+  again, every sequence, on the shipped tree at `d1bb9ff` the same day. Compatibility was not
+  run: no shared crate changed.
+- **The site**: `npm run verify`, whole, on the first commit and again on the shipped lines.
+- **The sitting**: Jesse, 2026-12-08, the site's preview of the committed build, passed
+  (unitemised).
+- **D12's inventory.** The browser shows Song and Notes; every line of
+  `w-a2-inventory.md` that is shown has a row in a group that held in this run, and its
+  failing count is 0. Held back and listed on the page as desktop-only: the Mixer, the Synth
+  view, the Keyboard view, the Pads view, the Notes view's automation lanes, relinking a MIDI
+  file, moving a window by its title bar, resizing the side panel — each filed. The site group
+  asserts on the shipped bundle that no gate query changes anything and no gate marker is
+  present, and that Play's render runs in a worker started from the bundle.
+- **Review.** Plan rounds 99 and 100 (30 findings); code round 101 (codex, deepseek, gemini:
+  12 findings, 11 accepted). The fixes after round 101 had no second round; each has a test.
+- **Departures.** Versioned directories stand in for names hashed by content. The start's
+  deadline was not made settable for a row; a unit test of the timer and a real-time row hold
+  it. The page was noindex and unlinked until the sitting.
+- **Not done, filed.** Six rows of the deferred gates (four need a control in the platform's
+  estimate; `kept-voices-long-release` needs a seam in a shared crate;
+  `take-ended-over-the-limit` cannot fail on the page). Safari. Relink MIDI… in the browser.
+  The spike branch and its harness, kept until this shipped, can now go.
+
 #### Not in this batch
 
 Safari; a service worker or offline use; names hashed by content; any new editing surface;
 the main navigation; a devlog post.
+
+## The Automation panel by keyboard, announced, and shown in the browser (`#21`) — DONE 2026-12-09
+
+Settled on paper 2026-12-08 after rounds 103–105 (`rebuttal-1.md`, `rebuttal-2.md`, `rebuttal-3.md`). Author: Claude (planner). Base: `jesse` at `d1bb9ff`.
+
+### Why this one first
+
+The first web release holds back five surfaces (D12): Mixer, Synth, Keyboard, Pads and the Notes
+view's Automation panel. The panel goes first because it sits inside a view the browser already
+shows, and because it holds **both** pointer-only lanes: the MIDI lanes (`automation.rs`) and the
+"Mixer (native)" lane (`mixer_automation.rs`), which `automation::show` draws in the same panel.
+The Mixer view itself (`mixer.rs`) draws no lane. So once this lands, issue #17's "automation lane
+is a pointer-only painter" is answered and the Mixer view is left with standard controls only.
+
+### What is there today (read at `d1bb9ff`)
+
+- `automation.rs` `show_lane` and `mixer_automation.rs` `show_lane` are two copies of one editor:
+  a `click_and_drag` painter, `selected: Option<usize>` holding an index into the sequence's
+  underlying event list (pitch bends, aftertouch, controllers, or mixer automation), click to
+  select or add, drag to move, and a Delete consumed in the draw when the painter has focus.
+  They differ in the value type (`i32` / `f32`), the value range, the line drawn between points
+  (stepped / linear) and the pitch-bend zero line.
+- Both register with `custom_editors` and publish a `Canvas` node named by
+  `speech::describe_lane` ("Automation lane, Pitch bend, 1 point"). Neither is in
+  `app/keys.rs`'s dispatch; neither has a cursor a key can move.
+- The selection index is never reconciled: an undo, a take or a whole-sequence command leaves it
+  pointing at whatever now sits at that index, or at an event of another lane (then
+  `selected_index` drops it silently).
+- The panel's other controls are egui's own: the lane, controller, ramp-grid and mixer-parameter
+  combo boxes, the Note and CC drag values, the inspector's Tick and Value drag values, "Delete
+  point" and "Ramp to next". None of the drag values or combo boxes carries a name
+  (`Accessible::named`).
+- The browser leaves the panel out: `Shown::Automation` in `platform.rs`
+  `LEFT_OUT_OF_THE_BROWSER`; the matrix row `r4-no-automation-lane` and the page rows assert its
+  absence; the site page lists "automation lanes" as desktop-only.
+
+### Design
+
+#### 1. One lane editor, two adapters
+
+A new module `crates/midi-evil/src/lane.rs` (with `lane/edits.rs`, `lane/cursor.rs`,
+`lane/drawing.rs`) owns everything the two copies share: the painter, the pointer gestures, the
+cursor, the commands, the outcomes and the focus ring. Each lane kind supplies a small adapter:
+
+```rust
+/// What a lane editor needs from the events it edits. Positions are within the lane's own
+/// points, in tick order, never indexes into the sequence's event list.
+pub trait LanePoints {
+    fn points(&self) -> Vec<LanePoint>;                       // tick + value as f64
+    fn insert(&mut self, tick: u64, value: f64) -> usize;     // returns the new position
+    fn replace(&mut self, position: usize, tick: u64, value: f64) -> usize;
+    fn remove(&mut self, position: usize);
+    fn range(&self) -> RangeInclusive<f64>;
+    fn step(&self) -> f64;        // one Up or Down
+    fn large_step(&self) -> f64;  // one Shift+Up or Shift+Down
+    fn is_whole(&self) -> bool;   // values are rounded to whole numbers
+    fn resting_value(&self) -> f64; // what a first point is given
+    fn joined_by(&self) -> Join;  // Stepped or Linear, for the line drawn
+    fn value_words(&self, value: f64) -> String;
+}
+```
+
+`automation.rs` keeps the lane choice, the controls row, the warnings, the inspector and "Ramp to
+next", and implements the adapter for the four MIDI lanes; `mixer_automation.rs` keeps its
+parameter combo box and inspector and implements it for the chosen `MixerParameter`.
+`automation/points.rs`'s and `mixer_automation.rs`'s add / update / remove functions become the
+adapters' bodies, **behind one projection**: the lane's points are the events that pass its
+filter, sorted by tick with ties kept in stored order, each carrying the index of its event in
+the sequence's shared list. A stored list need not be in tick order — a loaded `.evil` file or
+`Project::copy_pattern_events` can leave it otherwise — so a position is never "the nth matching
+event": every operation goes position → that point's backing index → the list, and the position
+it returns is found again in the projection made after the edit. Inserting does not assume a
+sorted list either. Tested on a lane stored as `[tick 960, tick 0]`. Every operation is
+tested with another controller's, another note's or another parameter's events lying before the
+target in the list, since with one lane alone position and index are equal and a missing
+translation passes.
+
+**A value-only edit never reorders.** `replace` with an unchanged tick writes the value in place;
+today's `update_ordered` removes and reinserts after every event at that tick, which would carry
+a CC 6 past the RPN deselect that follows it. Only a change of tick moves the event, to after
+the events already at the new tick, as an insert does. Tested on an interleaved RPN sequence
+(CC 101, 100, 6, 101, 100 at one tick) through a value nudge and a MIDI export.
+
+"Ramp to next" is the lane's own command, written once over the adapter's operations and not
+over the controller list: it removes the points strictly between the cursor's point and the
+next, by position from the last to the first, inserts the interpolated ones, and sets the
+keeper to the position of the point it ramped from, found by that point's backing event and not
+by tick and value. So it never reads as a change nobody accounted for, and never lands on a
+twin. Tested with a twin of the starting point, with another controller's events first, and on
+a list stored out of tick order.
+
+An Add or a Later has two bounds, both tested: inside a pattern it never writes a tick at or
+past the pattern's length (`Pattern::validate` rejects such an event and every later save would
+fail) — the search for a free grid step stops there and the command is refused with the
+end-of-pattern words; and ticks are added with `checked_add`, so on a unique timeline a step
+past the end of a `u64` is refused the same way, never wrapped to the start.
+
+**A mixer parameter that is no longer there.** A redo, or a change in the Mixer view, can remove
+the insert the lane was showing. The draw already falls back to Channel gain; that fallback
+moves into the one function that builds the adapter, so a key arriving before the draw gets the
+same lane the draw is about to show, with no cursor. No adapter is ever built for a parameter
+`mixer_automation::targets` does not list. Tested: an insert removed by redo, then a lane key in
+the same frame — no panic, no event written for the vanished parameter.
+
+The adapter is built where it is used — in the draw and in `lane_key` alike — from the project,
+the roll's context and `AutomationState`, by one function, so the mixer lane's resting value (the
+parameter's current value, from `mixer_automation::targets`) is available to a key as well as to
+the pointer. `points()` is read once per frame or per command and passed on as a slice.
+
+Shared, once, in `lane/`: `point_at`, `point_position`, `value_at`, `value_position`, `position_to_tick`,
+the grid drawing and the gesture code exist once, in `lane/`. The two
+`…takes_delete_only_with_focus…` tests cannot stay as widget tests, since the draw stops
+consuming Delete (section 4): they move to the app harness and go through `dispatch_keys`, as
+the roll's Delete tests do, and a widget-level test keeps only focus-taking and pointer
+selection. The hit radius rises from 9 to 12 px, a 24 px target (WCAG 2.5.8).
+
+Steps: pitch bend 128 and 1,024 (of 16,384); every 0–127 lane 1 and 16; a mixer parameter one
+hundredth and one tenth of its range, or 1 and 4 when whole. Values clamp to the range.
+
+#### 2. The cursor is a position kept by whoever changes the list
+
+`lane/cursor.rs` holds a keeper of the same shape as `piano_roll/cursor.rs`, over `LanePoint`
+instead of `Note`: a context (document, track, part, pattern, and **which lane** — the MIDI lane
+kind with its controller or poly note, or the mixer parameter), the cursor's position, and the
+points as last seen. The lane's own edits set it; a change of context clears it silently; a
+change nobody accounted for (undo, redo, a take, MIDI import into the track, "Ramp to next") is
+followed only when the cursor's point was unique by tick and value before and occurs once after,
+and otherwise resets it with the roll's own words, "The selection was reset."
+
+`CursorKeeper` is made generic rather than copied: `CursorKeeper<Item, Context>` with two rules
+passed in — how an item is followed, and which change of context is a silent clear and which a
+reset that is said. The roll keeps its start-and-pitch fallback and its rule (another pattern
+under the same part is a reset); for the lane, another lane kind, controller, poly note or mixer
+parameter is the person's own choice and silent. The roll's tests must pass unchanged; the lane's
+cover a switch of kind and of controller with a cursor. The lane's context needs the document
+count, which `automation::show` is not given today: it is passed in beside the roll's state.
+
+**Undo and redo restore the lane cursor, as they restore the roll's.** `EditorSelection` gains
+the lane's context and position, so Up, Ctrl+Z, Up edits the same point three times and nothing
+is reset. A restored position that no longer exists in the restored project is a reset, said.
+Undo never changes which lane is shown: a snapshot's lane cursor is restored only when its
+context is the lane now shown; otherwise the shown lane's own cursor is reconciled like any
+change nobody accounted for. Tested: an edit, a switch of lane kind, one Ctrl+Z.
+
+**The keeper is reconciled before the cursor is read, every time** — at the start of `lane_key`,
+before an inspector field or button writes, in the draw, and where a snapshot is taken
+(`current_selection`, as the roll is reconciled there), so a take that ends and an undo in one
+frame never store a stale position for redo to restore (the roll's take-undo-redo test, for a
+lane cursor). Dispatch runs before the draw, so
+without this a Ctrl+Z and a Delete arriving in one frame would delete whatever sits at the stale
+position. Tested in both orders (Delete then Ctrl+Z; Ctrl+Z then Delete; Ctrl+Z then a nudge),
+and across a change of context inside the frame.
+
+#### 3. Commands, chords and outcomes
+
+`lane/edits.rs` mirrors `piano_roll/edits.rs`: a `LaneCommand` enum with `ALL`, `chord()`,
+`from_key()`, `repeats_when_held()`; pure functions from (points, cursor, command, grid) to the
+new cursor and an `Outcome`.
+
+| command | chord | does | at the edge says |
+|---|---|---|---|
+| Previous / Next | Left / Right | cursor to the point before / after; with no cursor, Right takes the first and Left the last | the roll's words |
+| First / Last | Home / End | cursor to the first / last point | — |
+| ValueUp / ValueDown | Up / Down | the point's value by one step | the roll's "cannot go higher / lower" words |
+| ValueUpFar / ValueDownFar | Shift+Up / Shift+Down | by one large step | the same |
+| Earlier / Later | Ctrl+Left / Ctrl+Right | the point's tick to the nearest grid step (a sixteenth, the pointer's snap) in that direction that this lane holds no other point at, kept inside a pattern's length; it passes its neighbours without ever stacking on one, and the cursor stays on it | the roll's "cannot move earlier / later" words |
+| Add | Enter | a point at the first grid step after the cursor's point that this lane holds no point at, with the cursor's value; with no cursor, at the first free grid step from tick 0, at the lane's resting value (0 for pitch bend, the parameter's current value for a mixer lane, 0 otherwise). A key never makes two points of one lane at one tick: the later would silently override the earlier when the events are thinned | the roll's "nothing added: the pattern ends here" words |
+| Delete | Delete | removes the cursor's point; the cursor goes to the point that followed it, else the one before — its position worked out after the removal, as the roll's `delete_at` does (tested at the first, middle and last of three) | "Select a point first." |
+| ClearSelection | Escape | clears the cursor; says "No point selected." Without a cursor Escape is egui's | — |
+| ReadTransport | I | the transport, as in the roll | — |
+
+The words are `speech::describe_outcome`'s own wherever the meaning is the same, read from that
+one source and never retyped (this table paraphrases; `speech.rs` is the text); where the roll
+says "note" or names the roll's commands the lane has a sentence of its own: the lane's outcomes
+are described by a `describe_lane_outcome` beside `describe_outcome`, which shares the roll's
+text for the edges and has its own for no selection ("Select a point first."), an empty lane
+("No points yet.") and a cleared cursor ("No point selected."). A lane never says "note" or
+"Quantize"; a test runs every command with no cursor, in an empty lane, and Escape with a
+cursor, and reads the words. The gate rows read the same constants the crate's tests do.
+
+The pointer and the Tick field may still put two points at one tick, as they can today; that is
+left alone here.
+
+Moves and nudges repeat when held; Add, Delete and Escape act on the first press only.
+
+**Every edit has a command that is not a chord (D14).** The inspector row under each lane
+already has Tick, Value and "Delete point"; it is drawn with or without a cursor and gains
+"Previous point", "Next point" and "Add point", always available, and "Earlier" and "Later".
+The first two are how a pointer selects one of two points that overlap, which the canvas's
+nearest-point rule cannot. Every button runs the same command path as its key, announcement
+included. **A button says where it left the cursor**: focus stays on the button, the canvas is
+not focused, and a move or a nudge has no outcome words of its own, so nothing would be heard.
+As `piano_roll/toolbar.rs` does for the roll, a command run from a button announces the
+resulting point's description beside any outcome ("Added. Point 2 of 3, bar 1 beat 2, value
+64"). Without a cursor, Earlier, Later and Delete point are refused, not disabled: they go
+through `Refusable` with a new `Unavailable::NoPointSelected` ("Select a point first."), so they
+stay Tab stops in the browser and the every-disabled-button-says-why test holds. A test
+activates each button. The Tick and Value drag values are named ("Point tick", "Point value"),
+shown only with a cursor, and write through the adapter, so the cursor stays on the point they
+edit. A drag of either field is one history gesture (`controls::dragging`, drag start to drag
+stop), as a drag on the canvas is; tested with one Ctrl+Z after a field drag.
+
+#### 4. Where the keys are taken
+
+`app/keys.rs` gains the lane as a third editor beside the roll and the arranger.
+`AutomationState` records the drawn lane's `widget_id` (one of the two painters is drawn at a
+time; both report through `AutomationState`). In `dispatch_keys`:
+
+- `lane` is `Some` when the view is Notes, the panel is shown and drawn, tracks exist and no
+  popup or window is up;
+- `LaneCommand::from_key(...)` is filtered by the lane holding focus, tried after the roll's and
+  the arranger's (only one of the three can be focused);
+- `track_gesture`'s last argument also takes the lane command's `repeats_when_held`, **which is
+  where "a hold is one undo entry" lives** — no new mechanism;
+- a new `lane_key`, the twin of `roll_key`: `record_pending_edit`, snapshot, run the command
+  through the adapter for the sequence the roll's context names, set `dirty` and `status`
+  (`automation::edit_status`), `record_key_edit`;
+- `editor_focused` and the Tab and Escape handling treat the lane as they treat the roll: Tab
+  leaves it; Escape with a lane cursor is the lane's, and egui's drop of focus is undone the same
+  way it is for the roll. That needs what the roll has and the lane lacks: `AutomationState`
+  gains `had_focus`, set where the lane is drawn as `roll.had_focus` is, read by the dispatch's
+  Escape restore; and the draw calls the announcer's `focus_lost` when the lane had focus and
+  has it no longer, so a held key's resting name is not left unpublished. Tested: Escape with
+  and without a cursor; a click on the roll while a lane key is held.
+
+The draw no longer consumes Delete: Delete has one owner, the dispatch. The painter takes focus
+on a primary click or a drag start, as now, and is a Tab stop in the editor region after the
+panel's controls row (F6 reaches the region; Tab reaches the lane). A focused lane draws the
+roll's focus ring.
+
+A pointer click on a point sets the cursor through the keeper; a click on empty lane adds and
+sets it; a drag moves through `replace`. A drag is **not** one undo entry today — each snapped
+step is recorded by the frame — so the lane registers its drag as a history gesture
+(`controls::dragging`) from drag start to drag stop, and a test undoes a three-step drag with
+one Ctrl+Z.
+
+**The cursor's point is brought into view** after a command run by a key or a button — a move,
+an add, a nudge, a delete (`scroll_to_rect`, as the roll's `scroll_to_cursor`). Never during a
+pointer drag, where scrolling would move the canvas under the pointer; a refused command leaves
+the view where it was.
+
+Both lane scroll areas go through `name_scroll_bars`. The panel's resize handle is named with
+`name_resize_handle`, and in the browser the panel is not resizable: `Shown::ResizingTheSidePanel`
+becomes `Shown::ResizingPanels` and covers both, so no pointer-only stop is added to the page.
+
+#### 5. What is heard
+
+The focused lane's name is its state, as the roll's is:
+
+- no cursor: "Automation lane, Pitch bend, 3 points" (unchanged — the native gate's R-4 row and
+  the lane tests read it);
+- with a cursor: "Automation lane, Pitch bend, point 2 of 3, bar 1 beat 2, bend 1024";
+  "Automation lane, CC 1, point 1 of 1, bar 1 beat 1, value 64";
+  "Mixer automation lane, Channel pan, point 1 of 2, pattern bar 2 beat 1, value 0.25".
+
+Position words come from `speech::position` with the roll's `Meter` and `Origin`, so a pattern
+reads "pattern bar…" exactly as its notes do. `value_words` gives "bend N" for pitch bend, "value
+N" for 0–127 lanes, and for a mixer parameter "value" with as many decimals as its ordinary step
+needs to be told from the next **and its range's lowest value needs to be read truly** (gain 0.01
+reads two; chorus depth's 0.0003 reads four; a delay time whose range starts at 0.001 reads
+three), or a whole number when `is_whole`. A test walks every automatable parameter: its minimum
+does not read as zero unless it is zero, and one step from any value changes the words. Names and outcomes go through the `Announcer` under its existing rule (an outcome
+first, the name the frame after; a held key rests the name and publishes once at release).
+
+The hint line under the controls changes from "Click to add · Drag to move · Delete to remove ·
+…" to name the keys as well, and the key help window gains a lane section built from
+`LaneCommand::ALL` the way `roll_key_help_on` is built, so the help and the dispatch cannot
+disagree. The lane's canvas node carries the same text as its description
+(`speech::lane_key_help_on`), as the roll's canvas does. The key help is shared with the
+browser's page, whose notes a test holds byte for byte: the lane's section is written only where
+the platform shows the panel, so in A-1 the page and its test are unchanged and nothing in the
+browser describes a panel it does not show. `Shown::ResizingPanels` keeps the left-out sentence
+the side panel's handle has today; A-2 rewords it.
+
+The panel's unnamed controls get names: "Automation lane kind", "Poly aftertouch note",
+"Controller", "Controller number", "Ramp grid", "Mixer parameter". `surface_names_tests.rs` is
+extended to the panel with each lane kind chosen.
+
+#### 6. Accessibility notes against WCAG 2.2 AA
+
+- 2.1.1 Keyboard: every pointer gesture (select, add, move in time, move in value, delete) has a
+  key and a button or field.
+- 2.5.7 Dragging: the buttons and fields are the single-pointer alternative.
+- 2.5.8 Target size: a point's hit circle becomes 24 px, and Previous point / Next point select
+  without the canvas.
+- 2.4.7 Focus visible: the roll's ring, on the lane.
+- 4.1.2 / 4.1.3: name and outcome as section 5.
+
+#### 7. The browser
+
+After the native batch's sitting passes:
+
+- `Shown::Automation` leaves `LEFT_OUT_OF_THE_BROWSER`; `speech::left_out_name` and
+  `shown_tests.rs` follow.
+- The page's static keyboard notes (evil-web's page, held by its test) gain the lane's keys; the
+  desktop-only list loses "automation lanes".
+- Ctrl+Left / Ctrl+Right are already the roll's in the browser under the hotkeys ruling; the lane
+  uses the same chords with the same meaning, so no new key is taken from the browser.
+- The gate's own lists follow: `lanes` joins `every_group` and gets a deadline in
+  `web-app-gate.sh`; `web-app-page-rows.mjs` moves "Automation" from `LEFT_OUT` to `NOW_SHOWN`.
+- Gate rows, written in a new group `lanes` (`web-app-lane-rows.mjs`): the buttons' path with no
+  chord, focus staying on the button (Next point, Later, Add point and Delete point each heard
+  with the resulting point's place, tick and value; a refused Delete point saying why); a held nudge in
+  a 20,000-point lane, its frames printed and judged against the roll's bound; reach the lane by Tab;
+  add, move in value and time, delete, each with its announcement, in a MIDI lane and in the
+  mixer lane; hold Right across many points and hear one name at rest; undo after a lane edit
+  says the reset or follows; the matrix's `r4-no-automation-lane` becomes the applicable R-4 row
+  (Delete in the roll leaves the lane's point; Delete in the lane leaves the roll's note).
+- The site: a v2 bundle (v1 is reserved), and `/midi-evil/play/`'s and `/midi-evil/`'s lists of
+  what the browser build leaves out lose the Automation panel. A site commit of its own in
+  `insiculous_web`.
+
+### Batches
+
+**A-1 — native.** Sections 1–6: `lane/`, the generic keeper, the dispatch, the names, the help,
+the tests, and native-gate rows (a `lanes` sequence: reach, add, value, time, hold, delete, undo;
+the mixer lane; R-4 both ways). Touches only the `midi-evil` crate — no shared crate, so no
+compat run. Gates: `cargo fmt`, `cargo test --workspace`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `scripts/check_wasm.sh` (the panel still compiles for wasm32,
+still left out), the native gate (debug build, desktop unlocked). Then code review, then Jesse's
+Orca sitting on the desktop build.
+
+**A-2 — browser.** Section 7. Gates: the same cargo gates, `check_wasm.sh`, `test_wasm`, and the
+web gate's `lanes`, `matrix`, `page`, `absence`, `keys-and-bridge` and `site` groups in Chromium
+and Firefox — every group the batch adds or whose subject it changes (see the question below).
+Then code review, Jesse's sitting in the browser, and the site's v2 commit.
+
+Tests the executor must write, by behaviour: each command's edit and every edge outcome as pure
+functions; the cursor followed and reset (twin points at one tick; a point removed by undo;
+another lane's events changing the underlying list without moving this lane's cursor; every
+edit with another lane's events before the target); undo and redo restoring the cursor; a held
+nudge is one undo entry; Delete and Ctrl+Z arriving in one frame run in order; Delete with the
+roll focused never touches a lane point and the reverse; Escape with and without a cursor; keys
+refused behind a popup; the panel's names.
+
+### Out of scope
+
+The Mixer view's faders and inserts (#17, next), the Synth, Keyboard and Pads views (#18–#20),
+range selection of several points, copying points, a text review of the lane (#25), Mac bindings
+(#24).
+
+### Questions for Jesse — ruled 2026-12-08: yes to all four
+
+1. **Order.** Automation panel (#21) first, then the Mixer view (#17), then Keyboard (#19), Pads
+   (#20), Synth (#18)? Recommended: yes — each is smaller for the one before it.
+2. **Enter with no cursor adds at the first free grid step from tick 0**, not at the transport's
+   position. Recommended: yes, as the roll adds middle C at tick 0; Later or the Tick field moves
+   it. It never lands on a point already there.
+3. **A-2's browser gate.** The 2026-12-07 ruling deferred all browser rows to the end of W6,
+   which has passed. Recommended from here: a batch runs only the groups it adds or changes
+   (here `lanes`, `matrix`, `page`, `absence`, `keys-and-bridge`, `site`), in both browsers, and the whole gate is not rerun per batch.
+4. **One site release per surface** (v2 for this panel), or hold the bundle until several
+   surfaces have passed? Recommended: one per surface; D12 says the page shows what has passed.
+
+### Landed — A-1
+
+A-1 landed on `jesse` at `9a71204` on 2026-12-09 (the batch is `c46a4e6`). The cargo gates ran on
+the batch's tree: fmt, the workspace's tests (715 in the application's crate), clippy, the
+package audit, the wasm check and the wasm tests. No browser row ran, and no shared crate
+changed, so `compat/` was not run. **The native gate ran after the merge, not before it**: the
+batch's message says it had run, which became true the same day when Jesse ran it on the merged
+tree and it passed with its six lane rows. The planner's error — a runner was handed over whose
+message claimed a gate that had not yet run.
+
+The code review is `review/web-automation/code-rebuttal-1.md`: rounds 106 and 107, eleven
+findings, eight taken, three refuted as the planner's own artifact (a diff sent in two halves
+that could not compile apart). What review changed: a hidden panel's lane no longer takes a key
+for one frame; the status names the lane that was resolved, not the mixer parameter remembered;
+a cursor that undo restores is scrolled into view; Ramp says the parts it reached; a held key's
+undo entry ends when focus moves to another editor.
+
+One thing the plan did not have and the build showed: the lane was some twenty-five Shift+Tabs
+from the roll. The Automation panel is therefore a fourth F6 region. **The sitting passed on
+2026-12-09** (`review/web-automation/a1-sitting.md`; Jesse: "sitting passed, F6 on the lane is
+good"; the point's wording and the reach of every control not itemised).
+
+Known and left: after focus moves between editors in the middle of a hold, the repeats that
+continue in the second editor are an undo entry each. Filed from the batch: `#65` (a list item
+chosen by an accessibility press leaves its list open) and `#66` (the pointer and the Tick
+field can put two points at one tick; the keys cannot).
+
+### Landed — A-2
+
+A-2 landed on `jesse` at `faad9d9` on 2026-12-09 (the batch is `5d97101`), and the site's half on
+the site's `jesse` at `af26a45` (the batch is `f394309`): bundle v2, a candidate recorded and not
+reserved until the site's own deploy, with `/midi-evil/play/` asking for it and `/midi-evil/`
+naming the lanes.
+
+Run on the batch's tree: the cargo gates (723 tests in the application's crate), the package
+audit, the wasm check and tests, the probe self-check, and in Chromium and Firefox the `lanes`,
+`matrix`, `page`, `absence`, `keys-and-bridge`, `site` and `surfaces` groups, their controls
+failing as they must. The site's `npm run verify` ran whole on the site's branch and again on a
+trial merge with the site's `jesse`, which had moved under it. **Not run: the whole web gate, and
+the native gate** — though two things changed on the desktop: the editor's panel draws under a
+stable id, and Start composing names four regions. No shared crate changed.
+
+Three faults the plan did not foresee, found by driving the panel and fixed on both platforms:
+the Notes view's Automation toggle lost the focus as it showed the panel, because the bottom
+panel shifted every id in the editor; the side panel's Automation button changed the view and
+said nothing; the four lists the lane's controls open were unnamed.
+
+The code review is `review/web-automation/code-rebuttal-a2.md`: rounds 108 and 109, three
+findings, all taken. Start composing still named three regions, a miss of A-1's, where the
+fourth arrived; the regions are now listed in one place. The held nudge on a 20,000-point lane
+is timed from press to release and judged twice — the slowest twentieth against the 50 ms frame
+bound, the longest frame against twice it. In three Firefox runs back to back the longest frame
+was 42, 35 and 51 ms and the slowest twentieth 33 to 34 ms; Chromium draws the same hold at
+17 ms. One late frame is the scheduler's; a lane that slowed would move the twentieth.
+
+**The sitting passed on 2026-12-09** (`review/web-automation/a2-sitting.md`; Jesse: "sitting
+passed, keep on going", unitemised). Known, filed and left: a pointer drag writes the name on
+every frame (`#68`); Escape from an open list leaves nothing focused (`#69`); Tab reaches the
+panel's controls before the editor's (`#70`); the line under the canvas wraps and moves the
+panel (`#71`); a typed tick says the field, not where the point went (`#72`).
 
 ## The later batches — constraints, not yet sections
 

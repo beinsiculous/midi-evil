@@ -2,23 +2,31 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in twelve groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in fourteen groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
-# R-12 walks every stop of the sound library's sixty synth sounds there and back,
-# WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the playing group, which listens to whole songs,
+# R-12 walks every stop of the sound library's synth sounds there and back,
+# WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the lanes group, two of whose rows hold keys on a
+# lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the playing group,
+# which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
 # browser renders, WEB_APP_WORKER_TIMEOUT_SECONDS, default 2400; the files group,
 # WEB_APP_FILES_TIMEOUT_SECONDS, default 1700, twice what its rows took in Firefox; the recover
 # group, which drafts recordings at the browser's limit, WEB_APP_RECOVER_TIMEOUT_SECONDS, default
 # 1500; the zip group, which makes zips of 3 GiB, WEB_APP_ZIP_TIMEOUT_SECONDS, default 7200; the
-# sounds group, which loads files at the browser's limit, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default
-# 1800, twice its longest row's deadline and over twice what its rows took in Firefox), and a group
-# that runs out says its name:
+# sounds group, which loads files at the browser's limit and renders songs at the estimate's
+# bound, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default 3600, over twice the 1554 s its rows took in
+# Firefox; the site
+# group, two of whose rows wait out the page's own minute-long deadline,
+# WEB_APP_SITE_TIMEOUT_SECONDS, default 1200), and a group that runs out says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
 #                    native row opens, on the gate's bundle;
+#   lanes            the automation lanes: the native gate's lane rows, the buttons under the
+#                    lane pressed with no chord, the mixer lane chosen by keys, undo, and keys
+#                    held on a lane of twenty thousand points with its frames timed, on the
+#                    gate's bundle;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
 #                    toolbar, the track panel and the windows, the same way;
 #   absence          what the browser build leaves out is not there, on the visitor's bundle;
@@ -65,7 +73,17 @@
 #                    for the visit; refused by name, size and count, unread; replaced, forgotten,
 #                    kept across documents and never remembered; satisfying a reference by its
 #                    last component; changed, longer and removed under a render; and cancelled
-#                    during an inspection.
+#                    during an inspection;
+#   site             the site's page, /midi-evil/play/, from the site's built dist/ served at the
+#                    root of an origin of its own: the visitor's bundle as the site keeps it, in its
+#                    own versioned directory, under the site's banner and footer — the nine steps,
+#                    in and out past the site's navigation, a start that fails for each reason and
+#                    one held past the page's deadline, the notes without the application, leaving
+#                    unsaved work by a site link, the page at a phone's width and the site's text
+#                    sizes, Play heard with its worker from the bundle's directory, and the gate's
+#                    queries and markers absent. Beside the page, at /midi-evil/play/, the server
+#                    answers every file of the bundle as another release's, so a worker started
+#                    from beside the page rather than from the bundle is heard to be wrong.
 # A part of it can be run alone while a row is being worked on: WEB_APP_ONLY_GROUPS names the
 # groups to run (WEB_APP_ONLY_GROUPS="files worker") and WEB_APP_ONLY_BROWSERS the browsers, and
 # each control then runs only with the group whose row it is run on; with one group named,
@@ -74,7 +92,7 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then eighty-eight negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and four negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -185,6 +203,20 @@
 #                       so two patches together over the worker's bound are played;
 #   tails-uncharged     an estimate that reads no loaded file's tail, so a track more of a
 #                       patch with a long release than the estimate admits is played;
+#   tail-from-the-stored-envelope
+#                       an inspection that answers a patch's tail as its stored release alone,
+#                       so a track more than the estimate admits of a patch whose release a
+#                       route raises and whose delay rings a minute is played;
+#   kept-voices-unbounded
+#                       a render that keeps every voice it meets whatever its bytes, so a track
+#                       of 128 voices, each of fifty seconds' release and none alike, peaks
+#                       over its estimate;
+#   work-uncounted      no laid-out work counted, so a part an event over the ceiling is played;
+#   work-term-left-out  the work bounded but left out of the estimate, so work at the ceiling
+#                       beside a song at the minutes' limit is played;
+#   archive-counted-without-tails
+#                       a zip's archive counted without its stems' tails, so stems whose tails
+#                       pass the zip's size are begun;
 #   assigned-to-the-selected
 #                       a load's first file assigned to the track selected when the load ends,
 #                       so a track selected during the inspections is changed;
@@ -209,13 +241,40 @@
 #                       at the limit loaded beside it make it too much;
 #   gathered-by-mute-alone
 #                       a render of a range sent every unmuted track's file, so a file only a
-#                       track after the section plays, removed from the disk, fails the section.
+#                       track after the section plays, removed from the disk, fails the section;
+#   worker-from-the-page
+#                       the site's page with its bundle's address withheld from the workstation,
+#                       which starts its worker from beside the page, where another release is;
+#   failed-state-shown  the site's page with the canvas never hidden, so a failed start leaves the
+#                       editor showing;
+#   gate-bundle-served  the site's page given the gate's bundle in place of the visitor's, so the
+#                       gate's queries are obeyed and its markers found;
+#   lane-passed-by-tab  the page turns a Tab from the lane's kind list into a Shift+Tab, so Tab
+#                       never reaches the lane;
+#   buttons-heard-as-nothing
+#                       the live region ignores a write while a button under the lane is
+#                       current, so a pressed button is heard saying nothing;
+#   lane-delete-swallowed
+#                       the page keeps Delete from the application while a lane is current, so
+#                       the lane's Delete takes nothing, on its own row and on R-4's;
+#   lane-names-unwritten
+#                       the live region ignores a write that names the mixer lane, so its value
+#                       changes are not heard;
+#   held-name-written   the page writes the current element again on each repeat of a held
+#                       Right, so a name is heard while the key is held;
+#   frames-held-by-the-nudge
+#                       the page holds its thread for 120 ms on each repeat of a held Up, so the
+#                       held nudge's slowest twentieth fails the frame bound and its longest
+#                       frame twice it;
+#   undo-unheard        the live region ignores a write that says an edit was undone.
 # The first three are copies of the visitor's bundle with one line put into the page,
-# play-never-pressed a copy of the gate's bundle with one line put into its page,
+# play-never-pressed and the lanes' seven copies of the gate's bundle with one line put into the
+# page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
 # and the rest the gate's bundle with a setting of its query, the files' controls each by
-# `files-control=` and its name and the drafts' by `draft-control=` and theirs. The gate
+# `files-control=` and its name and the drafts' by `draft-control=` and theirs, and the site's
+# three the site's page with the change web-app-site-rows.mjs makes before its scripts run. The gate
 # refuses to start, as a tooling failure, without a gate bundle whose wasm carries the marker
 # only the gate's build compiles in, carries the digest of the fixture set it was built from and
 # that digest is the tracked files' own, and whose page is the page in the source tree; without
@@ -224,8 +283,12 @@
 # carrying the worker's gate marker and the visitor's not; and unless every wasm of both bundles
 # carries the build identity of this tree (scripts/build_identity.sh): a missing
 # or stale gate bundle is not a row's failure, and the two gates never test different projects
-# under one row. Exit status 0 means every row held in both browsers
-# and all hundred and seventy-six controls (eighty-eight in each browser) failed as they must.
+# under one row. The site group refuses to start, the same way, unless the site's built dist/
+# holds /midi-evil/play/ naming a bundle whose files are those the site recorded for it, whose
+# wasm carry this tree's build identity and neither of the gate's markers, and whose worker
+# script is the tracked one stamped with it: a fix not synced into the site and built cannot
+# pass. Exit status 0 means every row held in both browsers
+# and all two hundred and eight controls (one hundred and four in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -242,7 +305,8 @@
 # the deadline it runs under, which the probe checks before it starts. A browser with no audio server to play
 # to refuses the playing group, which is the tooling's failure, not the application's. Playwright comes from the working set's
 # insiculous_web/node_modules beside the repository's main checkout (PLAYWRIGHT_FROM names
-# another package.json) and needs Node 24 (NODE overrides the node it finds). A missing Node,
+# another package.json) and needs Node 24 (NODE overrides the node it finds). The site group's
+# page is that checkout's built dist/ (MIDI_EVIL_SITE names another checkout of the site). A missing Node,
 # Playwright or browser is the tooling's failure: exit status 2, the application not judged.
 set -euo pipefail
 
@@ -250,10 +314,11 @@ probes=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$probes/../../.." && pwd)
 bundle=${MIDI_EVIL_WEB_BUNDLE:-$repository/target/web/dist}
 gate_bundle=${MIDI_EVIL_WEB_GATE_BUNDLE:-$repository/target/web/dist-gate}
-# The marker's one home is the gate's module; it is read from there, never written out again.
-marker=$(sed -n 's/^const MARKER: &str = "\(.*\)";$/\1/p' "$repository/crates/evil-web/src/gate.rs")
 main_checkout=$(git -C "$repository" worktree list --porcelain | sed -n '1s/^worktree //p')
 export PLAYWRIGHT_FROM=${PLAYWRIGHT_FROM:-$main_checkout/../insiculous_web/package.json}
+site=${MIDI_EVIL_SITE:-$main_checkout/../insiculous_web}
+# shellcheck source=../../../scripts/lib/gate-markers.sh
+source "$repository/scripts/lib/gate-markers.sh"
 
 find_node() {
     local candidate
@@ -269,16 +334,14 @@ if [ ! -f "$bundle/index.html" ] || [ ! -f "$bundle/evil_web_bg.wasm" ] || [ ! -
     echo "web-app-gate: the tooling failed: no built bundle at '$bundle'; run scripts/build_wasm.sh" >&2
     exit 2
 fi
-if [ -z "$marker" ]; then
-    echo "web-app-gate: the tooling failed: no marker found in crates/evil-web/src/gate.rs" >&2
+# Each marker's one home is the gate's module and the worker's entry; they are read from there,
+# never written out again.
+if ! gate_markers_read "$repository"; then
+    echo "web-app-gate: the tooling failed: the gate's markers could not be read" >&2
     exit 2
 fi
-# The worker's gate marker's one home is the worker's entry, read from there.
-worker_marker=$(sed -n 's/^const GATE_MARKER: &str = "\(.*\)";$/\1/p' "$repository/crates/evil-render-worker/src/entry.rs")
-if [ -z "$worker_marker" ]; then
-    echo "web-app-gate: the tooling failed: no gate marker found in crates/evil-render-worker/src/entry.rs" >&2
-    exit 2
-fi
+marker=$gate_marker
+worker_marker=$worker_gate_marker
 for built in "$bundle" "$gate_bundle"; do
     for file in worker.js evil_render_worker.js evil_render_worker_bg.wasm; do
         if [ ! -f "$built/$file" ]; then
@@ -347,11 +410,15 @@ export TMPDIR=$repository/target/web-files/tmp
 mkdir -p -- "$TMPDIR"
 runtime=$(mktemp -d)
 server=
+site_server=
 stop_server() {
-    if [ -n "$server" ]; then
-        kill "$server" 2> /dev/null || true
-        wait "$server" 2> /dev/null || true
-    fi
+    local running
+    for running in "$server" "$site_server"; do
+        if [ -n "$running" ]; then
+            kill "$running" 2> /dev/null || true
+            wait "$running" 2> /dev/null || true
+        fi
+    done
     rm -rf -- "$runtime" "$TMPDIR"
 }
 trap stop_server EXIT
@@ -378,6 +445,13 @@ control live-never-written '<script>Object.defineProperty(document.getElementByI
 control current-stale '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); let writes = 0; Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { if (writes++ === 0) descriptor.set.call(current, text); } }); })();</script>'
 control binds-not-bound '<script>window.addEventListener("keydown", (event) => { if (event.ctrlKey && event.key.toLowerCase() === "o") { event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); } }, true);</script>'
 control play-never-pressed '<script>window.addEventListener("keydown", (event) => { if (event.key === " ") event.stopImmediatePropagation(); }, true);</script>' gate
+control lane-passed-by-tab '<script>window.addEventListener("keydown", (event) => { if (event.key === "Tab" && !event.shiftKey && event.isTrusted && document.getElementById("midi-evil-current").textContent.startsWith("Automation lane kind")) { event.stopImmediatePropagation(); event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true })); } }, true);</script>' gate
+control buttons-heard-as-nothing '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { const current = document.getElementById("midi-evil-current").textContent; if (!/^(Previous point|Next point|Point earlier|Point later|Add point|Delete point), button/.test(current) || /, button/.test(text)) descriptor.set.call(live, text); } }); })();</script>' gate
+control lane-delete-swallowed '<script>window.addEventListener("keydown", (event) => { if (event.key === "Delete" && /^(Mixer automation lane|Automation lane), /.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
+control lane-names-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Mixer automation lane")) descriptor.set.call(live, text); } }); })();</script>' gate
+control held-name-written '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowRight" && event.repeat) document.getElementById("midi-evil-live").textContent = document.getElementById("midi-evil-current").textContent; }, true);</script>' gate
+control frames-held-by-the-nudge '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowUp" && event.repeat) { const until = performance.now() + 120; while (performance.now() < until) {} } }, true);</script>' gate
+control undo-unheard '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Undid the last edit.")) descriptor.set.call(live, text); } }); })();</script>' gate
 # The gate's bundle with the line that says a trap happened taken out of its worker script.
 cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
 python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
@@ -488,17 +562,20 @@ fi
 base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
 matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
+lanes_timeout=${WEB_APP_LANES_TIMEOUT_SECONDS:-600}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
 files_timeout=${WEB_APP_FILES_TIMEOUT_SECONDS:-1700}
 recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
 zip_timeout=${WEB_APP_ZIP_TIMEOUT_SECONDS:-7200}
-sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-1800}
+sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-3600}
+site_timeout=${WEB_APP_SITE_TIMEOUT_SECONDS:-1200}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
         matrix) echo "$matrix_timeout" ;;
+        lanes) echo "$lanes_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
         worker) echo "$worker_timeout" ;;
@@ -506,9 +583,18 @@ seconds_for() {
         recover) echo "$recover_timeout" ;;
         zip) echo "$zip_timeout" ;;
         sounds) echo "$sounds_timeout" ;;
+        site) echo "$site_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
+
+# The library's count of factory synth sounds, which rows that say a sound's place read.
+synth_sounds=$("$probes/synth-sound-count.sh") || {
+    echo "web-app-gate: the tooling failed: the library's count of synth sounds could not be read" >&2
+    exit 2
+}
+# The site's page, when the site group runs: --site-url, once its server answers.
+site_flags=()
 
 # The probe holds each row it runs to the deadline it runs under.
 probe() {
@@ -516,8 +602,9 @@ probe() {
     shift 3
     timeout --signal=TERM --kill-after=15 "$seconds" \
         "$node" "$probes/web-app-probe.mjs" --url "$base/$page/index.html" \
-        --gate-url "$base/gate/index.html" --marker "$marker" --group-seconds "$seconds" \
-        --browser "$browser" "$@"
+        --gate-url "$base/gate/index.html" --marker "$marker" --worker-marker "$worker_marker" \
+        --synth-sounds "$synth_sounds" --group-seconds "$seconds" \
+        --browser "$browser" "${site_flags[@]}" "$@"
 }
 
 stop_for_tooling() {
@@ -527,7 +614,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix surfaces absence page playing midi worker files recover zip sounds"
+every_group="keys-and-bridge matrix lanes surfaces absence page playing midi worker files recover zip sounds site"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -567,6 +654,108 @@ runs_group() {
         *) return 1 ;;
     esac
 }
+
+# The site's built page, refused unless it is of this tree and of what the site recorded, then
+# served at the root of an origin of its own, as the site serves it.
+if runs_group site; then
+    refuse_site() {
+        echo "web-app-gate: refuses to start the site group: $1" >&2
+        exit 2
+    }
+    site_page=$site/dist/midi-evil/play/index.html
+    [ -f "$site_page" ] || refuse_site "the site at '$site' has no built /midi-evil/play/; build it (npm run build) after scripts/sync_web_bundle.sh"
+    site_bundle=$(sed -n 's|.*<meta name="midi-evil-bundle" content="/\(midi-evil/v[1-9][0-9]*\)/">.*|\1|p' "$site_page")
+    [ -n "$site_bundle" ] || refuse_site "the site's page names no bundle as /midi-evil/vN/"
+    for wasm in evil_web_bg.wasm evil_render_worker_bg.wasm; do
+        grep -a -q -F -- "$build_identity" "$site/dist/$site_bundle/$wasm" ||
+            refuse_site "the site's $site_bundle/$wasm was not built from this tree ($build_identity); run scripts/build_wasm.sh, sync it and build the site"
+    done
+    if grep -a -q -F -- "$marker" "$site/dist/$site_bundle/evil_web_bg.wasm" ||
+        grep -a -q -F -- "$worker_marker" "$site/dist/$site_bundle/evil_render_worker_bg.wasm"; then
+        refuse_site "the site's $site_bundle is the gate's bundle"
+    fi
+    sed "s/$build_identity/midi-evil-build-unstamped/" "$site/dist/$site_bundle/worker.js" | cmp -s - "$repository/crates/evil-web/worker.js" ||
+        refuse_site "the site's $site_bundle/worker.js is not crates/evil-web/worker.js stamped with this tree's identity"
+    # The fingerprint the site recorded for the bundle, as the site's own tooling reads it.
+    "$node" --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { join } from "node:path";
+        import { pathToFileURL } from "node:url";
+        const [site, path] = process.argv.slice(1);
+        const { MANIFEST, parseVersions, readBundle } = await import(pathToFileURL(join(site, "scripts/lib/bundle-versions.mjs")).href);
+        const recorded = parseVersions(readFileSync(join(site, MANIFEST), "utf8")).get(path);
+        process.exitCode = recorded && recorded === readBundle(join(site, "dist"), path) ? 0 : 1;
+    ' "$site" "$site_bundle" || refuse_site "the site's built $site_bundle is not the bundle it recorded; sync it, record it and build the site"
+
+    site_port_file=$runtime/site-port
+    python3 - "$site/dist" "$site_bundle" "$site_port_file" "$build_identity" > "$runtime/site-server.log" 2>&1 <<'PYTHON' &
+import functools, http.server, os, sys, urllib.parse
+
+directory, bundle, port_file, identity = sys.argv[1:5]
+another = identity[: -32] + "".join("0123456789abcdef"[(int(digit, 16) + 1) % 16] for digit in identity[-32:])
+# The bundle's files, answered beside the page as another release's: a start that looks for them
+# beside the page rather than in the bundle's directory finds a release that is not its own.
+bundle_files = {"evil_web.js", "evil_web_bg.wasm", "worker.js", "evil_render_worker.js", "evil_render_worker_bg.wasm"}
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm",
+        ".js": "text/javascript",
+        ".mjs": "text/javascript",
+    }
+
+    def log_message(self, *arguments):
+        pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        folder, _, name = path.rpartition("/")
+        if folder != "/midi-evil/play" or name not in bundle_files:
+            super().do_GET()
+            return
+        with open(os.path.join(directory, bundle, name), "rb") as served:
+            body = served.read().replace(identity.encode(), another.encode())
+        self.send_response(200)
+        self.send_header("Content-Type", "application/wasm" if name.endswith(".wasm") else "text/javascript")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=directory))
+with open(port_file + ".partial", "w") as written:
+    written.write(str(server.server_port))
+os.rename(port_file + ".partial", port_file)
+server.serve_forever()
+PYTHON
+    site_server=$!
+    site_ready=
+    for _ in $(seq 100); do
+        kill -0 "$site_server" 2> /dev/null || break
+        if [ -f "$site_port_file" ] && python3 - "$(cat "$site_port_file")" <<'PYTHON' 2> /dev/null; then
+import sys, urllib.request
+
+page = urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/midi-evil/play/", timeout=2).read().decode()
+assert 'name="midi-evil-bundle"' in page
+PYTHON
+            site_ready=yes
+            break
+        fi
+        sleep 0.1
+    done
+    if [ -z "$site_ready" ]; then
+        echo "web-app-gate: the tooling failed: the site's server did not answer with the page within ten seconds" >&2
+        cat "$runtime/site-server.log" >&2
+        exit 2
+    fi
+    site_flags=(--site-url "http://127.0.0.1:$(cat "$site_port_file")/midi-evil/play/")
+fi
 
 failed=0
 for browser in $browsers; do
@@ -622,12 +811,15 @@ must_fail() {
     elif [ "$control" = midi-sends-nothing ]; then
         page=bundle
         flags=(--midi-sends-nothing)
-    elif [ "$control" = worker-swallows-its-trap ]; then
+    elif [ "$control" = worker-swallows-its-trap ] || [ -n "${gate_page_control[$control]:-}" ]; then
         page=bundle
         flags=(--gate-url "$base/$control/index.html")
     elif [ -n "${gate_query[$control]:-}" ]; then
         page=bundle
         flags=(--gate-query "${gate_query[$control]}")
+    elif [ -n "${site_control[$control]:-}" ]; then
+        page=bundle
+        flags=(--site-control "$control")
     fi
     echo
     echo "################ $browser: negative control: $control, on $rows"
@@ -717,6 +909,11 @@ declare -A gate_query=(
     [crc-not-compared]=files-control=crc-not-compared
     [files-sizes-ignored]=files-control=files-sizes-ignored
     [tails-uncharged]=files-control=tails-uncharged
+    [tail-from-the-stored-envelope]=files-control=tail-from-the-stored-envelope
+    [kept-voices-unbounded]=kept-voices=unbounded
+    [work-uncounted]=files-control=work-uncounted
+    [work-term-left-out]=files-control=work-term-left-out
+    [archive-counted-without-tails]=files-control=archive-counted-without-tails
     [file-counted-once]=files-control=file-counted-once
     [posted-file-left-out]=files-control=posted-file-left-out
     [assigned-to-the-selected]=files-control=assigned-to-the-selected
@@ -730,9 +927,28 @@ declare -A gate_query=(
     [gathered-by-mute-alone]=files-control=gathered-by-mute-alone
 )
 
+# The controls that are a copy of the gate's page with one line put into it.
+declare -A gate_page_control=(
+    [lane-passed-by-tab]=yes
+    [buttons-heard-as-nothing]=yes
+    [lane-delete-swallowed]=yes
+    [lane-names-unwritten]=yes
+    [held-name-written]=yes
+    [frames-held-by-the-nudge]=yes
+    [undo-unheard]=yes
+)
+
+# The controls that are the site's page with a change web-app-site-rows.mjs makes before its
+# scripts run.
+declare -A site_control=(
+    [worker-from-the-page]=yes
+    [failed-state-shown]=yes
+    [gate-bundle-served]=yes
+)
+
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=88
+controls_in_each_browser=104
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -762,6 +978,23 @@ for browser in $browsers; do
         "FAILED: Control+o was cancelled" "FAILED: Control+o, which is the browser's: $saved_writes writes, not 0"
     must_fail absence "$browser" shows-desktop absence-walk \
         "FAILED: the walk reached MIXER, which the browser leaves out"
+    must_fail lanes "$browser" lane-passed-by-tab lane-reach-by-tab \
+        "FAILED: Tab never reached a control beginning \"Automation lane, Pitch bend, 3 points\""
+    must_fail lanes "$browser" buttons-heard-as-nothing lane-buttons-without-chords \
+        "FAILED: Next point: 0 writes, not 1"
+    must_fail lanes "$browser" lane-delete-swallowed lane-pitch-bend-edits \
+        "FAILED: after Delete the current element says"
+    must_fail matrix "$browser" lane-delete-swallowed r4-roll-beside-a-lane \
+        "FAILED: after Delete the current element says"
+    must_fail lanes "$browser" lane-names-unwritten lane-mixer-edits \
+        "FAILED: ArrowUp: 0 writes, not 1"
+    must_fail lanes "$browser" held-name-written lane-hold-right \
+        "FAILED: while ArrowRight is held:"
+    must_fail lanes "$browser" frames-held-by-the-nudge lane-held-nudge-timed \
+        "FAILED: the slowest twentieth of the held nudge's frames on 20,000 points starts at" \
+        "FAILED: a frame of the held nudge on 20,000 points took"
+    must_fail lanes "$browser" undo-unheard lane-undo \
+        "FAILED: Control+z: 0 writes, not 1"
     must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
     must_fail midi "$browser" midi-sends-nothing a-take \
@@ -906,6 +1139,16 @@ for browser in $browsers; do
         "FAILED: Play with the file rewritten at the same length: nothing holding"
     must_fail sounds "$browser" tails-uncharged long-release-many-tracks \
         "tracks: nothing holding"
+    must_fail sounds "$browser" tail-from-the-stored-envelope tail-from-a-route-and-a-delay \
+        "routed tracks: nothing holding"
+    must_fail sounds "$browser" kept-voices-unbounded kept-voices-long-release \
+        "FAILED: the 128 voices' worker reached"
+    must_fail sounds "$browser" work-uncounted over-the-laid-out-work \
+        "FAILED: Play of the work an event over the ceiling: nothing holding"
+    must_fail sounds "$browser" work-term-left-out work-beside-a-long-song \
+        "FAILED: Play of the work beside a song at the limit: nothing holding"
+    must_fail sounds "$browser" archive-counted-without-tails long-tails-in-a-zip \
+        "FAILED: the long tails' stems: nothing holding"
     must_fail sounds "$browser" files-sizes-ignored load-over-the-worker \
         "FAILED: Play of both.evil: nothing holding"
     must_fail sounds "$browser" file-counted-once load-over-the-worker \
@@ -930,6 +1173,13 @@ for browser in $browsers; do
         "FAILED: Export MIDI… beside the two loaded kits was refused"
     must_fail sounds "$browser" gathered-by-mute-alone section-past-a-changed-file \
         "FAILED: the section failed over a file only a later track plays"
+    must_fail site "$browser" worker-from-the-page site-play-heard \
+        "FAILED: the worker was started from"
+    must_fail site "$browser" failed-state-shown site-failed-without-webgl2 \
+        "FAILED: no WebGL2: in the failed state the canvas is not hidden"
+    must_fail site "$browser" gate-bundle-served site-visitor-ignores-the-gate \
+        "FAILED: the visitor's evil_web_bg.wasm carries the gate's marker" \
+        "FAILED: the visitor's evil_render_worker_bg.wasm carries the gate's marker"
 done
 
 echo

@@ -22,9 +22,9 @@ crate-type = ["cdylib", "rlib"]
 default = ["entry"]
 entry = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 # The requests only the browser gate makes — a panic, memory exhausted, a worker that never says
-# it has started — and an answer that says how large the worker's memory is. The visitor's
-# bundle is built without it.
-gate = []
+# it has started — an answer that says how large the worker's memory is, and the gate's negative
+# controls, the kept voices' among them. The visitor's bundle is built without it.
+gate = ["evil-synth/gate"]
 
 [dependencies]
 evil-exports = { path = "../evil-exports" }

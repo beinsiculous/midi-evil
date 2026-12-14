@@ -84,7 +84,7 @@ The Insiculous 2D engine, `insiculous_2d`, already ships a wasm build to the sam
 
 - a `cdylib` crate with `#[cfg(target_arch = "wasm32")]` entry modules (`crates/playground/src/lib.rs:11-14`);
 - a root `[profile.wasm-release]` (`Cargo.toml:24-29`);
-- `scripts/build_wasm.sh`: cargo build → wasm-bindgen `--target web` → size gate → `--sync` into the site's `public/`;
+- `scripts/build_wasm.sh`: cargo build → wasm-bindgen `--target web` → size gate; `scripts/sync_web_bundle.sh` carries the bundle into the site's `public/`;
 - `scripts/check_wasm.sh` as CI (`.github/workflows/wasm-check.yml`);
 - `common::vfs` for files and `web_time` for clocks;
 - rodio with `wasm-bindgen` and gesture-gated output (`crates/audio/src/manager/mod.rs:191-258`).
@@ -192,7 +192,7 @@ On W0's mechanism, the keyboard model for the piano roll and the arranger: focus
 
 `/midi-evil/play/` on the site, with its own loader and a **WebGL2** probe (eframe's glow painter), not the WebGPU gate; the bundle contract from the site's `README.md:110-150`; keyboard notes beside the canvas.
 
-**Files:** in `insiculous_web`, the `/midi-evil/play/` page and its loader, and the bundle under `public/midi-evil/v1/` that W2's `build_wasm.sh --sync` writes.
+**Files:** in `insiculous_web`, the `/midi-evil/play/` page and its loader, and the bundle under `public/midi-evil/v1/` that `scripts/sync_web_bundle.sh` writes — a versioned directory never overwritten once reserved, in place of names hashed by content. Shipped 2026-12-08.
 
 **Gate:** the accessibility sequence, keyboard-only and with a screen reader, inside the application in the browser — or the page does not ship.
 

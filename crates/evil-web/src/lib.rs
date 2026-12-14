@@ -16,6 +16,7 @@ mod made_zips;
 mod midi;
 mod settle;
 mod shell;
+mod start;
 mod worker;
 
 use std::rc::Rc;
@@ -80,14 +81,21 @@ fn start() {
     }
     wasm_bindgen_futures::spawn_local(async {
         if let Err(error) = start_on_canvas().await {
-            web_sys::console::error_2(&"MIDI Evil did not start:".into(), &error);
+            start::fail(&describe(&error));
         }
     });
 }
 
+/// The page's meta element that says where the bundle is, as an address ending in `/`; a page
+/// with none has its bundle beside it.
+const BUNDLE_META: &str = r#"meta[name="midi-evil-bundle"]"#;
+
 /// Starts the workstation with the launch a desktop gets with no arguments: no file, no single
 /// instance to answer to, dialogs that choose nothing, previews played on the page's own audio,
-/// the page's own MIDI inputs, and renders in the page's workers.
+/// the page's own MIDI inputs, and renders in the page's workers from the bundle the page names.
+/// The canvas is given the build's identity first, so the page can see the workstation reached
+/// it whatever follows; a start the page has already given up does not begin, and a failure
+/// found before that is not said again.
 async fn start_on_canvas() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("the page has no window")?;
     let document = window.document().ok_or("the page has no document")?;
@@ -97,6 +105,16 @@ async fn start_on_canvas() -> Result<(), JsValue> {
         .dyn_into::<web_sys::HtmlCanvasElement>()
         .map_err(|_| format!("the element with the id {CANVAS_ID} is not a canvas"))?;
     canvas.set_attribute("data-build-identity", BUILD_IDENTITY)?;
+    let bundle_base = document
+        .query_selector(BUNDLE_META)?
+        .and_then(|meta| meta.get_attribute("content"));
+    worker::set_script_address(midi_evil::worker_script_address(
+        bundle_base.as_deref(),
+        BUILD_IDENTITY,
+    )?);
+    if start::given_up(&canvas) {
+        return Ok(());
+    }
     let mut bridge = bridge::Bridge::attach(&document, canvas.clone())?;
     let shared = Rc::new(keyboard::Shared::default());
     // Installed before eframe's own listeners, which it adds to the canvas when it starts; a

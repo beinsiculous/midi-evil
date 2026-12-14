@@ -215,9 +215,11 @@ impl StudioApp {
                 start_tick,
                 end_tick,
                 0,
+                self.work_judged(),
             )
         } else {
-            to_make == FileToMake::Midi && platform.exports_too_much(&self.project, 0)
+            to_make == FileToMake::Midi
+                && platform.exports_too_much(&self.project, 0, self.work_judged())
         };
         if too_much_before_its_place {
             self.report(crate::speech::TOO_MUCH_TO_RENDER);
@@ -289,8 +291,9 @@ impl StudioApp {
                 start_tick,
                 end_tick,
                 request_bytes,
+                self.work_judged(),
             ),
-            None => platform.exports_too_much(&self.project, request_bytes),
+            None => platform.exports_too_much(&self.project, request_bytes, self.work_judged()),
         };
         let made = match zip {
             Some((order, _)) => FileMade::Zip(order),
@@ -345,6 +348,7 @@ impl StudioApp {
             events_left_out_of_the_tempo_work: self
                 .files_broken(Broken::EventsLeftOutOfTheTempoWork),
             names_slugged_for_every_entry: self.files_broken(Broken::NamesSluggedForEveryEntry),
+            archive_without_tails: self.files_broken(Broken::ArchiveCountedWithoutTails),
         };
         let Some(estimate) =
             ZipEstimate::of(&self.project, self.sound_files_judged(), batch, broken)

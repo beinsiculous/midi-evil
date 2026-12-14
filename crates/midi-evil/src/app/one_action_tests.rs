@@ -149,3 +149,26 @@ fn in_the_browser_two_keys_in_one_frame_each_act_once_in_the_order_they_arrived(
     }
     assert_eq!(spoken(&mut harness, vec![]).announcement, None);
 }
+
+#[test]
+fn start_composing_names_every_region_its_platform_has() {
+    for (mut harness, sentence) in [
+        (
+            Harness::new(three_notes()),
+            "The piano roll is open. F6 moves between the toolbar, the side panel, the editor \
+             and the Automation panel.",
+        ),
+        (
+            browser(three_notes()),
+            "The piano roll is open. Alt+Page Down moves between the toolbar, the side panel, \
+             the editor and the Automation panel.",
+        ),
+    ] {
+        harness.app.show_about = true;
+        spoken(&mut harness, vec![]);
+        focus(&mut harness, "Start composing");
+        let started = spoken(&mut harness, vec![plain(egui::Key::Enter)]);
+        let said = started.announcement.unwrap_or_default();
+        assert!(said.starts_with(sentence), "{said:?}");
+    }
+}

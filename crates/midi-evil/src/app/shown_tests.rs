@@ -7,7 +7,7 @@ use super::test_harness::*;
 use super::*;
 
 /// The names of what the browser leaves out, as the desktop draws them.
-const LEFT_OUT: [&str; 12] = [
+const LEFT_OUT: [&str; 11] = [
     "MIXER",
     "SYNTH",
     "KEYBOARD",
@@ -18,7 +18,6 @@ const LEFT_OUT: [&str; 12] = [
     "Samples",
     "Modulation",
     "Mixer & FX",
-    "Automation",
     "Relink MIDI…",
 ];
 
@@ -112,6 +111,11 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Recover rhythm from WAV…",
         "Track stems…",
         "Arrangement parts…",
+        "Automation",
+        "Automation lane kind",
+        "Previous point",
+        "Next point",
+        "Add point",
     ] {
         assert!(
             drawn.iter().any(|drawn| drawn == name),
@@ -153,18 +157,22 @@ fn in_the_browser_a_request_for_a_view_it_leaves_out_stays_where_it_is_by_every_
 }
 
 #[test]
-fn in_the_browser_no_window_moves_and_the_side_panel_does_not_resize() {
-    // Two windows open: the stops they and the side panel's edge would add, by name in the tree
-    // and by id among the frame's focusable widgets. egui makes a title bar's widget only for a
-    // window that moves or collapses, and the panel's handle only while it resizes.
+fn in_the_browser_no_window_moves_and_no_panel_resizes() {
+    // Two windows open and the Automation panel shown: the stops they, the side panel's edge and
+    // the Automation panel's would add, by name in the tree and by id among the frame's focusable
+    // widgets. egui makes a title bar's widget only for a window that moves or collapses, and a
+    // panel's handle only while it resizes.
     let title_bars = [
         egui::Id::new("keyboard-notes").with("__title_click"),
         egui::Id::new("sound-library").with("__title_click"),
     ];
     let handle = egui::Id::new("tracks").with("__resize");
+    let automation_handle = egui::Id::new("automation").with("__resize");
     let stops = |harness: &mut Harness| {
         harness.app.show_key_help = true;
         harness.app.sounds.open = true;
+        harness.app.show_automation = true;
+        harness.app.select_view(View::Notes);
         harness.run(vec![]);
         harness.run(vec![]);
         let focusable = |stop: &egui::Id| {
@@ -178,14 +186,18 @@ fn in_the_browser_no_window_moves_and_the_side_panel_does_not_resize() {
         };
         let in_order: Vec<egui::Id> = title_bars
             .into_iter()
-            .chain([handle])
+            .chain([handle, automation_handle])
             .filter(focusable)
             .collect();
         let named: Vec<String> = harness
             .nodes()
             .iter()
             .filter_map(|node| node.label().map(str::to_owned))
-            .filter(|name| name.contains("title bar") || name.starts_with("Side panel width"))
+            .filter(|name| {
+                name.contains("title bar")
+                    || name.starts_with("Side panel width")
+                    || name.starts_with("Automation panel height")
+            })
             .collect();
         (in_order, named)
     };
@@ -197,7 +209,10 @@ fn in_the_browser_no_window_moves_and_the_side_panel_does_not_resize() {
             "the Keyboard notes' title bar",
             "the Sound library's title bar",
         ])
-        .chain([(handle, "the side panel's handle")])
+        .chain([
+            (handle, "the side panel's handle"),
+            (automation_handle, "the Automation panel's handle"),
+        ])
     {
         assert!(
             in_order.contains(&stop),
@@ -213,6 +228,11 @@ fn in_the_browser_no_window_moves_and_the_side_panel_does_not_resize() {
         named
             .iter()
             .any(|name| name.starts_with("Side panel width"))
+    );
+    assert!(
+        named
+            .iter()
+            .any(|name| name.starts_with("Automation panel height"))
     );
     let mut harness = browser(three_notes());
     assert_eq!(stops(&mut harness), (Vec::new(), Vec::new()));

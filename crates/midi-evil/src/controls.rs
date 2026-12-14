@@ -106,7 +106,10 @@ pub fn is_modifier_key(key: egui::Key) -> bool {
     )
 }
 
-fn dragging(ui: &Ui, id: Id, focus_required: bool) {
+/// Marks the control with this id as dragged by the pointer this pass: its edits, from drag
+/// start to drag stop, are one history gesture. `focus_required` holds the gesture to the
+/// control keeping focus while it is dragged.
+pub(crate) fn dragging(ui: &Ui, id: Id, focus_required: bool) {
     ui.ctx().data_mut(|data| {
         let state = data.get_temp_mut_or_default::<FrameState>(state_id());
         state.dragging = Some(PointerDrag { id, focus_required });

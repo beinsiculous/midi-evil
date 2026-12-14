@@ -32,8 +32,8 @@ judged by Playwright's computation.
 The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
-Mixer, Synth, Keyboard and Pads views and the Automation panel come back each with a batch and a
-gate of its own, none of them planned yet (D12). The stops only a pointer can drag are not brought
+Mixer, Synth, Keyboard and Pads views come back each with a batch and a gate of its own, none of
+them planned yet (D12); the Automation panel came back with A-2 and the gate's lanes group. The stops only a pointer can drag are not brought
 back to the browser: a window there does not move and the side panel does not resize.
 
 ## Toolbar, first row
@@ -134,7 +134,7 @@ back to the browser: a window there does not move and the side panel does not re
 | Open Evil Synth / Open Pads | H | X (their own batches) | *absence-walk* |
 | Samples, Modulation | H | X (with Synth) | *absence-walk* |
 | Mixer & FX | H | X (with the Mixer) | *absence-walk* |
-| Automation | H | X (with the Automation panel) | *absence-walk* |
+| Automation | H | B | "The Automation panel is shown, below the piano roll.", the focus staying on the button — every row of *web-app-lane-rows.mjs* and *r4-roll-beside-a-lane* press it |
 | Gain, Pan | S | S | *r12-every-stop-named* |
 | Mute track | A | B | "Clean muted." and "unmuted." — *track-panel* |
 | Performance | S | S | |
@@ -164,7 +164,7 @@ back to the browser: a window there does not move and the side panel does not re
 
 | control | W-A1 | browser | evidence |
 |---|---|---|---|
-| Automation (beside the track's name) | H | X (with the Automation panel) | *absence-walk*; R-4 is not applicable — *r4-no-automation-lane* |
+| Automation (beside the track's name) | H | S | "Automation, toggle button, pressed", the focus staying on it as the panel shows and hides — *absence-walk* presses it and walks the panel; R-4 both ways, Delete in the roll leaving the lane's point and Delete in the lane leaving the roll's note — *r4-roll-beside-a-lane* |
 | Arranger | A | B | "The arranger is shown; Alt+Page Down reaches it." — *roll-toolbar* |
 | Zoom | S | S | |
 | Quantize | A | B | *roll-toolbar*, *r19-escape-clears-then-leaves* |

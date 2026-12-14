@@ -1,5 +1,5 @@
-//! The keyboard notes: one table of chords per surface — the application's own, the arranger's
-//! and the piano roll's. The key dispatch reads them, and every place a chord is written for a
+//! The keyboard notes: one table of chords per surface — the application's own, the arranger's,
+//! the piano roll's and the automation lane's. The key dispatch reads them, and every place a chord is written for a
 //! person — an editor's accessible description, the help window, a menu item, a button's hover
 //! text, a notice — is written from them, so the browser's build, which leaves out every chord a
 //! browser gives a meaning to, cannot show or say one it does not bind.
@@ -7,8 +7,9 @@
 use eframe::egui;
 
 use crate::arranger::edits::SongCommand;
+use crate::lane::edits::LaneCommand;
 use crate::piano_roll::edits::RollCommand;
-use crate::platform::Platform;
+use crate::platform::{Platform, Shown};
 use crate::speech;
 
 mod page_keys;
@@ -279,17 +280,28 @@ pub enum Surface {
     Application,
     Song,
     Roll,
+    Lane,
 }
 
 impl Surface {
-    pub const ALL: [Self; 3] = [Self::Application, Self::Song, Self::Roll];
+    pub const ALL: [Self; 4] = [Self::Application, Self::Song, Self::Roll, Self::Lane];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Application => "Anywhere",
             Self::Song => "Song (the arranger)",
             Self::Roll => "Piano roll",
+            Self::Lane => "Automation lane",
         }
+    }
+
+    /// The surfaces this platform shows, in the order their notes are written: nothing
+    /// describes a surface a platform leaves out.
+    pub fn shown_on(platform: Platform) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |surface| match surface {
+            Self::Lane => platform.shows(Shown::Automation),
+            _ => true,
+        })
     }
 
     /// The desktop's table.
@@ -310,7 +322,7 @@ impl Surface {
                         .map(move |&(modifier, key)| KeyNote {
                             modifier,
                             key,
-                            action: speech::app_command_action(command),
+                            action: speech::app_command_action(command, platform),
                         })
                 })
                 .collect(),
@@ -335,6 +347,17 @@ impl Surface {
                     }
                 })
                 .collect(),
+            Self::Lane => LaneCommand::ALL
+                .into_iter()
+                .map(|command| {
+                    let (modifier, key) = command.chord();
+                    KeyNote {
+                        modifier,
+                        key,
+                        action: speech::lane_command_action(command),
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -351,11 +374,13 @@ pub fn sentence(notes: &[KeyNote], command_key: &str) -> String {
 /// An editor's accessible description: its whole table, read once on focus, and the two ways out.
 pub fn editor_description(surface: Surface, command_key: &str, platform: Platform) -> String {
     format!(
-        "{}. {} move between the toolbar, the side panel and the editor; Tab leaves the {}.",
+        "{}. {} move between {}; Tab leaves the {}.",
         sentence(&surface.notes_on(platform), command_key),
         region_chords(platform),
+        speech::regions_listed(platform),
         match surface {
             Surface::Song => "arranger",
+            Surface::Lane => "lane",
             Surface::Roll | Surface::Application => "roll",
         }
     )
@@ -393,8 +418,7 @@ pub fn keyboard_notes(
             .map(|&thing| speech::left_out_name(thing).to_owned())
             .collect(),
     };
-    Surface::ALL
-        .into_iter()
+    Surface::shown_on(platform)
         .map(|surface| NotesSection {
             title: surface.title(),
             lines: surface
@@ -486,6 +510,47 @@ mod tests {
             assert!(
                 SongCommand::from_key(note.key, modifiers_of(note.modifier)).is_some(),
                 "{note:?}"
+            );
+        }
+        for note in Surface::Lane.notes() {
+            assert!(
+                LaneCommand::from_key(note.key, modifiers_of(note.modifier)).is_some(),
+                "{note:?}"
+            );
+        }
+    }
+
+    /// Both platforms, each judged by its own list of what it shows.
+    const PLATFORMS: [Platform; 2] = [Platform::Desktop, Platform::Browser];
+
+    #[test]
+    fn the_lanes_notes_are_written_only_where_the_platform_shows_the_panel() {
+        let title = Surface::Lane.title();
+        for platform in PLATFORMS {
+            assert_eq!(
+                help_text_on("Control", platform, |_| true).contains(title),
+                platform.shows(Shown::Automation),
+                "{platform:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_regions_named_include_the_automation_panel_only_where_the_platform_shows_it() {
+        let panel = "the Automation panel";
+        for platform in PLATFORMS {
+            let shown = platform.shows(Shown::Automation);
+            for surface in [Surface::Roll, Surface::Song] {
+                let description = editor_description(surface, "Control", platform);
+                let without = description
+                    .contains("move between the toolbar, the side panel and the editor;");
+                assert_eq!(description.contains(panel), shown, "{description}");
+                assert_eq!(without, !shown, "{description}");
+            }
+            assert_eq!(
+                help_text_on("Control", platform, |_| true).contains(panel),
+                shown,
+                "{platform:?}"
             );
         }
     }

@@ -35,6 +35,21 @@ pub fn inspection_deadline(machine: Duration, size: u64) -> Duration {
         + Duration::from_secs(size.div_ceil(INSPECT_MEBIBYTES_A_SECOND * 1_048_576))
 }
 
+/// Where the page's render worker script is, with this release in its query so a cache holding
+/// another release's script is never asked for this one. A worker's address is resolved against
+/// the page's document, not against the bundle, so a page that loads its bundle from another
+/// directory names that directory, as an address ending in `/`; a page that names none, or an
+/// empty one, has its bundle beside it. Any other address is refused with the reason, which the
+/// start says.
+pub fn worker_script_address(bundle_base: Option<&str>, identity: &str) -> Result<String, String> {
+    let base = match bundle_base {
+        None | Some("") => "./",
+        Some(base) if base.ends_with('/') => base,
+        Some(base) => return Err(crate::speech::bundle_base_without_slash(base)),
+    };
+    Ok(format!("{base}worker.js?{identity}"))
+}
+
 /// Something the page heard from or about its worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
@@ -309,6 +324,38 @@ mod tests {
         assert_eq!(conversation.hear(ready()), WorkerStep::SendRequest);
         assert_eq!(conversation.hear(WorkerEvent::Started), WorkerStep::Wait);
         conversation
+    }
+
+    #[test]
+    fn a_page_that_names_no_bundle_or_an_empty_one_finds_its_worker_beside_it() {
+        for named in [None, Some("")] {
+            assert_eq!(
+                worker_script_address(named, PAGE).unwrap(),
+                "./worker.js?midi-evil-build-page"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_that_names_its_bundle_finds_its_worker_there() {
+        assert_eq!(
+            worker_script_address(Some("/midi-evil/v1/"), PAGE).unwrap(),
+            "/midi-evil/v1/worker.js?midi-evil-build-page"
+        );
+    }
+
+    #[test]
+    fn a_bundle_named_without_its_slash_is_refused_in_words() {
+        let refused = worker_script_address(Some("/midi-evil/v1"), PAGE).unwrap_err();
+        assert_eq!(
+            refused,
+            "the bundle address the page names, /midi-evil/v1, does not end in a slash"
+        );
+        assert_eq!(
+            crate::speech::start_failure(&refused),
+            "MIDI Evil did not start: the bundle address the page names, /midi-evil/v1, does not \
+             end in a slash"
+        );
     }
 
     #[test]

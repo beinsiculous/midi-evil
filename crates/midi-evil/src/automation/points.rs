@@ -1,284 +1,258 @@
-//! The automation points of a lane: reading them out of a sequence, and adding, moving,
-//! ramping and removing them in order.
+//! The MIDI lanes' adapter: pitch bend, channel and poly aftertouch and one controller's events,
+//! read and written through the lane projection, so a position is never an index into the
+//! sequence's shared lists.
+
+use std::ops::RangeInclusive;
 
 use evil_project::{Aftertouch, ControllerEvent, EventSequence, PitchBend};
 
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
+use crate::lane::projection::{self, LaneEvent};
+use crate::lane::{Join, LaneKind, LanePoint, LanePoints, fit};
+use crate::speech;
 
-use super::{AutomationState, HIT_RADIUS, Lane, Point, point_position};
-
+/// The grid "Ramp to next" puts its points on: a note value of the ramp's division.
 pub(super) fn ramp_grid(ticks_per_quarter: u16, division: u8) -> u64 {
     (u64::from(ticks_per_quarter) * 4 / u64::from(division)).max(1)
 }
 
-pub(super) fn next_point(
-    track: &dyn EventSequence,
-    state: &AutomationState,
-    point: Point,
-) -> Option<Point> {
-    let points = points(track, state);
-    let position = points.iter().position(|candidate| *candidate == point)?;
-    points.get(position + 1).copied()
+/// Which MIDI events a lane edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MidiKind {
+    PitchBend,
+    ChannelAftertouch,
+    PolyAftertouch(u8),
+    Controller(u8),
 }
 
-/// Replace one controller segment with concrete MIDI events so the same ramp
-/// is heard by the native renderer and received by external MIDI instruments.
-pub(super) fn ramp_controller_to_next(
-    track: &mut dyn EventSequence,
-    state: &mut AutomationState,
-    grid_ticks: u64,
-) -> Option<usize> {
-    if state.lane != Lane::Controller || grid_ticks == 0 {
-        return None;
-    }
-    let from = selected_point(track, state)?;
-    let to = next_point(track, state, from)?;
-    if to.tick <= from.tick {
-        return None;
-    }
-
-    let controller = state.controller;
-    let events = track.controllers_mut();
-    events.retain(|event| {
-        event.controller != controller || event.tick <= from.tick || event.tick >= to.tick
-    });
-    let duration = to.tick - from.tick;
-    let delta = i128::from(to.value - from.value);
-    let mut tick = from.tick;
-    let mut inserted = 0;
-    while let Some(next_tick) = tick.checked_add(grid_ticks) {
-        tick = next_tick;
-        if tick >= to.tick {
-            break;
+impl MidiKind {
+    pub(super) fn lane_kind(self) -> LaneKind {
+        match self {
+            Self::PitchBend => LaneKind::PitchBend,
+            Self::ChannelAftertouch => LaneKind::ChannelAftertouch,
+            Self::PolyAftertouch(note) => LaneKind::PolyAftertouch { note },
+            Self::Controller(number) => LaneKind::Controller { number },
         }
-        let numerator = delta * i128::from(tick - from.tick);
-        let rounded = if numerator >= 0 {
-            (numerator + i128::from(duration) / 2) / i128::from(duration)
-        } else {
-            (numerator - i128::from(duration) / 2) / i128::from(duration)
-        };
-        insert_ordered(
-            events,
-            ControllerEvent {
-                tick,
-                controller,
-                value: (i128::from(from.value) + rounded) as u8,
-            },
-            |event| event.tick,
-        );
-        inserted += 1;
-    }
-    state.selected = events.iter().position(|event| {
-        event.controller == controller && event.tick == from.tick && event.value == from.value as u8
-    });
-    Some(inserted)
-}
-
-pub(super) fn points(track: &dyn EventSequence, state: &AutomationState) -> Vec<Point> {
-    match state.lane {
-        Lane::PitchBend => track
-            .pitch_bends()
-            .iter()
-            .enumerate()
-            .map(|(index, event)| Point {
-                index,
-                tick: event.tick,
-                value: i32::from(event.value),
-            })
-            .collect(),
-        Lane::ChannelAftertouch | Lane::PolyAftertouch => track
-            .aftertouch()
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| {
-                event.note
-                    == match state.lane {
-                        Lane::ChannelAftertouch => None,
-                        _ => Some(state.poly_note),
-                    }
-            })
-            .map(|(index, event)| Point {
-                index,
-                tick: event.tick,
-                value: i32::from(event.value),
-            })
-            .collect(),
-        Lane::Controller => track
-            .controllers()
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| event.controller == state.controller)
-            .map(|(index, event)| Point {
-                index,
-                tick: event.tick,
-                value: i32::from(event.value),
-            })
-            .collect(),
-        Lane::Mixer => unreachable!("mixer lanes use the native mixer editor"),
     }
 }
 
-pub(super) fn selected_point(track: &dyn EventSequence, state: &AutomationState) -> Option<Point> {
-    let index = selected_index(track, state)?;
-    points(track, state)
-        .into_iter()
-        .find(|point| point.index == index)
-}
-
-pub(super) fn selected_index(track: &dyn EventSequence, state: &AutomationState) -> Option<usize> {
-    let index = state.selected?;
-    points(track, state)
-        .iter()
-        .any(|point| point.index == index)
-        .then_some(index)
-}
-
-pub(super) fn add_point(
-    track: &mut dyn EventSequence,
-    state: &AutomationState,
-    tick: u64,
-    value: i32,
-) -> usize {
-    let value = clamp_value(state.lane, value);
-    match state.lane {
-        Lane::PitchBend => insert_ordered(
-            track.pitch_bends_mut(),
-            PitchBend {
-                tick,
-                value: value as i16,
-            },
-            |event| event.tick,
-        ),
-        Lane::ChannelAftertouch | Lane::PolyAftertouch => insert_ordered(
-            track.aftertouch_mut(),
-            Aftertouch {
-                tick,
-                note: (state.lane == Lane::PolyAftertouch).then_some(state.poly_note),
-                value: value as u8,
-            },
-            |event| event.tick,
-        ),
-        Lane::Controller => insert_ordered(
-            track.controllers_mut(),
-            ControllerEvent {
-                tick,
-                controller: state.controller,
-                value: value as u8,
-            },
-            |event| event.tick,
-        ),
-        Lane::Mixer => unreachable!("mixer lanes use the native mixer editor"),
+impl LaneEvent for PitchBend {
+    fn tick(&self) -> u64 {
+        self.tick
     }
-}
-
-pub(super) fn update_point(
-    track: &mut dyn EventSequence,
-    state: &AutomationState,
-    index: usize,
-    tick: u64,
-    value: i32,
-) -> Option<usize> {
-    if selected_index(track, state) != Some(index) {
-        return None;
+    fn value(&self) -> f64 {
+        f64::from(self.value)
     }
-    let value = clamp_value(state.lane, value);
-    match state.lane {
-        Lane::PitchBend => update_ordered(
-            track.pitch_bends_mut(),
-            index,
-            |event| event.tick,
-            |event| {
-                event.tick = tick;
-                event.value = value as i16;
-            },
-        ),
-        Lane::ChannelAftertouch | Lane::PolyAftertouch => update_ordered(
-            track.aftertouch_mut(),
-            index,
-            |event| event.tick,
-            |event| {
-                event.tick = tick;
-                event.value = value as u8;
-            },
-        ),
-        Lane::Controller => update_ordered(
-            track.controllers_mut(),
-            index,
-            |event| event.tick,
-            |event| {
-                event.tick = tick;
-                event.value = value as u8;
-            },
-        ),
-        Lane::Mixer => unreachable!("mixer lanes use the native mixer editor"),
-    }
-}
-
-pub(super) fn remove_selected(track: &mut dyn EventSequence, state: &mut AutomationState) -> bool {
-    let Some(index) = selected_index(track, state) else {
-        state.clear_selection();
-        return false;
-    };
-    match state.lane {
-        Lane::PitchBend => {
-            track.pitch_bends_mut().remove(index);
+    fn placed(self, tick: u64, value: f64) -> Self {
+        Self {
+            tick,
+            value: value as i16,
         }
-        Lane::ChannelAftertouch | Lane::PolyAftertouch => {
-            track.aftertouch_mut().remove(index);
+    }
+}
+
+impl LaneEvent for Aftertouch {
+    fn tick(&self) -> u64 {
+        self.tick
+    }
+    fn value(&self) -> f64 {
+        f64::from(self.value)
+    }
+    fn placed(self, tick: u64, value: f64) -> Self {
+        Self {
+            tick,
+            value: value as u8,
+            ..self
         }
-        Lane::Controller => {
-            track.controllers_mut().remove(index);
+    }
+}
+
+impl LaneEvent for ControllerEvent {
+    fn tick(&self) -> u64 {
+        self.tick
+    }
+    fn value(&self) -> f64 {
+        f64::from(self.value)
+    }
+    fn placed(self, tick: u64, value: f64) -> Self {
+        Self {
+            tick,
+            value: value as u8,
+            ..self
         }
-        Lane::Mixer => unreachable!("mixer lanes use the native mixer editor"),
-    }
-    state.clear_selection();
-    true
-}
-
-pub(crate) fn insert_ordered<T>(events: &mut Vec<T>, event: T, tick: fn(&T) -> u64) -> usize {
-    let index = events.partition_point(|existing| tick(existing) <= tick(&event));
-    events.insert(index, event);
-    index
-}
-
-pub(crate) fn update_ordered<T: Copy>(
-    events: &mut Vec<T>,
-    index: usize,
-    tick: fn(&T) -> u64,
-    update: impl FnOnce(&mut T),
-) -> Option<usize> {
-    if index >= events.len() {
-        return None;
-    }
-    let mut event = events.remove(index);
-    update(&mut event);
-    Some(insert_ordered(events, event, tick))
-}
-
-pub(super) fn clamp_value(lane: Lane, value: i32) -> i32 {
-    match lane {
-        Lane::PitchBend => value.clamp(-8192, 8191),
-        _ => value.clamp(0, 127),
     }
 }
 
-pub(super) fn point_at(
-    points: &[Point],
-    position: Pos2,
-    rect: Rect,
-    pixels_per_tick: f32,
-    lane: Lane,
-) -> Option<Point> {
-    points
-        .iter()
-        .filter(|point| {
-            position.distance(point_position(**point, rect, pixels_per_tick, lane)) <= HIT_RADIUS
-        })
-        .min_by(|a, b| {
-            let a_distance = position.distance(point_position(**a, rect, pixels_per_tick, lane));
-            let b_distance = position.distance(point_position(**b, rect, pixels_per_tick, lane));
-            a_distance.total_cmp(&b_distance)
-        })
-        .copied()
+/// One MIDI lane over the sequence it is in.
+pub(super) struct MidiLane<'a> {
+    sequence: &'a mut dyn EventSequence,
+    kind: MidiKind,
+}
+
+impl<'a> MidiLane<'a> {
+    pub(super) fn new(sequence: &'a mut dyn EventSequence, kind: MidiKind) -> Self {
+        Self { sequence, kind }
+    }
+}
+
+fn channel_pressure(event: &Aftertouch) -> bool {
+    event.note.is_none()
+}
+
+impl LanePoints for MidiLane<'_> {
+    fn points(&self) -> Vec<LanePoint> {
+        match self.kind {
+            MidiKind::PitchBend => projection::points(self.sequence.pitch_bends(), |_| true),
+            MidiKind::ChannelAftertouch => {
+                projection::points(self.sequence.aftertouch(), channel_pressure)
+            }
+            MidiKind::PolyAftertouch(note) => {
+                projection::points(self.sequence.aftertouch(), |event| event.note == Some(note))
+            }
+            MidiKind::Controller(number) => {
+                projection::points(self.sequence.controllers(), |event| {
+                    event.controller == number
+                })
+            }
+        }
+    }
+
+    fn insert(&mut self, tick: u64, value: f64) -> usize {
+        let value = fit(value, self.range(), true);
+        match self.kind {
+            MidiKind::PitchBend => projection::insert(
+                self.sequence.pitch_bends_mut(),
+                |_| true,
+                PitchBend {
+                    tick,
+                    value: value as i16,
+                },
+            ),
+            MidiKind::ChannelAftertouch => projection::insert(
+                self.sequence.aftertouch_mut(),
+                channel_pressure,
+                Aftertouch {
+                    tick,
+                    note: None,
+                    value: value as u8,
+                },
+            ),
+            MidiKind::PolyAftertouch(note) => projection::insert(
+                self.sequence.aftertouch_mut(),
+                |event| event.note == Some(note),
+                Aftertouch {
+                    tick,
+                    note: Some(note),
+                    value: value as u8,
+                },
+            ),
+            MidiKind::Controller(number) => projection::insert(
+                self.sequence.controllers_mut(),
+                |event| event.controller == number,
+                ControllerEvent {
+                    tick,
+                    controller: number,
+                    value: value as u8,
+                },
+            ),
+        }
+    }
+
+    fn replace(&mut self, position: usize, tick: u64, value: f64) -> usize {
+        let value = fit(value, self.range(), true);
+        match self.kind {
+            MidiKind::PitchBend => projection::replace(
+                self.sequence.pitch_bends_mut(),
+                |_| true,
+                position,
+                tick,
+                value,
+            ),
+            MidiKind::ChannelAftertouch => projection::replace(
+                self.sequence.aftertouch_mut(),
+                channel_pressure,
+                position,
+                tick,
+                value,
+            ),
+            MidiKind::PolyAftertouch(note) => projection::replace(
+                self.sequence.aftertouch_mut(),
+                |event| event.note == Some(note),
+                position,
+                tick,
+                value,
+            ),
+            MidiKind::Controller(number) => projection::replace(
+                self.sequence.controllers_mut(),
+                |event| event.controller == number,
+                position,
+                tick,
+                value,
+            ),
+        }
+    }
+
+    fn remove(&mut self, position: usize) {
+        match self.kind {
+            MidiKind::PitchBend => {
+                projection::remove(self.sequence.pitch_bends_mut(), |_| true, position)
+            }
+            MidiKind::ChannelAftertouch => {
+                projection::remove(self.sequence.aftertouch_mut(), channel_pressure, position)
+            }
+            MidiKind::PolyAftertouch(note) => projection::remove(
+                self.sequence.aftertouch_mut(),
+                |event| event.note == Some(note),
+                position,
+            ),
+            MidiKind::Controller(number) => projection::remove(
+                self.sequence.controllers_mut(),
+                |event| event.controller == number,
+                position,
+            ),
+        }
+    }
+
+    fn range(&self) -> RangeInclusive<f64> {
+        match self.kind {
+            MidiKind::PitchBend => -8192.0..=8191.0,
+            _ => 0.0..=127.0,
+        }
+    }
+
+    fn step(&self) -> f64 {
+        match self.kind {
+            MidiKind::PitchBend => 128.0,
+            _ => 1.0,
+        }
+    }
+
+    fn large_step(&self) -> f64 {
+        match self.kind {
+            MidiKind::PitchBend => 1_024.0,
+            _ => 16.0,
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        true
+    }
+
+    fn resting_value(&self) -> f64 {
+        0.0
+    }
+
+    fn joined_by(&self) -> Join {
+        Join::Stepped
+    }
+
+    fn value_words(&self, value: f64) -> String {
+        match self.kind {
+            MidiKind::PitchBend => speech::bend_words(value),
+            _ => speech::lane_value_words(value, 0),
+        }
+    }
+
+    fn centre(&self) -> Option<f64> {
+        (self.kind == MidiKind::PitchBend).then_some(0.0)
+    }
 }

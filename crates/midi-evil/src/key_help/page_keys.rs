@@ -106,8 +106,7 @@ impl KeyTable {
             .filter(|command| command.held_only_while_focused() && focus != Focus::Roll)
             .map(RollCommand::chord)
             .collect();
-        let mut chords: Vec<_> = Surface::ALL
-            .into_iter()
+        let mut chords: Vec<_> = Surface::shown_on(platform)
             .flat_map(|surface| surface.notes_on(platform))
             .filter(|note| !left_to_the_browser.contains(&(note.modifier, note.key)))
             .map(|note| (Held::of(note.modifier), note.key))

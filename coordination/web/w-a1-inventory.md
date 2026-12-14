@@ -261,7 +261,7 @@ once.
 | A — announced, with a row or a test | 68 |
 | H — opens a held-back surface | 9 |
 | S — a named standard control | 40 |
-| F — failing | 5 |
+| F — failing | 5 at W-A1; 0 in the browser build since W6 (below) |
 
 ## Every failing line
 
@@ -283,3 +283,9 @@ once.
 Lines 2, 4 and 5 were announced and lacked only mechanical evidence past their dialog; W1's
 scripted dialogs gave it, so each is **A** and keeps its number here. Three failing items, five
 failing table lines (item 6 is three).
+
+**Closed with W6, 2026-12-08.** Item 1 is **A** since W3. Items 3 and 6 by Jesse's rulings of
+2026-12-07: the side panel's width handle is out of the Tab order in the web build, and moving
+a window by its title bar is accepted, in writing, as pointer-only — no window has to be moved
+to be used. Both are on the page's desktop-only list. `w-a2-inventory.md` counts no failing line
+in the browser build, and the whole web gate held on it.

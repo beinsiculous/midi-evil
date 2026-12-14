@@ -34,6 +34,8 @@ mod keyboard_model_tests;
 mod keyboard_page;
 mod keys;
 #[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
 mod load_files_elsewhere_tests;
 #[cfg(test)]
 mod midi_input_tests;
@@ -907,7 +909,13 @@ impl StudioApp {
         let PendingRender::Preview { end_tick, .. } = action else {
             return false;
         };
-        platform.renders_too_much(&self.project, self.sound_files_judged(), *end_tick, 0)
+        platform.renders_too_much(
+            &self.project,
+            self.sound_files_judged(),
+            *end_tick,
+            0,
+            self.work_judged(),
+        )
     }
 
     /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
@@ -925,6 +933,7 @@ impl StudioApp {
             self.sound_files_judged(),
             end_tick,
             request_bytes,
+            self.work_judged(),
         )
     }
 
@@ -1701,17 +1710,21 @@ impl eframe::App for StudioApp {
             root.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
+        // Set again as the lane is drawn.
+        self.automation.editor.drawn = false;
         if self.view() == View::Notes {
             self.note_inspector(root);
-            if self.show_automation {
-                self.automation_panel(root);
-            }
+            self.automation_panel(root);
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
-            .show(root, |ui| {
-                regions::group(ui, Region::Editor, |ui| self.editor(ui));
-            });
+        // Under an id of its own: a panel shown or hidden above would otherwise shift every id
+        // the editor's controls are given, and the control that showed it would lose the focus.
+        root.scope_builder(egui::UiBuilder::new().id(egui::Id::new("editor")), |root| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
+                .show(root, |ui| {
+                    regions::group(ui, Region::Editor, |ui| self.editor(ui));
+                });
+        });
         self.sync_sound_drafts();
         self.about_window(root.ctx());
         self.sound_browser(root.ctx());
@@ -1729,6 +1742,7 @@ impl eframe::App for StudioApp {
             widget.is_some_and(|widget| root.ctx().memory(|memory| memory.has_focus(widget)))
         };
         self.roll.had_focus = has_focus(self.roll.widget_id);
+        self.automation.editor.had_focus = has_focus(self.automation.editor.widget_id);
         self.song.had_focus = has_focus(self.song.widget_id);
         let parameter_was_held = self.parameter_gesture.is_some();
         self.parameter_gesture = crate::controls::project_gesture(root.ctx());

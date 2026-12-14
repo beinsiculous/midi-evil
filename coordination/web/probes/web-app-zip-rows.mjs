@@ -1266,4 +1266,4 @@ const ROWS = {
 export const ZIP_ROWS = ROWS;
 
 // What the sounds group's rows share with these.
-export { readZip, sentence as zipSentence, untilWaitedFor, wavProblem, zipByDownload, zipCommand };
+export { expectRefusedBeforeAPlace, readZip, sentence as zipSentence, untilWaitedFor, wavProblem, zipByDownload, zipCommand };

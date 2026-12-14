@@ -80,7 +80,7 @@ fn every_tracked_project_starts_the_workstation_from_its_text_with_no_file_behin
         );
         opened += 1;
     }
-    assert_eq!(opened, 21);
+    assert_eq!(opened, 28);
     let creation = eframe::CreationContext::_new_kittest(egui::Context::default());
     let dialogs = Box::new(super::test_harness::ScriptedDialogs::default());
     let output = Box::new(crate::preview::DesktopPreviewOutput);

@@ -92,6 +92,10 @@ async function answer(request) {
   }
   // The gate's build alone exports this, for the control whose files are never compared.
   module.set_crc_uncompared?.(request.crcUncompared === true);
+  // And these, for the controls whose inspected tail is the stored envelope's and whose kept
+  // voices are unbounded.
+  module.set_tail_from_the_stored_envelope?.(request.tailFromTheStoredEnvelope === true);
+  module.set_kept_voices_unbounded?.(request.keptVoicesUnbounded === true);
   const opened = request.zip ? await openZip(request.zip, zipStandIn(request)) : null;
   let answered;
   try {

@@ -286,7 +286,7 @@ pub struct Edited {
 
 impl Edited {
     /// An edit that leaves one note selected, or none.
-    fn new(cursor: Option<usize>, outcome: Outcome) -> Self {
+    pub fn new(cursor: Option<usize>, outcome: Outcome) -> Self {
         Self::selecting(Selection::of_cursor(cursor), outcome)
     }
 

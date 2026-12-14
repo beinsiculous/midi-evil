@@ -140,6 +140,27 @@ fn crc_compared() -> bool {
     true
 }
 
+/// The gate's negative control that answers a patch's tail as its stored envelope's release alone.
+#[cfg(feature = "gate")]
+static TAIL_FROM_THE_STORED_ENVELOPE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Has the next inspections answer a patch's tail as its stored envelope's release alone, without
+/// its performance routes and its delay, or as `Patch::tail_seconds` finds it again.
+#[cfg(feature = "gate")]
+pub fn answer_tails_from_the_stored_envelope(stored_alone: bool) {
+    TAIL_FROM_THE_STORED_ENVELOPE.store(stored_alone, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A patch's tail as an inspection answers it.
+fn inspected_tail_seconds(patch: &evil_synth::Patch) -> f64 {
+    #[cfg(feature = "gate")]
+    if TAIL_FROM_THE_STORED_ENVELOPE.load(std::sync::atomic::Ordering::Relaxed) {
+        return f64::from(patch.envelope.release_seconds);
+    }
+    patch.tail_seconds()
+}
+
 /// The files given, as the sources a render or an export reads, each file's bytes held once
 /// under every reference it serves; or the place of the first file whose bytes' CRC-32 is not
 /// the one its inspection counted, found before anything is parsed.
@@ -177,7 +198,7 @@ fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
     sources.insert(kind, reference, bytes);
     let loaded = match kind {
         SourceKind::Patch => evil_render::load_patch(reference, &sources).map(|patch| {
-            let tail_seconds = patch.tail_seconds();
+            let tail_seconds = inspected_tail_seconds(&patch);
             (
                 patch.name,
                 patch.midi_program,

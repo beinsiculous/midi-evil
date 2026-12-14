@@ -2,28 +2,29 @@
 // keys-and-bridge group was owed. All of them run on the visitor's bundle: what a visitor gets is
 // what they judge. web-app-probe.mjs runs them.
 
+import { playAndHear } from "./web-app-playing-rows.mjs";
 import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // What the browser build leaves out, as the desktop names each on its control, and the stops only
 // a pointer could drag. A current element beginning with any of these is a removed thing reached.
 const LEFT_OUT = [
   "MIXER", "SYNTH", "KEYBOARD", "PADS", "Add a Maxwell drum-kit track", "Open Evil Synth",
-  "Open Pads", "Samples", "Modulation", "Mixer & FX", "Automation",
+  "Open Pads", "Samples", "Modulation", "Mixer & FX",
   "Relink MIDI…",
 ];
-const DRAGGED_ONLY = ["title bar", "Side panel width"];
+const DRAGGED_ONLY = ["title bar", "Side panel width", "Automation panel height"];
 
 // What the page's desktop-only list must name: one line for each thing the browser leaves out.
 const DESKTOP_ONLY = [
-  "The Mixer", "The Synth view", "The Keyboard view", "The Pads view", "automation lanes",
+  "The Mixer", "The Synth view", "The Keyboard view", "The Pads view",
   "Relinking the MIDI file", "Moving a window by its title bar",
-  "Resizing the side panel",
+  "Resizing the side panel or the Automation panel",
 ];
 // What the desktop-only list named before the browser showed it.
 const NOW_SHOWN = [
   "Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row",
   "Recovering a rhythm from a WAV file", "Rendering track stems and arrangement parts",
-  "Loading sound files",
+  "Loading sound files", "automation lanes",
 ];
 // Every chord of the browser's table. None is refused: Space and B play in the browser too.
 const BROWSER_CHORDS = [
@@ -53,6 +54,35 @@ function walk(probe, where, seen) {
   });
 }
 
+// The application's page with its head given `meta`, served at `address`, and its module script
+// importing the application from `application` when that is named.
+function servedWith(probe, address, meta, application = null) {
+  return (page) =>
+    page.route(address, async (route) => {
+      const response = await route.fetch({ url: probe.settings.url });
+      let html = (await response.text()).replace("</head>", `${meta}\n</head>`);
+      if (application) html = html.replace('import init from "./evil_web.js";', `import init from "${application}";`);
+      await route.fulfill({ response, body: html });
+    });
+}
+
+// From a new project, a note in the roll and Space: heard, and every worker the page started is
+// at `expected`'s directory.
+async function playedWithWorkersFrom(probe, workers, expected, where) {
+  await newProjectFromTheMenu(probe);
+  await probe.pressUntil("Alt+PageDown", "Song,");
+  await probe.press("Enter", "Enter, into the roll");
+  await probe.press("Enter", "Enter, a note");
+  await playAndHear(probe, `Space, to play, ${where}`);
+  probe.log(`    ${where}: workers ${JSON.stringify(workers)}`);
+  // Firefox names a worker by the address as it was written, Chromium by the one it resolved.
+  const render = workers
+    .map((url) => new URL(url, probe.page.url()).href)
+    .filter((url) => new URL(url).pathname.endsWith("/worker.js"));
+  probe.check(render.length > 0, `${where}: Play started no worker`);
+  for (const url of render) probe.check(url.startsWith(expected), `${where}: the worker was started from ${url}, not from ${expected}`);
+}
+
 export const PAGE_ROWS = {
   "click-from-outside": {
     group: "keys-and-bridge",
@@ -80,7 +110,7 @@ export const PAGE_ROWS = {
   "absence-walk": {
     group: "absence",
     deadlineSeconds: 150,
-    title: "a walk by Tab through every stop of the Song and Notes views, each menu and each window never reaches a removed thing",
+    title: "a walk by Tab through every stop of the Song and Notes views, the Automation panel, each menu and each window never reaches a removed thing",
     async run(probe) {
       const seen = [];
       await enterTheEditor(probe);
@@ -94,6 +124,9 @@ export const PAGE_ROWS = {
       await probe.press("Enter");
       await probe.press("Enter", "Enter, a note");
       await walk(probe, "the Notes view, a note under the cursor", seen);
+      await probe.pressUntil("Tab", "Automation, toggle button", 150);
+      await probe.press("Enter", "Enter on the Notes view's Automation toggle");
+      await walk(probe, "the Notes view with the Automation panel", seen);
       for (const menu of ["Project", "+ Track", "Track actions"]) {
         await probe.pressUntil("Tab", `${menu}, button`, 150);
         await probe.press("Enter");
@@ -107,7 +140,7 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Sound: ", 150);
       await probe.press("Enter");
       await walk(probe, "the Keyboard notes and the Sound library windows", seen);
-      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…"]) {
+      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend"]) {
         probe.check(seen.some((text) => text.startsWith(present)), `the walk never reached ${present}, which must be there`);
       }
     },
@@ -193,7 +226,8 @@ export const PAGE_ROWS = {
       probe.check(!page.text.includes("MIDI input from a device"), "the desktop-only list still names the MIDI input, which the browser shows");
       for (const shown of NOW_SHOWN) probe.check(!page.text.includes(shown), `the desktop-only list still names ${JSON.stringify(shown)}, which the browser shows`);
       probe.check(page.text.includes("Chromium and Firefox"), "the notes do not say which browsers the page was tested in");
-      probe.check(page.text.includes("a Mac's own shortcuts are not designed yet"), "the notes do not say a Mac's shortcuts are not designed");
+      probe.check(page.text.includes("a Mac’s own shortcuts are not designed yet"), "the notes do not say a Mac’s shortcuts are not designed");
+      probe.check(!/\w'\w/.test(page.text), "the page's text holds a straight apostrophe, which a site's prose refuses");
     },
   },
 
@@ -289,6 +323,58 @@ export const PAGE_ROWS = {
           probe.check(layout.floor === floors["100%"] || width !== 1366, `${where}: the canvas's least height is ${layout.floor} at this text size and ${floors["100%"]} at the page's`);
         }
       }
+    },
+  },
+
+  "bundle-base-from-the-meta": {
+    group: "page",
+    deadlineSeconds: 150,
+    title: "the bundle's address from the page's midi-evil-bundle meta: none and an empty one start the worker beside the page; one naming the bundle from a page elsewhere starts it there; one without its slash fails the start, in words, once",
+    opens: false,
+    async run(probe) {
+      const bundle = new URL("./", probe.settings.url).href;
+      for (const [where, meta] of [["no meta", ""], ["an empty meta", '<meta name="midi-evil-bundle" content="">']]) {
+        const workers = [];
+        await probe.open(probe.settings.url, {
+          before: async (page) => {
+            page.on("worker", (worker) => workers.push(worker.url()));
+            await servedWith(probe, probe.settings.url, meta)(page);
+          },
+        });
+        await playedWithWorkersFrom(probe, workers, bundle, where);
+      }
+      // A page in a directory of its own, naming the bundle's, beside which nothing is served.
+      const bundlePath = new URL(bundle).pathname;
+      const elsewhere = new URL("../elsewhere/index.html", bundle).href;
+      const workers = [];
+      await probe.open(elsewhere, {
+        before: async (page) => {
+          page.on("worker", (worker) => workers.push(worker.url()));
+          await servedWith(probe, elsewhere, `<meta name="midi-evil-bundle" content="${bundlePath}">`, `${bundlePath}evil_web.js`)(page);
+        },
+      });
+      await playedWithWorkersFrom(probe, workers, bundle, "a page elsewhere naming the bundle");
+      // The bundle named without its slash.
+      const unslashed = bundlePath.replace(/\/$/, "");
+      await probe.open(probe.settings.url, {
+        waitForEditor: false,
+        before: servedWith(probe, probe.settings.url, `<meta name="midi-evil-bundle" content="${unslashed}">`),
+      });
+      await probe.page.waitForFunction(() => document.getElementById("midi-evil-canvas").dataset.start !== "loading", null, { timeout: 60000 });
+      await probe.settle(200);
+      const failed = await probe.read();
+      const sentence = `MIDI Evil did not start: the bundle address the page names, ${unslashed}, does not end in a slash`;
+      probe.check(failed.current === sentence, `the bundle named without its slash: the current element says ${JSON.stringify(failed.current)}`);
+      probe.expectWrites(failed, [sentence], "the bundle named without its slash");
+      const shown = await probe.page.evaluate(() =>
+        ["midi-evil-canvas", "midi-evil-enter-first", "midi-evil-enter-last", "midi-evil-leave"].filter((id) => !document.getElementById(id).hidden),
+      );
+      probe.check(shown.length === 0, `the bundle named without its slash: ${shown.join(", ")} still shown`);
+      probe.check(await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.start) === "failed", "the bundle named without its slash: the start is not failed");
+      // The failure reaches the console as well, as every failure to start does; it is this row's.
+      const logged = probe.errors.filter((error) => error.includes(sentence));
+      probe.check(logged.length === 1, `the bundle named without its slash: the console logged the failure ${logged.length} times, not once`);
+      probe.errors = probe.errors.filter((error) => !error.includes(sentence));
     },
   },
 

@@ -14,6 +14,17 @@ pub struct Shell {
     shared: Rc<Shared>,
     /// Tab's first and last stops as the last frame made them, for focus arriving from the page.
     stops: (Option<egui::Id>, Option<egui::Id>),
+    /// Where the start stands once the editor's first frame is up.
+    start: Start,
+}
+
+/// The start as the frames see it: none is up yet, the first is and the page was told, or the
+/// page gave the start up before the first was, and the editor runs no frame behind it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Awaited,
+    Up,
+    GivenUp,
 }
 
 impl Shell {
@@ -23,6 +34,7 @@ impl Shell {
             bridge,
             shared,
             stops: (None, None),
+            start: Start::Awaited,
         }
     }
 
@@ -56,6 +68,12 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.start == Start::Awaited && crate::start::given_up(self.bridge.canvas()) {
+            self.start = Start::GivenUp;
+        }
+        if self.start == Start::GivenUp {
+            return;
+        }
         let context = root.ctx().clone();
         let entering = self.shared.entering.take();
         let target = match entering {
@@ -77,6 +95,13 @@ impl eframe::App for Shell {
         self.stops = (spoken.first_stop, spoken.last_stop);
         self.shared.frame_finished(&spoken);
         self.publish(&spoken, entering.is_some());
+        if self.start == Start::Awaited {
+            self.start = if crate::start::mark_started(self.bridge.canvas()) {
+                Start::Up
+            } else {
+                Start::GivenUp
+            };
+        }
         #[cfg(feature = "gate")]
         crate::gate::each_frame(&mut self.bridge, &self.app, &context);
     }

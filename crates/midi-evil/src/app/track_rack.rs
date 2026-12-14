@@ -13,7 +13,7 @@ impl StudioApp {
             .default_size(252.0)
             .min_size(225.0)
             .max_size(340.0)
-            .resizable(platform::shows(ui.ctx(), Shown::ResizingTheSidePanel))
+            .resizable(platform::shows(ui.ctx(), Shown::ResizingPanels))
             .frame(theme::panel())
             .show(ui, |ui| {
                 regions::group(ui, Region::SidePanel, |ui| self.track_rack(ui));
@@ -280,9 +280,11 @@ impl StudioApp {
         if to_mixer {
             self.select_view(View::Mixer);
         }
+        // The button changes the view under the focus, which stays on it: said, or nothing is.
         if to_lanes {
             self.select_view(View::Notes);
             self.show_automation = true;
+            self.report(crate::speech::AUTOMATION_PANEL_SHOWN);
         }
         if let Some(page) = synth_page {
             self.select_view(View::Synth);

@@ -227,6 +227,22 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 99 | W6 draft 1 (plan) | deepseek | 13 | 12 | 1 | 0 | the gate's rows re-aimed at the site read a 404 as no marker found | a stale shell: the second copy was removed rather than checked |
 | 99 | W6 draft 1 (plan) | gemini | 9 | 9 | 0 | 0 | the fragment's contract contradicted itself: an attribute inside a cut that had to stay byte for byte | shipped claims committed before the sitting |
 | 100 | W6 draft 2, the last look (plan) | codex | 3 | 3 | 0 | 0 | a start that finishes after the loader's deadline runs behind the failure screen | the site's bundle not bound to the tree the gate froze |
+| 101 | W6 code, two repositories | codex | 4 | 4 | 0 | 0 | a tab opened in the background draws no frame, so the loader's deadline declared a healthy start failed | a reservation manifest that cannot be read counted as not reserved |
+| 101 | W6 code, two repositories | deepseek | 5 | 4 | 0 | 1 | the page group now plays and was not preflighted for the tap | rebutted: Firefox's own console line for a refused import, which the run in Firefox did not show |
+| 101 | W6 code, two repositories | gemini | 3 | 3 | 0 | 0 | the loader returned silently when the page named no bundle | the shell test tripping on a staging directory |
+| 102 | the five owed gate rows (code) | deepseek | 4 | 2 | 0 | 2 | a row's title gave its control's margin as a hundredth where it is a fiftieth | rebutted: a control predicted to trap the worker, and a wait predicted too short, both against a run that had measured them |
+| 102 | the five owed gate rows (code) | gemini | 0 | 0 | 0 | 0 | none; its tools were blocked and it read only the diff | — |
+| 103 | the Automation panel, draft 1 (plan) | codex | 5 | 5 | 0 | 0 | a value edit that removes and re-adds an event reorders the events sharing its tick, which breaks an RPN's sequence on export | a selection with no control equivalent to the pointer's |
+| 103 | the Automation panel, draft 1 (plan) | deepseek | 16 | 16 | 0 | 0 | undo taken before a lane key in one frame leaves the cursor on an event that is gone | the lane's cursor lost across undo, which draft 1 had refused |
+| 104 | the Automation panel, draft 2 (plan) | codex | 2 | 2 | 0 | 0 | a position in tick order is not the nth stored event when the stored list is unsorted | a button's command silent with the canvas unfocused |
+| 104 | the Automation panel, draft 2 (plan) | deepseek | 7 | 7 | 0 | 0 | adding a tick step overflows at the top of the range | its file arrived without its first four findings: print mode kept only the final message, so it was asked again |
+| 105 | the Automation panel, draft 3 (plan) | deepseek | 8 | 8 | 0 | 0 | the undo snapshot stored a cursor that had not been reconciled | Add could write a point at or after a pattern's length |
+| 106 | the Automation panel, A-1 (code) | codex | 2 | 1 | 1 | 0 | the status named the mixer parameter remembered, not the lane resolved | refuted: "does not compile", of a diff the planner sent in two halves |
+| 106 | the Automation panel, A-1 (code) | deepseek | 8 | 6 | 2 | 0 | a hidden panel's lane takes a key for one frame | refuted twice the same way; the planner's lesson again is to send the whole diff |
+| 107 | the Automation panel, A-1, the whole diff (code) | codex | 1 | 1 | 0 | 0 | a held key's undo entry survives focus moving to another editor | — |
+| 108 | the Automation panel, A-2, two repositories (code) | codex | 0 | 0 | 0 | 0 | none; a static read from the base checkout, its sandbox would not start in a worktree outside the working set | — |
+| 108 | the Automation panel, A-2, two repositories (code) | deepseek | 3 | 3 | 0 | 0 | Start composing still named three regions after the fourth arrived, and a gate row pinned the wrong sentence | a frame row that judged frames after the key's release and passed Firefox by 3 ms |
+| 109 | the Automation panel, A-2, the final whole diff (code) | codex | 0 | 0 | 0 | 0 | none | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

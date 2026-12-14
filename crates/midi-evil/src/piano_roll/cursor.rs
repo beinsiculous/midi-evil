@@ -21,6 +21,13 @@ pub struct SequenceContext {
     pub pattern: Option<usize>,
 }
 
+impl SequenceContext {
+    /// The same document, track and part, whatever pattern the part now plays.
+    pub fn is_the_same_part(self, other: Self) -> bool {
+        self.document == other.document && self.track == other.track && self.part == other.part
+    }
+}
+
 /// What reconciling the selection with the notes found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reconciled {
@@ -93,10 +100,9 @@ impl CursorKeeper {
         let result = match (self.kept.take(), &self.seen) {
             (None, _) => Reconciled::Unchanged,
             (Some((kept_context, _)), _) if kept_context != context => {
-                let same_place = kept_context.document == context.document
-                    && kept_context.track == context.track
-                    && kept_context.part == context.part;
-                if same_place {
+                // Another pattern under the same part — an arranger command made it unique — is
+                // not the person's choice; another track, part or document is.
+                if kept_context.is_the_same_part(context) {
                     Reconciled::Reset
                 } else {
                     Reconciled::Unchanged

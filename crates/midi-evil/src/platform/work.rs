@@ -319,7 +319,7 @@ mod tests {
     use evil_project::{Instrument, Note, Part, Pattern, Project, Track};
 
     use super::*;
-    use crate::platform::{NoSoundFiles, Platform, ZipEstimate};
+    use crate::platform::{NoSoundFiles, Platform, WorkBroken, ZipEstimate};
     use crate::render_elsewhere::ZipBatch;
 
     fn note(start_tick: u64, duration_ticks: u64) -> Note {
@@ -435,20 +435,27 @@ mod tests {
         let browser = Platform::Browser;
         assert_eq!(
             reads_of(&|| {
-                browser.renders_too_much(&project, &NoSoundFiles, None, 0);
+                browser.renders_too_much(&project, &NoSoundFiles, None, 0, Default::default());
             }),
             1
         );
         assert_eq!(
             reads_of(&|| {
-                browser.wav_renders_too_much(&project, &NoSoundFiles, 0, None, 0);
+                browser.wav_renders_too_much(
+                    &project,
+                    &NoSoundFiles,
+                    0,
+                    None,
+                    0,
+                    Default::default(),
+                );
             }),
             1
         );
         // An export's judge counts each pattern's events by its lengths and reads none.
         assert_eq!(
             reads_of(&|| {
-                browser.exports_too_much(&project, 0);
+                browser.exports_too_much(&project, 0, Default::default());
             }),
             0
         );
@@ -467,11 +474,72 @@ mod tests {
         let at = parts_of(vec![note(0, 1)], 1, 1, RENDER_LIMIT_EVENTS);
         let over = parts_of(vec![note(0, 1)], 1, 1, RENDER_LIMIT_EVENTS + 1);
         let browser = Platform::Browser;
-        assert!(!browser.exports_too_much(&at, 0));
-        assert!(browser.exports_too_much(&over, 0));
-        assert!(browser.renders_too_much(&over, &NoSoundFiles, None, 0));
-        assert!(browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0));
-        assert!(!Platform::Desktop.renders_too_much(&over, &NoSoundFiles, None, 0));
-        assert!(!Platform::Desktop.exports_too_much(&over, 0));
+        assert!(!browser.exports_too_much(&at, 0, Default::default()));
+        assert!(browser.exports_too_much(&over, 0, Default::default()));
+        assert!(browser.renders_too_much(&over, &NoSoundFiles, None, 0, Default::default()));
+        assert!(browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0, Default::default()));
+        assert!(!Platform::Desktop.renders_too_much(
+            &over,
+            &NoSoundFiles,
+            None,
+            0,
+            Default::default()
+        ));
+        assert!(!Platform::Desktop.exports_too_much(&over, 0, Default::default()));
+    }
+
+    /// One track repeating a one-tick pattern of a hundred notes `repeats` times, beside a note
+    /// a beat of its own for `beats` beats: the browser gate's shape of laid-out work.
+    fn a_hundred_notes_repeated(repeats: u64, beats: u64) -> Project {
+        let mut project = parts_of(vec![note(0, 1); 100], 1, 1, repeats);
+        project.tracks[0].notes = (0..beats).map(|beat| note(beat * 480, 480)).collect();
+        project
+    }
+
+    #[test]
+    fn a_hundred_notes_on_forty_thousand_repeats_are_admitted_and_an_event_more_is_refused() {
+        let browser = Platform::Browser;
+        let at = a_hundred_notes_repeated(40_000, 0);
+        assert_eq!(expanded_event_count(&at, None, false), RENDER_LIMIT_EVENTS);
+        assert!(!browser.renders_too_much(&at, &NoSoundFiles, None, 0, Default::default()));
+        assert!(!browser.wav_renders_too_much(&at, &NoSoundFiles, 0, None, 0, Default::default()));
+        let over = a_hundred_notes_repeated(40_000, 1);
+        let uncounted = WorkBroken {
+            uncounted: true,
+            ..WorkBroken::default()
+        };
+        for work in [WorkBroken::default(), uncounted] {
+            let refused = work == WorkBroken::default();
+            assert_eq!(
+                browser.renders_too_much(&over, &NoSoundFiles, None, 0, work),
+                refused
+            );
+            assert_eq!(
+                browser.wav_renders_too_much(&over, &NoSoundFiles, 0, None, 0, work),
+                refused
+            );
+            assert_eq!(browser.exports_too_much(&over, 0, work), refused);
+        }
+    }
+
+    #[test]
+    fn work_at_the_ceiling_beside_a_song_at_the_limit_is_refused_by_its_term_alone() {
+        let browser = Platform::Browser;
+        let too_much = |project: &Project, work| {
+            browser.renders_too_much(project, &NoSoundFiles, None, 0, work)
+        };
+        let mut beats = 1;
+        while !too_much(&a_hundred_notes_repeated(0, beats + 1), Default::default()) {
+            beats += 1;
+        }
+        let repeats = (RENDER_LIMIT_EVENTS - beats) / 100;
+        let beside = a_hundred_notes_repeated(repeats, beats);
+        assert!(expanded_event_count(&beside, None, false) <= RENDER_LIMIT_EVENTS);
+        assert!(too_much(&beside, Default::default()));
+        let term_left_out = WorkBroken {
+            term_left_out: true,
+            ..WorkBroken::default()
+        };
+        assert!(!too_much(&beside, term_left_out));
     }
 }
