@@ -35,6 +35,35 @@ const BROWSER_CHORDS = [
 const REFUSAL_SUFFIX = "not in the browser build yet";
 const KEPT_BY_A_BROWSER = ["F6", "Alt+Left", "Alt+Right", "Control+N", "Control+O"];
 
+// A stop whose description takes one line at every size the layout row opens.
+const SHORT_STOP = "Project, button";
+
+// What the current element and the canvas above it measure at a stop called `at`: the canvas's
+// height; the current element's, in lines of its own line height; and the lines its text takes and
+// its first sentence takes (to the first ". ", the control's name, role and state), counted by the
+// tops of their line boxes, since the element's height is reserved and says nothing of its text.
+function measureTheEcho(probe, at) {
+  return probe.page.evaluate((stop) => {
+    const current = document.getElementById("midi-evil-current");
+    const text = current.textContent;
+    const linesTo = (end) => {
+      const range = document.createRange();
+      range.selectNodeContents(current);
+      if (current.firstChild?.nodeType === Node.TEXT_NODE) range.setEnd(current.firstChild, end);
+      return new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size;
+    };
+    const sentenceStop = text.indexOf(". ");
+    return {
+      at: stop,
+      canvas: document.getElementById("midi-evil-canvas").getBoundingClientRect().height,
+      currentLines: current.getBoundingClientRect().height / parseFloat(getComputedStyle(current).lineHeight),
+      textLines: linesTo(text.length),
+      firstSentenceLines: linesTo(sentenceStop < 0 ? text.length : sentenceStop + 1),
+      text: text.slice(0, 60),
+    };
+  }, at);
+}
+
 // A stop's name is the current element's text up to its first comma: a window's title bar is
 // "Sound library, title bar, …", and the Keyboard notes' own text, which names the title bar as
 // desktop-only, is not one.
@@ -269,12 +298,24 @@ export const PAGE_ROWS = {
 
   "layout": {
     group: "page",
-    title: "the layout at 1366 by 768, at the page's text size and at twice it, and at 683 by 384, a 1366 by 768 window at twice the zoom; the notes closed and open, the current element two lines long: the current element and Leave the editor stay in the window, Leave the editor is reached by Tab, and the canvas keeps 240 pixels wherever the window has them",
+    title: "the layout at 1366 by 768, at the page's text size and at twice it, at 683 by 384, a 1366 by 768 window at twice the zoom, and at 320 by 568, a phone, the notes closed and open; and at 568 by 320, a phone on its side, the notes closed: the current element is two lines high, and four on the phone upright, whether its text takes one line or more, with each stop's name, role and state in sight, the transport's the widest, so the canvas keeps one height from a one-line description to the arranger's and the roll's longer ones; the current element and Leave the editor stay in the window, Leave the editor is reached by Tab, and the canvas keeps 240 pixels wherever the window has them",
     opens: false,
     async run(probe) {
       const floors = {};
-      for (const [width, height, textSize] of [[1366, 768, "100%"], [1366, 768, "200%"], [683, 384, "100%"]]) {
-        for (const notesOpen of [false, true]) {
+      // Each window and text size, the lines the current element reserves there, and the notes'
+      // states tried: two lines, and four where its section is 34em wide or less in its own text
+      // and the window is 30em tall, as on a phone upright. A phone on its side keeps two, and its
+      // notes stay closed: open, their 3em and the canvas's floor push Leave the editor out of a
+      // 320-pixel window once the current element holds two lines, as they did before it had a
+      // height of its own, when Leave needed 352 pixels.
+      for (const [width, height, textSize, reservedLines, notesStates] of [
+        [1366, 768, "100%", 2, [false, true]],
+        [1366, 768, "200%", 2, [false, true]],
+        [683, 384, "100%", 2, [false, true]],
+        [320, 568, "100%", 4, [false, true]],
+        [568, 320, "100%", 2, [false]],
+      ]) {
+        for (const notesOpen of notesStates) {
           const where = `${width} by ${height}, text at ${textSize}, notes ${notesOpen ? "open" : "closed"}`;
           await probe.open(probe.settings.url, { viewport: { width, height } });
           await probe.page.evaluate(
@@ -284,34 +325,54 @@ export const PAGE_ROWS = {
             },
             [textSize, notesOpen],
           );
-          // The arranger, whose description fills the current element's two lines.
+          // A one-line description, then the transport's, whose name is the widest, and the
+          // arranger's and the roll's, which take two lines or more: the canvas above them must
+          // keep one height across all four.
           await newProjectFromTheMenu(probe);
+          const echoes = [];
+          await probe.pressUntil("Tab", SHORT_STOP);
+          echoes.push(await measureTheEcho(probe, SHORT_STOP));
+          await probe.pressUntil("Alt+PageDown", "Transport,");
+          echoes.push(await measureTheEcho(probe, "the transport"));
           await probe.pressUntil("Alt+PageDown", "Song,");
+          echoes.push(await measureTheEcho(probe, "the arranger"));
+          const roll = await probe.press("Enter", "Enter, into the roll");
+          probe.check(plain(roll.current).startsWith("Piano roll, empty"), `${where}: Enter in the arranger did not open the roll: ${roll.current.slice(0, 80)}`);
+          echoes.push(await measureTheEcho(probe, "the roll"));
+          for (const echo of echoes) probe.log(`    ${where}, ${echo.at}: ${JSON.stringify(echo)}`);
+          probe.check(echoes[0].textLines === 1, `${where}: the description at ${SHORT_STOP} takes ${echoes[0].textLines} lines, not one, so the row cannot show the canvas holding its height`);
+          probe.check(echoes.slice(1).some((echo) => echo.textLines >= 2), `${where}: none of the transport's, the arranger's and the roll's descriptions takes two lines, so the row cannot show the canvas holding its height`);
+          for (const echo of echoes) {
+            probe.check(Math.abs(echo.currentLines - reservedLines) < 0.01, `${where}, ${echo.at}: the current element is ${echo.currentLines} lines high, not ${reservedLines}, for a description that takes ${echo.textLines}`);
+            probe.check(echo.firstSentenceLines <= Math.round(echo.currentLines), `${where}, ${echo.at}: its name, role and state take ${echo.firstSentenceLines} lines, past the ${Math.round(echo.currentLines)} the current element shows`);
+            probe.check(echo.canvas === echoes[0].canvas, `${where}: the canvas is ${echoes[0].canvas} pixels high at ${echoes[0].at} and ${echo.canvas} at ${echo.at}, whose description takes ${echo.textLines} lines`);
+          }
           let state = probe.last;
           for (let count = 0; count < 160 && state.activeId !== "midi-evil-leave"; count += 1) {
             state = await probe.press("Tab", "Tab", 20);
           }
+          // The body hides its overflow under a root that hides its own, so it is a scroll
+          // container of its own, and focusing a control below the window scrolls it, not the
+          // document: its offset is read beside the document's.
           const layout = await probe.page.evaluate(() => {
             const rect = (id) => document.getElementById(id).getBoundingClientRect();
-            const current = document.getElementById("midi-evil-current");
             return {
               canvas: rect("midi-evil-canvas").height,
-              currentLines: Math.round(rect("midi-evil-current").height / parseFloat(getComputedStyle(current).lineHeight)),
               currentBottom: rect("midi-evil-current").bottom,
               leaveTop: rect("midi-evil-leave").top,
               leaveBottom: rect("midi-evil-leave").bottom,
               height: window.innerHeight,
-              scroll: [window.scrollX, window.scrollY, document.scrollingElement.scrollTop],
+              scroll: [window.scrollX, window.scrollY, document.scrollingElement.scrollTop, document.body.scrollTop],
               notes: rect("midi-evil-notes").height,
               floor: getComputedStyle(document.getElementById("midi-evil-canvas")).minHeight,
             };
           });
           probe.log(`    ${where}: ${JSON.stringify(layout)}`);
-          probe.check(state.activeId === "midi-evil-leave", `${where}: Tab from the arranger never reached Leave the editor`);
-          probe.check(layout.currentLines >= 2, `${where}: the current element holds ${layout.currentLines} lines, not two`);
+          probe.check(state.activeId === "midi-evil-leave", `${where}: Tab from the roll never reached Leave the editor`);
+          probe.check(layout.canvas === echoes[0].canvas, `${where}: the canvas is ${layout.canvas} pixels high beside the focused Leave the editor and ${echoes[0].canvas} at ${echoes[0].at}`);
           probe.check(layout.currentBottom <= layout.height, `${where}: the current element ends at ${layout.currentBottom} of a ${layout.height}-pixel window`);
           probe.check(layout.leaveTop >= 0 && layout.leaveBottom <= layout.height, `${where}: Leave the editor spans ${layout.leaveTop} to ${layout.leaveBottom} of a ${layout.height}-pixel window`);
-          probe.check(layout.scroll.every((offset) => offset === 0), `${where}: the document scrolled to ${layout.scroll}`);
+          probe.check(layout.scroll.every((offset) => offset === 0), `${where}: the document or the body scrolled to ${layout.scroll}`);
           probe.check(!notesOpen || layout.notes > 0, `${where}: the open notes have no height`);
           probe.check(layout.canvas > 0, `${where}: the canvas has no height`);
           // A window of 768 pixels has room for the floor; a short one gives the floor up

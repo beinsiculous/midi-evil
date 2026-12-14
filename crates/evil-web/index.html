@@ -45,7 +45,29 @@
   /* Set apart from the canvas by a gap, never a line: a capture of a canvas whose height is
      fractional takes in the next pixel row. */
   #midi-evil-current-section { margin-top: 0.25rem; padding: 0 1rem; flex: none; }
-  #midi-evil-current { margin: 0; padding: 0; min-height: 1.5em; max-height: 3em; overflow: hidden; }
+  /* The current element is two lines high, and four where its section is 34em wide or less, in
+     the section's own text, which a narrow window, zoom and a larger text size all reach, and
+     the window is at least 30em tall. That 30em is in the browser's own text size, as every
+     media condition's em is, not in the page's root or the section's. A window both narrow and
+     short, a phone on its side, keeps two lines, as it had before the element was given a height
+     of its own, so that Leave the editor stays in it, though a long name may be clipped there:
+     on MIDI Evil's own page, which never scrolls, four lines with the notes open need 29.5em of
+     window at 320 pixels wide. At any one window and text size its height never changes, so the
+     canvas above it keeps one height as the focus moves. Those lines hold every control's name,
+     role and state, the first sentence of what the element says: the widest measured, the
+     transport's at a long position, needs 29em for two lines and 15em for four. The keys after
+     them, which the Keyboard notes list, may be clipped from sight, and the whole text is still
+     the canvas's description, which assistive technology reads. Its line height is its own, so
+     that 3em is two lines. The site's page holds the same rule, in the same words, for its copy
+     of the shell: src/pages/midi-evil/play.astro in insiculous_web. The browser gate's layout
+     row holds this copy. */
+  #midi-evil-current-section { container-type: inline-size; }
+  #midi-evil-current { margin: 0; padding: 0; line-height: 1.5; height: 3em; overflow: hidden; }
+  @media (min-height: 30em) {
+    @container (max-width: 34em) {
+      #midi-evil-current { height: 6em; }
+    }
+  }
   #midi-evil-leave { margin: 0.25rem 1rem 0.375rem; align-self: flex-start; padding: 0.125rem 0.625rem; flex: none; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
