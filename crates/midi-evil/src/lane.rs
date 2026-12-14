@@ -88,6 +88,9 @@ pub struct LaneEditor {
     pub drawn: bool,
     /// A pointer drag that began on a point is moving it.
     dragging: bool,
+    /// A field of the inspector changed the cursor's point, and where the point went has not
+    /// been said: it is said once, when the field's edit ends.
+    field_edit_unsaid: bool,
     scroll_to_cursor: bool,
 }
 
@@ -96,6 +99,7 @@ impl LaneEditor {
     pub fn clear(&mut self) {
         self.cursor.clear();
         self.dragging = false;
+        self.field_edit_unsaid = false;
     }
 
     /// Ends a pointer drag the button still holds, so the pointer's next move edits nothing: undo
@@ -423,6 +427,7 @@ pub fn show_inspector(
     reconcile(lane, &points, editor, announcer);
     let cursor = editor.cursor.index(lane.context);
     let mut field_edit = None;
+    let mut field_in_edit = false;
     let mut pressed = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(&lane.automates);
@@ -465,7 +470,11 @@ pub fn show_inspector(
             if tick_field.changed() || value_field.changed() {
                 field_edit = Some((position, tick, value));
             }
+            field_in_edit = [&tick_field, &value_field]
+                .into_iter()
+                .any(|field| field.has_focus() || field.dragged());
         } else {
+            editor.field_edit_unsaid = false;
             ui.label(egui::RichText::new("No point selected").color(theme::MUTED));
         }
     });
@@ -476,6 +485,15 @@ pub fn show_inspector(
         let after = lane.adapter.points();
         changed = after != points;
         editor.cursor.set(lane.context, Some(moved), &after);
+        editor.field_edit_unsaid |= changed;
+    }
+    // A field says its own value while it is edited, every keystroke and every frame of a drag;
+    // where that left the point is said once, when the edit ends, as a button's command is. A
+    // value set from outside — a screen reader's own set-value — is never in an edit, and is said
+    // at once.
+    if !field_in_edit && std::mem::take(&mut editor.field_edit_unsaid) {
+        let after = lane.adapter.points();
+        announcer.announce(lane.where_the_cursor_is(&after, editor.cursor.index(lane.context)));
     }
     if let Some(command) = pressed {
         let canvas_focused = editor

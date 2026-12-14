@@ -501,6 +501,67 @@ fn a_dragged_value_field_is_one_undo_entry() {
     assert_eq!(bends(&harness), [(480, 0)], "one undo for the drag");
 }
 
+/// The announcements that describe a point of a lane of `count` points.
+fn points_said(harness: &Harness, count: usize) -> Vec<String> {
+    let ending = format!(" of {count}, ");
+    harness
+        .announcements()
+        .into_iter()
+        .filter(|text| text.starts_with("Point ") && text.contains(&ending))
+        .collect()
+}
+
+#[test]
+fn a_typed_tick_or_value_says_where_the_point_went_once_when_the_edit_ends() {
+    let mut harness = lane_harness(&[bend(0, 0), bend(480, 1024)]);
+    harness.click("Next point");
+    harness.run(vec![]);
+    assert_eq!(lane_cursor(&harness), Some(0));
+
+    // The first point is typed past the second: it becomes the second.
+    let tick_field = harness.node("Point tick").0;
+    harness.action(tick_field, accesskit::Action::Focus, None);
+    harness.run(vec![egui::Event::Text("960".into())]);
+    assert_eq!(bends(&harness), [(480, 1024), (960, 0)]);
+    assert!(
+        points_said(&harness, 2).is_empty(),
+        "nothing is said of the point while the field is edited: {:?}",
+        harness.announcements()
+    );
+    harness.run(vec![plain(egui::Key::Enter)]);
+    let said = points_said(&harness, 2);
+    assert_eq!(said.len(), 1, "{:?}", harness.announcements());
+    assert!(said[0].starts_with("Point 2 of 2, "), "{said:?}");
+    harness.run(vec![]);
+    assert!(points_said(&harness, 2).is_empty(), "and it is said once");
+
+    let value_field = harness.node("Point value").0;
+    harness.action(value_field, accesskit::Action::Focus, None);
+    harness.run(vec![egui::Event::Text("2048".into())]);
+    harness.run(vec![plain(egui::Key::Enter)]);
+    assert_eq!(bends(&harness), [(480, 1024), (960, 2048)]);
+    let said = points_said(&harness, 2);
+    assert_eq!(said.len(), 1, "{:?}", harness.announcements());
+    assert!(said[0].contains("2048"), "{said:?}");
+}
+
+#[test]
+fn a_point_value_set_by_a_screen_reader_is_said_at_once() {
+    let mut harness = lane_harness(&[bend(480, 0)]);
+    harness.click("Next point");
+    harness.run(vec![]);
+    let value_field = harness.node("Point value").0;
+    harness.action(
+        value_field,
+        accesskit::Action::SetValue,
+        Some(accesskit::ActionData::NumericValue(512.0)),
+    );
+    assert_eq!(bends(&harness), [(480, 512)]);
+    let said = points_said(&harness, 1);
+    assert_eq!(said.len(), 1, "{:?}", harness.announcements());
+    assert!(said[0].contains("512"), "{said:?}");
+}
+
 #[test]
 fn each_button_runs_its_command_says_the_point_and_refuses_with_a_reason() {
     let mut harness = lane_harness(&[bend(0, 0), bend(480, 1024)]);
