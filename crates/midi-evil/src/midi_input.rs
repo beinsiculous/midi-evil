@@ -4,6 +4,7 @@ use eframe::egui;
 use web_time::Instant;
 
 use crate::accessibility::Accessible;
+use crate::controls::{ListItems, ShowList};
 use crate::midi_ports::{MidiConnection, MidiConnectionState, MidiPort, MidiPorts, MidiStanding};
 use crate::recording::InputEvent;
 use crate::speech;
@@ -65,21 +66,14 @@ impl MidiInput {
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let mut choice = None;
-        let mut chosen_by_keys = false;
         let combo = egui::ComboBox::from_id_salt("midi-input-port")
             .selected_text(
                 self.chosen
                     .as_ref()
                     .map_or("MIDI input: off", |port| port.name.as_str()),
             )
-            .show_ui(ui, |ui| {
-                let mut offer = |ui: &mut egui::Ui, selected: bool, name: &str| {
-                    let item = ui.selectable_label(selected, name);
-                    chosen_by_keys |=
-                        item.clicked() && !item.clicked_by(egui::PointerButton::Primary);
-                    item.clicked()
-                };
-                if offer(ui, self.chosen.is_none(), "Off") {
+            .show_list(ui, |ui| {
+                if ui.list_label(self.chosen.is_none(), "Off").clicked() {
                     choice = Some(None);
                 }
                 for port in &self.ports {
@@ -87,12 +81,9 @@ impl MidiInput {
                         .chosen
                         .as_ref()
                         .is_some_and(|chosen| chosen.id == port.id);
-                    if offer(ui, chosen, &port.name) {
+                    if ui.list_label(chosen, &port.name).clicked() {
                         choice = Some(Some(port.clone()));
                     }
-                }
-                if choice.is_some() {
-                    ui.close();
                 }
             })
             .response
@@ -107,12 +98,8 @@ impl MidiInput {
         ui.label(egui::RichText::new(&self.message).small())
             .on_hover_text(&self.message);
         // Every choice is a new one, the same port again included: whatever the last choice
-        // opened is ended before the next is made. The list closes with the choice; one made by
-        // keys brings focus back to the control the list was opened from rather than to nothing.
+        // opened is ended before the next is made.
         if let Some(port) = choice {
-            if chosen_by_keys {
-                combo.request_focus();
-            }
             self.choose(port);
         }
         if refresh.clicked() {

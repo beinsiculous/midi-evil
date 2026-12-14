@@ -8,6 +8,7 @@ use evil_project::{EventSequence, Project};
 
 use crate::accessibility::{Accessible, Refusable};
 use crate::announcer::Announcer;
+use crate::controls::{ListItems, ShowList};
 use crate::lane::{self, LaneContext, LaneEditor, LaneKind, LanePoints, ShownLane, edits};
 use crate::mixer_automation::{MixerAutomationState, MixerLane, MixerTarget};
 use crate::piano_roll::{self, EditedSequence, RollState, cursor::SequenceContext};
@@ -380,16 +381,16 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
         let previous_lane = state.lane;
         let kinds = egui::ComboBox::from_id_salt("automation-lane")
             .selected_text(state.lane.label())
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut state.lane, Lane::PitchBend, "Pitch bend");
-                ui.selectable_value(
+            .show_list(ui, |ui| {
+                ui.list_value(&mut state.lane, Lane::PitchBend, "Pitch bend");
+                ui.list_value(
                     &mut state.lane,
                     Lane::ChannelAftertouch,
                     "Channel aftertouch",
                 );
-                ui.selectable_value(&mut state.lane, Lane::PolyAftertouch, "Poly aftertouch");
-                ui.selectable_value(&mut state.lane, Lane::Controller, "Controller (CC/RPN)");
-                ui.selectable_value(&mut state.lane, Lane::Mixer, "Mixer (native)");
+                ui.list_value(&mut state.lane, Lane::PolyAftertouch, "Poly aftertouch");
+                ui.list_value(&mut state.lane, Lane::Controller, "Controller (CC/RPN)");
+                ui.list_value(&mut state.lane, Lane::Mixer, "Mixer (native)");
             })
             .response
             .named("Automation lane kind");
@@ -412,9 +413,9 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                 let previous = state.controller;
                 let controllers = egui::ComboBox::from_id_salt("automation-controller")
                     .selected_text(controller_name(state.controller).unwrap_or("Custom controller"))
-                    .show_ui(ui, |ui| {
+                    .show_list(ui, |ui| {
                         for controller in [1, 11, 20, 21, 22, 23, 24, 25, 64, 6, 38, 100, 101] {
-                            ui.selectable_value(
+                            ui.list_value(
                                 &mut state.controller,
                                 controller,
                                 format!(
@@ -441,9 +442,9 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                 ui.label("Ramp grid");
                 let grid = egui::ComboBox::from_id_salt("automation-ramp-grid")
                     .selected_text(format!("1/{}", state.ramp_division))
-                    .show_ui(ui, |ui| {
+                    .show_list(ui, |ui| {
                         for division in [4, 8, 16, 32, 64] {
-                            ui.selectable_value(
+                            ui.list_value(
                                 &mut state.ramp_division,
                                 division,
                                 format!("1/{division}"),

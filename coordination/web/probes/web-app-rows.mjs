@@ -35,6 +35,30 @@ export async function walkEveryStop(probe, where, each) {
   return forwards + backwards + 1;
 }
 
+// The list of the combo box `list`, which has the focus, opened with Enter and walked by Tab to
+// `item`; then `closing`, Escape or Enter. The list closes and the focus is back on the combo box,
+// by what the page says and by the focused element's description.
+export async function closeTheList(probe, list, item, closing) {
+  const opened = await probe.press("Enter", `Enter on ${list}`);
+  probe.check(plain(opened.current).includes("menu open"), `${list} does not say it is open: ${opened.current}`);
+  await probe.pressUntil("Tab", `${item}, toggle button`, 20);
+  const closed = await probe.press(closing, `${closing} on ${item}`);
+  const current = plain(closed.current);
+  probe.check(current.startsWith(`${list}, combo box`) && !current.includes("menu open"), `after ${closing} on ${item} the current element says ${closed.current}, not the closed ${list}`);
+  await probe.expectFocus(`${list}, combo box`);
+  return closed;
+}
+
+// The list of the combo box `list`, which has the focus, closed by Escape, which leaves it reading
+// what it read, then by Enter on `item`, after which it reads `chosen`.
+export async function escapeThenChoose(probe, list, item, chosen) {
+  const before = plain(probe.last.current);
+  const escaped = await closeTheList(probe, list, item, "Escape");
+  probe.check(plain(escaped.current) === before, `after Escape ${list} reads ${escaped.current}, not ${before}`);
+  const entered = await closeTheList(probe, list, item, "Enter");
+  probe.check(plain(entered.current).includes(`, ${chosen}`), `after Enter on ${item} ${list} reads ${entered.current}, not ${chosen}`);
+}
+
 // From the top of the page into the editor: the page's order puts the notes' button first, a stop
 // a visitor meets before the editor, then the notes while they are open, then the editor's first
 // stop.

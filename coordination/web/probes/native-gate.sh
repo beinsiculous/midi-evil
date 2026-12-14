@@ -232,8 +232,8 @@ run_with lane-point "R-4: the roll focused beside an automation lane with a poin
 ################ the automation lanes
 # One editor edits every lane, MIDI and mixer alike. Its panel is a region of its own, after the
 # editor, whose F6 stop is the lane: the rows reach the roll with F6 and the lane with one F6
-# more. A list chosen from by a press stays open, and keys wait behind it, so each choice is
-# followed by Escape. The same keys on the same fixtures, frame by frame,
+# more. A list chosen from by a press closes with the choice and gives the focus back to its
+# combo box, so no key waits behind it. The same keys on the same fixtures, frame by frame,
 # are the crate's the_gates_lane_rows tests (app/lane_tests.rs), which hold every name and
 # announcement below; a pointer's click and drag, a dragged field and the twenty-thousand-point
 # hold are the crate's tests alone.
@@ -291,16 +291,16 @@ run_with lanes "L-4: Delete moves to the point that followed, Control+Z restores
     --key Escape --expect-not "Automation lane"
 
 run_with lanes "L-5: the mixer lane: channel gain in hundredths, then a whole-number insert parameter, Bitcrush's bits" \
-    "${to_lanes[@]}" --press "Automation lane kind" --press "Mixer (native)" --key Escape \
-    "${reach_roll[@]}" \
+    "${to_lanes[@]}" --press "Automation lane kind" --press "Mixer (native)" \
+    --expect "Automation lane kind" "${reach_roll[@]}" \
     --key F6 --expect "Mixer automation lane, Channel gain, 1 point" \
     --expect-region "Automation panel" \
     --key Right \
     --expect "Mixer automation lane, Channel gain, point 1 of 1, bar 1 beat 1, value 0.5" \
     --key Up --expect "value 0.51" \
     --key shift+Up --expect "value 0.61" \
-    --press "Mixer parameter" --press "Insert 1 · Bitcrush · Bits" --key Escape \
-    "${reach_roll[@]}" \
+    --press "Mixer parameter" --press "Insert 1 · Bitcrush · Bits" \
+    --expect "Mixer parameter" "${reach_roll[@]}" \
     --key F6 --expect "Mixer automation lane, Insert 1 · Bitcrush · Bits, 1 point" \
     --expect-region "Automation panel" \
     --key Right --expect "point 1 of 1, bar 1 beat 1, value 8" \

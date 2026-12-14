@@ -1,5 +1,6 @@
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
+use crate::controls::{ListItems, ShowList};
 use crate::instruments::{Collection, LoadedSound, Sound, cycle};
 use crate::key_help::{self, AppCommand};
 use crate::speech::sounds as said;
@@ -502,9 +503,9 @@ impl StudioApp {
                                     .get(selected_track)
                                     .map_or("Select track", |track| track.name.as_str()),
                             )
-                            .show_ui(ui, |ui| {
+                            .show_list(ui, |ui| {
                                 for (index, track) in self.project.tracks.iter().enumerate() {
-                                    ui.selectable_value(
+                                    ui.list_value(
                                         &mut next_track,
                                         index,
                                         format!("{:02}  {}", index + 1, track.name),

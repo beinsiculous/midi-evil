@@ -12,6 +12,7 @@ use drawing::{paint_pad, waveform};
 
 use crate::{
     beats_player::BeatsPlayer,
+    controls::{ListItems, ShowList},
     dialogs::Dialogs,
     effect_ui::{self, EffectType},
     theme,
@@ -272,6 +273,7 @@ impl BeatsPage {
                 (Page::Edit, "EDIT PAD"),
                 (Page::Mix, "OUTPUT"),
             ] {
+                #[expect(clippy::disallowed_methods, reason = "a page tab, not a list's item")]
                 ui.selectable_value(&mut self.page, page, label);
             }
             panic |= ui.button("Silence all / Esc").clicked();
@@ -355,9 +357,9 @@ impl BeatsPage {
                                     ui.label("Direction");
                                     egui::ComboBox::from_id_salt("pad-direction")
                                         .selected_text(match pad.voice.direction { SampleDirection::Forward => "Forward", SampleDirection::Reverse => "Reverse" })
-                                        .show_ui(ui, |ui| {
-                                            pad_changed |= ui.selectable_value(&mut pad.voice.direction, SampleDirection::Forward, "Forward").changed();
-                                            pad_changed |= ui.selectable_value(&mut pad.voice.direction, SampleDirection::Reverse, "Reverse").changed();
+                                        .show_list(ui, |ui| {
+                                            pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Forward, "Forward").changed();
+                                            pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Reverse, "Reverse").changed();
                                         });
                                 });
                                 if crate::controls::switch(ui, ("pad-loop", self.track_index, self.selected), &mut pad.voice.loop_enabled, "LOOP", "Loop trimmed range").changed() {
@@ -370,9 +372,9 @@ impl BeatsPage {
                                     ui.label("Choke");
                                     egui::ComboBox::from_id_salt("pad-choke")
                                         .selected_text(if pad.choke_group == 0 { "Off".to_owned() } else { format!("Group {}", pad.choke_group) })
-                                        .show_ui(ui, |ui| {
+                                        .show_list(ui, |ui| {
                                             for (group, label) in [(0, "Off"), (1, "Group 1"), (2, "Group 2")] {
-                                                pad_changed |= ui.selectable_value(&mut pad.choke_group, group, label).changed();
+                                                pad_changed |= ui.list_value(&mut pad.choke_group, group, label).changed();
                                             }
                                         });
                                 });
@@ -432,11 +434,10 @@ impl BeatsPage {
                             theme::label(ui, "SAMPLE EFFECT / DESTRUCTIVE");
                             egui::ComboBox::from_id_salt("pad-sample-effect")
                                 .selected_text(EffectType::of(&self.sample_effect).label())
-                                .show_ui(ui, |ui| {
+                                .show_list(ui, |ui| {
                                     for kind in EffectType::ALL {
-                                        if ui.selectable_label(false, kind.label()).clicked() {
+                                        if ui.list_label(false, kind.label()).clicked() {
                                             self.sample_effect = kind.default_effect();
-                                            ui.close();
                                         }
                                     }
                                 });
@@ -588,25 +589,23 @@ fn filter_controls(ui: &mut egui::Ui, filter: &mut Option<DrumFilter>, id: &str)
                         evil_synth::FilterMode::BandPass => "Band-pass",
                         evil_synth::FilterMode::HighPass => "High-pass",
                     })
-                    .show_ui(ui, |ui| {
+                    .show_list(ui, |ui| {
                         for (mode, label) in [
                             (evil_synth::FilterMode::LowPass, "Low-pass"),
                             (evil_synth::FilterMode::BandPass, "Band-pass"),
                             (evil_synth::FilterMode::HighPass, "High-pass"),
                         ] {
-                            changed |= ui
-                                .selectable_value(&mut settings.mode, mode, label)
-                                .changed();
+                            changed |= ui.list_value(&mut settings.mode, mode, label).changed();
                         }
                     });
                 egui::ComboBox::from_id_salt("slope")
                     .selected_text(format!("{} dB/oct", settings.stages * 6))
-                    .show_ui(ui, |ui| {
+                    .show_list(ui, |ui| {
                         changed |= ui
-                            .selectable_value(&mut settings.stages, 2, "12 dB/oct")
+                            .list_value(&mut settings.stages, 2, "12 dB/oct")
                             .changed();
                         changed |= ui
-                            .selectable_value(&mut settings.stages, 4, "24 dB/oct")
+                            .list_value(&mut settings.stages, 4, "24 dB/oct")
                             .changed();
                     });
             });

@@ -24,11 +24,13 @@
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
 #                    native row opens, on the gate's bundle;
 #   lanes            the automation lanes: the native gate's lane rows, the buttons under the
-#                    lane pressed with no chord, the mixer lane chosen by keys, undo, and keys
+#                    lane pressed with no chord, the mixer lane chosen by keys, each list the
+#                    lane's controls open closed by Escape and by a choice, undo, and keys
 #                    held on a lane of twenty thousand points with its frames timed, on the
 #                    gate's bundle;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
-#                    toolbar, the track panel and the windows, the same way;
+#                    toolbar, the track panel and the windows, the same way, and the sound bar's
+#                    track list closed by Escape and by a choice;
 #   absence          what the browser build leaves out is not there, on the visitor's bundle;
 #   page             the page's own text, its layout, and the visitor's bundle ignoring the gate's
 #                    query and lacking its marker;

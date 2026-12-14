@@ -1,6 +1,6 @@
 use crate::{
     accessibility::Accessible,
-    controls::{self, Knob},
+    controls::{self, Knob, ListItems, ShowList},
 };
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
 use evil_project::{InstrumentSource, Project};
@@ -155,13 +155,9 @@ fn mixer_content(
                     egui::ComboBox::from_id_salt("mix-sample-rate")
                         .width(105.0)
                         .selected_text(format!("{} Hz", project.sample_rate))
-                        .show_ui(ui, |ui| {
+                        .show_list(ui, |ui| {
                             for rate in [22_050, 44_100, 48_000, 96_000] {
-                                ui.selectable_value(
-                                    &mut project.sample_rate,
-                                    rate,
-                                    format!("{rate} Hz"),
-                                );
+                                ui.list_value(&mut project.sample_rate, rate, format!("{rate} Hz"));
                             }
                         });
                     ui.separator();
@@ -272,11 +268,10 @@ fn insert_editor(
         if inserts.len() < INSERT_LIMIT {
             egui::ComboBox::from_id_salt("add-channel-insert")
                 .selected_text(format!("+ Add insert ({}/{INSERT_LIMIT})", inserts.len()))
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for kind in EffectType::ALL {
-                        if ui.selectable_label(false, kind.label()).clicked() {
+                        if ui.list_label(false, kind.label()).clicked() {
                             inserts.push(kind.default_effect());
-                            ui.close();
                         }
                     }
                 });

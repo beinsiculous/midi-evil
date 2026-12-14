@@ -411,15 +411,17 @@ focus boundary and the text entry, from the default project, on the visitor's bu
 (`web-app-matrix-rows.mjs`: the native gate's W0 and R rows, each from the fixture its native row
 opens and first asserting it by name and track count, on the gate's bundle), **lanes**
 (`web-app-lane-rows.mjs`: the automation lanes — the native gate's lane rows, the buttons under
-the lane pressed with no chord, the mixer lane chosen by keys, undo, and keys held on a lane of
-twenty thousand points that the gate's bundle makes from `?generate=lane-points-20000`, its
-frames from the press to the release printed and judged twice: the frame the slowest twentieth
+the lane pressed with no chord, the mixer lane chosen by keys, each list the lane's controls open
+closed by Escape and by a choice with the focus back on its combo box, undo, and keys held on a
+lane of twenty thousand points that the gate's bundle makes from `?generate=lane-points-20000`,
+its frames from the press to the release printed and judged twice: the frame the slowest twentieth
 starts at against the playing rows' frame bound, and the longest against twice it — the longest
 alone is not held to the bound, since one late frame in a headless Firefox that draws at thirty
 a second is its scheduler's, not the lane's — on the gate's bundle), **surfaces** (the
 same file's sequences for the instrument list, the Song view, the roll's toolbar, the track panel
-and the windows, the same way), **absence** and **page** (`web-app-page-rows.mjs`, on the
-visitor's bundle), **playing** (`web-app-playing-rows.mjs`, Play heard, on the gate's bundle;
+and the windows, the same way, and the sound bar's track list closed by Escape and by a choice),
+**absence** and **page** (`web-app-page-rows.mjs`, on the visitor's bundle), **playing**
+(`web-app-playing-rows.mjs`, Play heard, on the gate's bundle;
 below), **midi** (`web-app-midi-rows.mjs`, the MIDI input and a take, on the gate's bundle;
 below), **worker** (`web-app-worker-rows.mjs`, the render in its worker; below) and **files**
 (`web-app-files-rows.mjs`: New, Open, Save and Save As through the gate's files stand-ins, each
@@ -600,9 +602,10 @@ on a gesture.
 
 The rows: nothing asked before Refresh on a page that has been played and edited, and the control
 described by the not-asked sentence until then; unsupported, refused, and asking; two inputs
-granted and one chosen by keys — the list opened with Enter, the input reached by Tab and chosen
-with Enter, focus back on the list; a port that will not open, one whose opening resolves still
-pending (reading disconnected, and reading connected), and one answered after Off; Off, then a message; the same port again while it opens, its
+granted and one chosen by keys — the list opened with Enter and closed by Escape, focus back on
+it, then the input reached by Tab and chosen with Enter, focus back on the list; a port that will
+not open, one whose opening resolves still pending (reading disconnected, and reading
+connected), and one answered after Off; Off, then a message; the same port again while it opens, its
 two answers in both orders; Refresh during a take; a take, unquantized, whose first note is sent as
 the transport crosses into a beat — a position known to within one read of the transport, which
 the probe makes as fast as the page answers I — and is found in the roll within a tenth of a second

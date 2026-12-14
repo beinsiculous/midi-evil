@@ -6,7 +6,7 @@
 // Enter. web-app-probe.mjs runs them on the gate's bundle: the W0 and R rows as the matrix group,
 // the surfaces' sequences as a group of their own, each under its own deadline.
 
-import { enterTheEditor, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { enterTheEditor, escapeThenChoose, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // The project the row opened: its name in the Project name field and its track count in the
 // arranger's name. Leaves egui's focus on the arranger.
@@ -631,6 +631,17 @@ export const MATRIX_ROWS = {
       await step(probe, "Enter", null, ["The Sound library window is open"]);
       // The sound's button is pressed once it has assigned the sound: one write says both.
       await pressByTab(probe, "Bass   ·   FACTORY", [` assigned to Cleanx; Bass, 11 of ${probe.settings.synthSounds} synth sounds. pressed`]);
+    },
+  },
+
+  "sound-track-list": {
+    group: "surfaces",
+    title: "the sound bar's track list, closed by Escape and by a choice made with Enter: the list closes and the focus is back on it, reading the track chosen",
+    fixture: "two-tracks",
+    async run(probe) {
+      await expectFixture(probe, "two-tracks", 2);
+      await probe.pressUntil("Shift+Tab", "Track whose sound is shown, combo box, one");
+      await escapeThenChoose(probe, "Track whose sound is shown", "02  two", "two");
     },
   },
 

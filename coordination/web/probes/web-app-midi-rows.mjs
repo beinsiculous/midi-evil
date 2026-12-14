@@ -305,7 +305,9 @@ export const MIDI_ROWS = {
       for (const input of [KEYS, PADS]) {
         probe.check(seen.some((text) => text.startsWith(`${input.name}, toggle button`)), `the open list does not hold ${input.name}: ${JSON.stringify(seen)}`);
       }
-      await probe.press("Escape", "Escape, the list closed");
+      const escaped = await probe.press("Escape", "Escape, the list closed");
+      probe.check(plain(escaped.current).startsWith("MIDI input port, combo box, MIDI input: off"), `after Escape the current element says ${escaped.current}, not the closed list`);
+      await probe.expectFocus("MIDI input port, combo box");
       await chooseAndHearIt(probe, PADS);
       const listening = await midi(probe, ([keys, pads]) => [window.midiEvilMidi.listening(keys), window.midiEvilMidi.listening(pads)], [KEYS.id, PADS.id]);
       probe.check(!listening[0] && listening[1], `listening, keys and pads: ${JSON.stringify(listening)}`);

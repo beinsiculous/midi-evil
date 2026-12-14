@@ -1,10 +1,12 @@
 //! Tactile controls with ordinary egui focus and accessibility semantics.
 mod knob;
+mod list;
 mod paint;
 mod readout;
 mod rocker;
 
 pub use knob::Knob;
+pub use list::{ListItems, ShowList};
 pub use readout::gain_value;
 pub use rocker::switch;
 

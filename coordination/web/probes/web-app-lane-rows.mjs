@@ -7,7 +7,7 @@
 
 import { FRAME_BOUND_MILLISECONDS, logFramesOver, longestFrame } from "./web-app-playing-rows.mjs";
 import { hold, showTheLanes, step } from "./web-app-matrix-rows.mjs";
-import { plain } from "./web-app-rows.mjs";
+import { closeTheList, escapeThenChoose, plain } from "./web-app-rows.mjs";
 
 const PITCH_BEND = "Automation lane, Pitch bend";
 const CHANNEL_GAIN = "Mixer automation lane, Channel gain";
@@ -31,8 +31,8 @@ async function pressTheButton(probe, chord, name, said) {
 }
 
 // A list the lane's controls open, reached by Shift+Tab from the lane and opened with Enter: the
-// first Tab into it is the list itself, by its name; then the item, chosen with Enter, and
-// Escape to close it, as the native rows do.
+// first Tab into it is the list itself, by its name; then the item, chosen with Enter, which
+// closes the list and gives the focus back to its combo box.
 async function chooseFromTheList(probe, list, menu, item) {
   await probe.pressUntil("Shift+Tab", `${list}, combo box`, 12);
   const opened = await probe.press("Enter", `Enter on ${list}`);
@@ -40,8 +40,10 @@ async function chooseFromTheList(probe, list, menu, item) {
   const entered = await probe.press("Tab", `Tab into the open ${list}`);
   probe.check(plain(entered.current).startsWith(`${menu}, menu`), `the first stop in the open ${list} is ${JSON.stringify(entered.current)}, not the ${menu} menu`);
   await probe.pressUntil("Tab", `${item}, toggle button`, 20);
-  await probe.press("Enter", `Enter on ${item}`);
-  return probe.press("Escape", `Escape, closing ${list}`);
+  const chosen = await probe.press("Enter", `Enter on ${item}`);
+  probe.check(plain(chosen.current).startsWith(`${list}, combo box, ${item}`), `after choosing ${item} the current element says ${chosen.current}, not the closed ${list}`);
+  await probe.expectFocus(`${list}, combo box, ${item}`);
+  return chosen;
 }
 
 // Every frame from `from` to `to`, as the audio tap's frame recorder timed them: how many, the
@@ -116,6 +118,24 @@ export const LANE_ROWS = {
       await step(probe, "Control+ArrowRight", `${CHANNEL_GAIN}, point 2 of 2, bar 1 beat 1.5, value 0.61`, ["bar 1 beat 1.5"]);
       await step(probe, "ArrowDown", `${CHANNEL_GAIN}, point 2 of 2, bar 1 beat 1.5, value 0.6`, ["value 0.6"]);
       await step(probe, "Delete", `${CHANNEL_GAIN}, point 1 of 1, bar 1 beat 1, value 0.61`, ["Removed."]);
+    },
+  },
+
+  "lane-lists-closed-by-escape-and-by-keys": {
+    title: "Each list the lane's controls open — the lane kinds, the controllers, the ramp grids and the mixer parameters — closed by Escape and by a choice made with Enter: the list closes and the focus is back on its combo box, which reads what was chosen",
+    fixture: "lanes",
+    async run(probe) {
+      await intoTheLane(probe, "Lanes", "3 points");
+      await probe.pressUntil("Shift+Tab", "Automation lane kind, combo box", 12);
+      await escapeThenChoose(probe, "Automation lane kind", "Controller (CC/RPN)", "Controller (CC/RPN)");
+      await probe.pressUntil("Tab", "Controller, combo box", 4);
+      await escapeThenChoose(probe, "Controller", "CC 11 · Expression · rendered", "Expression · rendered");
+      await probe.pressUntil("Tab", "Ramp grid, combo box", 4);
+      await escapeThenChoose(probe, "Ramp grid", "1/8", "1/8");
+      await probe.pressUntil("Shift+Tab", "Automation lane kind, combo box", 6);
+      await closeTheList(probe, "Automation lane kind", "Mixer (native)", "Enter");
+      await probe.pressUntil("Tab", "Mixer parameter, combo box", 4);
+      await escapeThenChoose(probe, "Mixer parameter", "Channel pan", "Channel pan");
     },
   },
 

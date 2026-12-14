@@ -1,0 +1,178 @@
+//! The lists the application's combo boxes open, through whole frames, on the desktop and in the
+//! browser: closed by Escape, by a choice made with keys or by a screen reader's press, each gives
+//! the focus back to the combo box that opened it, and what the browser's current element says is
+//! that combo box.
+
+use eframe::egui::accesskit;
+use evil_project::MixerParameter;
+
+use super::front_end_tests::{browser, spoken, spoken_click};
+use super::test_harness::*;
+use super::*;
+use crate::lane::LaneKind;
+use crate::midi_input::scripted::{ScriptedMidi, port};
+use crate::midi_ports::MidiStanding;
+use crate::platform::Platform;
+use crate::spoken::SpokenFrame;
+
+/// A list: the name of the combo box that opens it, the item a choice takes, and what shows the
+/// combo box.
+struct List {
+    control: &'static str,
+    item: &'static str,
+    shown_by: fn(&mut Harness),
+}
+
+const LISTS: [List; 6] = [
+    List {
+        control: "Automation lane kind",
+        item: "Channel aftertouch",
+        shown_by: |harness| harness.app.automation.choose(LaneKind::PitchBend),
+    },
+    List {
+        control: "Controller",
+        item: "CC 11 · Expression · rendered",
+        shown_by: |harness| {
+            harness
+                .app
+                .automation
+                .choose(LaneKind::Controller { number: 1 })
+        },
+    },
+    List {
+        control: "Ramp grid",
+        item: "1/8",
+        shown_by: |harness| {
+            harness
+                .app
+                .automation
+                .choose(LaneKind::Controller { number: 1 })
+        },
+    },
+    List {
+        control: "Mixer parameter",
+        item: "Channel pan",
+        shown_by: |harness| {
+            harness
+                .app
+                .automation
+                .choose(LaneKind::Mixer(MixerParameter::Gain))
+        },
+    },
+    List {
+        control: "Track whose sound is shown",
+        item: "02  Track 2",
+        shown_by: |_| {},
+    },
+    List {
+        control: "MIDI input port",
+        item: "Pads",
+        shown_by: |harness| {
+            let midi = ScriptedMidi::new(MidiStanding::Granted, MidiStanding::Granted);
+            midi.set_ports(vec![port("a", "Keys"), port("b", "Pads")]);
+            harness.read_midi_from(&midi);
+        },
+    },
+];
+
+#[derive(Debug, Clone, Copy)]
+enum Closing {
+    Escape,
+    ChoiceByKeys,
+    ChoiceByPress,
+}
+
+/// Two tracks, the Notes view and its Automation panel, and the list's combo box shown.
+fn showing(platform: Platform, list: &List) -> Harness {
+    let project = project_with(&[&[note_at(60, 0, 480)], &[note_at(62, 0, 480)]]);
+    let mut harness = match platform {
+        Platform::Desktop => Harness::new(project),
+        Platform::Browser => browser(project),
+    };
+    harness.app.show_automation = true;
+    (list.shown_by)(&mut harness);
+    harness.run(vec![]);
+    harness.run(vec![]);
+    harness
+}
+
+fn focused_name(harness: &Harness) -> Option<String> {
+    let node = harness.node_of(harness.focused()?)?;
+    node.label().map(str::to_owned)
+}
+
+fn list_open(harness: &Harness) -> bool {
+    egui::Popup::is_any_open(&harness.context)
+}
+
+/// The combo box focused and its list opened with Enter, then Tab to the item `item`.
+fn tab_to_the_item(harness: &mut Harness, control: accesskit::NodeId, item: &str) {
+    harness.action(control, accesskit::Action::Focus, None);
+    spoken(harness, vec![plain(egui::Key::Enter)]);
+    assert!(list_open(harness), "Enter opens the list");
+    for _ in 0..6 {
+        spoken(harness, vec![plain(egui::Key::Tab)]);
+        if focused_name(harness).as_deref() == Some(item) {
+            return;
+        }
+    }
+    panic!("Tab in the open list never reached {item}");
+}
+
+/// The list opened and closed as `closing` says; what the frame after the closing said.
+fn open_and_close(harness: &mut Harness, list: &List, closing: Closing) -> SpokenFrame {
+    let control = harness.node(list.control).0;
+    match closing {
+        Closing::Escape => {
+            tab_to_the_item(harness, control, list.item);
+            spoken(harness, vec![plain(egui::Key::Escape)]);
+        }
+        Closing::ChoiceByKeys => {
+            tab_to_the_item(harness, control, list.item);
+            spoken(harness, vec![plain(egui::Key::Enter)]);
+        }
+        Closing::ChoiceByPress => {
+            spoken_click(harness, list.control);
+            assert!(list_open(harness), "the press opens the list");
+            spoken_click(harness, list.item);
+        }
+    }
+    spoken(harness, vec![])
+}
+
+#[test]
+fn every_list_closed_by_escape_or_a_choice_gives_the_focus_back_to_its_combo_box() {
+    for platform in [Platform::Desktop, Platform::Browser] {
+        for list in &LISTS {
+            for closing in [
+                Closing::Escape,
+                Closing::ChoiceByKeys,
+                Closing::ChoiceByPress,
+            ] {
+                let mut harness = showing(platform, list);
+                let (control, before) = harness.node(list.control);
+                let said = open_and_close(&mut harness, list, closing);
+                let case = format!("{platform:?}, {}, {closing:?}", list.control);
+                assert!(!list_open(&harness), "{case}: the list stayed open");
+                assert_eq!(
+                    harness.focused().map(|widget| widget.accesskit_id()),
+                    Some(control),
+                    "{case}: the focus is on {:?}",
+                    focused_name(&harness)
+                );
+                assert!(
+                    said.current.starts_with(list.control),
+                    "{case}: the current element says {:?}",
+                    said.current
+                );
+                let chosen = harness.node(list.control).1.value() != before.value();
+                assert_eq!(
+                    chosen,
+                    !matches!(closing, Closing::Escape),
+                    "{case}: the combo box reads {:?}",
+                    harness.node(list.control).1.value()
+                );
+            }
+        }
+    }
+}

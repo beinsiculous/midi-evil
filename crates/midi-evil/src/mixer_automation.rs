@@ -7,6 +7,7 @@ use eframe::egui;
 use evil_project::{EventSequence, MixerAutomationEvent, MixerParameter, Project};
 
 use crate::accessibility::Accessible;
+use crate::controls::{ListItems, ShowList};
 use crate::lane::projection::{self, LaneEvent};
 use crate::lane::{Join, LanePoint, LanePoints, fit};
 use crate::{effect_ui::EffectType, speech, theme};
@@ -121,14 +122,13 @@ pub(crate) fn show_parameter_choice(
         theme::label(ui, "NATIVE MIXER PARAMETER");
         let parameters = egui::ComboBox::from_id_salt("mixer-automation-parameter")
             .selected_text(selected_title)
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 for target in &targets {
                     if ui
-                        .selectable_label(target.parameter == shown_parameter, &target.title)
+                        .list_label(target.parameter == shown_parameter, &target.title)
                         .clicked()
                     {
                         state.parameter = target.parameter;
-                        ui.close();
                     }
                 }
             })

@@ -36,6 +36,8 @@ mod keys;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
+mod list_tests;
+#[cfg(test)]
 mod load_files_elsewhere_tests;
 #[cfg(test)]
 mod midi_input_tests;

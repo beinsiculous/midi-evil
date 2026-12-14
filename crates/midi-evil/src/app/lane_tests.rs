@@ -379,6 +379,34 @@ fn a_lanes_keys_are_refused_while_a_list_is_open() {
 }
 
 #[test]
+fn a_list_item_chosen_by_a_press_closes_the_list_and_the_next_frames_key_reaches_the_lane() {
+    let mut harness = lane_harness(&[bend(0, 0)]);
+    focus_lane(&mut harness);
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    let lane = harness.app.automation.editor.widget_id.unwrap();
+    harness.click("Automation lane kind");
+    harness.run(vec![]);
+    assert!(
+        egui::Popup::is_any_open(&harness.context),
+        "the list is open"
+    );
+    harness.click("Pitch bend");
+    assert!(
+        !egui::Popup::is_any_open(&harness.context),
+        "the press left the list open"
+    );
+    harness
+        .context
+        .memory_mut(|memory| memory.request_focus(lane));
+    harness.run(vec![plain(DELETE)]);
+    assert_eq!(
+        bends(&harness),
+        [],
+        "the lane did not take the Delete sent in the frame after the choice"
+    );
+}
+
+#[test]
 fn an_edit_then_another_lane_then_undo_restores_the_edit_and_resets_nothing() {
     let mut harness = lane_harness(&[bend(0, 0)]);
     focus_lane(&mut harness);
@@ -1052,18 +1080,21 @@ fn with_the_panel_hidden_f6_from_the_roll_goes_to_the_toolbar() {
 mod the_gates_lane_rows {
     use super::*;
 
-    /// The fixture, the Notes view and its Automation panel, as the side panel's Automation
-    /// button leaves them.
-    /// Chooses an item of a list by its name, as AT-SPI presses it, then Escape: a list whose
-    /// item was chosen by a press rather than a pointer's click stays open, and keys wait behind it.
+    /// Chooses an item of a list by its name, as AT-SPI presses it: the list closes with the
+    /// choice, and the focus is back on the combo box that opened it.
     fn choose_in(harness: &mut Harness, list: &str, item: &str) {
         harness.click(list);
         harness.run(vec![]);
         harness.click(item);
-        key(harness, plain(egui::Key::Escape));
-        assert!(!egui::Popup::is_any_open(&harness.context), "{list} closed");
+        assert!(
+            !egui::Popup::is_any_open(&harness.context),
+            "{list} stayed open"
+        );
+        expect(harness, list);
     }
 
+    /// The fixture, the Notes view and its Automation panel, as the side panel's Automation
+    /// button leaves them.
     fn fixture(name: &str) -> Harness {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../coordination/web/probes/fixtures")

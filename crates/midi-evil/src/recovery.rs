@@ -8,6 +8,7 @@ use std::{path::PathBuf, sync::mpsc};
 use eframe::egui;
 
 use crate::accessibility::Accessible;
+use crate::controls::{ListItems, ShowList};
 use crate::dialogs::{Dialogs, FileDialog};
 use crate::speech::recovery as said;
 
@@ -238,9 +239,9 @@ impl RecoveryWindow {
         .named("Draft tempo in beats per minute");
         let grid = egui::ComboBox::from_label("Quantize grid")
             .selected_text(format!("1/{}", self.grid))
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 for grid in [1, 2, 4, 8, 16, 32] {
-                    ui.selectable_value(&mut self.grid, grid, format!("1/{grid}"));
+                    ui.list_value(&mut self.grid, grid, format!("1/{grid}"));
                 }
             });
         // The label beside it is text of its own: the box is named for itself, as every

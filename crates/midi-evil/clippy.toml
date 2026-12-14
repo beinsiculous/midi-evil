@@ -1,0 +1,9 @@
+# A combo box's list closes on any choice, and gives the focus back to its combo box when it closes
+# by anything but a pointer's click. `src/controls/list.rs` holds that rule; these are egui's ways
+# round it.
+disallowed-methods = [
+    { path = "egui::containers::combo_box::ComboBox::show_ui", reason = "show a combo box with controls::ShowList::show_list, which keeps the list's rule" },
+    { path = "egui::containers::combo_box::ComboBox::show_index", reason = "show a combo box with controls::ShowList::show_list, which keeps the list's rule" },
+    { path = "egui::Ui::selectable_value", reason = "in a combo box's list use controls::ListItems::list_value, which closes the list; elsewhere allow it with the reason" },
+    { path = "egui::Ui::selectable_label", reason = "in a combo box's list use controls::ListItems::list_label, which closes the list; elsewhere allow it with the reason" },
+]

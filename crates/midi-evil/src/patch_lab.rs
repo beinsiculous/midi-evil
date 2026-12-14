@@ -1,4 +1,4 @@
-use crate::controls::{self, Knob};
+use crate::controls::{self, Knob, ListItems, ShowList};
 use std::path::Path;
 
 use crate::dialogs::Dialogs;
@@ -177,6 +177,7 @@ pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) {
             (PatchPage::Effects, "INSERT FX"),
             (PatchPage::Performance, "PERFORMANCE"),
         ] {
+            #[expect(clippy::disallowed_methods, reason = "a page tab, not a list's item")]
             ui.selectable_value(&mut lab.page, page, title);
         }
     });
@@ -392,13 +393,13 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
         ui.label("Voice mode");
         ComboBox::from_id_salt("voice_mode")
             .selected_text(format!("{:?}", patch.voice_mode))
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 for (label, mode) in [
                     ("Poly", VoiceMode::Poly),
                     ("Mono", VoiceMode::Mono),
                     ("Legato", VoiceMode::Legato),
                 ] {
-                    ui.selectable_value(&mut patch.voice_mode, mode, label);
+                    ui.list_value(&mut patch.voice_mode, mode, label);
                 }
             });
         if patch.voice_mode == VoiceMode::Poly {
@@ -422,14 +423,14 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
         let previous_mode = mode;
         ComboBox::from_id_salt("oscillator_mode")
             .selected_text(format!("{mode:?}"))
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 for (label, value) in [
                     ("Mix", OscillatorMode::Mix),
                     ("Sync", OscillatorMode::Sync),
                     ("Ring 1", OscillatorMode::Ring),
                     ("Ring 2 · fixed Osc B key pitch", OscillatorMode::Ring2),
                 ] {
-                    ui.selectable_value(&mut mode, value, label);
+                    ui.list_value(&mut mode, value, label);
                 }
             });
         if mode != previous_mode {
@@ -459,15 +460,11 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                     ui.label("Waveform");
                     ComboBox::from_id_salt(("waveform", index))
                         .selected_text(oscillator.waveform.label())
-                        .show_ui(ui, |ui| {
+                        .show_list(ui, |ui| {
                             for waveform in Waveform::BASIC {
-                                ui.selectable_value(
-                                    &mut oscillator.waveform,
-                                    waveform,
-                                    waveform.label(),
-                                );
+                                ui.list_value(&mut oscillator.waveform, waveform, waveform.label());
                             }
-                            ui.selectable_value(
+                            ui.list_value(
                                 &mut oscillator.waveform,
                                 Waveform::SquareNaive,
                                 Waveform::SquareNaive.label(),
@@ -476,11 +473,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                                 && sample_oscillator
                                     .is_none_or(|sample_index| sample_index == index)
                             {
-                                ui.selectable_value(
-                                    &mut oscillator.waveform,
-                                    Waveform::Sample,
-                                    "Sample",
-                                );
+                                ui.list_value(&mut oscillator.waveform, Waveform::Sample, "Sample");
                             }
                         });
                 });
@@ -990,14 +983,14 @@ fn show_sample_controls(ui: &mut Ui, sample: &mut SampleOscillator) {
                 SampleDirection::ForwardReverse => "Forward + reverse",
                 SampleDirection::ReverseForward => "Reverse + forward",
             })
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 for (label, direction) in [
                     ("Forward", SampleDirection::Forward),
                     ("Forward + reverse", SampleDirection::ForwardReverse),
                     ("Reverse + forward", SampleDirection::ReverseForward),
                 ] {
                     if ui
-                        .selectable_value(&mut sample.direction, direction, label)
+                        .list_value(&mut sample.direction, direction, label)
                         .changed()
                         && direction.is_bidirectional()
                     {
@@ -1279,10 +1272,10 @@ fn show_shape(ui: &mut Ui, patch: &mut Patch) {
         });
         ComboBox::from_label("Mode")
             .selected_text(format!("{:?}", filter.mode))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut filter.mode, FilterMode::LowPass, "Low-pass");
-                ui.selectable_value(&mut filter.mode, FilterMode::BandPass, "Band-pass");
-                ui.selectable_value(&mut filter.mode, FilterMode::HighPass, "High-pass");
+            .show_list(ui, |ui| {
+                ui.list_value(&mut filter.mode, FilterMode::LowPass, "Low-pass");
+                ui.list_value(&mut filter.mode, FilterMode::BandPass, "Band-pass");
+                ui.list_value(&mut filter.mode, FilterMode::HighPass, "High-pass");
             });
         ui.horizontal_wrapped(|ui| {
             ui.label("Slope (6 dB stages)");
@@ -1598,20 +1591,20 @@ fn show_performance_patchbay(ui: &mut Ui, patch: &mut Patch) {
         ui.horizontal_wrapped(|ui| {
             ComboBox::from_id_salt(("performance-source", index))
                 .selected_text(route.source.label())
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for source in PerformanceSource::ALL {
-                        ui.selectable_value(&mut next_source, source, source.label());
+                        ui.list_value(&mut next_source, source, source.label());
                     }
                 });
             ComboBox::from_id_salt(("performance-destination", index))
                 .selected_text(route.destination.label())
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for &destination in &available_destinations {
                         let label = match destination.inactive_reason(patch) {
                             Some(reason) => format!("{} ({reason})", destination.label()),
                             None => destination.label(),
                         };
-                        ui.selectable_value(&mut next_destination, destination, label);
+                        ui.list_value(&mut next_destination, destination, label);
                     }
                 });
             let unit = route.destination.unit();
@@ -1735,37 +1728,37 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize) {
     ui.horizontal_wrapped(|ui| {
         ComboBox::from_id_salt(("lfo-destination", index))
             .selected_text(format!("{:?}", lfo.destination))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut lfo.destination, LfoDestination::Pitch, "Pitch");
-                ui.selectable_value(
+            .show_list(ui, |ui| {
+                ui.list_value(&mut lfo.destination, LfoDestination::Pitch, "Pitch");
+                ui.list_value(
                     &mut lfo.destination,
                     LfoDestination::PulseWidth,
                     "Pulse width",
                 );
-                ui.selectable_value(
+                ui.list_value(
                     &mut lfo.destination,
                     LfoDestination::SyncRatio,
                     "Sync ratio",
                 );
-                ui.selectable_value(
+                ui.list_value(
                     &mut lfo.destination,
                     LfoDestination::FilterCutoff,
                     "Filter cutoff",
                 );
-                ui.selectable_value(
+                ui.list_value(
                     &mut lfo.destination,
                     LfoDestination::FilterResonance,
                     "Filter resonance",
                 );
-                ui.selectable_value(
+                ui.list_value(
                     &mut lfo.destination,
                     LfoDestination::OscillatorMix,
                     "Oscillator A/B mix",
                 );
-                ui.selectable_value(&mut lfo.destination, LfoDestination::Amplitude, "Amplitude");
+                ui.list_value(&mut lfo.destination, LfoDestination::Amplitude, "Amplitude");
                 ui.add_enabled_ui(lfo_count > 1, |ui| {
                     if ui
-                        .selectable_value(&mut lfo.destination, LfoDestination::LfoRate, "LFO rate")
+                        .list_value(&mut lfo.destination, LfoDestination::LfoRate, "LFO rate")
                         .changed()
                     {
                         lfo.target_lfo = (0..lfo_count).find(|target| *target != index);
@@ -1774,14 +1767,14 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize) {
             });
         ComboBox::from_id_salt(("lfo-waveform", index))
             .selected_text(format!("{:?}", lfo.waveform))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::Sine, "Sine");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::SawDown, "Saw down");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::SawUp, "Saw up");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::Triangle, "Triangle");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::Square, "Square");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::RandomStep, "Random step");
-                ui.selectable_value(&mut lfo.waveform, LfoWaveform::RandomRamp, "Random ramp");
+            .show_list(ui, |ui| {
+                ui.list_value(&mut lfo.waveform, LfoWaveform::Sine, "Sine");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::SawDown, "Saw down");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::SawUp, "Saw up");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::Triangle, "Triangle");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::Square, "Square");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::RandomStep, "Random step");
+                ui.list_value(&mut lfo.waveform, LfoWaveform::RandomRamp, "Random ramp");
             });
     });
     ui.horizontal_wrapped(|ui| {
@@ -1791,16 +1784,16 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize) {
                 LfoPhaseSync::Key => "Key (note-on reset)",
                 LfoPhaseSync::Beat => "Beat (song phase)",
             })
-            .show_ui(ui, |ui| {
+            .show_list(ui, |ui| {
                 if ui
-                    .selectable_value(&mut lfo.phase_sync, LfoPhaseSync::Off, "Off")
+                    .list_value(&mut lfo.phase_sync, LfoPhaseSync::Off, "Off")
                     .changed()
                 {
                     lfo.beats_per_cycle = None;
                 }
-                ui.selectable_value(&mut lfo.phase_sync, LfoPhaseSync::Key, "Key");
+                ui.list_value(&mut lfo.phase_sync, LfoPhaseSync::Key, "Key");
                 if ui
-                    .selectable_value(&mut lfo.phase_sync, LfoPhaseSync::Beat, "Beat")
+                    .list_value(&mut lfo.phase_sync, LfoPhaseSync::Beat, "Beat")
                     .changed()
                 {
                     lfo.beats_per_cycle.get_or_insert(1.0);
@@ -1899,9 +1892,9 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize) {
                         || "Choose target".to_owned(),
                         |target| format!("LFO {}", target + 1),
                     ))
-                    .show_ui(ui, |ui| {
+                    .show_list(ui, |ui| {
                         for target in (0..lfo_count).filter(|target| *target != index) {
-                            ui.selectable_value(
+                            ui.list_value(
                                 &mut lfo.target_lfo,
                                 Some(target),
                                 format!("LFO {}", target + 1),

@@ -1,4 +1,4 @@
-use crate::controls::{self, Knob};
+use crate::controls::{self, Knob, ListItems, ShowList};
 use eframe::egui::{ComboBox, Ui};
 use evil_synth::{
     Bitcrush, Chorus, Compressor, Delay, DelayMode, Equalizer, Flanger, InsertEffect, Reverb,
@@ -73,10 +73,10 @@ pub fn optional_effect_selector(ui: &mut Ui, id: &'static str, effect: &mut Opti
     let mut selected = effect.as_ref().map(EffectType::of);
     ComboBox::from_id_salt(id)
         .selected_text(selected.map_or("None", EffectType::label))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut selected, None, "None");
+        .show_list(ui, |ui| {
+            ui.list_value(&mut selected, None, "None");
             for kind in EffectType::ALL {
-                ui.selectable_value(&mut selected, Some(kind), kind.label());
+                ui.list_value(&mut selected, Some(kind), kind.label());
             }
         });
     let selected_type = effect.as_ref().map(EffectType::of);
@@ -325,10 +325,10 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
             DelayMode::StereoCross => "Stereo cross",
             DelayMode::PingPong => "Ping-pong",
         })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut effect.mode, DelayMode::Mono, "Mono / dual mono");
-            ui.selectable_value(&mut effect.mode, DelayMode::StereoCross, "Stereo cross");
-            ui.selectable_value(&mut effect.mode, DelayMode::PingPong, "Ping-pong");
+        .show_list(ui, |ui| {
+            ui.list_value(&mut effect.mode, DelayMode::Mono, "Mono / dual mono");
+            ui.list_value(&mut effect.mode, DelayMode::StereoCross, "Stereo cross");
+            ui.list_value(&mut effect.mode, DelayMode::PingPong, "Ping-pong");
         });
     if effect.mode != DelayMode::Mono {
         ui.add(Knob::new(

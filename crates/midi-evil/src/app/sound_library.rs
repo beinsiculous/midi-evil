@@ -57,6 +57,7 @@ impl StudioApp {
                     .named("Search sounds or file paths");
                 ui.horizontal_wrapped(|ui| {
                     for (collection, title) in [(Collection::All, "All sounds"), (Collection::Factory, "Factory"), (Collection::User, "User loaded")] {
+                        #[expect(clippy::disallowed_methods, reason = "a collection's tab, not a list's item")]
                         ui.selectable_value(&mut self.sounds.collection, collection, title);
                     }
                     if crate::platform::shows(ui.ctx(), crate::platform::Shown::LoadSoundFiles) {
