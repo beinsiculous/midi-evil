@@ -443,6 +443,42 @@ fn a_pointer_drag_over_three_frames_is_one_undo_entry() {
 }
 
 #[test]
+fn an_undo_or_redo_during_a_drag_ends_the_drag_and_the_pointer_moves_nothing_after_it() {
+    let mut harness = lane_harness(&[bend(480, 0)]);
+    let start = bend_on_screen(&harness, 480, 0);
+    let dragged_to = start + egui::vec2(0.0, -20.0);
+    // A click first: the cursor is on the point before the drag, so undo restores it there.
+    click_at(&mut harness, start);
+    assert_eq!(lane_cursor(&harness), Some(0));
+    harness.run(vec![egui::Event::PointerMoved(start), pointer(start, true)]);
+    harness.run(vec![egui::Event::PointerMoved(dragged_to)]);
+    let dragged = bends(&harness);
+    assert_ne!(dragged, [(480, 0)], "the drag moved the point");
+
+    harness.run(vec![press(UNDO, CONTROL)]);
+    assert_eq!(bends(&harness), [(480, 0)], "undo puts the point back");
+    harness.run(vec![egui::Event::PointerMoved(
+        start + egui::vec2(0.0, -40.0),
+    )]);
+    assert_eq!(
+        bends(&harness),
+        [(480, 0)],
+        "the held pointer moves nothing"
+    );
+
+    harness.run(vec![press(UNDO, CONTROL | egui::Modifiers::SHIFT)]);
+    assert_eq!(bends(&harness), dragged, "redo gives the drag's edit back");
+    harness.run(vec![egui::Event::PointerMoved(start)]);
+    assert_eq!(
+        bends(&harness),
+        dragged,
+        "and the held pointer moves nothing"
+    );
+    harness.run(vec![pointer(start, false)]);
+    assert_eq!(bends(&harness), dragged, "nor does letting go");
+}
+
+#[test]
 fn a_dragged_value_field_is_one_undo_entry() {
     let mut harness = lane_harness(&[bend(480, 0)]);
     focus_lane(&mut harness);

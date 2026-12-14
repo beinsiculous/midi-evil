@@ -98,6 +98,12 @@ impl LaneEditor {
         self.dragging = false;
     }
 
+    /// Ends a pointer drag the button still holds, so the pointer's next move edits nothing: undo
+    /// and redo call it, or the drag would move the point they had just put back.
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+    }
+
     /// Undo or redo gives the cursor back: it is brought into view, as the roll's is.
     pub fn restore(&mut self, context: LaneContext, cursor: Option<usize>, points: &[LanePoint]) {
         self.cursor.set(context, cursor, points);

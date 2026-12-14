@@ -291,6 +291,7 @@ impl StudioApp {
         self.keep_view_with_sound_kind();
         if let Some((shown, editor, _)) = self.shown_lane() {
             let points = shown.adapter.points();
+            editor.end_drag();
             match selection.lane {
                 // The lane the snapshot was taken in: its cursor is restored, as the roll's is.
                 Some((context, cursor)) if context == shown.context => {
