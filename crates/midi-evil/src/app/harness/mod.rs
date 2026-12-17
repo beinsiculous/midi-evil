@@ -6,13 +6,29 @@ use super::StudioApp;
 use crate::accessibility::Accessible;
 use eframe::egui::{self, Key};
 
-#[derive(Default)]
 pub(super) struct Panel {
     chat: bridge::Chat,
+    /// The assistant not shown. Its draft and conversation wait here, and nothing crosses over.
+    other: bridge::Chat,
     pub(super) open: bool,
     previous: Option<egui::Id>,
     focus_message: bool,
     held: std::collections::HashSet<Key>,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        let mut other = bridge::Chat::default();
+        other.claude = true;
+        Self {
+            chat: bridge::Chat::default(),
+            other,
+            open: false,
+            previous: None,
+            focus_message: false,
+            held: Default::default(),
+        }
+    }
 }
 
 impl StudioApp {
@@ -115,13 +131,30 @@ impl Panel {
             ui.set_width((size.x - 48.0).clamp(160.0, 540.0));
             ui.heading("Harness");
             ui.label("Read-only chat   ·   F8 or Esc to close");
+            // Only the shown chat is polled, so the choice waits for its reply.
+            let chosen = self.chat.claude;
+            ui.add_enabled_ui(!self.chat.pending, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (claude, label) in [(false, "Ask Codex"), (true, "Ask Claude")] {
+                        if ui.radio(chosen == claude, label).clicked() && chosen != claude {
+                            std::mem::swap(&mut self.chat, &mut self.other);
+                        }
+                    }
+                });
+            });
+            let claude = self.chat.claude;
             ui.separator();
             egui::ScrollArea::vertical()
+                .id_salt(("harness-transcript", claude))
                 .stick_to_bottom(true)
                 .max_height((size.y - 220.0).clamp(64.0, 350.0))
                 .show(ui, |ui| {
                     if self.chat.transcript.is_empty() {
-                        ui.label("Ask about MIDI Evil. No song or audio is attached.");
+                        ui.label(if claude {
+                            "Claude sees only what you type here. It cannot read files, songs or audio."
+                        } else {
+                            "Ask about MIDI Evil. No song or audio is attached."
+                        });
                     }
                     for turn in &self.chat.transcript {
                         ui.label(turn);
@@ -138,7 +171,9 @@ impl Panel {
             let edit = ui
                 .add_enabled(
                     active,
+                    // Each chat's own id, so undo never brings one's draft into the other.
                     egui::TextEdit::singleline(&mut self.chat.draft)
+                        .id_salt(("harness-message", claude))
                         .desired_width(f32::INFINITY)
                         .hint_text("Ask about MIDI Evil"),
                 )
@@ -222,5 +257,37 @@ mod tests {
         harness.run(vec![release(Key::A)]);
         harness.run(vec![]);
         assert!(harness.roll_focused());
+    }
+
+    #[test]
+    fn each_assistant_keeps_its_own_draft_and_conversation() {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.focus_roll();
+        harness.key(plain(Key::F8));
+        harness.run(vec![egui::Event::Text("for codex".into())]);
+        harness.app.chat.chat.transcript.push_back("private".into());
+        harness.click("Ask Claude");
+        harness.run(vec![]);
+        let chat = &harness.app.chat.chat;
+        assert!(chat.claude && chat.draft.is_empty() && chat.transcript.is_empty());
+
+        let message = harness.node("Harness message").0;
+        harness.action(message, egui::accesskit::Action::Focus, None);
+        harness.run(vec![press(Key::Z, CONTROL)]);
+        assert!(harness.app.chat.chat.draft.is_empty());
+        harness.run(vec![egui::Event::Text("for claude".into())]);
+        assert_eq!(harness.app.chat.chat.draft, "for claude");
+        harness.click("Reset chat");
+        assert!(harness.app.chat.chat.claude && harness.app.chat.chat.draft.is_empty());
+
+        harness.app.chat.chat.pending = true;
+        harness.run(vec![]);
+        assert!(!harness.enabled("Ask Codex"));
+        harness.app.chat.chat.pending = false;
+        harness.run(vec![]);
+        harness.click("Ask Codex");
+        let chat = &harness.app.chat.chat;
+        assert!(!chat.claude && chat.draft == "for codex" && chat.transcript.len() == 1);
+        assert_eq!(harness.notes(0).len(), 1);
     }
 }

@@ -26,15 +26,23 @@ cargo test --workspace
 
 ## Native development chat
 
-From a trusted source checkout with Python 3 and a signed-in Codex CLI on PATH,
+From a trusted source checkout with Python 3 and a signed-in Codex or Claude CLI on PATH,
 run `cargo run -p midi-evil --features harness`. Choose **Start composing** or
 open a project, then press **F8**. Type a question and press Enter or Send.
 **Reset chat** clears local conversation history. Escape or F8 returns to the
 workstation. A pending reply can finish while the panel is closed.
 
-The worker runs the CLI in its read-only shell sandbox from the launch directory.
-No song, audio or screen capture is automatically attached. The CLI can read
-project files and send context to the provider. The last four successful turns
+**Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
+conversation for as long as the application is open, and nothing is copied between
+them. The choice waits while a reply is pending.
+
+Codex runs in its read-only shell sandbox from the launch directory. It can read
+project files and send context to its service. Claude receives only the text typed
+in its chat and runs in an empty temporary directory without tools. It uses your
+Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count toward
+your plan or are billed to the key. It may see your account email.
+
+No song, audio or screen capture is automatically attached. The last four successful turns
 are kept in memory and sent with the next question. Reset before changing projects.
 This is a separate conversation from a terminal session. The feature is off by
 default and excluded from standard release and browser builds.
