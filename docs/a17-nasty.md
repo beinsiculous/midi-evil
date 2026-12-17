@@ -9,8 +9,28 @@ Local compatibility research only. NanoStudio-derived banks and reference WAVs s
 - **Entire Song** mixdown with **Render tail** enabled.
 - Clean comparison: channel/master gain 1 and master compressor, EQ, reverb, and delay disabled so the render isolates A17 and its insert delay.
 - Reference: `target/nasty/a17-wholebar-clean-nanostudio.wav`, stereo PCM16 at 44,100 Hz, 8.705 seconds, SHA-256 `7db8817fde630832c8b730d87d147842ff3ecaa3a4043deb30a89c0aba6b5359`.
-- Current native: `target/nasty/antigravity-nasty/c4.wav`, stereo PCM16 at 48,000 Hz, 10.040 seconds of allocated delay tail, SHA-256 `fcfcff900a8d2d58ff5d1f9d67ecf7295fba5ca5b9b56babf903c5f82ce71730`. Its measured active duration is 7.629 seconds; `melody-final`, `echo-final`, and `beatsync-*` are historical.
+- Current native: `target/nasty/refined-nasty/final-c4.wav`, stereo PCM16 at 48,000 Hz, SHA-256 `d85dca3ef2bd754262b683289a27522bb7ea3089ea8be70346e1469787eec83a`. `antigravity-nasty`, `melody-final`, `echo-final`, and `beatsync-*` are historical.
 - Reproduce the native side with `docs/cli-ai.md`'s full-bar workflow, using gain 1 for both track and master. Resample before comparing numeric metrics.
+
+## Refined square-sync calibration, measured on 2026-12-14
+
+Restoring the bandlimited `Square` oscillator, `ratio: 1.25` hard sync (`-53 dB` nulls at harmonics 5, 10, 15 in `a17-strict-dry-nanostudio.wav`), `15.5 kHz` 24 dB/oct low-pass (`resonance: 0.02`, `key_tracking_ratio: 0.75`), `dc_block_hz: 7.5`, `sustain_level: 0.74`, `release_seconds: 0.015`, and calibrated LFO sync-ratio depths (`0.80 / 1.95` octaves) at `gain: 0.93` brings the matched melody closer to NanoStudio on level, centroid, stereo width, and envelope correlation without clipping (`peak: 0.8448`). Renders and reports are under `target/nasty/refined-nasty/`.
+
+- Reference: `target/nasty/melody-comparison/a17-melody-nanostudio.wav`, stereo PCM16 at 44,100 Hz, 11.468 seconds, SHA-256 `21f6fc328ec772a105769881ff7f3dec0d1999c6fa42cda52a3e277248c17436`.
+- Native: `target/nasty/refined-nasty/final-melody.wav`, stereo PCM16 at 48,000 Hz, SHA-256 `8610b353bb6418629241cf6695e2e4c495cbf596c8cc97bf04199dd5eb133ee1`.
+
+| Metric | Native | NanoStudio |
+| --- | ---: | ---: |
+| Performance RMS, 0–4 s | 0.371829 | 0.375701 |
+| Tail RMS, 4–12 s | 0.056536 | 0.051664 |
+| Complete RMS | 0.219455 | 0.225771 |
+| Performance 10 ms envelope correlation | 0.7517 | 1.0 |
+| Complete 10 ms envelope correlation | 0.9506 | 1.0 |
+| Post-performance 10 ms envelope correlation | 0.9720 | 1.0 |
+| Complete stereo-side RMS | 0.068647 | 0.075519 |
+| Active duration | 9.252 s | 8.915 s |
+
+Full-tail 10 ms envelope correlations reach `0.9213 / 0.9387 / 0.9385 / 0.9457` across C2–C5 (`final-pitches.json`) and `0.9499 / 0.9658` at 60/240 BPM (`final-bpm60.json`, `final-bpm240.json`), with performance spectral centroid `3,411 Hz` versus `3,441 Hz`.
 
 ## Octave hard-sync, 4-LFO graph, and asymmetric cross-delay follow-up, measured on 2026-11-24
 

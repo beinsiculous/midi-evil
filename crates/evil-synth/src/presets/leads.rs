@@ -549,6 +549,99 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        // Master square plus fifth-transposed hard-synced saw with sweeping aux sync-ratio,
+        // resonant tracked LPF, drive saturation, and stereo cross-delay.
+        "sync-up" => Patch {
+            name: "Sync Up".to_owned(),
+            duration_seconds: 0.85,
+            gain: 0.45,
+            send_gains: [0.15, 0.10],
+            midi_program: Some(81),
+            glide_seconds: 0.065,
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![
+                detuned_osc(Waveform::Square, 0.52, 0.0),
+                detuned_osc(Waveform::Saw, 0.80, 700.0),
+            ],
+            sync: Some(OscillatorSync {
+                ratio: 3.8,
+                modulation_octaves: true,
+                dc_block_hz: 15.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.24,
+                decay_seconds: 0.65,
+                sustain_level: 0.78,
+                release_seconds: 0.45,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_600.0,
+                envelope_amount: 1.4,
+                resonance: 0.30,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.55,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.18,
+                decay_seconds: 0.65,
+                sustain_level: 0.55,
+                release_seconds: 0.85,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.20,
+                    decay_seconds: 0.60,
+                    sustain_level: 0.35,
+                    release_seconds: 0.45,
+                },
+                sync_ratio_depth: 0.45,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 16.0,
+                beats_per_cycle: Some(0.125),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::SawDown,
+                depth_cents: 12.0,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 4.0,
+                beats_per_cycle: Some(0.5),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::RandomStep,
+                sync_ratio_depth: 0.35,
+                ..Lfo::default()
+            }],
+            waveshaper: Some(Waveshaper {
+                drive: 2.2,
+                contour: 0.0,
+                level: 0.42,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.25,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.5),
+                feedback: 0.35,
+                mix: 0.35,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 5.0,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.55,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
+                (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 0.25),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
         _ => return None,
     };
     Some(patch)
