@@ -1,0 +1,7 @@
+{"tool":"song","arguments":{}}
+{"tool":"notes","arguments":{"track":0}}
+{"tool":"notes","arguments":{"pattern":1,"start_tick":0,"end_tick":1920,"offset":500}}
+{"tool":"play","arguments":{}}
+{"tool":"stop","arguments":{}}
+{"answer":{"ok":false,"error":"busy","message":"MIDI Evil did not take the request."},"is_error":true}
+{"answer":{"ok":true,"revision":"18f2a-1","outcome":"rendering"},"is_error":false}

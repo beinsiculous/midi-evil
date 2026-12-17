@@ -1668,6 +1668,14 @@ impl eframe::App for StudioApp {
         }
     }
 
+    /// Before every frame, and when the window is hidden and a repaint was asked for. Only
+    /// the window framework calls it, so a test never listens on a person's socket.
+    #[cfg(all(feature = "harness", debug_assertions, unix))]
+    fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.chat.listen_once(context);
+        self.serve_control();
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let previous_base = self.patch_base().to_path_buf();
         self.begin_project_frame();

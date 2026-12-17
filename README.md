@@ -47,6 +47,34 @@ are kept in memory and sent with the next question. Reset before changing projec
 This is a separate conversation from a terminal session. The feature is off by
 default and excluded from standard release and browser builds.
 
+### Let a terminal session see and play the open song
+
+On Linux, the same development build also listens on a local socket,
+`$XDG_RUNTIME_DIR/midi-evil-harness.sock`, which only your own user can open. A
+Claude Code or Codex session in a terminal reaches it through a small tool server.
+Register that once per machine, with the path of your checkout:
+
+```bash
+claude mcp add --scope user midi-evil -- python3 /path/to/midi-evil/tools/harness_mcp.py
+codex mcp add midi-evil -- python3 /path/to/midi-evil/tools/harness_mcp.py
+```
+
+The session then has four tools:
+
+| Tool | What it does |
+| --- | --- |
+| `song` | Describes the open song: tempo, meter, tracks and their sounds, patterns, the selection, the view and the transport. |
+| `notes` | Lists the notes of one track or one pattern, 500 at a time. |
+| `play` | Starts playback and says whether it began, was already playing, or was refused and why. |
+| `stop` | Stops playback. |
+
+Nothing here changes the song or writes a file. A request waits while you hold a
+mouse button or a key gesture, and `play` and `stop` are refused while MIDI Evil is
+asking you a question, recording a take, exporting a WAV or resampling. The socket is not used without
+`XDG_RUNTIME_DIR`, and only the first running copy listens. Song and track names
+reach the assistant as text, so open songs you trust. The F8 chat cannot use these
+tools: Codex's sandbox refuses the connection, and the Claude chat has no tools.
+
 ## Publish native crates
 
 The `oracle` and `evil-porting` packages are marked `publish = false`. The desktop and its native libraries can be published without uploading the compatibility tooling. Publish the native crates in dependency order, allowing each published crate to become available before packaging the next:

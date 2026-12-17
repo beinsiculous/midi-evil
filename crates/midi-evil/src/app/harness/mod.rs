@@ -1,6 +1,10 @@
 //! Native development conversation. Audio and project data never enter the chat pipe.
 
 mod bridge;
+#[cfg(unix)]
+mod commands;
+#[cfg(unix)]
+mod control;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;
@@ -10,6 +14,13 @@ pub(super) struct Panel {
     chat: bridge::Chat,
     /// The assistant not shown. Its draft and conversation wait here, and nothing crosses over.
     other: bridge::Chat,
+    /// Where a terminal session's tool server reaches the application, when it listens.
+    #[cfg(unix)]
+    control: Option<control::Control>,
+    #[cfg(unix)]
+    listening_was_tried: bool,
+    #[cfg(unix)]
+    revisions: commands::Revisions,
     pub(super) open: bool,
     previous: Option<egui::Id>,
     focus_message: bool,
@@ -23,6 +34,12 @@ impl Default for Panel {
         Self {
             chat: bridge::Chat::default(),
             other,
+            #[cfg(unix)]
+            control: None,
+            #[cfg(unix)]
+            listening_was_tried: false,
+            #[cfg(unix)]
+            revisions: Default::default(),
             open: false,
             previous: None,
             focus_message: false,
@@ -117,6 +134,23 @@ impl StudioApp {
 }
 
 impl Panel {
+    /// Starts listening for a terminal session, the first time it is called. Failing to is
+    /// said once and never stops the application, which is whole without it.
+    #[cfg(unix)]
+    pub(super) fn listen_once(&mut self, context: &egui::Context) {
+        if std::mem::replace(&mut self.listening_was_tried, true) {
+            return;
+        }
+        let context = context.clone();
+        match control::Control::start(move || context.request_repaint()) {
+            Ok(Some(control)) => self.control = Some(control),
+            Ok(None) => eprintln!(
+                "Session control is off: no XDG_RUNTIME_DIR, or another copy already listens."
+            ),
+            Err(error) => eprintln!("Session control is off: {error}"),
+        }
+    }
+
     pub(super) fn restore_focus(&mut self, context: &egui::Context) {
         if !self.open
             && let Some(previous) = self.previous.take()
