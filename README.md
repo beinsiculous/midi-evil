@@ -24,6 +24,21 @@ The root workspace contains only native `evil-*` crates and builds without any O
 cargo test --workspace
 ```
 
+## Native development chat
+
+From a trusted source checkout with Python 3 and a signed-in Codex CLI on PATH,
+run `cargo run -p midi-evil --features harness`. Choose **Start composing** or
+open a project, then press **F8**. Type a question and press Enter or Send.
+**Reset chat** clears local conversation history. Escape or F8 returns to the
+workstation. A pending reply can finish while the panel is closed.
+
+The worker runs the CLI in its read-only shell sandbox from the launch directory.
+No song, audio or screen capture is automatically attached. The CLI can read
+project files and send context to the provider. The last four successful turns
+are kept in memory and sent with the next question. Reset before changing projects.
+This is a separate conversation from a terminal session. The feature is off by
+default and excluded from standard release and browser builds.
+
 ## Publish native crates
 
 The `oracle` and `evil-porting` packages are marked `publish = false`. The desktop and its native libraries can be published without uploading the compatibility tooling. Publish the native crates in dependency order, allowing each published crate to become available before packaging the next:

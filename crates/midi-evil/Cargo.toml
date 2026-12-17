@@ -19,6 +19,7 @@ description = "Desktop music workstation for original synthesis, drums, MIDI, an
 readme = "README.md"
 
 [features]
+harness = []
 # What the browser gate's own bundle adds, and a visitor's never has: the application started
 # from a project given as text, and shown as the desktop is shown, for the gate's negative
 # control. Off by default; nothing a desktop build or a visitor's bundle runs is behind it.

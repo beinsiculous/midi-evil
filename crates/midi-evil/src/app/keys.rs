@@ -238,7 +238,7 @@ impl StudioApp {
 
     /// A menu or a combo box's list (both kept open in egui's memory), or one of the
     /// application's windows.
-    fn popup_or_window_open(&self, context: &egui::Context) -> bool {
+    pub(super) fn popup_or_window_open(&self, context: &egui::Context) -> bool {
         egui::Popup::is_any_open(context)
             || self.show_about
             || self.sounds.open

@@ -10,6 +10,8 @@ mod dialog_tests;
 mod drafts;
 mod files;
 mod files_elsewhere;
+#[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+mod harness;
 #[cfg(feature = "gate")]
 pub use files_elsewhere::Broken as FilesBroken;
 #[cfg(test)]
@@ -99,6 +101,8 @@ use crate::render_job::{RenderJob, RenderOwner, RenderSuccess, WorkerPlace};
 use crate::transport::Transport;
 
 pub struct StudioApp {
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    chat: harness::Panel,
     project: Project,
     project_path: Option<PathBuf>,
     source_midi: Option<PathBuf>,
@@ -314,6 +318,8 @@ impl StudioApp {
             completed_cancelled_status: None,
             recording_commit_status: None,
             patch_lab: None,
+            #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+            chat: Default::default(),
             keyboard: crate::keyboard::KeyboardState::default(),
             keyboard_player: None,
             keyboard_badge: art::load_keyboard(context),
@@ -1678,6 +1684,15 @@ impl eframe::App for StudioApp {
         self.poll_instance(root.ctx());
         self.poll_midi_input();
         self.sync_sound_drafts();
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        if self.chat_panel(root.ctx()) {
+            if self.chat.open {
+                root.disable();
+            }
+        } else {
+            self.dispatch_keys(root.ctx());
+        }
+        #[cfg(not(all(feature = "harness", debug_assertions, not(target_arch = "wasm32"))))]
         self.dispatch_keys(root.ctx());
         if self.question_holds_the_application() {
             // egui's modal keeps the pointer from what is behind it from the frame after it is
@@ -1737,6 +1752,8 @@ impl eframe::App for StudioApp {
             self.report(outcome);
         }
         self.give_focus_back_after_the_question(question_drawn);
+        #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+        self.chat.restore_focus(root.ctx());
         crate::accessibility::name_window(root.ctx());
         self.announcer.end_frame(root.ctx());
         regions::end_frame(root.ctx());
