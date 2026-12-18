@@ -29,6 +29,22 @@ UNTRUSTED_TEXT_NOTE = (
 )
 NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
 WHOLE_NUMBER = {"type": "integer", "minimum": 0}
+REVISION = {
+    "type": "string",
+    "description": "The revision from the latest answer, naming the song this edit was planned on.",
+}
+NOTE_FIELDS = {
+    "pitch": {"type": "integer", "minimum": 0, "maximum": 127, "description": "60 is middle C."},
+    "velocity": {"type": "integer", "minimum": 1, "maximum": 127},
+    "start_tick": WHOLE_NUMBER,
+    "duration_ticks": {"type": "integer", "minimum": 1},
+}
+EDIT_NOTE = (
+    " Refused as stale, with nothing changed, when the song has changed since that revision: "
+    "read again and plan the edit on what is there now. One edit is one undo step for the "
+    "person at the window. If playback_running is true the change is not heard until the "
+    "song is stopped and played again."
+)
 
 TOOLS = [
     {
@@ -78,6 +94,67 @@ TOOLS = [
             "already_stopped, or refused with the reason."
         ),
         "inputSchema": NO_ARGUMENTS,
+    },
+    {
+        "name": "edit_notes",
+        "description": (
+            "Remove, change and add notes on one track or in one pattern, all of it or none of "
+            "it. Name exactly one of track or pattern. Positions are the ones notes gave, and "
+            "all of them refer to the notes as they were before this edit; a position may be "
+            "named once. Added notes go to the end. At most 2000 notes in one edit. A note "
+            "placed or moved by an edit must end within 16384 quarter notes of the start: "
+            "ticks_per_quarter times 16384 ticks. A pattern's notes must start inside the "
+            "pattern, and every part that plays the pattern changes with it: parts_playing_it "
+            "says how many. An edit that would repeat more notes across the parts than the "
+            "song can play is refused." + EDIT_NOTE
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "revision": REVISION,
+                "track": WHOLE_NUMBER,
+                "pattern": WHOLE_NUMBER,
+                "remove": {"type": "array", "items": WHOLE_NUMBER},
+                "change": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"position": WHOLE_NUMBER, **NOTE_FIELDS},
+                        "required": ["position"],
+                        "additionalProperties": False,
+                    },
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": NOTE_FIELDS,
+                        "required": list(NOTE_FIELDS),
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["revision"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "add_track",
+        "description": (
+            "Add a track at the end of the song: a synth track with the Lead sound, or a drum "
+            "track with the Maxwell kit. The answer's track is its index. The person's "
+            "selection stays where it is." + EDIT_NOTE
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "revision": REVISION,
+                "name": {"type": "string"},
+                "kind": {"type": "string", "enum": ["synth", "drums"]},
+            },
+            "required": ["revision", "name", "kind"],
+            "additionalProperties": False,
+        },
     },
 ]
 TOOL_NAMES = frozenset(tool["name"] for tool in TOOLS)

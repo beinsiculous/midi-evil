@@ -47,7 +47,7 @@ are kept in memory and sent with the next question. Reset before changing projec
 This is a separate conversation from a terminal session. The feature is off by
 default and excluded from standard release and browser builds.
 
-### Let a terminal session see and play the open song
+### Let a terminal session see, edit and play the open song
 
 On Linux, the same development build also listens on a local socket,
 `$XDG_RUNTIME_DIR/midi-evil-harness.sock`, which only your own user can open. A
@@ -59,7 +59,7 @@ claude mcp add --scope user midi-evil -- python3 /path/to/midi-evil/tools/harnes
 codex mcp add midi-evil -- python3 /path/to/midi-evil/tools/harness_mcp.py
 ```
 
-The session then has four tools:
+The session then has six tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -67,10 +67,22 @@ The session then has four tools:
 | `notes` | Lists the notes of one track or one pattern, 500 at a time. |
 | `play` | Starts playback and says whether it began, was already playing, or was refused and why. |
 | `stop` | Stops playback. |
+| `edit_notes` | Removes, changes and adds notes on one track or in one pattern, all of it or none of it. |
+| `add_track` | Adds a synth track with the Lead sound or a drum track with the Maxwell kit. |
 
-Nothing here changes the song or writes a file. A request waits while you hold a
-mouse button or a key gesture, and `play` and `stop` are refused while MIDI Evil is
-asking you a question, recording a take, exporting a WAV or resampling. The socket is not used without
+Nothing here writes a file, and an edit is not approved one at a time: each is one
+undo step, said on the status line and to a screen reader, and **Ctrl+Z** takes it
+back. An edit names the revision of the song it was planned on, so one planned
+before you changed something is refused and the assistant reads again. An edit that
+is invalid in any part changes nothing. That includes one that places a note more
+than 16,384 quarter notes from the start, about two hours at 120 beats a minute, and
+one that would repeat more notes across a pattern's parts than the song can play.
+
+A request waits while you hold a mouse button or a key gesture, and an edit also
+waits while you type a track's name. Edits, `play` and `stop` are refused while MIDI
+Evil is asking you a question or recording a take, and `play` and `stop` while it is
+exporting a WAV or resampling. A song already playing keeps the sound it was rendered
+with until it is played again. The socket is not used without
 `XDG_RUNTIME_DIR`, and only the first running copy listens. Song and track names
 reach the assistant as text, so open songs you trust. The F8 chat cannot use these
 tools: Codex's sandbox refuses the connection, and the Claude chat has no tools.

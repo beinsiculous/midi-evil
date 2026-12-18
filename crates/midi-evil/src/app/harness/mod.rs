@@ -5,6 +5,8 @@ mod bridge;
 mod commands;
 #[cfg(unix)]
 mod control;
+#[cfg(unix)]
+mod edits;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;

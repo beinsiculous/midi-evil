@@ -121,7 +121,7 @@ class ProtocolTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/nonexistent"}):
             (listed,) = replies_to({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(names, ["song", "notes", "play", "stop"])
+        self.assertEqual(names, ["song", "notes", "play", "stop", "edit_notes", "add_track"])
         for tool in listed["result"]["tools"]:
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
 
@@ -213,6 +213,33 @@ class ToolCallTests(unittest.TestCase):
             self.assertNotIn("not reachable", text)
 
 
+def misfit(value, schema, where="arguments"):
+    """Why `value` does not fit `schema`, for the few schema words the tools use; else None."""
+    kinds = {"object": dict, "array": list, "string": str, "integer": int}
+    if type(value) is not kinds[schema["type"]]:
+        return f"{where} is not {schema['type']}"
+    if "enum" in schema and value not in schema["enum"]:
+        return f"{where} is not one of {schema['enum']}"
+    if "minimum" in schema and value < schema["minimum"]:
+        return f"{where} is below {schema['minimum']}"
+    if "maximum" in schema and value > schema["maximum"]:
+        return f"{where} is above {schema['maximum']}"
+    if schema["type"] == "array":
+        problems = (misfit(item, schema["items"], f"{where}[]") for item in value)
+        return next((problem for problem in problems if problem), None)
+    if schema["type"] == "object":
+        for name in schema.get("required", []):
+            if name not in value:
+                return f"{where} lacks {name}"
+        for name, item in value.items():
+            if name not in schema["properties"]:
+                return f"{where} has an unknown {name}"
+            problem = misfit(item, schema["properties"][name], f"{where}.{name}")
+            if problem:
+                return problem
+    return None
+
+
 class FixtureTests(unittest.TestCase):
     """The same file the application's tests read, so the two sides cannot drift apart."""
 
@@ -225,17 +252,29 @@ class FixtureTests(unittest.TestCase):
                 answer_line = json.dumps(entry["answer"])
                 self.assertEqual(harness_mcp.answer_is_error(answer_line), entry["is_error"], line)
                 continue
-            properties = tools[entry["tool"]]["inputSchema"]["properties"]
-            for name, value in entry["arguments"].items():
-                self.assertIn(name, properties, line)
-                self.assertIs(type(value), int, line)
-                self.assertEqual(properties[name]["type"], "integer", line)
+            problem = misfit(entry["arguments"], tools[entry["tool"]]["inputSchema"])
+            self.assertIsNone(problem, line)
             self.assertEqual(
                 json.loads(harness_mcp.request_line(entry["tool"], entry["arguments"])),
                 {"command": entry["tool"], **entry["arguments"]},
             )
             called.add(entry["tool"])
         self.assertEqual(called, set(tools), "the fixture calls every tool")
+
+    def test_the_fixture_check_itself_refuses_what_a_schema_does_not_allow(self):
+        schema = {tool["name"]: tool["inputSchema"] for tool in harness_mcp.TOOLS}["edit_notes"]
+        note = {"pitch": 60, "velocity": 100, "start_tick": 0, "duration_ticks": 1}
+        self.assertIsNone(misfit({"revision": "a-1", "track": 0, "add": [note]}, schema))
+        for arguments in (
+            {"track": 0, "add": [note]},
+            {"revision": 1, "track": 0},
+            {"revision": "a-1", "add": [{**note, "velocity": 0}]},
+            {"revision": "a-1", "add": [{"pitch": 60}]},
+            {"revision": "a-1", "change": [{"pitch": 60}]},
+            {"revision": "a-1", "remove": ["0"]},
+            {"revision": "a-1", "command": "play"},
+        ):
+            self.assertIsNotNone(misfit(arguments, schema), arguments)
 
 
 if __name__ == "__main__":

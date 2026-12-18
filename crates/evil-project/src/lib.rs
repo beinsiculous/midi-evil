@@ -614,9 +614,16 @@ impl Project {
         Ok(())
     }
 
+    /// Whether the parts of the tracks that sound expand to few enough events to play or export,
+    /// which `validate` does not ask and `to_performance` requires. An editor asks before and
+    /// after a change, so that the change is not what leaves a song unable to play.
+    pub fn check_playback_expansion(&self) -> Result<(), Error> {
+        self.check_expansion_budget(None)
+    }
+
     pub fn to_performance(&self) -> Result<Performance, Error> {
         self.validate()?;
-        self.check_expansion_budget(None)?;
+        self.check_playback_expansion()?;
         let tracks = self
             .tracks
             .iter()

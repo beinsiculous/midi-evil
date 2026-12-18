@@ -3,5 +3,11 @@
 {"tool":"notes","arguments":{"pattern":1,"start_tick":0,"end_tick":1920,"offset":500}}
 {"tool":"play","arguments":{}}
 {"tool":"stop","arguments":{}}
+{"tool":"edit_notes","arguments":{"revision":"18f2a-1","track":0,"remove":[2],"change":[{"position":0,"pitch":62,"velocity":90,"start_tick":0,"duration_ticks":240}],"add":[{"pitch":60,"velocity":100,"start_tick":480,"duration_ticks":480}]}}
+{"tool":"edit_notes","arguments":{"revision":"18f2a-1","pattern":1,"change":[{"position":3,"velocity":64}]}}
+{"tool":"add_track","arguments":{"revision":"18f2a-1","name":"Bass","kind":"synth"}}
+{"tool":"add_track","arguments":{"revision":"18f2a-1","name":"Kit","kind":"drums"}}
 {"answer":{"ok":false,"error":"busy","message":"MIDI Evil did not take the request."},"is_error":true}
 {"answer":{"ok":true,"revision":"18f2a-1","outcome":"rendering"},"is_error":false}
+{"answer":{"ok":false,"error":"stale","message":"The song has changed since that revision was read."},"is_error":true}
+{"answer":{"ok":true,"revision":"18f2a-2","outcome":"changed","note_count":8,"playback_running":false},"is_error":false}

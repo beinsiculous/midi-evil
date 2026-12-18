@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::control::refusal;
+use super::edits::{NewTrack, NoteEdits};
 use crate::app::{PendingRender, StudioApp};
 use crate::piano_roll;
 use crate::speech::{self, PlayingState};
@@ -31,12 +32,25 @@ enum Request {
     },
     Play {},
     Stop {},
+    EditNotes(NoteEdits),
+    AddTrack(NewTrack),
 }
 
 impl Request {
-    fn changes_the_application(&self) -> bool {
-        matches!(self, Self::Play {} | Self::Stop {})
+    fn only_reads(&self) -> bool {
+        matches!(self, Self::Song {} | Self::Notes { .. })
     }
+
+    fn changes_the_song(&self) -> bool {
+        matches!(self, Self::EditNotes(_) | Self::AddTrack(_))
+    }
+}
+
+/// An answer's own fields, or the code and sentence it is refused with.
+pub(super) type Answered = Result<Value, (&'static str, String)>;
+
+pub(super) fn invalid(message: impl ToString) -> (&'static str, String) {
+    ("invalid", message.to_string())
 }
 
 /// Names the song a request was based on. Notes and tracks have no ids, only positions, so a
@@ -64,7 +78,7 @@ impl Default for Revisions {
 impl Revisions {
     /// Compared whole, so every change counts, whichever path made it: an edit, an undo, a
     /// gesture the history folds together, or another document.
-    fn current(&mut self, project: &Project, document: u64) -> String {
+    pub(super) fn current(&mut self, project: &Project, document: u64) -> String {
         let unchanged = self
             .seen
             .as_ref()
@@ -94,20 +108,25 @@ impl StudioApp {
     }
 
     /// `None` leaves the request waiting for a later frame.
-    fn answer(&mut self, line: &str) -> Option<String> {
-        let request = match serde_json::from_str::<Request>(line) {
-            Ok(request) => request,
-            Err(error) => return Some(refusal("invalid", error)),
-        };
-        let changes = request.changes_the_application();
-        // What a person is in the middle of is theirs until they let go.
+    pub(super) fn answer(&mut self, line: &str) -> Option<String> {
+        // What a person is in the middle of is theirs until they let go: a gesture for every
+        // request, and a name being typed for a request that would change the song under it.
+        // The gesture is asked about first, so a long request is not read again on every frame
+        // of a drag.
         let mid_gesture = self.context().input(|input| input.pointer.any_down())
             || self.held_gesture.is_some()
             || self.parameter_gesture.is_some();
         if mid_gesture {
             return None;
         }
-        if changes {
+        let request = match serde_json::from_str::<Request>(line) {
+            Ok(request) => request,
+            Err(error) => return Some(refusal("invalid", error)),
+        };
+        if request.changes_the_song() && self.track_name_before_edit.is_some() {
+            return None;
+        }
+        if !request.only_reads() {
             let reason = if self.question_is_open() {
                 Some("MIDI Evil is asking a question. Answer it in the window first.")
             } else if self.recorder.is_some() {
@@ -127,9 +146,13 @@ impl StudioApp {
                 start_tick,
                 end_tick,
                 offset,
-            } => self.list_notes(track, pattern, start_tick, end_tick, offset.unwrap_or(0)),
+            } => self
+                .list_notes(track, pattern, start_tick, end_tick, offset.unwrap_or(0))
+                .map_err(invalid),
             Request::Play {} => Ok(self.play_as_asked()),
             Request::Stop {} => Ok(self.stop_as_asked()),
+            Request::EditNotes(edits) => self.edit_notes(edits),
+            Request::AddTrack(new) => self.add_track_as_asked(new),
         };
         Some(match answered {
             Ok(mut answer) => {
@@ -138,7 +161,7 @@ impl StudioApp {
                     json!(self.chat.revisions.current(&self.project, self.document));
                 answer.to_string()
             }
-            Err(message) => refusal("invalid", message),
+            Err((code, message)) => refusal(code, message),
         })
     }
 
@@ -327,6 +350,19 @@ impl StudioApp {
                 .queued_render
                 .as_ref()
                 .is_some_and(|queued| is_other(&queued.action))
+    }
+
+    /// Whether the song is sounding, or being rendered or queued to sound. A WAV export and a
+    /// resample render too, and neither is heard.
+    pub(super) fn playback_is_running_or_coming(&self) -> bool {
+        let is_playback = |action: &PendingRender| matches!(action, PendingRender::Preview { .. });
+        let rendering = self.render_job.is_some() && !self.render_is_cancelling();
+        self.preview.is_some()
+            || (rendering && self.pending_render.as_ref().is_some_and(is_playback))
+            || self
+                .queued_render
+                .as_ref()
+                .is_some_and(|queued| is_playback(&queued.action))
     }
 
     fn stop_as_asked(&mut self) -> Value {
@@ -627,6 +663,10 @@ mod tests {
             },
         ]);
         assert!(harness.app.answer(r#"{"command":"song"}"#).is_none());
+        assert!(
+            harness.app.answer("not json").is_none(),
+            "nothing is read until the gesture ends"
+        );
         harness.run(vec![egui::Event::PointerButton {
             pos: place,
             button: egui::PointerButton::Primary,
