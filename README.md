@@ -35,6 +35,9 @@ workstation. A pending reply can finish while the panel is closed.
 **Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
 conversation for as long as the application is open, and nothing is copied between
 them. The choice waits while a reply is pending.
+When the message field is empty, choose **Edit last question** to bring back
+that assistant’s last answered question. Edit it and press Enter to send.
+Reset chat also clears that assistant’s saved question.
 
 Codex runs in its read-only shell sandbox from the launch directory. It can read
 project files and send context to its service. Claude receives only the text typed

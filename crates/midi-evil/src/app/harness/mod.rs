@@ -243,6 +243,14 @@ impl Panel {
                     self.chat.send(true);
                     self.focus_message = true;
                 }
+                if active
+                    && self.chat.draft.is_empty()
+                    && !self.chat.last_question.is_empty()
+                    && ui.button("Edit last question").clicked()
+                {
+                    self.chat.draft.clone_from(&self.chat.last_question);
+                    self.focus_message = true;
+                }
                 if ui.button("Close chat").clicked() {
                     self.open = false;
                 }
@@ -293,6 +301,25 @@ mod tests {
         harness.run(vec![release(Key::A)]);
         harness.run(vec![]);
         assert!(harness.roll_focused());
+    }
+
+    #[test]
+    fn recall_edits_only_the_chosen_assistants_question_without_sending() {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.key(plain(Key::F8));
+        harness.app.chat.chat.last_question = "first".into();
+        harness.click("Ask Claude");
+        harness.app.chat.chat.last_question = "second".into();
+        harness.run(vec![]);
+        harness.click("Edit last question");
+        harness.run(vec![]);
+        assert!(harness.context.text_edit_focused());
+        assert_eq!(harness.app.chat.chat.draft, "second");
+        assert!(!harness.app.chat.chat.pending);
+        harness.click("Ask Codex");
+        harness.run(vec![]);
+        harness.click("Edit last question");
+        assert_eq!(harness.app.chat.chat.draft, "first");
     }
 
     #[test]
