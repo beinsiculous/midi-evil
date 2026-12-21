@@ -495,7 +495,7 @@ impl StudioApp {
                         theme::label(ui, "SOUND");
                         let selected_track = self.roll.selected_track;
                         let mut next_track = selected_track;
-                        let sound_track = egui::ComboBox::from_id_salt("sound-track")
+                        egui::ComboBox::from_id_salt("sound-track")
                             .width(135.0)
                             .selected_text(
                                 self.project
@@ -503,7 +503,7 @@ impl StudioApp {
                                     .get(selected_track)
                                     .map_or("Select track", |track| track.name.as_str()),
                             )
-                            .show_list(ui, |ui| {
+                            .show_list(ui, "Track whose sound is shown", "Tracks", |ui| {
                                 for (index, track) in self.project.tracks.iter().enumerate() {
                                     ui.list_value(
                                         &mut next_track,
@@ -512,8 +512,6 @@ impl StudioApp {
                                     );
                                 }
                             });
-                        let sound_track = sound_track.response.named("Track whose sound is shown");
-                        crate::accessibility::name_menu(ui.ctx(), &sound_track, "Tracks");
                         if next_track != selected_track {
                             self.select_sound_track(next_track);
                         }

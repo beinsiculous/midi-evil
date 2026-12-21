@@ -72,7 +72,7 @@ impl MidiInput {
                     .as_ref()
                     .map_or("MIDI input: off", |port| port.name.as_str()),
             )
-            .show_list(ui, |ui| {
+            .show_list(ui, "MIDI input port", "MIDI inputs", |ui| {
                 if ui.list_label(self.chosen.is_none(), "Off").clicked() {
                     choice = Some(None);
                 }
@@ -86,10 +86,8 @@ impl MidiInput {
                     }
                 }
             })
-            .response
-            .named("MIDI input port");
+            .response;
         self.describe(&combo);
-        crate::accessibility::name_menu(ui.ctx(), &combo, "MIDI inputs");
         let refresh = ui
             .button("↻")
             .on_hover_text("Refresh MIDI inputs")

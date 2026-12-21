@@ -357,7 +357,7 @@ impl BeatsPage {
                                     ui.label("Direction");
                                     egui::ComboBox::from_id_salt("pad-direction")
                                         .selected_text(match pad.voice.direction { SampleDirection::Forward => "Forward", SampleDirection::Reverse => "Reverse" })
-                                        .show_list(ui, |ui| {
+                                        .show_list(ui, "Direction", "Directions", |ui| {
                                             pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Forward, "Forward").changed();
                                             pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Reverse, "Reverse").changed();
                                         });
@@ -372,7 +372,7 @@ impl BeatsPage {
                                     ui.label("Choke");
                                     egui::ComboBox::from_id_salt("pad-choke")
                                         .selected_text(if pad.choke_group == 0 { "Off".to_owned() } else { format!("Group {}", pad.choke_group) })
-                                        .show_list(ui, |ui| {
+                                        .show_list(ui, "Choke", "Choke groups", |ui| {
                                             for (group, label) in [(0, "Off"), (1, "Group 1"), (2, "Group 2")] {
                                                 pad_changed |= ui.list_value(&mut pad.choke_group, group, label).changed();
                                             }
@@ -434,7 +434,7 @@ impl BeatsPage {
                             theme::label(ui, "SAMPLE EFFECT / DESTRUCTIVE");
                             egui::ComboBox::from_id_salt("pad-sample-effect")
                                 .selected_text(EffectType::of(&self.sample_effect).label())
-                                .show_list(ui, |ui| {
+                                .show_list(ui, "Sample effect", "Sample effects", |ui| {
                                     for kind in EffectType::ALL {
                                         if ui.list_label(false, kind.label()).clicked() {
                                             self.sample_effect = kind.default_effect();
@@ -589,7 +589,7 @@ fn filter_controls(ui: &mut egui::Ui, filter: &mut Option<DrumFilter>, id: &str)
                         evil_synth::FilterMode::BandPass => "Band-pass",
                         evil_synth::FilterMode::HighPass => "High-pass",
                     })
-                    .show_list(ui, |ui| {
+                    .show_list(ui, "Filter mode", "Filter modes", |ui| {
                         for (mode, label) in [
                             (evil_synth::FilterMode::LowPass, "Low-pass"),
                             (evil_synth::FilterMode::BandPass, "Band-pass"),
@@ -600,7 +600,7 @@ fn filter_controls(ui: &mut egui::Ui, filter: &mut Option<DrumFilter>, id: &str)
                     });
                 egui::ComboBox::from_id_salt("slope")
                     .selected_text(format!("{} dB/oct", settings.stages * 6))
-                    .show_list(ui, |ui| {
+                    .show_list(ui, "Filter slope", "Filter slopes", |ui| {
                         changed |= ui
                             .list_value(&mut settings.stages, 2, "12 dB/oct")
                             .changed();

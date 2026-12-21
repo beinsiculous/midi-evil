@@ -192,7 +192,7 @@ fn nudge(
 }
 
 /// Whether the lane holds a point at `tick` other than the one at `except`.
-fn occupied(points: &[LanePoint], tick: u64, except: Option<usize>) -> bool {
+pub(super) fn occupied(points: &[LanePoint], tick: u64, except: Option<usize>) -> bool {
     let first = points.partition_point(|point| point.tick < tick);
     points[first..]
         .iter()
@@ -227,6 +227,23 @@ fn free_step(
         };
     }
     None
+}
+
+/// `tick`, or the nearest tick after it — before it, where none is left up to `last_tick` — that
+/// the lane holds no point at but the one at `position`.
+pub(super) fn nearest_free_tick(
+    points: &[LanePoint],
+    tick: u64,
+    position: usize,
+    last_tick: u64,
+) -> Option<u64> {
+    let every_tick = EditGrid {
+        snap: 1,
+        beat: 1,
+        pattern_length: last_tick.checked_add(1),
+    };
+    free_step(points, Some(tick), true, Some(position), every_tick)
+        .or_else(|| free_step(points, Some(tick), false, Some(position), every_tick))
 }
 
 /// The grid step after `tick`, or `None` past the end of a `u64`.

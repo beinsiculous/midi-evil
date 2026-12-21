@@ -260,3 +260,156 @@ fn every_open_menu_and_window_on_the_shown_surfaces_is_named_too() {
         "the windows open"
     );
 }
+
+/// The names of the combo boxes drawn, failing on any that has none.
+fn combo_box_names(harness: &Harness, surface: &str) -> Vec<String> {
+    harness
+        .nodes()
+        .into_iter()
+        .filter(|node| node.role() == accesskit::Role::ComboBox)
+        .map(|node| {
+            node.label()
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| panic!("{surface}: no name on {:?}", node.value()))
+                .to_owned()
+        })
+        .collect()
+}
+
+fn assert_combo_boxes(harness: &Harness, surface: &str, expected: &[&str]) {
+    let names = combo_box_names(harness, surface);
+    for name in expected {
+        assert!(
+            names.iter().any(|drawn| drawn == name),
+            "{surface}: {name:?} is not among {names:?}"
+        );
+    }
+}
+
+fn settle(harness: &mut Harness) {
+    harness.run(vec![]);
+    harness.run(vec![]);
+}
+
+#[test]
+fn every_combo_box_of_the_mixer_and_its_effects_is_named() {
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    harness.app.project.send_buses[0].effect =
+        Some(crate::effect_ui::EffectType::Delay.default_effect());
+    harness.app.select_view(View::Mixer);
+    settle(&mut harness);
+    assert_combo_boxes(
+        &harness,
+        "Mixer",
+        &[
+            "Sample rate",
+            "Add insert",
+            "Send A effect",
+            "Send B effect",
+            "Delay mode",
+        ],
+    );
+    harness.click("Add insert");
+    harness.run(vec![]);
+    assert_eq!(
+        harness.node("Insert effects").1.role(),
+        accesskit::Role::Menu
+    );
+}
+
+#[test]
+fn every_combo_box_of_the_pads_pages_is_named() {
+    let mut project = project_with(&[&[note_at(60, 0, 480)]]);
+    let instrument = project
+        .add_instrument(Instrument::drum_kit("Drums", "maxwell"))
+        .unwrap();
+    project.tracks[0].instrument = instrument;
+    let mut harness = Harness::new(project);
+    harness.app.select_view(View::Pads);
+    settle(&mut harness);
+    harness.click("EDIT PAD");
+    settle(&mut harness);
+    harness.click("Filter");
+    settle(&mut harness);
+    assert_combo_boxes(
+        &harness,
+        "Pads, EDIT PAD",
+        &[
+            "Direction",
+            "Choke",
+            "Filter mode",
+            "Filter slope",
+            "Sample effect",
+        ],
+    );
+}
+
+#[test]
+fn every_combo_box_of_the_patch_labs_pages_is_named() {
+    use patch_lab::PatchPage;
+
+    let directory = tempfile::tempdir().unwrap();
+    let recording = directory.path().join("sample.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(&recording, spec).unwrap();
+    for frame in 0..4_800_i16 {
+        writer.write_sample(frame).unwrap();
+    }
+    writer.finalize().unwrap();
+
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    harness.app.select_view(View::Synth);
+    settle(&mut harness);
+    let patch = &mut harness.app.patch_lab.as_mut().unwrap().patch;
+    patch.oscillators[0].sample = Some(evil_synth::SampleOscillator::read(&recording).unwrap());
+    patch.oscillators[0].waveform = evil_synth::Waveform::Sample;
+    patch.filter.get_or_insert_default();
+    while patch.lfo_count() < 2 {
+        patch.add_lfo();
+    }
+    patch.lfo_mut(0).unwrap().destination = evil_synth::LfoDestination::LfoRate;
+
+    for (page, headers, expected) in [
+        (
+            PatchPage::Voice,
+            &[][..],
+            &[
+                "Voice mode",
+                "Osc A/B mode",
+                "Oscillator 1 waveform",
+                "Filter mode",
+            ][..],
+        ),
+        (PatchPage::Samples, &[], &["Sample direction"]),
+        (
+            PatchPage::Modulation,
+            &["LFO 1", "LFO 2"],
+            &[
+                "LFO 1 destination",
+                "LFO 1 waveform",
+                "LFO 1 phase sync",
+                "LFO 1 target LFO",
+                "LFO 2 destination",
+            ],
+        ),
+        (
+            PatchPage::Performance,
+            &["Add route"],
+            &["Route 1 source", "Route 1 destination"],
+        ),
+        (PatchPage::Effects, &[], &[]),
+    ] {
+        harness.app.patch_lab.as_mut().unwrap().page = page;
+        settle(&mut harness);
+        for header in headers {
+            harness.click(header);
+            settle(&mut harness);
+        }
+        assert_combo_boxes(&harness, &format!("Patch Lab, {expected:?}"), expected);
+    }
+}

@@ -176,3 +176,47 @@ fn every_list_closed_by_escape_or_a_choice_gives_the_focus_back_to_its_combo_box
         }
     }
 }
+
+/// The Mixer view of one track, and the insert list's combo box focused.
+fn mixer_harness() -> Harness {
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    harness.app.select_view(View::Mixer);
+    harness.run(vec![]);
+    harness.run(vec![]);
+    harness
+}
+
+fn inserts(harness: &Harness) -> usize {
+    harness.app.project.instruments[0].inserts.len()
+}
+
+#[test]
+fn the_insert_that_fills_the_last_slot_takes_the_focus_its_combo_box_can_no_longer_hold() {
+    for closing in [Closing::ChoiceByKeys, Closing::ChoiceByPress] {
+        let mut harness = mixer_harness();
+        let list = List {
+            control: "Add insert",
+            item: "Delay",
+            shown_by: |_| {},
+        };
+        for added in 1..=evil_synth::INSERT_LIMIT {
+            open_and_close(&mut harness, &list, closing);
+            harness.run(vec![]);
+            assert_eq!(inserts(&harness), added, "{closing:?}");
+            let expected = if added < evil_synth::INSERT_LIMIT {
+                "Add insert"
+            } else {
+                "4 · Delay"
+            };
+            assert_eq!(
+                focused_name(&harness).as_deref(),
+                Some(expected),
+                "{closing:?}, insert {added}"
+            );
+        }
+        // Said once: the focus is the person's to move after that.
+        harness.run(vec![plain(egui::Key::Tab)]);
+        harness.run(vec![]);
+        assert_ne!(focused_name(&harness).as_deref(), Some("4 · Delay"));
+    }
+}

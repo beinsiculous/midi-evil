@@ -237,17 +237,15 @@ impl RecoveryWindow {
                 .suffix(" BPM"),
         )
         .named("Draft tempo in beats per minute");
-        let grid = egui::ComboBox::from_label("Quantize grid")
+        // The label beside it is text of its own: the box is named for itself, as every
+        // other control is.
+        egui::ComboBox::from_label("Quantize grid")
             .selected_text(format!("1/{}", self.grid))
-            .show_list(ui, |ui| {
+            .show_list(ui, "Quantize grid", "Grids", |ui| {
                 for grid in [1, 2, 4, 8, 16, 32] {
                     ui.list_value(&mut self.grid, grid, format!("1/{grid}"));
                 }
             });
-        // The label beside it is text of its own: the box is named for itself, as every
-        // other control is.
-        let grid = grid.response.named("Quantize grid");
-        crate::accessibility::name_menu(ui.ctx(), &grid, "Grids");
     }
 
     /// What the window's last action came to, once.

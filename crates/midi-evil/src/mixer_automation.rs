@@ -6,7 +6,6 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 use evil_project::{EventSequence, MixerAutomationEvent, MixerParameter, Project};
 
-use crate::accessibility::Accessible;
 use crate::controls::{ListItems, ShowList};
 use crate::lane::projection::{self, LaneEvent};
 use crate::lane::{Join, LanePoint, LanePoints, fit};
@@ -120,9 +119,9 @@ pub(crate) fn show_parameter_choice(
     let (selected_title, shown_parameter) = (shown.title.clone(), shown.parameter);
     ui.horizontal_wrapped(|ui| {
         theme::label(ui, "NATIVE MIXER PARAMETER");
-        let parameters = egui::ComboBox::from_id_salt("mixer-automation-parameter")
+        egui::ComboBox::from_id_salt("mixer-automation-parameter")
             .selected_text(selected_title)
-            .show_list(ui, |ui| {
+            .show_list(ui, "Mixer parameter", "Mixer parameters", |ui| {
                 for target in &targets {
                     if ui
                         .list_label(target.parameter == shown_parameter, &target.title)
@@ -131,10 +130,7 @@ pub(crate) fn show_parameter_choice(
                         state.parameter = target.parameter;
                     }
                 }
-            })
-            .response
-            .named("Mixer parameter");
-        crate::accessibility::name_menu(ui.ctx(), &parameters, "Mixer parameters");
+            });
     });
 }
 

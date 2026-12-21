@@ -56,7 +56,7 @@ impl ListHarness {
         let combo = egui::ComboBox::from_id_salt("list").selected_text(ITEMS[self.chosen]);
         let chosen = &mut self.chosen;
         let shown = if self.by_the_rule {
-            combo.show_list(ui, |ui| {
+            combo.show_list(ui, "Item", "Items", |ui| {
                 for (index, item) in ITEMS.into_iter().enumerate() {
                     ui.list_value(chosen, index, item);
                 }

@@ -155,7 +155,7 @@ fn mixer_content(
                     egui::ComboBox::from_id_salt("mix-sample-rate")
                         .width(105.0)
                         .selected_text(format!("{} Hz", project.sample_rate))
-                        .show_list(ui, |ui| {
+                        .show_list(ui, "Sample rate", "Sample rates", |ui| {
                             for rate in [22_050, 44_100, 48_000, 96_000] {
                                 ui.list_value(&mut project.sample_rate, rate, format!("{rate} Hz"));
                             }
@@ -226,36 +226,44 @@ fn insert_editor(
         let inserts = &mut project.instruments[instrument_index].inserts;
         let mut remove = None;
         let mut swap = None;
+        let last_slot_filled_id = egui::Id::new("last-insert-slot-filled");
+        let last_slot_filled = ui
+            .data_mut(|data| data.remove_temp::<bool>(last_slot_filled_id))
+            .unwrap_or(false);
         for slot in 0..inserts.len() {
             controls::owner(ui, ("channel-insert", instrument_index, slot), |ui| {
                 ui.push_id(("channel-insert", instrument_index, slot), |ui| {
                     let title =
                         format!("{} · {}", slot + 1, EffectType::of(&inserts[slot]).label());
-                    egui::CollapsingHeader::new(title)
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(slot > 0, egui::Button::new("↑ Move earlier"))
-                                    .clicked()
-                                {
-                                    swap = Some((slot, slot - 1));
-                                }
-                                if ui
-                                    .add_enabled(
-                                        slot + 1 < inserts.len(),
-                                        egui::Button::new("↓ Move later"),
-                                    )
-                                    .clicked()
-                                {
-                                    swap = Some((slot, slot + 1));
-                                }
-                                if ui.button("Remove").clicked() {
-                                    remove = Some(slot);
-                                }
+                    let header =
+                        egui::CollapsingHeader::new(title)
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add_enabled(slot > 0, egui::Button::new("↑ Move earlier"))
+                                        .clicked()
+                                    {
+                                        swap = Some((slot, slot - 1));
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            slot + 1 < inserts.len(),
+                                            egui::Button::new("↓ Move later"),
+                                        )
+                                        .clicked()
+                                    {
+                                        swap = Some((slot, slot + 1));
+                                    }
+                                    if ui.button("Remove").clicked() {
+                                        remove = Some(slot);
+                                    }
+                                });
+                                effect_ui::effect_controls(ui, &mut inserts[slot]);
                             });
-                            effect_ui::effect_controls(ui, &mut inserts[slot]);
-                        });
+                    if last_slot_filled && slot + 1 == INSERT_LIMIT {
+                        header.header_response.request_focus();
+                    }
                 });
             });
         }
@@ -268,13 +276,20 @@ fn insert_editor(
         if inserts.len() < INSERT_LIMIT {
             egui::ComboBox::from_id_salt("add-channel-insert")
                 .selected_text(format!("+ Add insert ({}/{INSERT_LIMIT})", inserts.len()))
-                .show_list(ui, |ui| {
+                .show_list(ui, "Add insert", "Insert effects", |ui| {
                     for kind in EffectType::ALL {
                         if ui.list_label(false, kind.label()).clicked() {
                             inserts.push(kind.default_effect());
                         }
                     }
                 });
+            // The choice that fills the last slot takes this combo box away, and the focus its
+            // list gave back would go with it: the insert just added takes the focus instead,
+            // once it is drawn. A pointer's choice moves no focus, as in every list.
+            if inserts.len() == INSERT_LIMIT && !ui.input(|input| input.pointer.any_click()) {
+                ui.data_mut(|data| data.insert_temp(last_slot_filled_id, true));
+                ui.ctx().request_repaint();
+            }
         } else {
             ui.label(RichText::new("All four insert slots are in use").color(theme::MUTED));
         }
@@ -292,7 +307,12 @@ fn send_editor(ui: &mut egui::Ui, project: &mut Project) {
                 ui.push_id(("project-send", index), |ui| {
                     ui.separator();
                     theme::label(ui, if index == 0 { "SEND A" } else { "SEND B" });
-                    effect_ui::optional_effect_selector(ui, "send-effect", &mut bus.effect);
+                    effect_ui::optional_effect_selector(
+                        ui,
+                        "send-effect",
+                        &format!("Send {} effect", if index == 0 { "A" } else { "B" }),
+                        &mut bus.effect,
+                    );
                     ui.add(Knob::new(
                         &mut bus.gain,
                         0.0..=1.0,

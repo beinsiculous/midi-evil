@@ -8,18 +8,27 @@
 //!   it gives the focus back to the combo box that opened it. A pointer's choice is left as egui
 //!   leaves it.
 //!
+//! Neither does egui name a combo box: a label drawn beside one is tied to nothing, and a screen
+//! reader says "combo box" and its value alone. So the list is not shown without a name for the
+//! combo box — the words of its visible label, where it has one — and one for the list it opens.
+//!
 //! A combo box is shown with [`ShowList::show_list`] and its items are [`ListItems::list_value`]
 //! and [`ListItems::list_label`]. The crate's `clippy.toml` refuses egui's own `show_ui`,
 //! `show_index`, `selectable_value` and `selectable_label`, so no list is drawn without the rule.
 
 use eframe::egui::{self, InnerResponse, IntoAtoms, Response, Ui, UiKind};
 
+use crate::accessibility::{Accessible, name_menu};
+
 pub trait ShowList {
-    /// Shows the combo box with `items` in its list, and gives the focus back to the combo box
-    /// when its list closes this frame other than by a pointer's click.
+    /// Shows the combo box with the accessible name `name` and `items` in its list, whose name is
+    /// `list_name`, and gives the focus back to the combo box when its list closes this frame
+    /// other than by a pointer's click.
     fn show_list<R>(
         self,
         ui: &mut Ui,
+        name: &str,
+        list_name: &str,
         items: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>>;
 }
@@ -28,13 +37,17 @@ impl ShowList for egui::ComboBox {
     fn show_list<R>(
         self,
         ui: &mut Ui,
+        name: &str,
+        list_name: &str,
         items: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>> {
         #[expect(
             clippy::disallowed_methods,
             reason = "the one place a combo box's list is shown"
         )]
-        let shown = self.show_ui(ui, items);
+        let mut shown = self.show_ui(ui, items);
+        shown.response = shown.response.named(name);
+        name_menu(ui.ctx(), &shown.response, list_name);
         // egui gives the list's contents back only when the list was open as it was drawn.
         let was_open = shown.inner.is_some();
         let closed = was_open && !egui::ComboBox::is_open(ui.ctx(), shown.response.id);

@@ -506,6 +506,130 @@ fn an_undo_or_redo_during_a_drag_ends_the_drag_and_the_pointer_moves_nothing_aft
     assert_eq!(bends(&harness), dragged, "nor does letting go");
 }
 
+/// What each frame of a drag from `start` through `path` announces, then the release's frame and
+/// the frame after it.
+fn said_through_a_drag(
+    harness: &mut Harness,
+    start: egui::Pos2,
+    path: &[egui::Vec2],
+) -> (Vec<Option<String>>, Vec<Option<String>>) {
+    use super::front_end_tests::spoken;
+    // A click first, so the focus's own arrival is said before the drag.
+    click_at(harness, start);
+    spoken(harness, vec![]);
+    harness.time += 1.0;
+    spoken(
+        harness,
+        vec![egui::Event::PointerMoved(start), pointer(start, true)],
+    );
+    let dragged = path
+        .iter()
+        .map(|offset| {
+            spoken(harness, vec![egui::Event::PointerMoved(start + *offset)]).announcement
+        })
+        .collect();
+    let end = start + *path.last().expect("a drag moves");
+    let released = spoken(harness, vec![pointer(end, false)]).announcement;
+    let after = spoken(harness, vec![]).announcement;
+    (dragged, vec![released, after])
+}
+
+#[test]
+fn a_dragged_point_says_nothing_until_it_is_let_go_and_then_where_it_is() {
+    let mut harness = super::front_end_tests::browser({
+        let mut project = project_with(&[&[note_at(60, 0, 480)]]);
+        project.tracks[0].pitch_bends = vec![bend(480, 0)];
+        project
+    });
+    harness.app.show_automation = true;
+    harness.run(vec![]);
+    harness.run(vec![]);
+    let start = bend_on_screen(&harness, 480, 0);
+    let path: Vec<_> = (1..=8)
+        .map(|step| egui::vec2(0.0, -4.0 * step as f32))
+        .collect();
+    let (dragged, ended) = said_through_a_drag(&mut harness, start, &path);
+    assert_ne!(bends(&harness), [(480, 0)], "the drag moved the point");
+    assert_eq!(dragged, vec![None; 8]);
+    let value = bends(&harness)[0].1.to_string();
+    let said: Vec<_> = ended.into_iter().flatten().collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(&value), "{said:?} says {value}");
+}
+
+#[test]
+fn a_dragged_note_says_nothing_until_it_is_let_go_and_then_where_it_is() {
+    let mut harness = super::front_end_tests::browser(project_with(&[&[note_at(60, 0, 480)]]));
+    super::front_end_tests::focus_roll_in_the_browser(&mut harness);
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.run(vec![]);
+    let roll = harness.app.roll.widget_id.expect("the roll is drawn");
+    let bounds = harness.node_of(roll).unwrap().bounds().unwrap();
+    let board = egui::Rect::from_min_max(
+        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+    );
+    let pixels_per_tick = harness
+        .app
+        .roll
+        .pixels_per_tick(harness.app.project.ticks_per_quarter);
+    let start = piano_roll::note_center(&harness.notes(0)[0], board, pixels_per_tick);
+    let path: Vec<_> = (1..=8)
+        .map(|step| egui::vec2(0.0, -5.0 * step as f32))
+        .collect();
+    let (dragged, ended) = said_through_a_drag(&mut harness, start, &path);
+    assert_ne!(harness.notes(0)[0].pitch, 60, "the drag moved the note");
+    assert_eq!(dragged, vec![None; 8]);
+    let said: Vec<_> = ended.into_iter().flatten().collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+/// The lane's ticks, failing if two points share one.
+fn distinct_ticks(harness: &Harness) -> Vec<u64> {
+    let ticks: Vec<_> = bends(harness).iter().map(|(tick, _)| *tick).collect();
+    assert!(ticks.windows(2).all(|pair| pair[0] < pair[1]), "{ticks:?}");
+    ticks
+}
+
+#[test]
+fn a_dragged_point_waits_beside_a_tick_another_holds_and_goes_on_past_it() {
+    let mut harness = lane_harness(&[bend(0, 0), bend(480, 1024), bend(960, 0)]);
+    let from = bend_on_screen(&harness, 0, 0);
+    let over = bend_on_screen(&harness, 480, 0);
+    let past = bend_on_screen(&harness, 720, 0);
+    harness.run(vec![egui::Event::PointerMoved(from), pointer(from, true)]);
+    harness.run(vec![egui::Event::PointerMoved(over)]);
+    assert_eq!(distinct_ticks(&harness), [0, 480, 960], "it waits");
+    harness.run(vec![egui::Event::PointerMoved(past)]);
+    assert_eq!(distinct_ticks(&harness), [480, 720, 960], "it goes on");
+    harness.run(vec![pointer(past, false)]);
+    assert_eq!(distinct_ticks(&harness), [480, 720, 960]);
+}
+
+#[test]
+fn a_click_at_a_tick_that_holds_a_point_selects_it_and_adds_none() {
+    let mut harness = lane_harness(&[bend(0, 0), bend(480, 0)]);
+    let above = bend_on_screen(&harness, 480, 6_000);
+    click_at(&mut harness, above);
+    assert_eq!(bends(&harness), [(0, 0), (480, 0)]);
+    assert_eq!(lane_cursor(&harness), Some(1));
+}
+
+#[test]
+fn a_tick_typed_where_another_point_is_takes_the_nearest_free_tick_and_says_so() {
+    let mut harness = lane_harness(&[bend(0, 0), bend(480, 1024)]);
+    harness.click("Next point");
+    harness.run(vec![]);
+    let tick_field = harness.node("Point tick").0;
+    harness.action(tick_field, accesskit::Action::Focus, None);
+    harness.run(vec![egui::Event::Text("480".into())]);
+    harness.run(vec![plain(egui::Key::Enter)]);
+    assert_eq!(bends(&harness), [(480, 1024), (481, 0)]);
+    let said = points_said(&harness, 2);
+    assert_eq!(said.len(), 1, "{:?}", harness.announcements());
+    assert!(said[0].starts_with("Point 2 of 2, "), "{said:?}");
+}
+
 #[test]
 fn a_dragged_value_field_is_one_undo_entry() {
     let mut harness = lane_harness(&[bend(480, 0)]);

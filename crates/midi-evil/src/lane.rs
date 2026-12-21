@@ -288,6 +288,9 @@ fn canvas(
     let rect = response.rect;
     let scale = Scale::new(rect, pixels_per_tick, lane.adapter.range());
     let changed = pointer_edits(ui, &response, scale, lane, editor, points);
+    if editor.dragging && response.dragged() {
+        announcer.drag_in_progress();
+    }
 
     painter.rect_filled(rect, 0.0, theme::BACKGROUND);
     let meter = lane.edited.meter;
@@ -357,9 +360,16 @@ fn pointer_edits(
         if let Some(pointer) = response.interact_pointer_pos()
             && let Some(position) = editor.cursor.index(lane.context)
         {
-            let tick = scale.tick_at(pointer, snap).min(last_tick);
-            let value = lane.fit(scale.value_at(pointer));
             let before = points[position];
+            let pointed_at = scale.tick_at(pointer, snap).min(last_tick);
+            // Over a tick another point holds, the point waits where it last was, and goes on
+            // once the pointer has passed.
+            let tick = if edits::occupied(points, pointed_at, Some(position)) {
+                before.tick
+            } else {
+                pointed_at
+            };
+            let value = lane.fit(scale.value_at(pointer));
             if before.tick != tick || before.value != value {
                 let moved = lane.adapter.replace(position, tick, value);
                 *points = lane.adapter.points();
@@ -378,6 +388,12 @@ fn pointer_edits(
             Some(hit) => editor.cursor.set(lane.context, Some(hit), points),
             None => {
                 let tick = scale.tick_at(pointer, snap).min(last_tick);
+                // A tick that holds a point already has its value: the click selects that point,
+                // for its own handle to be dragged, and adds no second one over it.
+                if let Some(held) = points.iter().position(|point| point.tick == tick) {
+                    editor.cursor.set(lane.context, Some(held), points);
+                    return changed;
+                }
                 let added = lane.adapter.insert(tick, lane.fit(scale.value_at(pointer)));
                 *points = lane.adapter.points();
                 editor.cursor.set(lane.context, Some(added), points);
@@ -481,6 +497,14 @@ pub fn show_inspector(
     let mut changed = false;
     if let Some((position, tick, value)) = field_edit {
         let value = lane.fit(value);
+        // A tick is read as it is typed, digit by digit, so one that another point holds cannot
+        // be refused: the point goes to the free tick nearest after it, or before it at the end.
+        let tick = if tick == points[position].tick {
+            tick
+        } else {
+            edits::nearest_free_tick(&points, tick, position, lane.last_tick())
+                .unwrap_or(points[position].tick)
+        };
         let moved = lane.adapter.replace(position, tick, value);
         let after = lane.adapter.points();
         changed = after != points;

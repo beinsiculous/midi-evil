@@ -5,7 +5,8 @@
 //! no name changes in the same frame, so an outcome goes out first and the name follows in the
 //! next frame. A held key would make the name change on every repeat — a queue still reading an
 //! old note when the person acts on a new one — so while a key repeats the name rests, and the
-//! note it came to rest on is published once when the hold ends.
+//! note it came to rest on is published once when the hold ends. A pointer's drag that moves what
+//! the name describes is held the same way, every frame of it a change.
 
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +52,9 @@ pub struct Announcer {
     /// does not say it again.
     last_press_outcome: Option<String>,
     hold: Option<Hold>,
+    /// A pointer is dragging what the focused widget's name describes. Said again every frame of
+    /// the drag, so a drag whose end never arrives holds nothing back.
+    dragging: bool,
     /// A name held back this frame, for an outcome or a hold, waits for a frame of its own.
     name_waiting: bool,
     announcements_made: u64,
@@ -90,8 +94,14 @@ impl Announcer {
         self.end_hold();
     }
 
+    /// A pointer's drag is changing what the focused widget's name says, this frame. Called
+    /// before the widget's name is given.
+    pub fn drag_in_progress(&mut self) {
+        self.dragging = true;
+    }
+
     pub fn is_holding(&self) -> bool {
-        self.hold.is_some()
+        self.hold.is_some() || self.dragging
     }
 
     fn end_hold(&mut self) {
@@ -233,6 +243,7 @@ impl Announcer {
     pub fn end_frame(&mut self, context: &egui::Context) {
         self.front_end
             .end_frame(context, self.is_holding(), self.after_focus_moves.is_some());
+        self.dragging = false;
         if let Some(text) = self.pending_outcome.take() {
             self.announcements_made += 1;
             // A fresh node per announcement: adding a live node is what raises the event, and
@@ -313,6 +324,29 @@ mod tests {
             announcer.focused_name(widget(), "note 20".into()),
             "note 20"
         );
+    }
+
+    #[test]
+    fn a_dragged_name_rests_until_the_first_frame_without_the_drag() {
+        let context = egui::Context::default();
+        let mut announcer = Announcer::default();
+        let mut frame = |dragging: bool, name: &str| {
+            let mut published = String::new();
+            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+                ui.memory_mut(|memory| memory.request_focus(widget()));
+                if dragging {
+                    announcer.drag_in_progress();
+                }
+                published = announcer.focused_name(widget(), name.to_owned());
+                announcer.end_frame(ui.ctx());
+            });
+            published
+        };
+        assert_eq!(frame(false, "tick 0"), "tick 0");
+        for tick in 1..=5 {
+            assert_eq!(frame(true, &format!("tick {tick}")), "tick 0");
+        }
+        assert_eq!(frame(false, "tick 5"), "tick 5");
     }
 
     #[test]

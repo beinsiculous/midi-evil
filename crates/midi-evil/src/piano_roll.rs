@@ -87,6 +87,11 @@ impl RollState {
         self.scroll_to_middle = true;
     }
 
+    /// Whether a drag in progress moves or resizes a note, rather than draws a marquee.
+    fn is_moving_a_note(&self) -> bool {
+        self.dragging_note.is_some() || self.resizing_note.is_some()
+    }
+
     /// Drops a drag in progress: what it held was a place among notes no longer shown.
     fn end_gestures(&mut self) {
         self.end_note_drags();
@@ -462,6 +467,9 @@ pub fn show(
                 egui::StrokeKind::Inside,
             );
         }
+        if state.is_moving_a_note() && response.dragged() {
+            announcer.drag_in_progress();
+        }
         let name = announcer.focused_name(response.id, edited.roll_name(sequence.notes(), state));
         // Made before the node is, because the builder holds the context while it runs.
         let description = speech::roll_key_help_on(
@@ -476,6 +484,16 @@ pub fn show(
     });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll_area.id, "Piano roll");
     original_notes != sequence.notes()
+}
+
+/// The middle of a note, for a test to press, in a roll whose whole widget is drawn at `board`.
+#[cfg(test)]
+pub fn note_center(note: &evil_project::Note, board: Rect, pixels_per_tick: f32) -> egui::Pos2 {
+    let canvas = Rect::from_min_max(
+        board.min + Vec2::new(KEYBOARD_WIDTH, RULER_HEIGHT),
+        board.max,
+    );
+    drawing::note_rect(note, canvas, pixels_per_tick).center()
 }
 
 #[cfg(test)]

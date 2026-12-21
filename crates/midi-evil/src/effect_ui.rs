@@ -69,11 +69,16 @@ impl EffectType {
     }
 }
 
-pub fn optional_effect_selector(ui: &mut Ui, id: &'static str, effect: &mut Option<InsertEffect>) {
+pub fn optional_effect_selector(
+    ui: &mut Ui,
+    id: &'static str,
+    name: &str,
+    effect: &mut Option<InsertEffect>,
+) {
     let mut selected = effect.as_ref().map(EffectType::of);
     ComboBox::from_id_salt(id)
         .selected_text(selected.map_or("None", EffectType::label))
-        .show_list(ui, |ui| {
+        .show_list(ui, name, "Effects", |ui| {
             ui.list_value(&mut selected, None, "None");
             for kind in EffectType::ALL {
                 ui.list_value(&mut selected, Some(kind), kind.label());
@@ -325,7 +330,7 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
             DelayMode::StereoCross => "Stereo cross",
             DelayMode::PingPong => "Ping-pong",
         })
-        .show_list(ui, |ui| {
+        .show_list(ui, "Delay mode", "Delay modes", |ui| {
             ui.list_value(&mut effect.mode, DelayMode::Mono, "Mono / dual mono");
             ui.list_value(&mut effect.mode, DelayMode::StereoCross, "Stereo cross");
             ui.list_value(&mut effect.mode, DelayMode::PingPong, "Ping-pong");
