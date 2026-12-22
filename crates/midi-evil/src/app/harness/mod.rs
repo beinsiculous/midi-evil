@@ -53,6 +53,9 @@ impl Default for Panel {
 impl StudioApp {
     pub(super) fn chat_panel(&mut self, context: &egui::Context) -> bool {
         let panel = &mut self.chat;
+        if panel.chat.pending {
+            context.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if panel.chat.poll() && panel.open {
             panel.focus_message = true;
             self.announcer.announce(panel.chat.error.unwrap_or(
@@ -112,6 +115,7 @@ impl StudioApp {
                 panel.open = true;
                 panel.focus_message = true;
             }
+            let pending = panel.chat.pending;
             panel.show(context, || {
                 let project = &self.project;
                 let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
@@ -131,6 +135,12 @@ impl StudioApp {
                 }
                 summary
             });
+            if pending
+                && !panel.chat.pending
+                && let Some(error) = panel.chat.error
+            {
+                self.announcer.announce(error);
+            }
         }
         if !panel.open {
             panel.chat.attachment = None;
@@ -211,17 +221,18 @@ impl Panel {
             });
             let claude = self.chat.claude;
             ui.separator();
+            let preview = self.chat.attachment.as_ref().filter(|_| !self.chat.pending);
             egui::ScrollArea::vertical()
-                .id_salt(("harness-transcript", claude, self.chat.attachment.is_some()))
+                .id_salt(("harness-transcript", claude, preview.is_some()))
                 .stick_to_bottom(true)
                 .max_height((size.y - 220.0).clamp(64.0, 350.0))
                 .show(ui, |ui| {
-                    if let Some(attachment) = &self.chat.attachment {
+                    if let Some(attachment) = preview {
                         ui.strong("Review this snapshot, then choose Send with summary");
                         ui.label(&attachment.summary);
                         return;
                     }
-                    if self.chat.transcript.is_empty() {
+                    if self.chat.transcript.is_empty() && self.chat.partial.is_empty() {
                         ui.label(if claude {
                             "Claude receives your messages and any summary you choose to send."
                         } else {
@@ -232,10 +243,22 @@ impl Panel {
                         ui.label(turn);
                         ui.separator();
                     }
+                    if !self.chat.partial.is_empty() {
+                        ui.strong("Assistant (in progress)");
+                        ui.label(&self.chat.partial);
+                    }
                 });
             let active = !self.chat.pending;
             if !active {
-                ui.label("Waiting for reply…");
+                let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Period);
+                let label = format!("Cancel request ({})", context.format_shortcut(&shortcut));
+                if ui.button(label).clicked()
+                    || ui.input_mut(|input| input.consume_shortcut(&shortcut))
+                {
+                    self.chat.cancel();
+                    self.focus_message = true;
+                    context.request_repaint();
+                }
             }
             if let Some(error) = self.chat.error {
                 ui.label(error);
@@ -275,6 +298,7 @@ impl Panel {
                     || (enter && self.chat.attachment.is_none())
                 {
                     self.chat.send(false);
+                    context.request_repaint();
                     self.focus_message = true;
                 }
                 if ui
@@ -325,6 +349,22 @@ impl Panel {
 mod tests {
     use super::super::test_harness::*;
     use eframe::egui::{self, Key};
+
+    #[test]
+    fn cancelling_keeps_the_message_and_returns_focus_without_closing_chat() {
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.run(vec![plain(Key::F8)]);
+        let chat = &mut harness.app.chat.chat;
+        chat.draft.push_str("retry");
+        chat.pending = true;
+        chat.partial.push_str("incomplete");
+        harness.run(vec![press(Key::Period, egui::Modifiers::COMMAND)]);
+        harness.run(vec![]);
+        let panel = &harness.app.chat;
+        assert!(panel.open && !panel.chat.pending && panel.chat.partial.is_empty());
+        assert_eq!(panel.chat.draft, "retry");
+        assert!(harness.context.text_edit_focused());
+    }
 
     #[test]
     fn chat_owns_text_transport_and_delete_then_restores_the_roll() {

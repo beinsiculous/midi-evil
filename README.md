@@ -32,6 +32,12 @@ open a project, then press **F8**. Type a question and press Enter or Send.
 **Reset chat** clears local conversation history. Escape or F8 returns to the
 workstation. A pending reply can finish while the panel is closed.
 
+Choose **Cancel request** or press **Ctrl+.** (**Command+.** on macOS) to
+stop local work and keep the draft and any open summary for retry. This cannot
+recall data already sent. Claude shows incremental text. Codex shows completed
+assistant messages, sometimes only at the end. Cancelled and failed replies
+disappear. Only successful final answers enter the conversation.
+
 **Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
 conversation for as long as the application is open, and nothing is copied between
 them. The choice waits while a reply is pending.
