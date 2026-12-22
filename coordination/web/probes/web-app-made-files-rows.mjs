@@ -211,7 +211,7 @@ function midiOfTracks(tracks) {
 // control's `files-control` is kept, so that it is in force on every page the row opens.
 function openWith(probe, query) {
   const url = new URL(probe.url);
-  for (const name of ["fixture", "generate", "give", "save-to", "picker", "framed", "place", "look", "look-at-choice", "read", "write", "stamp", "download", "files-deadline-ms", "render", "first-request"]) {
+  for (const name of ["fixture", "generate", "give", "save-to", "picker", "framed", "place", "look", "look-at-choice", "read", "write", "stamp", "download", "files-deadline-ms", "render", "first-request", "inspection"]) {
     url.searchParams.delete(name);
   }
   for (const [name, value] of new URLSearchParams(query)) url.searchParams.set(name, value);

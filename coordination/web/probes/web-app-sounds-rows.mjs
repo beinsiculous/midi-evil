@@ -1557,33 +1557,28 @@ Object.assign(ROWS, {
       await stopTake(probe);
       probe.page.off("filechooser", counted);
 
-      if (!roomFor(probe, LOADED_LIMIT_BYTES)) return;
-      await openWith(probe, "fixture=missing-patch&save-to=private");
+      // The inspection held for the gate's word, which never comes: Space ends it.
+      await openWith(probe, "fixture=missing-patch&save-to=private&inspection=slow");
       await expectFixture(probe, "missing-patch", 1);
-      const { directory, paths: slow } = slowPick("busy", "Busy", LOADED_PICK_LIMIT);
-      try {
-        const writes = await loadFiles(probe, slow);
-        await untilWritten(probe, said.loading, "the inspections beginning", writes);
-        const again = await probe.press("Enter", "Enter on Load files… during the inspections");
-        await untilWritten(probe, said.stillLoading, "a second Load files… during the inspections", writesOf(again));
-        await nameTheNextPrivateFile(probe, "during.evil");
-        const saved = await probe.press("Control+s", "Control+S during the inspections");
-        await untilWritten(probe, said.stillLoading, "Save during the inspections", writesOf(saved));
-        for (const item of ["Open…", "New", "Render WAV…"]) {
-          // Back to the toolbar from the sound bar, the shorter way round.
-          await probe.pressUntil("Shift+Tab", "Project, button", 40);
-          await probe.press("Enter", "Enter on Project");
-          await probe.pressUntil("Tab", `${item}, button`, 20);
-          const pressed = await probe.press("Enter", `Enter on ${item} during the inspections`);
-          await untilWritten(probe, said.stillLoading, `${item} during the inspections`, writesOf(pressed));
-        }
-        await toTheSong(probe);
-        const cancelled = await probe.press("Space", "Space during the inspections");
-        await untilWritten(probe, "Loading cancelled", "Space during the inspections", writesOf(cancelled));
-        await untilNoWorker(probe, "after Space");
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
+      const writes = await loadFiles(probe, [made("busy.json", patchNamed("Busy"))]);
+      await untilWritten(probe, said.loading, "the inspection beginning", writes);
+      if (!(await untilWaitedFor(probe, "inspection", "the inspection"))) return;
+      const again = await probe.press("Enter", "Enter on Load files… during the inspection");
+      await untilWritten(probe, said.stillLoading, "a second Load files… during the inspection", writesOf(again));
+      await nameTheNextPrivateFile(probe, "during.evil");
+      const saved = await probe.press("Control+s", "Control+S during the inspection");
+      await untilWritten(probe, said.stillLoading, "Save during the inspection", writesOf(saved));
+      for (const item of ["Open…", "New", "Render WAV…"]) {
+        await projectMenu(probe, item);
+        const pressed = await probe.press("Enter", `Enter on ${item} during the inspection`);
+        await untilWritten(probe, said.stillLoading, `${item} during the inspection`, writesOf(pressed));
       }
+      await toTheSong(probe);
+      probe.check((await counts(probe)).workers === 1, "the inspection's worker was not running when Space was pressed");
+      const cancelled = await probe.press("Space", "Space during the inspection");
+      await untilWritten(probe, said.cancelled, "Space during the inspection", writesOf(cancelled));
+      await untilNoWorker(probe, "after Space");
+      await expectCounts(probe, 0, 0, "after Space");
     },
   },
 

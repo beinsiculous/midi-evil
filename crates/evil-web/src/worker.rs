@@ -1015,6 +1015,12 @@ impl Job {
             crate::gate::heard_read(bytes);
         }
         match job.conversation.hear(event) {
+            #[cfg(feature = "gate")]
+            WorkerStep::SendRequest
+                if matches!(job.saying, Saying::Inspection) && crate::gate::inspections_held() =>
+            {
+                job.send_request_at_the_word(weak)
+            }
             WorkerStep::SendRequest => job.send_request(weak),
             // Started on what it reads: the read's own deadline, which grows with what is read,
             // and for an inspection one for the whole of its work, which grows with it too.
@@ -1081,6 +1087,19 @@ impl Job {
             Saying::Inspection => inspection_failure(why),
             Saying::Render => failure(why),
         }
+    }
+
+    /// Posts the request once the gate gives the word `inspection`, the worker running and no
+    /// deadline counting until then. A job ended meanwhile has no worker to post it to.
+    #[cfg(feature = "gate")]
+    fn send_request_at_the_word(&mut self, weak: Weak<RefCell<Self>>) {
+        self.clear_deadline();
+        wasm_bindgen_futures::spawn_local(async move {
+            crate::files::word("inspection").await;
+            if let Some(job) = weak.upgrade() {
+                job.borrow_mut().send_request(weak);
+            }
+        });
     }
 
     /// Posts the request, its buffers transferred: they are copies the application never sees.

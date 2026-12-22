@@ -33,6 +33,8 @@
 //!   recording fail, come up a byte short, never finish or begin fifteen seconds late; the page publishes the bytes the last read said, and
 //!   gives the row `midiEvilGateGiveFile(blob, name, size)`, which answers the pick waiting with a
 //!   `Blob` the row made, said to be `size` bytes when the row gives one;
+//! - `inspection=slow`: each inspection's worker started and its request held for the gate's word
+//!   `inspection`, so a row can act during a load for as long as it needs;
 //! - the files' stand-ins, for the rows of the files group: `save-to=private` writes into the
 //!   origin's private file system in place of the picker, `save-to=download` downloads,
 //!   `picker=refuses` refuses as a picker does, on a page `framed=yes` takes to be framed, and
@@ -320,6 +322,8 @@ struct Settings {
     draft_text_bytes: Option<u64>,
     draft_read: Option<String>,
     draft_control: Option<String>,
+    /// Whether each inspection's request waits for the gate's word.
+    inspections_held: bool,
     /// The negative control whose worker parses a loaded file without comparing its CRC-32.
     crc_uncompared: bool,
     /// The negative control whose inspection's worker is given every file the page holds.
@@ -407,6 +411,7 @@ pub fn application(
         draft_text_bytes: query(&search, "draft-text-bytes").and_then(|value| value.parse().ok()),
         draft_read: query(&search, "draft-read"),
         draft_control: query(&search, "draft-control"),
+        inspections_held: query(&search, "inspection").as_deref() == Some("slow"),
         crc_uncompared: query(&search, "files-control").as_deref() == Some("crc-not-compared"),
         pick_inspected_together: query(&search, "files-control").as_deref()
             == Some("pick-inspected-in-one-request"),
@@ -1792,6 +1797,11 @@ pub fn worker_controls() -> Vec<&'static str> {
         .filter_map(|(asked, name)| asked.then_some(name))
         .collect()
     })
+}
+
+/// Whether each inspection's request is to wait for the gate's word `inspection`.
+pub fn inspections_held() -> bool {
+    SETTINGS.with(|settings| settings.borrow().inspections_held)
 }
 
 /// Whether an inspection's worker is to be given every file the page holds, as a pick's files
