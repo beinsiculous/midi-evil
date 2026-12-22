@@ -1,6 +1,7 @@
 //! Read completed answers without changing the message or staging a song summary.
 use super::{
     Panel,
+    markdown::{self, Line},
     replies::{Block, blocks},
 };
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -9,7 +10,15 @@ fn render_answer(ui: &mut Ui, parts: Vec<Block<'_>>) {
     for block in parts {
         match block {
             Block::Prose(text) => {
-                ui.add(egui::Label::new(text.strip_suffix('\n').unwrap_or(text)).wrap());
+                for line in text.lines() {
+                    let label = match markdown::style(line) {
+                        Line::Heading(title) => egui::RichText::new(title).heading().strong(),
+                        Line::Bullet(item) => egui::RichText::new(format!("•  {item}")),
+                        Line::Quote(body) => egui::RichText::new(format!(">  {body}")).italics(),
+                        Line::Plain(body) => egui::RichText::new(body),
+                    };
+                    ui.add(egui::Label::new(label).wrap());
+                }
             }
             Block::Code { language, text } => {
                 egui::Frame::group(ui.style())
@@ -104,6 +113,7 @@ impl Panel {
         }
         let chat = &self.chat;
         let preview = chat.attachment.as_ref().filter(|_| !chat.pending);
+        let mut source = None;
         let mut copy = None;
         let mut copy_code = None;
         let mut area = egui::ScrollArea::vertical()
@@ -159,6 +169,13 @@ impl Panel {
                         }
                     } else {
                         render_answer(ui, blocks(answer));
+                        if available {
+                            for reference in markdown::references(answer) {
+                                if ui.link(format!("Open  {reference}")).clicked() {
+                                    source = Some(reference)
+                                }
+                            }
+                        }
                     }
                 } else {
                     ui.label(turn);
@@ -196,6 +213,19 @@ impl Panel {
                 }
             }
         }
+        if let Some(reference) = source {
+            self.chat
+                .sources(std::env::current_dir().ok(), Some(&reference), 0);
+            self.copy_notice = None;
+            ui.ctx().request_repaint();
+            return self.chat.library.as_ref().map(|view| {
+                if view.busy() {
+                    format!("Opening {reference}")
+                } else {
+                    view.instructions()
+                }
+            });
+        }
         let target = copy_code.map(|text| (text, "Code".to_owned())).or_else(|| {
             let index = copy?;
             Some((chat.answer(index)?, format!("Reply {}", index + 1)))
@@ -215,6 +245,54 @@ impl Panel {
 mod tests {
     use super::super::super::test_harness::*;
     use eframe::egui::{Key, Modifiers};
+
+    #[test]
+    fn enter_on_previous_file_does_not_also_open_a_preview() {
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        harness.app.chat.chat.record("q".into(), "src/lib.rs");
+        harness.key(press(Key::L, Modifiers::COMMAND));
+        harness.run(vec![]);
+        harness.key(plain(Key::Tab));
+        harness.run(vec![]);
+        harness.key(plain(Key::Enter));
+        assert!(
+            harness
+                .app
+                .chat
+                .chat
+                .library
+                .as_ref()
+                .unwrap()
+                .instructions()
+                .contains("Enter to open")
+        );
+    }
+
+    #[test]
+    fn source_navigation_returns_to_the_same_answer_without_sending() {
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        let chat = &mut harness.app.chat.chat;
+        chat.record(
+            "question".into(),
+            "## Check\n- src/main.rs:9 and Cargo.toml",
+        );
+        chat.draft = "preserve".into();
+        harness.key(press(Key::PageUp, Modifiers::COMMAND));
+        harness.run(vec![]);
+        harness.node("Open  src/main.rs:9");
+        harness.key(press(Key::L, Modifiers::COMMAND));
+        harness.run(vec![]);
+        harness.node("Next file");
+        harness.key(plain(Key::ArrowRight));
+        harness.key(plain(Key::Escape));
+        harness.run(vec![]);
+        let chat = &harness.app.chat.chat;
+        assert_eq!(chat.reading, Some(0));
+        assert_eq!(chat.draft, "preserve");
+        assert!(chat.library.is_none() && !chat.pending);
+    }
 
     #[test]
     fn browsing_and_copying_leave_the_draft_intact_and_stop_at_a_preview() {

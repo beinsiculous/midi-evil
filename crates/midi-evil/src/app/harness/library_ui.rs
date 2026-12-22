@@ -24,6 +24,8 @@ impl Panel {
                 };
                 if shortcut(ui, "Find", Key::F) {
                     self.chat.library = Some(Library::Find(String::new()));
+                } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
+                    self.chat.sources(std::env::current_dir().ok(), None, 0);
                 } else if shortcut(ui, "Local history", Key::J) {
                     self.chat.library = Some(Library::snapshots(Scope {
                         app: "midi-evil",
@@ -34,7 +36,9 @@ impl Panel {
             if self.chat.library.is_none() {
                 return false;
             }
-            self.chat.select_reply(None);
+            if !matches!(self.chat.library, Some(Library::Source(_))) {
+                self.chat.select_reply(None);
+            }
             self.copy_notice = None;
             opened = true;
         }
@@ -51,6 +55,80 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_millis(40))
         }
         let keys = [Key::F1, Key::F2, Key::F3, Key::F4];
+        if let Library::Source(viewer) = view {
+            let mut action = None;
+            let mut changed = updated || opened;
+            ui.horizontal_wrapped(|ui| {
+                for (label, key) in [
+                    ("Previous file", Key::ArrowLeft),
+                    ("Next file", Key::ArrowRight),
+                    ("Open (Enter)", Key::Enter),
+                    ("Earlier lines", Key::ArrowUp),
+                    ("Later lines", Key::ArrowDown),
+                ] {
+                    let response = ui.add_enabled(!viewer.busy(), egui::Button::new(label));
+                    if response.clicked() {
+                        action = Some(key)
+                    }
+                }
+            });
+            let shortcut = if !viewer.busy() && action.is_none() && !back {
+                let allow_enter = ui.memory(|memory| memory.focused().is_none());
+                ui.input_mut(|input| {
+                    [
+                        Key::ArrowLeft,
+                        Key::ArrowRight,
+                        Key::ArrowUp,
+                        Key::ArrowDown,
+                        Key::Enter,
+                    ]
+                    .into_iter()
+                    .find(|key| {
+                        (*key != Key::Enter || allow_enter)
+                            && input.consume_key(Modifiers::NONE, *key)
+                    })
+                })
+            } else {
+                None
+            };
+            changed |= match action.or(shortcut) {
+                Some(Key::ArrowLeft) => viewer.select(-1),
+                Some(Key::ArrowRight) => viewer.select(1),
+                Some(key @ (Key::ArrowUp | Key::ArrowDown)) => viewer.page(key == Key::ArrowDown),
+                Some(Key::Enter) => viewer.open(),
+                _ => false,
+            };
+            let title = viewer.title();
+            let body = viewer.body();
+            ui.strong(&title);
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("source-preview")
+                .max_height((ui.ctx().content_rect().height() - 300.0).clamp(64.0, 360.0));
+            if changed {
+                area = area.vertical_scroll_offset(0.0);
+                *announcement = Some(format!(
+                    "{title}. {}",
+                    body.lines().next().unwrap_or_default()
+                ));
+                ui.ctx().request_repaint();
+            }
+            area.show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(body).monospace()).wrap());
+                let page = ui.clip_rect().height() * 0.8;
+                for (key, delta) in [(Key::PageUp, page), (Key::PageDown, -page)] {
+                    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                        ui.scroll_with_delta(egui::vec2(0.0, delta));
+                    }
+                }
+            });
+            if back || ui.button("Back to reply (Esc)").clicked() {
+                self.chat.close_source();
+                self.focus_message = self.chat.reading.is_none();
+                ui.ctx().request_repaint();
+                *announcement = Some(self.chat.position().unwrap_or_else(|| "All replies".into()));
+            }
+            return true;
+        }
         if let Library::Find(query) = view {
             let edit = ui
                 .add(

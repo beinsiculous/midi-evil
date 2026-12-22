@@ -1,6 +1,7 @@
 //! Native development conversation. Song context is limited to an optional text preview.
 
 mod bridge;
+mod checked_file;
 #[cfg(unix)]
 mod commands;
 #[cfg(unix)]
@@ -9,9 +10,11 @@ mod control;
 mod edits;
 mod library;
 mod library_ui;
+mod markdown;
 mod reader;
 mod replies;
 mod snapshot;
+mod source;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;
@@ -267,6 +270,9 @@ impl Panel {
             let claude = self.chat.claude;
             ui.separator();
             announcement = self.transcript(ui, size.y);
+            if self.chat.library.is_some() {
+                return;
+            }
             let active = !self.chat.pending;
             if !active {
                 let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Period);
