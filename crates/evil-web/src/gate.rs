@@ -1978,6 +1978,7 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
                     let channels = Channels {
                         left: Float32Array::from(output.sound.left.as_slice()),
                         right: Float32Array::from(output.sound.right.as_slice()),
+                        spent_worker: None,
                     };
                     let encoded = wire::encode_answer(wire::Answer::Rendered(output));
                     let lengths = wire::AnswerBuffers {

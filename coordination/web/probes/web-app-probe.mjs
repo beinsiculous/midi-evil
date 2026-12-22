@@ -324,7 +324,12 @@ class Probe {
     });
     this.cdp = null;
     if (before) await before(this.page);
-    await this.page.goto(url, { waitUntil: "load", timeout: LOAD_DEADLINE_MILLISECONDS });
+    const response = await this.page.goto(url, { waitUntil: "load", timeout: LOAD_DEADLINE_MILLISECONDS });
+    // Without the shell there is nothing to wait for, and every read after this would fail on it.
+    const lacking = await this.page.evaluate(() =>
+      document.getElementById("midi-evil-current") ? null : { address: location.href, state: document.readyState, html: document.documentElement.outerHTML.slice(0, 300) },
+    );
+    if (lacking) throw new Error(`the page opened without the shell: status ${response?.status()}, ${JSON.stringify(lacking)}`);
     if (untouched) {
       const started = await this.waitForConsole(() => this.untouchedCurrent && this.untouchedCurrent !== "Loading the editor", LOAD_DEADLINE_MILLISECONDS);
       if (!started) throw new Error("the editor never said it had started, through the console");

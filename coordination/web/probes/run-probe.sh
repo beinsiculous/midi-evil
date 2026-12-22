@@ -79,6 +79,8 @@ inside_private_bus() {
     # Globals, not locals: the trap runs after this function has returned. The outer cleanup
     # reads the same list in case this shell dies before its trap runs.
     echo "$application $registry" > "$XDG_RUNTIME_DIR/started-pids"
+    # The probe sends keys to this process's window and to no other of the same title.
+    export MIDI_EVIL_APPLICATION_PID=$application
     trap 'kill "$application" "$registry" 2> /dev/null; wait' EXIT
     sleep 2
     if ! kill -0 "$application" 2> /dev/null; then

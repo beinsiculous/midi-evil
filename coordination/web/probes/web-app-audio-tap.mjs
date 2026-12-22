@@ -146,8 +146,16 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
     if (!chunks.length) return null;
     const samples = [];
     for (const chunk of chunks) for (const sample of chunk.samples) samples.push(sample);
-    const contiguous = chunks.every((chunk, index) => index === 0 || chunk.frame === chunks[index - 1].frame + 4096);
-    return { firstFrame: chunks[0].frame, sampleRate: chunks[0].sampleRate, samples, contiguous };
+    // Where a chunk's frame is not the one due: by how many frames, and how long after the first
+    // sound of the recording. Frames the audio went on without shift every chunk after them.
+    // Chromium also stamps a chunk early at times and the next one right again, which loses
+    // nothing, so the recording has a gap only when the differences do not cancel out.
+    const heardFrom = chunks.find((chunk) => chunk.peak > HEARD)?.frame ?? chunks[0].frame;
+    const gaps = chunks.slice(1).flatMap((chunk, index) => {
+      const due = chunks[index].frame + 4096;
+      return chunk.frame === due ? [] : [{ frames: chunk.frame - due, secondsAfterHeard: (due - heardFrom) / chunk.sampleRate }];
+    });
+    return { firstFrame: chunks[0].frame, sampleRate: chunks[0].sampleRate, samples, contiguous: gaps.reduce((lost, gap) => lost + gap.frames, 0) === 0, gaps };
   };
   // The longest wait between two animation frames that overlaps `from` to `to`: how long the page
   // answered nothing then. A wait that began before `from` or ended after `to` counts, so a stall

@@ -39,8 +39,10 @@
   #midi-evil-notes p { margin: 0.5rem 0 0; }
   /* The editor keeps at least this much height, in pixels so that it does not grow with the
      text; the notes give up their height before it does. A window too short for it gives the
-     floor up before the current element or Leave the editor is pushed out of sight. */
-  #midi-evil-canvas { display: block; width: 100%; flex: 1 1 auto; min-height: min(240px, 40vh); }
+     floor up before the current element or Leave the editor is pushed out of sight. Its basis is
+     named: left to itself it is the height the toolkit last drew the canvas at, so what closed
+     again below would not give the canvas its height back. */
+  #midi-evil-canvas { display: block; width: 100%; flex: 1 1 66vh; min-height: min(240px, 40vh); }
   #midi-evil-canvas[hidden] { display: none; }
   /* With the notes open in a window that short, their least height and the floor together would
      push Leave the editor out of it, so the floor is lower for as long as they are open. */
@@ -61,11 +63,11 @@
      canvas above it keeps one height as the focus moves. Those lines hold every control's name,
      role and state, the first sentence of what the element says: the widest measured, the
      transport's at a long position, needs 29em for two lines and 15em for four. The keys after
-     them, which the Keyboard notes list, may be clipped from sight, and the whole text is still
-     the canvas's description, which assistive technology reads. Its line height is its own, so
-     that 3em is two lines. The site's page holds the same rule, in the same words, for its copy
-     of the shell: src/pages/midi-evil/play.astro in insiculous_web. The browser gate's layout
-     row holds this copy. */
+     them, which the Keyboard notes list, may be clipped from sight until Full description opens
+     them, and the whole text is still the canvas's description, which assistive technology reads.
+     Its line height is its own, so that 3em is two lines. The site's page holds the same rule, in
+     the same words, for its copy of the shell: src/pages/midi-evil/play.astro in insiculous_web.
+     The browser gate's layout row holds this copy. */
   #midi-evil-current-section { container-type: inline-size; }
   #midi-evil-current { margin: 0; padding: 0; line-height: 1.5; height: 3em; overflow: hidden; }
   @media (min-height: 30em) {
@@ -73,7 +75,29 @@
       #midi-evil-current { height: 6em; }
     }
   }
-  #midi-evil-leave { margin: 0.25rem 1rem 0.375rem; align-self: flex-start; padding: 0.125rem 0.625rem; flex: none; }
+  /* Opened whole by Full description, the element is nine lines high, six where its section is
+     wide, or half a window too short for that, whatever it says, and scrolls within itself, so
+     the canvas still keeps one height as the focus moves. It scrolls one way only: a name with no
+     spaces breaks where the line ends, since no key scrolls it sideways. The canvas gives up that
+     room once, when the person asks, down to a lower floor; in a window with no room for both, the
+     element gives up some of its own. The site's page holds the same rule. */
+  #midi-evil-canvas:has(~ [data-whole]) { flex-basis: 0; min-height: 20vh; }
+  #midi-evil-current-section[data-whole] {
+    display: flex; flex-direction: column; flex: 0 1 auto; min-height: 3em;
+  }
+  #midi-evil-current-section[data-whole] #midi-evil-current {
+    flex: 0 1 auto; height: min(50vh, 13.5em); min-height: 3em; overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  @container (min-width: 60em) {
+    #midi-evil-current-section[data-whole] #midi-evil-current { height: min(50vh, 9em); }
+  }
+  /* A start that failed hides the canvas, and its reason then takes the lines it needs. */
+  #midi-evil-canvas[hidden] ~ #midi-evil-current-section #midi-evil-current { height: auto; }
+  #midi-evil-after-editor {
+    display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; margin: 0.25rem 1rem 0.375rem; flex: none;
+  }
+  #midi-evil-after-editor button { padding: 0.125rem 0.625rem; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -88,6 +112,8 @@
 <section id="midi-evil-notes" tabindex="0" aria-label="Keyboard notes, and what is desktop-only" hidden>
 <p>A music workstation in the browser. Tab into the editor; what it has focused is written under it.
 The editor takes the keys below and no others, so every other chord stays the browser’s.</p>
+<p>Full description, the button beside Leave the editor, keeps all of what is written under the
+editor open to read. While it is open, Page Down and Page Up in the editor scroll that text.</p>
 <!-- From here to the line that ends it, the library's test the_page_holds_the_notes_the_browser_build_writes writes this text from the browser's tables: change those, and paste what the test prints. -->
 <h2>Keyboard notes</h2>
 <h3>Anywhere</h3>
@@ -183,12 +209,18 @@ Mac’s own shortcuts are not designed yet: Control is the command key on every 
 <span id="midi-evil-enter-first" class="visually-hidden" tabindex="0"></span>
 <canvas id="midi-evil-canvas" role="application" aria-label="MIDI Evil editor"
         aria-describedby="midi-evil-current" data-start="loading"></canvas>
+<!-- Before the current element, which is a stop of its own once opened whole: Shift+Tab from it
+     enters the editor here. -->
+<span id="midi-evil-enter-last" class="visually-hidden" tabindex="0"></span>
 <section id="midi-evil-current-section" aria-label="Current">
   <p id="midi-evil-current">Loading the editor</p>
 </section>
 <div id="midi-evil-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
-<span id="midi-evil-enter-last" class="visually-hidden" tabindex="0"></span>
-<button id="midi-evil-leave" type="button">Leave the editor</button>
+<div id="midi-evil-after-editor">
+  <button id="midi-evil-leave" type="button">Leave the editor</button>
+  <button id="midi-evil-whole-toggle" type="button" aria-expanded="false"
+          aria-controls="midi-evil-current">Full description</button>
+</div>
 <script>
   // In a block, so its names are not the page's: the shell shares a page with a site's scripts.
   {
@@ -199,12 +231,45 @@ Mac’s own shortcuts are not designed yet: Control is the command key on every 
       notes.hidden = !notes.hidden;
       notesToggle.setAttribute("aria-expanded", String(!notes.hidden));
     });
+    // The current element opened whole stays so as the focus moves through the editor. It scrolls
+    // by the pointer, as a stop of its own, and by Page Down and Page Up from inside the editor,
+    // since a Tab to it would first change what it says.
+    const wholeToggle = document.getElementById("midi-evil-whole-toggle");
+    const current = document.getElementById("midi-evil-current");
+    const currentSection = document.getElementById("midi-evil-current-section");
+    const showWhole = (whole) => {
+      currentSection.toggleAttribute("data-whole", whole);
+      wholeToggle.setAttribute("aria-expanded", String(whole));
+      if (whole) current.tabIndex = 0;
+      else {
+        current.removeAttribute("tabindex");
+        current.scrollTop = 0;
+      }
+    };
+    wholeToggle.addEventListener("click", () => showWhole(!currentSection.hasAttribute("data-whole")));
+    // In the capture phase, before the editor's toolkit, which has no use for either key.
+    document.addEventListener("keydown", (event) => {
+      const pages = { PageDown: 1, PageUp: -1 }[event.key];
+      const inEditor = event.target instanceof Element
+        && event.target.getAttribute("aria-describedby") === current.id;
+      if (!pages || !inEditor || !currentSection.hasAttribute("data-whole")) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      // A line short of a page, so the last line read is still in sight.
+      const line = parseFloat(getComputedStyle(current).lineHeight);
+      current.scrollTop += pages * Math.max(line, current.clientHeight - line);
+    }, true);
+    // What the element says next is read from its beginning.
+    new MutationObserver(() => { current.scrollTop = 0; })
+      .observe(current, { childList: true, characterData: true, subtree: true });
     // A start that failed, whoever ended it, leaves nothing inert in the Tab order: the editor and
     // the stops around it are hidden, and the notes and the reason stay.
     const canvas = document.getElementById("midi-evil-canvas");
-    const editor = ["midi-evil-enter-first", "midi-evil-canvas", "midi-evil-enter-last", "midi-evil-leave"];
+    const editor = ["midi-evil-enter-first", "midi-evil-canvas", "midi-evil-enter-last", "midi-evil-leave",
+      "midi-evil-whole-toggle"];
     new MutationObserver(() => {
       if (canvas.dataset.start !== "failed") return;
+      showWhole(false);
       for (const id of editor) document.getElementById(id).hidden = true;
     }).observe(canvas, { attributes: true, attributeFilter: ["data-start"] });
   }

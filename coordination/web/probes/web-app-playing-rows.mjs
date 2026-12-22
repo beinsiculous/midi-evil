@@ -136,7 +136,8 @@ async function expectInTime(probe, since, label) {
   const gaps = first.slice(1).map((time, index) => time - first[index]);
   const worst = gaps.reduce((most, gap) => Math.max(most, Math.abs(gap - NOTE_SPACING_SECONDS)), 0);
   probe.log(`    ${label}: ${found.length} onsets; the first sixteen's gaps ${gaps.map((gap) => gap.toFixed(4)).join(" ")}; worst ${(worst * 1000).toFixed(1)} ms off`);
-  probe.check(Boolean(recording?.contiguous), `${label}: the tap's recording has a gap of its own`);
+  if (recording?.gaps.length) probe.log(`    ${label}: chunks not stamped as due ${JSON.stringify(recording.gaps)}`);
+  probe.check(Boolean(recording?.contiguous), `${label}: the tap's recording has a gap of its own: ${JSON.stringify(recording?.gaps)}`);
   probe.check(first.length === 16, `${label}: ${first.length} onsets heard, not sixteen`);
   probe.check(worst <= ONSET_TOLERANCE_SECONDS, `${label}: a note came ${(worst * 1000).toFixed(1)} ms off half a second after the last`);
 }
@@ -526,18 +527,15 @@ export const PLAYING_ROWS = {
   },
 
   "frame-that-handles-play": {
-    title: "the frames from Play to the first sound, each rendered in its worker: for the Bach invention, the invention at the limit and the long single track at the limit none is over the bound; the four tracks of chords at the limit are heard and measured",
+    title: "the frames from Play to the first sound, each rendered in its worker: for the Bach invention, the invention at the limit, the long single track at the limit and the four tracks of chords at the limit none is over the bound",
     fixture: "bach",
     deadlineSeconds: 240,
     async run(probe) {
-      for (const [fixture, project, tracks, bounded] of [
-        ["bach", "bach-invention-02", 2, true],
-        ["bach-at-the-limit", "bach-at-the-limit", 2, true],
-        ["one-track-at-the-limit", "one-track-at-the-limit", 1, true],
-        // Its arranger repaints well inside the bound, yet one run in five in Chromium has a
-        // single frame over it between Play and the first sound, from a cause not yet found:
-        // it is heard and measured, and the bound is held on the others.
-        ["chords-at-the-limit", "chords-at-the-limit", 4, false],
+      for (const [fixture, project, tracks] of [
+        ["bach", "bach-invention-02", 2],
+        ["bach-at-the-limit", "bach-at-the-limit", 2],
+        ["one-track-at-the-limit", "one-track-at-the-limit", 1],
+        ["chords-at-the-limit", "chords-at-the-limit", 4],
       ]) {
         if (fixture !== "bach") await probe.open(probe.url.replace(/fixture=[^&]*/, `fixture=${fixture}`));
         await arranger(probe, project, tracks);
@@ -547,9 +545,7 @@ export const PLAYING_ROWS = {
         const workerMemory = await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.workerMemory);
         probe.log(`    MEASURED: from Play to the first sound of ${fixture}, ${Math.round(heardAt - playedAt)} ms, the longest frame ${Math.round(frame)} ms, the worker's memory ${(Number(workerMemory) / 1048576).toFixed(1)} MiB`);
         await logFramesOver(probe, playedAt, heardAt);
-        if (bounded) {
-          probe.check(frame <= FRAME_BOUND_MILLISECONDS, `a frame from Play to the first sound of ${fixture} took ${Math.round(frame)} ms`);
-        }
+        probe.check(frame <= FRAME_BOUND_MILLISECONDS, `a frame from Play to the first sound of ${fixture} took ${Math.round(frame)} ms`);
         await stopAndHearSilence(probe, `Space, to stop ${fixture}`);
       }
     },

@@ -9,8 +9,9 @@
 #               editor and the shell's own script;
 #   shell.json  the bundle's version and build identity, and what the site needs outside the cut:
 #               the heading's id, tabindex and text, the ids of the canvas, the current element and
-#               the live region, the canvas's start attribute and the sentence the current element
-#               holds while the editor loads.
+#               the live region, of the notes' button, Leave the editor and the two sentinels
+#               around the canvas, the canvas's start attribute and the sentence the current
+#               element holds while the editor loads.
 #
 #   scripts/sync_web_bundle.sh v1 ../insiculous_web
 #   scripts/sync_web_bundle.sh v1 ../insiculous_web --replace
@@ -270,10 +271,22 @@ described_by = canvas["attributes"].get("aria-describedby", "")
 current = one(shell_elements, "element describing the canvas",
               lambda element: element["attributes"].get("id") == described_by)
 live = one(shell_elements, "live region in the shell", lambda element: "aria-live" in element["attributes"])
+buttons = [element for element in shell_elements if element["tag"] == "button"]
+notes = one(shell_elements, "section of notes in the shell",
+            lambda element: element["tag"] == "section" and "hidden" in element["attributes"])
+notes_toggle = one(buttons, "button opening the notes",
+                   lambda element: element["attributes"].get("aria-controls") == notes["attributes"].get("id"))
+leave = one(buttons, "button controlling nothing on the page, Leave the editor",
+            lambda element: "aria-controls" not in element["attributes"])
+sentinels = [element for element in shell_elements if element["tag"] == "span" and "tabindex" in element["attributes"]]
+if len(sentinels) != 2:
+    fail(f"the page must hold two sentinels around the canvas, and holds {len(sentinels)}")
 start = [name for name, value in canvas["attributes"].items() if name.startswith("data-") and value == "loading"]
 if len(start) != 1:
     fail(f"the canvas must carry one data attribute whose value is loading, and carries {len(start)}")
-for element, what in ((heading, "the heading"), (canvas, "the canvas"), (live, "the live region")):
+for element, what in ((heading, "the heading"), (canvas, "the canvas"), (live, "the live region"),
+                      (notes_toggle, "the notes' button"), (leave, "Leave the editor"),
+                      (sentinels[0], "the first sentinel"), (sentinels[1], "the last sentinel")):
     if not element["attributes"].get("id"):
         fail(f"{what} has no id")
 
@@ -289,6 +302,9 @@ described = {
     "canvas": canvas["attributes"]["id"],
     "current": described_by,
     "live": live["attributes"]["id"],
+    "notesToggle": notes_toggle["attributes"]["id"],
+    "leave": leave["attributes"]["id"],
+    "sentinels": [element["attributes"]["id"] for element in sentinels],
     "startAttribute": start[0],
     "loading": current["text"].strip(),
 }

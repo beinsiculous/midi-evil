@@ -142,6 +142,23 @@ class Chord:
         self.modifier_keycodes = modifier_keycodes
 
 
+def is_application_window(name, owner, title, process_id):
+    """Whether a window is the application's own: its title, and the process that made it. The
+    title alone is not enough. GNOME's window manager draws an X client's frame in a window of
+    another process, the client's window inside it, and gives the frame the client's title; keys
+    sent to that frame go nowhere. A MIDI Evil the person has open has the title too."""
+    return name == title and owner == process_id
+
+
+def application_process_id():
+    """The process run-probe.sh started, whose window alone is sent keys."""
+    try:
+        return int(os.environ["MIDI_EVIL_APPLICATION_PID"])
+    except (KeyError, ValueError):
+        raise ProbeError("MIDI_EVIL_APPLICATION_PID does not name the application's process; "
+                         "run the probe through run-probe.sh") from None
+
+
 class WindowKeySender:
     """Sends key presses and releases to one X window with XSendEvent.
 
@@ -178,6 +195,23 @@ class WindowKeySender:
             ctypes.c_ulong,
             ctypes.POINTER(ctypes.c_char_p),
         ]
+        self.xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        self.xlib.XInternAtom.restype = ctypes.c_ulong
+        self.xlib.XGetWindowProperty.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_long,
+            ctypes.c_long,
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+        ]
+        self.xlib.XFree.argtypes = [ctypes.c_void_p]
         self.xlib.XQueryTree.argtypes = [
             ctypes.c_void_p,
             ctypes.c_ulong,
@@ -260,20 +294,63 @@ class WindowKeySender:
             return 0, []
         return parent_return.value, [child_list[index] for index in range(child_count.value)]
 
-    def find_window(self, window, title):
+    def window_name(self, window):
         name = ctypes.c_char_p()
-        if self.xlib.XFetchName(self.display, window, ctypes.byref(name)) and name.value == title:
+        if not self.xlib.XFetchName(self.display, window, ctypes.byref(name)):
+            return None
+        value = name.value
+        self.xlib.XFree(name)
+        return value
+
+    def window_owner(self, window):
+        """The process the window says made it, its _NET_WM_PID; None when it says nothing."""
+        any_property_type = 0
+        actual_type = ctypes.c_ulong()
+        actual_format = ctypes.c_int()
+        item_count = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        # Xlib gives a property of 32-bit items as an array of longs.
+        items = ctypes.POINTER(ctypes.c_ulong)()
+        self.xlib.XGetWindowProperty(
+            self.display,
+            window,
+            self.xlib.XInternAtom(self.display, b"_NET_WM_PID", 0),
+            0,
+            1,
+            0,
+            any_property_type,
+            ctypes.byref(actual_type),
+            ctypes.byref(actual_format),
+            ctypes.byref(item_count),
+            ctypes.byref(bytes_after),
+            ctypes.byref(items),
+        )
+        if not items:
+            return None
+        owner = items[0] if actual_format.value == 32 and item_count.value == 1 else None
+        self.xlib.XFree(items)
+        return owner
+
+    def find_window(self, window, title, process_id):
+        if is_application_window(
+            self.window_name(window), self.window_owner(window), title, process_id
+        ):
             return window
         for child in self.query_tree(window)[1]:
-            found = self.find_window(child, title)
+            found = self.find_window(child, title, process_id)
             if found is not None:
                 return found
         return None
 
     def attach(self, window_title, wait_seconds):
-        self.window = poll(wait_seconds, lambda: self.find_window(self.root, window_title.encode()))
+        process_id = application_process_id()
+        self.window = poll(
+            wait_seconds,
+            lambda: self.find_window(self.root, window_title.encode(), process_id),
+        )
         if self.window is None:
-            raise ProbeError(f"no X window titled {window_title!r}; is it under XWayland?")
+            raise ProbeError(f"no X window titled {window_title!r} of the application's own "
+                             f"process, {process_id}; is it under XWayland?")
 
     def focused_window(self):
         window = ctypes.c_ulong()

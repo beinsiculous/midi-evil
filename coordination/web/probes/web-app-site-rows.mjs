@@ -154,7 +154,7 @@ async function expectFailedSaying(probe, sentence, label) {
     return {
       canvas: hiddenOf(canvas),
       sentinels: [...shell.querySelectorAll('[tabindex="0"]')].filter((element) => element.classList.contains("visually-hidden")).map(hiddenOf),
-      leave: [...shell.querySelectorAll(":scope > button")].map((button) => ({ text: button.textContent, hidden: hiddenOf(button) })),
+      leave: [...shell.querySelectorAll("button")].map((button) => ({ text: button.textContent, hidden: hiddenOf(button) })),
       desktop: !hiddenOf(document.querySelector(".midi-evil-desktop")),
       textEntry: Boolean(document.querySelector("body > input[aria-describedby]")),
     };
@@ -163,6 +163,8 @@ async function expectFailedSaying(probe, sentence, label) {
   probe.check(shown.canvas, `${label}: in the failed state the canvas is not hidden`);
   probe.check(shown.sentinels.length === 2 && shown.sentinels.every(Boolean), `${label}: in the failed state the editor's sentinels are not hidden: ${JSON.stringify(shown.sentinels)}`);
   const leave = shown.leave.find((button) => button.text === "Leave the editor");
+  const whole = shown.leave.find((button) => button.text === "Full description");
+  probe.check(whole?.hidden === true, `${label}: in the failed state Full description is still shown`);
   const notesButton = shown.leave.find((button) => button.text.startsWith("Keyboard notes"));
   probe.check(leave?.hidden === true, `${label}: in the failed state Leave the editor is not hidden`);
   probe.check(notesButton?.hidden === false, `${label}: in the failed state the notes' button is hidden`);
@@ -319,7 +321,7 @@ export const SITE_ROWS = {
   },
 
   "site-in-and-out": {
-    title: "from the top of the site's page, past its skip link, navigation and text-size control, into the editor at its first stop; out at its last to Leave the editor and on to the footer, and back; Leave the editor returns the focus to the heading",
+    title: "from the top of the site's page, past its skip link, navigation and text-size control, into the editor at its first stop; out at its last to Leave the editor and Full description and on to the footer, and back; Leave the editor returns the focus to the heading",
     opens: false,
     async run(probe) {
       await openTheSite(probe);
@@ -344,11 +346,15 @@ export const SITE_ROWS = {
         state = await probe.press("Tab", "Tab", 20);
       }
       probe.check(state.activeId === "midi-evil-leave", `Tab out at the editor's last stop reached ${state.activeId}, not Leave the editor`);
-      await probe.press("Tab", "Tab past Leave the editor");
+      state = await probe.press("Tab", "Tab past Leave the editor");
+      probe.check(state.activeId === "midi-evil-whole-toggle", `Tab past Leave the editor reached ${state.activeId}, not Full description`);
+      await probe.press("Tab", "Tab past Full description");
       const after = await probe.page.evaluate(() => document.activeElement.closest("footer") !== null);
-      probe.check(after, "the stop after Leave the editor is not in the site's footer");
+      probe.check(after, "the stop after Full description is not in the site's footer");
       state = await probe.press("Shift+Tab", "Shift+Tab from the footer");
-      probe.check(state.activeId === "midi-evil-leave", `Shift+Tab from the footer reached ${state.activeId}, not Leave the editor`);
+      probe.check(state.activeId === "midi-evil-whole-toggle", `Shift+Tab from the footer reached ${state.activeId}, not Full description`);
+      state = await probe.press("Shift+Tab", "Shift+Tab past Full description");
+      probe.check(state.activeId === "midi-evil-leave", `Shift+Tab past Full description reached ${state.activeId}, not Leave the editor`);
       state = await probe.press("Shift+Tab", "Shift+Tab into the editor from below");
       probe.check(state.activeId === "midi-evil-canvas" && (state.edge === "last" || state.edge === "both"), `Shift+Tab from Leave the editor came in at ${state.activeId}, edge ${state.edge}, not the last stop`);
       await probe.page.evaluate((id) => document.getElementById(id).focus(), "midi-evil-leave");

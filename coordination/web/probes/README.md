@@ -192,6 +192,14 @@ X window, so they can reach that window or nothing. winit ignores keys while its
 X input focus, so the window must keep focus while the probe runs; before every key the probe
 waits up to `--wait` for it and stops, without sending, if focus does not come back.
 
+**The window is found by its title and its process.** GNOME's window manager, since GNOME 46, draws
+an X application's frame in a window of its own process, `mutter-x11-frames`, gives that frame the
+application's title and puts the application's window inside it. A search by title alone finds the
+frame first: every key goes to the window manager and nothing moves, and the focus check passes all
+the same, because the focused window is inside the frame. So `run-probe.sh` names the process it
+started in `MIDI_EVIL_APPLICATION_PID`, and the probe sends keys only to a window with the title whose
+`_NET_WM_PID` is that process. A MIDI Evil the person has open has the title and is passed over too.
+
 **Modifier chords arrive modified.** For `shift+Tab` the probe sends Shift's own press, then Tab
 with Shift in the event's state, then the releases — all to the application's window. winit 0.30
 takes its modifiers from each key event's state field. Proven for Shift and Control: from a
@@ -466,6 +474,11 @@ only when its row is among them; rows named with no group or with several are re
 so not the gate" with the number of controls it ran, never with the gate's own last line: every
 row leans on what the other groups hold, so only the whole run judges a change.
 
+Parts may run at once in one checkout, each serving its copy of the bundle from a directory of its
+own under `target/web-files/`. The **files**, **recover** and **zip** groups are the exception: their
+rows write to places they share, so run those in one part. The **playing** group measures frames, so
+run it on a machine with little else to do.
+
 ```sh
 coordination/web/probes/web-app-gate.sh > web-app-gate-transcript.txt
 node coordination/web/probes/web-app-probe.mjs --url http://127.0.0.1:PORT/bundle/index.html \
@@ -550,9 +563,7 @@ at the gate's 1440 by 900 window and pressed; the row passes on what the tap the
 that misses fails. `frame-that-handles-play` prints `MEASURED:` lines — the longest the page
 answered nothing between Play and the first sound, for `bach`, `bach-at-the-limit`,
 `one-track-at-the-limit` and `chords-at-the-limit`, each rendered in its worker — and fails when
-any frame of the first three is over 50 ms. `chords-at-the-limit` is heard and measured but not
-held to the bound: one repaint of its arranger alone is over it in headless Chromium, so the row
-could not tell the render's frames from the arranger's. Every
+any frame is over 50 ms. Every
 frame a row bounds is measured by the clock its callback ran at as well as its timestamp, the
 larger gap counting: Chromium stamps a frame that ran late with the time it was due.
 
@@ -570,7 +581,9 @@ admitted, every frame from Play to its first sound within 50 ms and the transpor
 playing before it is heard; the pad and ten parts, heard; the Bach invention rendered in a worker
 and in place and found equal sample for sample; a cancel during the render, and during a slowed
 hand-over by the STOP button, by Space, and Space twice; a hand-over longer than the device
-watch's patience with the context held suspended through it, heard; Stop twenty times as the
+watch's patience with the context held suspended through it, heard, its worker kept until the sound
+has settled and ended then; the page left during a hand-over, its worker ended at once and the sound
+still heard; Stop twenty times as the
 answer arrives — half as the worker's message reaches the page, half as the application takes it;
 a take over eight minutes of song, its note written at the heard song's beat and a note sent
 before the sound not taken; a take over a render that panics; the forced abort; a missing source,

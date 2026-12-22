@@ -383,6 +383,119 @@ export const PAGE_ROWS = {
     },
   },
 
+  "full-description": {
+    group: "page",
+    deadlineSeconds: 120,
+    title: "Full description, beside Leave the editor: opened, the whole of the current element can be read by sight at every size, by Page Down with the focus still in the editor, a text field included; the canvas keeps one height as the focus moves, both buttons stay in the window, and closed again the page is as it was",
+    opens: false,
+    async run(probe) {
+      const measure = () => probe.page.evaluate(() => {
+        const rect = (id) => document.getElementById(id).getBoundingClientRect();
+        const current = document.getElementById("midi-evil-current");
+        return {
+          canvas: rect("midi-evil-canvas").height,
+          shown: current.clientHeight,
+          whole: current.scrollHeight,
+          top: current.scrollTop,
+          line: parseFloat(getComputedStyle(current).lineHeight),
+          sideways: current.scrollWidth > current.clientWidth,
+          currentBottom: rect("midi-evil-current").bottom,
+          leaveTop: rect("midi-evil-leave").top,
+          buttonsBottom: Math.max(rect("midi-evil-leave").bottom, rect("midi-evil-whole-toggle").bottom),
+          height: window.innerHeight,
+          scroll: window.midiEvilGate.pageScroll(),
+        };
+      });
+      for (const [width, height, textSize, notesOpen] of [
+        [1366, 768, "100%", false],
+        [640, 360, "100%", false],
+        [640, 360, "100%", true],
+        [320, 568, "100%", false],
+        [320, 568, "125%", true],
+        [320, 568, "200%", false],
+        [568, 320, "100%", true],
+      ]) {
+        const where = `${width} by ${height}, text at ${textSize}, notes ${notesOpen ? "open" : "closed"}`;
+        await probe.open(probe.settings.url, { viewport: { width, height } });
+        await probe.page.evaluate(
+          ([size, open]) => {
+            document.documentElement.style.fontSize = size;
+            if (open) document.getElementById("midi-evil-notes-toggle").click();
+          },
+          [textSize, notesOpen],
+        );
+        await newProjectFromTheMenu(probe);
+        const closed = await measure();
+        await probe.page.evaluate(() => document.getElementById("midi-evil-leave").focus());
+        let state = await probe.press("Tab", "Tab from Leave the editor");
+        probe.check(state.activeId === "midi-evil-whole-toggle", `${where}: Tab from Leave the editor reached ${state.activeId}, not Full description`);
+        const named = await probe.page.locator(":focus").ariaSnapshot();
+        probe.check(/button "Full description"/.test(named), `${where}: the button is ${named}`);
+        await probe.press("Enter", "Enter on Full description");
+        const expanded = () => probe.page.evaluate(() => document.getElementById("midi-evil-whole-toggle").getAttribute("aria-expanded"));
+        probe.check((await expanded()) === "true", `${where}: the button does not say it is expanded`);
+        // Opened, the element is a stop between the editor and Leave the editor, both ways.
+        await probe.press("Shift+Tab", "Shift+Tab to Leave the editor");
+        state = await probe.press("Shift+Tab", "Shift+Tab to the open description");
+        probe.check(state.activeId === "midi-evil-current", `${where}: Shift+Tab from Leave the editor reached ${state.activeId}, not the open description`);
+        state = await probe.press("Shift+Tab", "Shift+Tab into the editor");
+        probe.check(state.activeId === "midi-evil-canvas" && state.edge !== "first", `${where}: Shift+Tab from the open description reached ${state.activeId}, edge ${state.edge}, not the editor's last stop`);
+        const heights = [];
+        for (const [chord, stop, element] of [
+          ["Tab", SHORT_STOP, "midi-evil-canvas"],
+          ["Tab", "Project name", "midi-evil-text-entry"],
+          ["Alt+PageDown", "Transport,", "midi-evil-canvas"],
+          ["Alt+PageDown", "Song,", "midi-evil-canvas"],
+        ]) {
+          state = await probe.pressUntil(chord, stop);
+          let now = await measure();
+          heights.push(now.canvas);
+          probe.check(now.top === 0, `${where}, ${stop}: the description opens at ${now.top}, not at its beginning`);
+          probe.check(!now.sideways, `${where}, ${stop}: the description scrolls sideways`);
+          probe.check(now.shown >= 2 * now.line - 1, `${where}, ${stop}: the open description shows ${now.shown} pixels, under two of its lines`);
+          let read = now.top + now.shown;
+          for (let count = 0; count < 120 && read < now.whole - 1; count += 1) {
+            state = await probe.press("PageDown", "Page Down", 20);
+            now = await measure();
+            probe.check(now.top <= read, `${where}, ${stop}: Page Down passed text by, from ${read} to ${now.top}`);
+            if (now.top + now.shown <= read) break;
+            read = now.top + now.shown;
+          }
+          probe.check(read >= now.whole - 1, `${where}, ${stop}: Page Down shows ${read} of the description's ${now.whole} pixels`);
+          probe.check(state.activeId === element && plain(state.current).startsWith(stop), `${where}, ${stop}: after Page Down the focus is on ${state.activeId}, which says ${state.current.slice(0, 60)}`);
+          for (let count = 0; count < 120 && now.top > 0; count += 1) {
+            await probe.press("PageUp", "Page Up", 20);
+            now = await measure();
+          }
+          probe.check(now.top === 0, `${where}, ${stop}: Page Up did not come back to the beginning`);
+        }
+        // A name can be long and have no spaces, and no key scrolls the description sideways.
+        const sideways = await probe.page.evaluate(() => {
+          const current = document.getElementById("midi-evil-current");
+          const says = current.textContent;
+          current.textContent = "x".repeat(400);
+          const wide = current.scrollWidth > current.clientWidth;
+          current.textContent = says;
+          return wide;
+        });
+        probe.check(!sideways, `${where}: a long name with no spaces runs out of the description sideways`);
+        const open = await measure();
+        probe.log(`    ${where}: closed ${JSON.stringify(closed)}, open ${JSON.stringify(open)}`);
+        probe.check(heights.every((one) => one === heights[0]), `${where}: with the description open the canvas was ${heights.join(", ")} pixels high`);
+        probe.check(open.canvas > 0, `${where}: the canvas has no height`);
+        probe.check(open.currentBottom <= open.leaveTop && open.buttonsBottom <= open.height, `${where}: the description ends at ${open.currentBottom} and the buttons at ${open.buttonsBottom} of a ${open.height}-pixel window`);
+        // A phone upright at twice the text holds the page only once the description is open:
+        // closed, the canvas's floor puts the buttons below the window, and focusing one scrolls.
+        if (closed.buttonsBottom <= closed.height) probe.check(open.scroll.every((offset) => offset === 0), `${where}: the document or the body scrolled to ${open.scroll}`);
+        await probe.page.evaluate(() => document.getElementById("midi-evil-whole-toggle").click());
+        const again = await measure();
+        probe.check((await expanded()) === "false" && again.canvas === closed.canvas && again.shown === closed.shown, `${where}: closed again the canvas is ${again.canvas} and the element ${again.shown} pixels high, not ${closed.canvas} and ${closed.shown}`);
+        const stop = await probe.page.evaluate(() => document.getElementById("midi-evil-current").hasAttribute("tabindex"));
+        probe.check(!stop, `${where}: the closed element is still a stop`);
+      }
+    },
+  },
+
   "bundle-base-from-the-meta": {
     group: "page",
     deadlineSeconds: 150,
@@ -415,7 +528,17 @@ export const PAGE_ROWS = {
       const unslashed = bundlePath.replace(/\/$/, "");
       await probe.open(probe.settings.url, {
         waitForEditor: false,
-        before: servedWith(probe, probe.settings.url, `<meta name="midi-evil-bundle" content="${unslashed}">`),
+        before: async (page) => {
+          // The description opened whole before the start fails, which has to close it.
+          await page.addInitScript(() => {
+            document.addEventListener("readystatechange", () => {
+              if (document.readyState !== "interactive") return;
+              document.getElementById("midi-evil-whole-toggle").click();
+              window.midiEvilGateOpened = document.getElementById("midi-evil-current").tabIndex === 0;
+            });
+          });
+          await servedWith(probe, probe.settings.url, `<meta name="midi-evil-bundle" content="${unslashed}">`)(page);
+        },
       });
       await probe.page.waitForFunction(() => document.getElementById("midi-evil-canvas").dataset.start !== "loading", null, { timeout: 60000 });
       await probe.settle(200);
@@ -424,10 +547,16 @@ export const PAGE_ROWS = {
       probe.check(failed.current === sentence, `the bundle named without its slash: the current element says ${JSON.stringify(failed.current)}`);
       probe.expectWrites(failed, [sentence], "the bundle named without its slash");
       const shown = await probe.page.evaluate(() =>
-        ["midi-evil-canvas", "midi-evil-enter-first", "midi-evil-enter-last", "midi-evil-leave"].filter((id) => !document.getElementById(id).hidden),
+        ["midi-evil-canvas", "midi-evil-enter-first", "midi-evil-enter-last", "midi-evil-leave", "midi-evil-whole-toggle"].filter((id) => !document.getElementById(id).hidden),
       );
       probe.check(shown.length === 0, `the bundle named without its slash: ${shown.join(", ")} still shown`);
       probe.check(await probe.page.evaluate(() => document.getElementById("midi-evil-canvas").dataset.start) === "failed", "the bundle named without its slash: the start is not failed");
+      const description = await probe.page.evaluate(() => ({
+        opened: window.midiEvilGateOpened,
+        stop: document.getElementById("midi-evil-current").hasAttribute("tabindex"),
+        whole: document.getElementById("midi-evil-current-section").hasAttribute("data-whole"),
+      }));
+      probe.check(description.opened && !description.stop && !description.whole, `the bundle named without its slash: the description, opened before the start failed, is ${JSON.stringify(description)}`);
       // The failure reaches the console as well, as every failure to start does; it is this row's.
       const logged = probe.errors.filter((error) => error.includes(sentence));
       probe.check(logged.length === 1, `the bundle named without its slash: the console logged the failure ${logged.length} times, not once`);

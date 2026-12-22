@@ -346,10 +346,17 @@ export const WORKER_ROWS = {
       await untilPhase(probe, "handing-over");
       await wait(4000);
       probe.check((await phase(probe)) === "handing-over", `four seconds into the hand-over the phase is ${await phase(probe)}`);
+      // The worker that rendered the sound is ended a second after it is handed over: ended
+      // sooner, its teardown held the frame that makes the audio's buffer or starts the sound.
+      const during = await published(probe);
+      probe.check(during.liveWorkers === "1", `during the hand-over ${during.liveWorkers} workers are kept, not the one whose sound it is`);
       await probe.page.evaluate(() => window.midiEvilAudio.release());
       // A key the page hears resumes the context, as any press does.
       await readTransport(probe, "I, to resume the context");
       await untilHeard(probe, playedAt, "the sound handed over past the watch's patience");
+      await wait(1500);
+      const settled = await published(probe);
+      probe.check(settled.liveWorkers === "0", `once the sound has settled ${settled.liveWorkers} workers are left`);
       const said = (await probe.read()).writes.map(plain);
       probe.check(!said.some((write) => write.includes("not playing the sound")), `the watch gave the sound up: ${JSON.stringify(said)}`);
       await stopAndSilence(probe, "Space, to stop it");
@@ -408,6 +415,31 @@ export const WORKER_ROWS = {
       }
       const stops = await probe.page.evaluate(() => window.midiEvilGateStop.stopped);
       probe.check(stops === 20, `${stops} of twenty stops were made at their moment`);
+    },
+  },
+
+  "the-page-left-during-a-hand-over": {
+    title: "the page left while a rendered sound is handed to the audio, and come back to: the worker that rendered it is ended at once, and the sound is still handed over and heard",
+    fixture: "bach",
+    query: "hand-over-every=60",
+    deadlineSeconds: 120,
+    async run(probe) {
+      await expectFixture(probe, "bach-invention-02", 2);
+      const playedAt = await pageNow(probe);
+      await probe.page.keyboard.press("Space");
+      await untilPhase(probe, "handing-over");
+      const before = await published(probe);
+      probe.check(before.liveWorkers === "1", `during the hand-over ${before.liveWorkers} workers are kept, not one`);
+      await probe.page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+      await wait(200);
+      probe.check((await phase(probe)) === "handing-over", `the page left, the phase is ${await phase(probe)}, not still handing over`);
+      const left = await published(probe);
+      probe.check(left.liveWorkers === "0", `the page left, ${left.liveWorkers} workers are left running`);
+      await untilHeard(probe, playedAt, "the sound whose page was left as it was handed over");
+      await stopAndSilence(probe, "Space, to stop it");
     },
   },
 
@@ -676,7 +708,8 @@ export const WORKER_ROWS = {
         await probe.page.keyboard.press("Space");
         await untilPhase(probe, "stopped", 2000);
       }
-      await wait(500);
+      // Past the second a handed-over sound's worker is kept for.
+      await wait(1500);
       const { liveWorkers, heldSounds, wasmMemory } = await published(probe);
       const grown = (Number(wasmMemory) - first) / 1048576;
       probe.log(`    MEASURED: the application's wasm memory ${mebibytes(first)} MiB before the first render, ${mebibytes(wasmMemory)} MiB after the twentieth`);

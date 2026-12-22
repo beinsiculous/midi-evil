@@ -2,7 +2,7 @@
 //! Each render is a module worker of its own, made when the render is asked for and terminated
 //! however it ends — answered, failed, cancelled, out of time, or the page leaving — since
 //! terminating is the only cancel a running render has and the only way a worker gives its memory
-//! back. The request is copied out of the application's memory when the render begins and posted
+//! back. One that answered with a sound is terminated once that sound has settled, as `held` says. The request is copied out of the application's memory when the render begins and posted
 //! once the worker says it is ready; the sound the worker transfers back is held, never copied
 //! into the application's memory; and everything the worker says is heard through the
 //! application's own conversation, which holds the order a worker speaks in. A file made in the
@@ -37,7 +37,7 @@ use web_sys::{Blob, ErrorEvent, Event, MessageEvent, Worker, WorkerOptions, Work
 use eframe::egui;
 
 use crate::describe;
-use crate::held::{self, Channels};
+use crate::held::{self, Channels, SpentWorker};
 use crate::held_files::{self, Outliving};
 use crate::made_zips::{self, PrivateZip};
 
@@ -1054,6 +1054,12 @@ impl Job {
                     Err(Unanswered::Failed(error)) => Err(error),
                     Ok(answered) => Ok(answered),
                 };
+                if let Ok(Answered::Rendered(success)) = &outcome
+                    && let Some(sound) = success.sound.held()
+                    && let Some(worker) = job.take_worker()
+                {
+                    held::keep_worker(sound.number, SpentWorker::new(worker));
+                }
                 job.settle(outcome);
             }
             WorkerStep::Fail(why) => {
@@ -1178,13 +1184,10 @@ impl Job {
         }
     }
 
-    /// Every ending is this one: the listeners taken off before the worker is terminated and
-    /// kept until no callback of theirs can be running, the deadline cleared, and the worker
-    /// terminated, which is the only way it gives its memory back.
-    fn end(&mut self) {
-        let Some(worker) = self.worker.take() else {
-            return;
-        };
+    /// The job's worker, heard no longer, for its ending: the listeners taken off and kept until
+    /// no callback of theirs can be running, and the deadline cleared.
+    fn take_worker(&mut self) -> Option<Worker> {
+        let worker = self.worker.take()?;
         if let Some(listeners) = self.listeners.take() {
             let target: &web_sys::EventTarget = &worker;
             let _ = target.remove_event_listener_with_callback(
@@ -1202,11 +1205,19 @@ impl Job {
             self.retired.push(Box::new(listeners));
         }
         self.clear_deadline();
-        #[cfg(feature = "gate")]
-        crate::gate::worker_ending();
-        worker.terminate();
         self.request = None;
         self.files.clear();
+        Some(worker)
+    }
+
+    /// Every ending is this one but a rendered sound's, whose worker its sound keeps: the worker
+    /// terminated, which is the only way it gives its memory back.
+    fn end(&mut self) {
+        if let Some(worker) = self.take_worker() {
+            #[cfg(feature = "gate")]
+            crate::gate::worker_ending();
+            worker.terminate();
+        }
     }
 }
 
@@ -1357,6 +1368,7 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, Unanswered> {
             let number = held::hold(Channels {
                 left: arrays.left,
                 right: arrays.right,
+                spent_worker: None,
             });
             Ok(Answered::Rendered(held_success(rendered, number)))
         }
@@ -1560,7 +1572,7 @@ impl Job {
     }
 }
 
-/// How many workers are running now.
+/// How many workers are running now, or have answered with a sound and are not yet ended.
 #[cfg(feature = "gate")]
 pub fn live_workers() -> usize {
     RENDERS.with(|renders| {
@@ -1570,5 +1582,5 @@ pub fn live_workers() -> usize {
             .filter_map(Weak::upgrade)
             .filter(|render| render.try_borrow().map_or(true, |job| job.worker.is_some()))
             .count()
-    })
+    }) + held::spent_workers()
 }

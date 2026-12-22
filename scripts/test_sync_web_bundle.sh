@@ -146,6 +146,9 @@ wanted = {
     "canvas": "midi-evil-canvas",
     "current": "midi-evil-current",
     "live": "midi-evil-live",
+    "notesToggle": "midi-evil-notes-toggle",
+    "leave": "midi-evil-leave",
+    "sentinels": ["midi-evil-enter-first", "midi-evil-enter-last"],
     "startAttribute": "data-start",
     "loading": "Loading the editor",
 }

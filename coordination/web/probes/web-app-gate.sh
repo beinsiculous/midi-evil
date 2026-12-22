@@ -410,9 +410,12 @@ if [ -z "$node" ]; then
 fi
 
 # Every browser's profile, Firefox's private file system in it, under target/: the machine's
-# temporary directory is memory, and a zip row writes gibibytes there.
-export TMPDIR=$repository/target/web-files/tmp
-mkdir -p -- "$TMPDIR"
+# temporary directory is memory, and a zip row writes gibibytes there. Each run has a directory of
+# its own, since it deletes it as it ends and another run in this checkout may still be serving
+# its bundle from there.
+mkdir -p -- "$repository/target/web-files"
+TMPDIR=$(mktemp -d -- "$repository/target/web-files/run-XXXXXX")
+export TMPDIR
 runtime=$(mktemp -d)
 server=
 site_server=

@@ -160,6 +160,15 @@ impl Sound {
         }
     }
 
+    /// Lets go of a sound whose every frame is in its buffer.
+    fn handed_over(self) {
+        if let Self::Held { channels, .. } = self
+            && let Some(worker) = channels.spent_worker
+        {
+            held::end_once_settled(worker);
+        }
+    }
+
     /// Through the application's memory after all, as only the gate's negative control asks.
     #[cfg(feature = "gate")]
     pub(crate) fn into_samples(self) -> Self {
@@ -245,6 +254,7 @@ impl PagePreview {
         };
         if frames <= slice_frames() {
             sound.copy(&buffer, 0, frames)?;
+            sound.handed_over();
             preview.playing.borrow_mut().begin(&buffer)?;
         } else {
             preview.playing.borrow_mut().hand_over = Some(HandOver {
@@ -322,9 +332,10 @@ impl Playing {
         if end < hand_over.sound.frames() {
             return true;
         }
-        let Some(HandOver { buffer, .. }) = self.hand_over.take() else {
+        let Some(HandOver { buffer, sound, .. }) = self.hand_over.take() else {
             return false;
         };
+        sound.handed_over();
         match self.begin(&buffer) {
             Ok(()) => self.wake.request_repaint(),
             Err(error) => self.fail(describe(&error)),

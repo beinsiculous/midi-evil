@@ -3,13 +3,19 @@
 is what it listens for: a description or value change on the focused node is heard and fails a
 quiet window, and the same change on a node without focus does not; and that a second launch is
 refused before anything runs when the launcher's environment is missing, and is given no
-display. Exit status 1 on a failure.
+display; and that keys go to the application's own window, not to another process's window of the
+same title. Exit status 1 on a failure.
 """
 
 import os
 import sys
 
-from probe_support import ProbeError, check_step_arguments, second_launch
+from probe_support import (
+    ProbeError,
+    check_step_arguments,
+    is_application_window,
+    second_launch,
+)
 
 from probe_expectations import (
     FOCUSED_CHANGE_TYPES,
@@ -53,12 +59,20 @@ def main():
         failures.append("a second launch is given a display")
     if not os.path.isabs(command[1]):
         failures.append("a second launch is handed a relative path")
+    title, application, window_manager = b"MIDI Evil", 200, 100
+    if not is_application_window(title, application, title, application):
+        failures.append("the application's own window is not taken for its window")
+    if is_application_window(title, window_manager, title, application):
+        failures.append("a window manager's frame with the title is taken for the application's")
+    if is_application_window(title, None, title, application):
+        failures.append("a window that names no process is taken for the application's")
     for failure in failures:
         print(f"probe self-check: {failure}", file=sys.stderr)
     if not failures:
         print("probe self-check: a focused description or value change fails a quiet window, "
               "every counted change is listened for, and a second launch is refused without "
-              "its environment and given no display")
+              "its environment and given no display; a window manager's frame with the "
+              "application's title is not its window")
     return 1 if failures else 0
 
 
