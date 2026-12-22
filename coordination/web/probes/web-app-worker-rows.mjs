@@ -696,6 +696,7 @@ export const WORKER_ROWS = {
   },
 
   "twenty-renders": {
+    heavy: true,
     title: "twenty renders, twenty workers, none left: after twenty Plays heard and Stopped no worker is running, no sound is held, and the application's own wasm memory is within 8 MiB of where it began",
     fixture: "bach",
     deadlineSeconds: 240,

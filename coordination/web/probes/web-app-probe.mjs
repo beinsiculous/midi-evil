@@ -12,7 +12,12 @@
 //       --gate-url http://127.0.0.1:PORT/gate/index.html --browser chromium \
 //       [--group matrix] [--rows nine-steps,held-key] [--shows-desktop] [--marker TEXT]
 //       [--site-url http://127.0.0.1:PORT/midi-evil/play/] [--worker-marker TEXT] [--site-control NAME]
-//       [--synth-sounds N]
+//       [--synth-sounds N] [--without-heavy] [--stop-once-said TEXT]...
+//
+// --without-heavy leaves out of a group the rows marked `heavy`, which render at the browser's
+// limits for as long as the rest of their group together, and names each. --stop-once-said, given
+// once for each reason a negative control must show, ends a row as failed once its failures have
+// said them all: what the row would go on to do under a broken application shows nothing more.
 //
 // The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the automation
 // lanes' in web-app-lane-rows.mjs, the sound's in
@@ -92,6 +97,7 @@ function collapsed(text) {
 
 const LOAD_DEADLINE_MILLISECONDS = 60000;
 const ROW_DEADLINE_MILLISECONDS = 120000;
+const EVERY_REASON_SAID = Symbol("every reason said");
 const VIEWPORT = { width: 1440, height: 900 };
 
 class ToolingFailure extends Error {}
@@ -107,8 +113,8 @@ function synthSoundsFromTheList() {
 }
 
 function parseArguments(argv) {
-  const settings = { url: null, gateUrl: null, siteUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, howThePageSaves: false, marker: null, workerMarker: null, groupSeconds: null, gateQuery: null, siteControl: null, synthSounds: null, savesBy: null };
-  const switches = { "--shows-desktop": "showsDesktop", "--midi-sends-nothing": "midiSendsNothing", "--how-the-page-saves": "howThePageSaves" };
+  const settings = { url: null, gateUrl: null, siteUrl: null, browser: null, rows: null, group: null, showsDesktop: false, midiSendsNothing: false, howThePageSaves: false, marker: null, workerMarker: null, groupSeconds: null, gateQuery: null, siteControl: null, synthSounds: null, savesBy: null, withoutHeavy: false, stopOnceSaid: [] };
+  const switches = { "--shows-desktop": "showsDesktop", "--midi-sends-nothing": "midiSendsNothing", "--how-the-page-saves": "howThePageSaves", "--without-heavy": "withoutHeavy" };
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
     if (switches[flag]) {
@@ -130,10 +136,11 @@ function parseArguments(argv) {
     else if (flag === "--worker-marker") settings.workerMarker = value;
     else if (flag === "--site-control") settings.siteControl = value;
     else if (flag === "--synth-sounds") settings.synthSounds = Number(value);
+    else if (flag === "--stop-once-said") settings.stopOnceSaid.push(value);
     else throw new ToolingFailure(`unknown argument ${flag}`);
   }
   if (!settings.url || !["chromium", "firefox"].includes(settings.browser)) {
-    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--how-the-page-saves] [--marker TEXT] [--worker-marker TEXT] [--site-url URL] [--site-control NAME] [--synth-sounds N, read from the list when not given]");
+    throw new ToolingFailure("usage: --url URL [--gate-url URL] --browser chromium|firefox [--group G] [--rows A,B] [--shows-desktop] [--midi-sends-nothing] [--how-the-page-saves] [--marker TEXT] [--worker-marker TEXT] [--site-url URL] [--site-control NAME] [--synth-sounds N, read from the list when not given] [--without-heavy] [--stop-once-said TEXT]...");
   }
   if (settings.synthSounds === null) settings.synthSounds = synthSoundsFromTheList();
   for (const row of settings.rows ?? []) {
@@ -159,9 +166,14 @@ function parseArguments(argv) {
   return settings;
 }
 
-// The rows named, or else every row of the group named, or else every row.
+// The rows named, or else every row of the group named, or else every row; the heavy ones left out
+// of the last two when the run is without them.
 function selectedRows(settings) {
-  return settings.rows ?? Object.keys(ROWS).filter((name) => !settings.group || ROWS[name].group === settings.group);
+  return settings.rows ?? rowsOfTheGroup(settings).filter((name) => !settings.withoutHeavy || !ROWS[name].heavy);
+}
+
+function rowsOfTheGroup(settings) {
+  return Object.keys(ROWS).filter((name) => !settings.group || ROWS[name].group === settings.group);
 }
 
 // The page a row starts on: its bundle's, with its fixture and the gate's settings it asks for,
@@ -374,6 +386,9 @@ class Probe {
   fail(message) {
     this.failures.push(message);
     this.log(`FAILED: ${message}`);
+    const said = this.failures.map((failure) => `FAILED: ${failure}`).join("\n");
+    const reasons = this.settings?.stopOnceSaid ?? [];
+    if (reasons.length && reasons.every((reason) => said.includes(reason))) this.everyReasonSaid?.();
   }
 
   check(condition, message) {
@@ -612,11 +627,14 @@ async function runRow(engine, settings, name, log) {
       if (ROWS[name].opens !== false) await probe.open(rowUrl(settings, ROWS[name]), { untouched: Boolean(ROWS[name].untouched) });
       await ROWS[name].run(probe);
     })();
-    // A row stopped by its deadline goes on failing as the browser closes under it; that is not
-    // a second result.
+    const everyReasonSaid = new Promise((resolve) => {
+      probe.everyReasonSaid = () => resolve(EVERY_REASON_SAID);
+    });
+    // A row stopped by its deadline, or once a control's reasons are said, goes on failing as the
+    // browser closes under it; that is not a second result.
     row.catch(() => {});
     try {
-      await Promise.race([row, deadline]);
+      if ((await Promise.race([row, deadline, everyReasonSaid])) === EVERY_REASON_SAID) log("   (stopped: every reason given has been said)");
     } catch (error) {
       // A row the tooling refuses is not judged: the run stops as the tooling's failure.
       if (error instanceof ToolingFailure) throw error;
@@ -640,6 +658,11 @@ async function main() {
     return 0;
   }
   let names = selectedRows(settings);
+  if (settings.withoutHeavy && !settings.rows) {
+    for (const name of rowsOfTheGroup(settings).filter((name) => ROWS[name].heavy)) {
+      console.log(`\n################ NOT RUN: ${name}: ${ROWS[name].title} — heavy, and this run is without the heavy rows`);
+    }
+  }
   // How the page saves is the page's to say, not the browser's name's: asked of the gate's bundle
   // once, before any row that runs by it.
   if (names.some((name) => ROWS[name].savesBy || ROWS[name].asksHowThePageSaves)) {

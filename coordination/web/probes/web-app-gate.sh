@@ -94,6 +94,10 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
+# WEB_APP_QUICK=yes runs the same groups without the rows marked heavy, which render at the
+# browser's limits, and without the negative controls, which show that a row can still fail: for
+# a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
+# own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
 # Then one hundred and five negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
@@ -645,13 +649,25 @@ if [ -n "$only_rows" ] && [ "$(echo "${WEB_APP_ONLY_GROUPS:-}" | wc -w)" -ne 1 ]
     echo "web-app-gate: WEB_APP_ONLY_ROWS narrows one group, and WEB_APP_ONLY_GROUPS names ${WEB_APP_ONLY_GROUPS:-none}" >&2
     exit 2
 fi
+quick=${WEB_APP_QUICK:-no}
+case $quick in
+    yes|no) ;;
+    *) echo "web-app-gate: WEB_APP_QUICK is yes or no, not '$quick'" >&2; exit 2 ;;
+esac
+if [ "$quick" = yes ] && [ -n "$only_rows" ]; then
+    echo "web-app-gate: WEB_APP_QUICK leaves out controls and heavy rows, and WEB_APP_ONLY_ROWS names rows to run with theirs; give one" >&2
+    exit 2
+fi
 whole=1
-if [ "$groups" != "$every_group" ] || [ "$browsers" != "chromium firefox" ] || [ -n "$only_rows" ]; then
+if [ "$groups" != "$every_group" ] || [ "$browsers" != "chromium firefox" ] || [ -n "$only_rows" ] || [ "$quick" = yes ]; then
     whole=0
 fi
-# The rows of the group named that the part runs: all of them, or those WEB_APP_ONLY_ROWS names.
+# The rows of the group named that the part runs: all of them, all but the heavy ones in a quick
+# run, or those WEB_APP_ONLY_ROWS names.
 rows_of() {
-    if [ -z "$only_rows" ]; then
+    if [ "$quick" = yes ]; then
+        echo "--group $1 --without-heavy"
+    elif [ -z "$only_rows" ]; then
         echo "--group $1"
     else
         echo "--rows ${only_rows// /,}"
@@ -800,6 +816,7 @@ must_fail() {
         *) stop_for_tooling "the control $2 is filed under '$group', which is not a group" ;;
     esac
     runs_group "$group" || return 0
+    [ "$quick" = no ] || return 0
     if [ -n "$only_rows" ]; then
         case " $only_rows " in
             *" $3 "*) ;;
@@ -807,7 +824,7 @@ must_fail() {
         esac
     fi
     controls_run=$((controls_run + 1))
-    local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds
+    local browser=$1 control=$2 rows=$3 started=$SECONDS page=$2 flags=() seconds reason
     # A control runs under the deadline of the group its row is in.
     seconds=$(seconds_for "$group")
     shift 3
@@ -830,9 +847,13 @@ must_fail() {
         page=bundle
         flags=(--site-control "$control")
     fi
+    # The row ends once it has said every reason, which the check below still looks for.
+    for reason in "$@"; do
+        flags+=(--stop-once-said "$reason")
+    done
     echo
     echo "################ $browser: negative control: $control, on $rows"
-    local output status=0 reason wrong=
+    local output status=0 wrong=
     output=$(probe "$browser" "$page" "$seconds" --rows "$rows" "${flags[@]}" 2>&1) || status=$?
     printf '%s\n' "$output"
     echo "################ $browser: $control: $((SECONDS - started)) s"
@@ -968,7 +989,7 @@ for browser in $browsers; do
     # cancel does, in one write; with none, the page downloads and asks whether the file was
     # kept, in two.
     saved_writes=
-    if runs_group keys-and-bridge; then
+    if runs_group keys-and-bridge && [ "$quick" = no ]; then
         saves_by=$(probe "$browser" bundle "$group_timeout" --how-the-page-saves) ||
             stop_for_tooling "$browser: how the page saves"
         case $saves_by in
@@ -1196,9 +1217,13 @@ done
 echo
 echo "web-app gate: $SECONDS s in all"
 if [ "$failed" -ne 0 ]; then
-    [ "$whole" -eq 0 ] && echo "web-app gate: PART ONLY: the $(echo $groups) groups in $(echo $browsers)"
+    if [ "$whole" -eq 0 ]; then echo "web-app gate: PART ONLY: the $(echo $groups) groups in $(echo $browsers)"; fi
     echo "web-app gate: FAILED"
     exit 1
+fi
+if [ "$quick" = yes ]; then
+    echo "web-app gate: QUICK, and so not the gate: the $(echo $groups) groups in $(echo $browsers) held but for their heavy rows, which were not run, and no negative control was run"
+    exit 0
 fi
 if [ "$whole" -eq 0 ]; then
     echo "web-app gate: PART ONLY, and so not the gate: the $(echo $groups) groups in $(echo $browsers) held, and their $controls_run negative controls failed as they must"

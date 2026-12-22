@@ -1134,6 +1134,7 @@ const ROWS = {
   },
 
   "zip-many-entries": {
+    heavy: true,
     title: "The entries' limit of one-note parts on a project saved near the open limit, one among them at the worker's bound on an entry: the command's frame within its bound, the zip whole, the browser and the worker within their bounds, the time printed",
     query: "generate=zip-many-entries&save-to=private&place=slow",
     persistent: true,
@@ -1153,6 +1154,7 @@ const ROWS = {
   },
 
   "zip-at-the-limit": {
+    heavy: true,
     title: "Thirty-nine stems of seven minutes, about 3 GiB, written and then downloaded: each within twenty minutes, the browser's growth within a gibibyte, the worker's memory within the costliest stem's estimate, the time and the frames over 50 ms printed; the written file the download's size and its private file gone once the write settled; the download whole by unzip",
     query: "generate=zip-at-the-limit&save-to=private",
     persistent: true,
@@ -1190,6 +1192,7 @@ const ROWS = {
   },
 
   "zip-twice-at-the-limit": {
+    heavy: true,
     title: "The largest WAV downloaded, then the project at the zip's limit opened and its stems downloaded: the WAV let go as the zip's worker begins, the browser's growth over both within a gibibyte, the zip whole by unzip",
     query: "generate=zip-at-the-limit&save-to=private",
     persistent: true,

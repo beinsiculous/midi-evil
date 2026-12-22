@@ -474,9 +474,16 @@ only when its row is among them; rows named with no group or with several are re
 so not the gate" with the number of controls it ran, never with the gate's own last line: every
 row leans on what the other groups hold, so only the whole run judges a change.
 
+`WEB_APP_QUICK=yes` runs the groups named, or all of them, without the rows marked `heavy` in their
+definitions, which render at the browser's limits, and without the negative controls. It names each
+row it left out and ends "QUICK, and so not the gate"; it is refused, exit 2, with
+`WEB_APP_ONLY_ROWS`, whose rows run with their controls. A control's row, in every kind of run, ends
+as soon as it has said each reason the control exists to show (`--stop-once-said`). Which run a
+change needs is in the repository's `CLAUDE.md`, "How much of the browser gate to run".
+
 Parts may run at once in one checkout, each serving its copy of the bundle from a directory of its
 own under `target/web-files/`. The **files**, **recover** and **zip** groups are the exception: their
-rows write to places they share, so run those in one part. The **playing** group measures frames, so
+rows write to places they share, so run those in one part, and never one group in two. The **playing** group measures frames, so
 run it on a machine with little else to do.
 
 ```sh

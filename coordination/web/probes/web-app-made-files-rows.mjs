@@ -827,6 +827,7 @@ const ROWS = {
   },
 
   "render-wav-at-the-limit": {
+    heavy: true,
     title: "WAVs as long as the term admits, by download — one track, the longest quiet section, four tracks of chords, and the chords again while the last is kept: the application's memory where it was within the request and 1 MiB, the worker's peak within its limit, one Blob held after each; the memories printed",
     fixture: "one-track-at-the-wav-limit",
     query: "save-to=download",

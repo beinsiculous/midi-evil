@@ -50,6 +50,18 @@ Build the desktop app for release:
 cargo build --release -p midi-evil
 ```
 
+### How much of the browser gate to run
+
+Match the run to the change. The whole gate takes hours; do not wait on it, or on a whole group with its controls, for a small change.
+
+| Change | Run | Takes |
+| --- | --- | --- |
+| A few gate rows, or code that only they cover | those rows and their controls, in both browsers: `WEB_APP_ONLY_GROUPS=<group> WEB_APP_ONLY_ROWS="<rows>"` | about 2 minutes |
+| Code or probe helpers that many rows lean on | `WEB_APP_QUICK=yes` on the groups it touches; add any heavy row that covers the change, by name | about 10 minutes a group in each browser, or less |
+| A bundle about to be synced to the site | the whole gate, with nothing narrowed; start it when nobody is waiting on it | hours |
+
+Both narrowed runs are of `coordination/web/probes/web-app-gate.sh`, after `scripts/build_wasm.sh` and `scripts/build_wasm.sh --gate`. Say in the report which run it was: only the whole gate judges a bundle. A row that renders at the browser's limits is marked `heavy: true` in its definition.
+
 ### Run
 
 Desktop editor:

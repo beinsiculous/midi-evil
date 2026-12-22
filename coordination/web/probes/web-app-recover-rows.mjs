@@ -678,6 +678,7 @@ const ROWS = {
   },
 
   "recover-at-the-limit": {
+    heavy: true,
     title: "noise as 8-bit mono, 16-bit stereo and 32-bit stereo, and clicks as 16-bit stereo, each at the bytes' limit, made by the row's script: the frames, the browser's resident peak, the application's wasm memory, the time, and the frame that adopts it",
     fixture: "clean",
     deadlineSeconds: 600,

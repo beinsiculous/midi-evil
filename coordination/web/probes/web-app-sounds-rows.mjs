@@ -1297,6 +1297,7 @@ Object.assign(ROWS, {
   },
 
   "load-at-the-limit": {
+    heavy: true,
     title: "A kit at the limit, inspected and played in a song at the estimate's bound: the growth, the worker's memory and the page's own within their bounds, the pick's and the inspection's frames within the frame bound, the times printed; a bar more is too much; twenty Plays, and the browser and the page do not climb",
     fixture: "large-kit",
     deadlineSeconds: 900,
@@ -1360,6 +1361,7 @@ Object.assign(ROWS, {
   },
 
   "long-release-many-tracks": {
+    heavy: true,
     title: "Tracks of a one-second note on a loaded patch of fifty seconds' release: a track more than the estimate admits, and five hundred and twelve, refused at Play, no worker, the frame within its bound; the most it admits heard, the worker's peak within the estimate",
     fixture: "missing-patch",
     deadlineSeconds: 600,
@@ -1387,6 +1389,7 @@ Object.assign(ROWS, {
   },
 
   "tail-from-a-route-and-a-delay": {
+    heavy: true,
     title: "Tracks of a one-second note on a loaded patch whose release a route raises to eleven seconds and whose delay rings a minute: a track more than the estimate admits refused at Play, no worker, the frame within its bound; the most it admits heard, the worker's peak within the estimate",
     fixture: "missing-patch",
     deadlineSeconds: 600,
@@ -1411,6 +1414,7 @@ Object.assign(ROWS, {
   },
 
   "kept-voices-long-release": {
+    heavy: true,
     title: "One track of 128 one-second notes, each of its own pitch and velocity, on a loaded patch of fifty seconds' release, spread as far as the estimate admits: heard, the worker's peak within the estimate though no two voices are alike",
     fixture: "missing-patch",
     deadlineSeconds: 600,
@@ -1455,6 +1459,7 @@ Object.assign(ROWS, {
   },
 
   "over-the-laid-out-work": {
+    heavy: true,
     title: "One part of a hundred notes on 40,000 one-tick repeats and an event of the track's own, one over the laid-out work's ceiling: refused at Play, Render WAV… and Export MIDI… with no worker and the frame within its bound; without the event, at the ceiling, Play heard and the WAV made, each worker's peak within its estimate; and Export MIDI… made of a part at the ceiling of one send's automation a tick, which emits no MIDI event, and one note",
     fixture: "missing-patch",
     query: "save-to=private",
@@ -1488,6 +1493,7 @@ Object.assign(ROWS, {
   },
 
   "work-beside-a-long-song": {
+    heavy: true,
     title: "A song at the estimate's minutes' limit beside a part at the laid-out work's ceiling: refused at Play by the estimate, no worker, the frame within its bound; the longest song the estimate admits beside the most work heard, the worker's peak within the estimate",
     fixture: "missing-patch",
     deadlineSeconds: 600,
