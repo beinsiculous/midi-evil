@@ -169,14 +169,13 @@ pub(super) fn edit(
                     .x;
                 if (position.x - end).abs() <= RESIZE_REACH {
                     state.resizing_note = Some(index);
-                    result = Some(edits::select(notes, Some(index)));
                 } else {
                     state.dragging_note = Some(index);
                     state.grab_offset_ticks = drawing::tick_at(position, rect, pixels_per_tick)
                         .saturating_sub(notes[index].start_tick);
-                    let held = state.cursor.selection(edited.context);
-                    result = Some(edits::grab(notes, held, index, adding));
                 }
+                let held = state.cursor.selection(edited.context);
+                result = Some(edits::grab(notes, held, index, adding));
             }
         }
     }
@@ -193,6 +192,11 @@ pub(super) fn edit(
     if response.dragged()
         && let Some(position) = response.interact_pointer_pos()
     {
+        // The grab of this frame, when the drag began in it, is the selection that changes.
+        let held = match &result {
+            Some(grabbed) => grabbed.selection.clone(),
+            None => state.cursor.selection(edited.context).clone(),
+        };
         if let Some(index) = state.dragging_note {
             let pitch = drawing::pitch_at(position, rect);
             let start_tick = drawing::snap_tick(
@@ -200,11 +204,6 @@ pub(super) fn edit(
                     .saturating_sub(state.grab_offset_ticks),
                 snap,
             );
-            // The grab of this frame, when the drag began in it, is the selection that moves.
-            let held = match &result {
-                Some(grabbed) => grabbed.selection.clone(),
-                None => state.cursor.selection(edited.context).clone(),
-            };
             result = Some(edits::move_selection_to(
                 sequence.notes_mut(),
                 &held,
@@ -215,8 +214,9 @@ pub(super) fn edit(
             ));
         } else if let Some(index) = state.resizing_note {
             let (_, tick) = drawing::position_to_note(position, rect, pixels_per_tick, snap);
-            result = Some(edits::resize_to(
+            result = Some(edits::resize_selection_to(
                 sequence.notes_mut(),
+                &held,
                 index,
                 tick,
                 edited.grid,

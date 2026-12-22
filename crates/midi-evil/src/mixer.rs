@@ -268,25 +268,31 @@ fn insert_editor(
             });
         }
         if let Some(slot) = remove {
-            inserts.remove(slot);
+            project.remove_insert(instrument_index, slot);
         }
         if let Some((from, to)) = swap {
-            inserts.swap(from, to);
+            project.instruments[instrument_index].move_insert(from, to);
         }
-        if inserts.len() < INSERT_LIMIT {
+        let filled = project.instruments[instrument_index].inserts.len();
+        if filled < INSERT_LIMIT {
+            let mut added = None;
             egui::ComboBox::from_id_salt("add-channel-insert")
-                .selected_text(format!("+ Add insert ({}/{INSERT_LIMIT})", inserts.len()))
+                .selected_text(format!("+ Add insert ({filled}/{INSERT_LIMIT})"))
                 .show_list(ui, "Add insert", "Insert effects", |ui| {
                     for kind in EffectType::ALL {
                         if ui.list_label(false, kind.label()).clicked() {
-                            inserts.push(kind.default_effect());
+                            added = Some(kind.default_effect());
                         }
                     }
                 });
+            let fills_the_last_slot = added.is_some() && filled + 1 == INSERT_LIMIT;
+            if let Some(effect) = added {
+                project.add_insert(instrument_index, effect);
+            }
             // The choice that fills the last slot takes this combo box away, and the focus its
             // list gave back would go with it: the insert just added takes the focus instead,
             // once it is drawn. A pointer's choice moves no focus, as in every list.
-            if inserts.len() == INSERT_LIMIT && !ui.input(|input| input.pointer.any_click()) {
+            if fills_the_last_slot && !ui.input(|input| input.pointer.any_click()) {
                 ui.data_mut(|data| data.insert_temp(last_slot_filled_id, true));
                 ui.ctx().request_repaint();
             }

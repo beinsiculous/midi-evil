@@ -429,9 +429,9 @@ fn dragging_a_note_outside_the_selection_moves_it_alone() {
 }
 
 #[test]
-fn dragging_a_notes_end_resizes_that_note_alone() {
+fn dragging_the_end_of_a_note_outside_the_selection_resizes_it_alone() {
     let mut roll = Roll::new(three_notes());
-    roll.select(Selection::of(0, [0, 1, 2]));
+    roll.select(Selection::of(0, [0, 2]));
     let end = roll.rect_of(1).right_center() + Vec2::new(-2.0, 0.0);
     let pixels_per_tick = roll.state.pixels_per_tick(roll.project.ticks_per_quarter);
     roll.drag(
@@ -442,6 +442,41 @@ fn dragging_a_notes_end_resizes_that_note_alone() {
     assert_eq!(roll.notes()[1], note_at(62, 1_440, 480));
     assert_eq!(roll.notes()[0], three_notes()[0]);
     assert_eq!(roll.selected(), [1]);
+}
+
+#[test]
+fn dragging_the_end_of_one_of_several_selected_notes_resizes_them_all_and_keeps_them_selected() {
+    let mut notes = three_notes();
+    notes[2].duration_ticks = 480;
+    let mut roll = Roll::new(notes);
+    roll.select(Selection::of(0, [0, 1, 2]));
+    let pixels_per_tick = roll.state.pixels_per_tick(roll.project.ticks_per_quarter);
+    let durations = |roll: &Roll| -> Vec<u64> {
+        roll.notes()
+            .iter()
+            .map(|note| note.duration_ticks)
+            .collect()
+    };
+    let end = roll.rect_of(1).right_center() + Vec2::new(-2.0, 0.0);
+    let longer = end + Vec2::new(240.0 * pixels_per_tick, 0.0);
+    roll.drag(end, longer, Modifiers::NONE);
+    assert_eq!(durations(&roll), [480, 480, 720]);
+    assert_eq!(roll.selected(), [0, 1, 2]);
+    assert_eq!(roll.selection().cursor(), Some(1));
+
+    // The longest is dragged far shorter: all stop where the shortest is one snap long.
+    let end = roll.rect_of(2).right_center() + Vec2::new(-2.0, 0.0);
+    let far_back = end - Vec2::new(700.0 * pixels_per_tick, 0.0);
+    roll.drag(end, far_back, Modifiers::NONE);
+    assert_eq!(durations(&roll), [120, 120, 360]);
+    assert_eq!(roll.selected(), [0, 1, 2]);
+    assert_eq!(
+        roll.notes()
+            .iter()
+            .map(|note| note.start_tick)
+            .collect::<Vec<_>>(),
+        [480, 1_440, 2_400]
+    );
 }
 
 #[test]

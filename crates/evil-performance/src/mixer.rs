@@ -24,6 +24,9 @@ pub enum MixerParameter {
     SendGain {
         bus: u8,
     },
+    /// One of a channel's inserts. In a project and its performance `slot` is the insert's own
+    /// id, which stays with it when the inserts are moved; until then it is the slot the insert
+    /// sits in. The renderer turns it into the slot the synthesizer's mix reads.
     Insert {
         slot: u8,
         parameter: EffectParameter,
@@ -33,9 +36,8 @@ pub enum MixerParameter {
 impl MixerParameter {
     pub fn has_valid_target(self) -> bool {
         match self {
-            Self::Gain | Self::Pan => true,
+            Self::Gain | Self::Pan | Self::Insert { .. } => true,
             Self::SendGain { bus } => bus < 2,
-            Self::Insert { slot, .. } => slot < 4,
         }
     }
 

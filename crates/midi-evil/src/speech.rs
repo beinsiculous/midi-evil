@@ -112,17 +112,19 @@ pub fn describe_note(note: &Note, meter: Meter, origin: Origin) -> String {
 /// says "deleted" or "already".
 pub fn roll_name(
     cursor: Option<&Note>,
+    cursor_is_marked: bool,
     selected_count: usize,
     note_count: usize,
     meter: Meter,
     origin: Origin,
 ) -> String {
+    let marked = if cursor_is_marked { ", marked" } else { "" };
     let state = match cursor {
         Some(note) if selected_count > 1 => format!(
-            "{}, {selected_count} notes selected",
+            "{}{marked}, {selected_count} notes selected",
             describe_note(note, meter, origin)
         ),
-        Some(note) => describe_note(note, meter, origin),
+        Some(note) => format!("{}{marked}", describe_note(note, meter, origin)),
         None if note_count == 0 => "empty".to_owned(),
         None => "no note selected".to_owned(),
     };
@@ -170,6 +172,10 @@ pub fn describe_outcome(outcome: Outcome, origin: Origin) -> Option<String> {
         (Outcome::AlreadyAtEnd, _) => "Cannot move later.".to_owned(),
         (Outcome::AlreadyShortest, _) => "Cannot be shorter.".to_owned(),
         (Outcome::AlreadyLongest, _) => "Cannot be longer.".to_owned(),
+        (Outcome::Marked { count }, _) => format!("Marked {}.", notes_counted(count)),
+        (Outcome::Unmarked, _) => {
+            "Mark taken off: this note is selected until the cursor leaves it.".to_owned()
+        }
         (Outcome::AlreadyAllSelected, _) => "Every note is selected already.".to_owned(),
         (Outcome::NoRoom, _) => "Nothing added: the pattern ends here.".to_owned(),
         (Outcome::NoNoteDrawn, _) => {
@@ -829,6 +835,9 @@ pub fn roll_command_action(command: RollCommand) -> &'static str {
         RollCommand::ExtendFirst => "extends the selection to the first note",
         RollCommand::ExtendLast => "extends the selection to the last note",
         RollCommand::SelectAll => "selects every note",
+        RollCommand::Mark => {
+            "marks the selected notes, which stay selected as the arrows move on, or takes a mark off"
+        }
         RollCommand::Add => "adds a note",
         RollCommand::Delete => "removes the selection",
         RollCommand::ClearSelection => "clears the selection",

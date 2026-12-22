@@ -256,7 +256,7 @@ fn the_pointer_edits_stay_inside_a_pattern_and_keep_a_snap_of_length() {
     );
     assert_eq!((notes[0].pitch, notes[0].start_tick), (62, 1_800));
     assert_eq!(
-        resize_to(&mut notes, 0, 0, pattern).outcome,
+        resize_selection_to(&mut notes, &Selection::one(0), 0, 0, pattern).outcome,
         Outcome::Edited
     );
     assert_eq!(notes[0].duration_ticks, 120);
@@ -744,4 +744,82 @@ fn a_dragged_selection_stops_together_at_a_patterns_last_start() {
         move_selection_to(&mut notes, &all, 0, 60, 5_040, pattern).outcome,
         Outcome::Moved
     );
+}
+
+#[test]
+fn marked_notes_stay_selected_while_the_cursor_walks_past_others() {
+    let mut notes = scale();
+    let mut press =
+        |selection: &Selection, command| super::apply(&mut notes, selection, command, GRID);
+    let marked = press(&Selection::one(0), RollCommand::Mark);
+    assert_eq!(marked.outcome, Outcome::Marked { count: 1 });
+    let passing = press(&marked.selection, RollCommand::Next);
+    assert_eq!(passing.selection.notes(), [0, 1]);
+    assert!(!passing.selection.marks_the_cursor());
+    let past = press(&passing.selection, RollCommand::Next);
+    assert_eq!(past.selection.notes(), [0, 2], "the note between is let go");
+
+    // A run joins the marked note, and marking it all lets another place join both.
+    let run = press(&past.selection, RollCommand::ExtendNext);
+    assert_eq!(run.selection.notes(), [0, 2, 3]);
+    let run = press(&run.selection, RollCommand::Mark);
+    assert_eq!(run.outcome, Outcome::Marked { count: 3 });
+    let away = press(&run.selection, RollCommand::Next);
+    assert_eq!(away.selection.notes(), [0, 2, 3, 4]);
+
+    // The mark comes off the cursor's note alone, which goes when the cursor does.
+    let back = press(&away.selection, RollCommand::Previous);
+    assert_eq!(back.selection.notes(), [0, 2, 3]);
+    assert!(back.selection.marks_the_cursor());
+    let unmarked = press(&back.selection, RollCommand::Mark);
+    assert_eq!(unmarked.outcome, Outcome::Unmarked);
+    assert_eq!(unmarked.selection.notes(), [0, 2, 3]);
+    let left = press(&unmarked.selection, RollCommand::Next);
+    assert_eq!(left.selection.notes(), [0, 2, 4]);
+
+    let cleared = press(&left.selection, RollCommand::ClearSelection);
+    assert!(cleared.selection.is_empty());
+    assert_eq!(
+        press(&cleared.selection, RollCommand::Mark).outcome,
+        Outcome::NoSelection
+    );
+}
+
+#[test]
+fn an_edit_keeps_the_marks_and_changes_every_selected_note_the_cursors_among_them() {
+    let mut notes = scale();
+    let before = notes.clone();
+    let selection = Selection::one(2).marking([0]);
+    let edited = super::apply(&mut notes, &selection, RollCommand::PitchUp, GRID);
+    assert_eq!(edited.selection, selection);
+    for index in 0..notes.len() {
+        let raised = u8::from(index == 0 || index == 2);
+        assert_eq!(notes[index].pitch, before[index].pitch + raised);
+    }
+    let deleted = super::apply(&mut notes, &selection, RollCommand::Delete, GRID);
+    assert_eq!(deleted.outcome, Outcome::Deleted { count: 2 });
+    assert!(deleted.selection.marked().is_empty());
+}
+
+#[test]
+fn the_pointer_keeps_the_marks_of_a_selection_it_drags_or_adds_to() {
+    let mut notes = scale();
+    let marked = Selection::one(2).marking([0, 2]);
+    let marks = |edited: Edited| edited.selection.marked().to_vec();
+    assert_eq!(marks(grab(&notes, &marked, 0, false)), [0, 2]);
+    assert_eq!(
+        marks(move_selection_to(&mut notes, &marked, 2, 70, 1_200, GRID)),
+        [0, 2]
+    );
+    let resized = resize_selection_to(&mut notes, &marked, 2, 9_600, GRID);
+    assert_eq!(resized.outcome, Outcome::Edited);
+    let walked = super::apply(&mut notes, &resized.selection, RollCommand::Next, GRID);
+    assert_eq!(walked.selection.marked(), [0, 2]);
+    assert_eq!(walked.selection.len(), 3);
+
+    assert_eq!(marks(toggle(&notes, &marked, 4)), [0, 2]);
+    assert_eq!(marks(toggle(&notes, &marked, 0)), [2]);
+    assert_eq!(marks(select_touched(&notes, &marked, &[3], true)), [0, 2]);
+    assert!(marks(select_touched(&notes, &marked, &[3], false)).is_empty());
+    assert!(marks(grab(&notes, &marked, 1, false)).is_empty());
 }

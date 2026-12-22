@@ -74,7 +74,7 @@ pub fn targets(project: &Project, track_index: usize) -> Vec<MixerTarget> {
             let parameter = *parameter;
             targets.push(MixerTarget {
                 parameter: MixerParameter::Insert {
-                    slot: slot as u8,
+                    slot: instrument.insert_id(slot),
                     parameter,
                 },
                 title: format!(

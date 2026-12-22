@@ -615,3 +615,32 @@ fn a_selection_narrowed_to_the_cursors_note_by_a_re_sort_is_announced() {
     assert_eq!(harness.selected(), [2]);
     assert_eq!(harness.notes(0)[2], note_at(62, 240, 240));
 }
+
+#[test]
+fn m_keeps_a_note_selected_while_the_arrows_pass_another_and_copy_takes_both() {
+    let mut harness = Harness::new(project_with(&[&four_notes()]));
+    harness.focus_roll();
+    harness.key(plain(egui::Key::Home));
+    harness.run(vec![plain(egui::Key::M)]);
+    assert!(
+        harness
+            .announcements()
+            .contains(&"Marked 1 note.".to_owned())
+    );
+    harness.run(vec![]);
+    assert!(harness.roll_name().ends_with(", marked"));
+    harness.key(plain(egui::Key::ArrowRight));
+    harness.key(plain(egui::Key::ArrowRight));
+    assert_eq!(harness.selected(), [0, 2]);
+    assert!(
+        harness.roll_name().ends_with(", 2 notes selected"),
+        "{}",
+        harness.roll_name()
+    );
+    assert!(!harness.roll_name().contains("marked"));
+    harness.click("Copy");
+    let mut heard = harness.announcements();
+    harness.run(vec![]);
+    heard.extend(harness.announcements());
+    assert!(heard.contains(&"Copied 2 notes.".to_owned()), "{heard:?}");
+}

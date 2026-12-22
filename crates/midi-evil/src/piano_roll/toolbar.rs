@@ -15,8 +15,9 @@ use crate::{announcer::Announcer, speech, theme};
 /// The toggle that makes the pointer add to the selection without a key held.
 const ADD_TO_SELECTION: &str = "Add to selection";
 
-const COMMAND_BUTTONS: [(RollCommand, &str); 7] = [
+const COMMAND_BUTTONS: [(RollCommand, &str); 8] = [
     (RollCommand::SelectAll, "Select all"),
+    (RollCommand::Mark, "Mark"),
     (RollCommand::Earlier, "Earlier"),
     (RollCommand::Later, "Later"),
     (RollCommand::Shorter, "Shorter"),
@@ -141,7 +142,7 @@ pub fn show(
         }
         ui.separator();
         for (command, label) in COMMAND_BUTTONS {
-            let refused = (command.edits_the_selection() && cursor.is_none())
+            let refused = (command.needs_a_selection() && cursor.is_none())
                 .then_some(speech::Unavailable::NoNoteSelected);
             let (_, key) = command.chord();
             let button = Refusable::add(ui, refused, egui::Button::new(label))
@@ -173,6 +174,7 @@ pub fn show(
     });
     // On a line of its own, cut short where it does not fit: wrapped among the buttons, a hint
     // that changes length with the selection moves the canvas under the pointer.
+    let marked = selection.marked().len();
     let hint = match (state.adding_to_selection, selection.len()) {
         (true, _) => "Click a note to add or remove it · Drag over notes to add them · Turn \
                       Add to selection off to draw"
@@ -180,6 +182,14 @@ pub fn show(
         (false, 0) => "Operations affect all notes · Click to draw · Drag a note to move or \
                        resize · Drag from empty space to select"
             .to_owned(),
+        (false, count) if marked > 0 => format!(
+            "Operations affect the {count} selected · {marked} marked, which the arrow keys keep · {}",
+            if marked == count {
+                "M takes the mark off the cursor's note"
+            } else {
+                "M marks every selected note"
+            }
+        ),
         (false, 1) => {
             "Operations affect the selected note · Copy/Paste inserts after it".to_owned()
         }

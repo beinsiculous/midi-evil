@@ -418,3 +418,103 @@ fn a_field_the_format_does_not_know_is_passed_over_whatever_it_holds() {
     assert!(known.contains("1e400"));
     assert!(Project::from_json(&known).is_err());
 }
+
+fn reverb() -> evil_synth::InsertEffect {
+    evil_synth::InsertEffect::Reverb(evil_synth::Reverb::default())
+}
+
+fn bitcrush() -> evil_synth::InsertEffect {
+    evil_synth::InsertEffect::Bitcrush(evil_synth::Bitcrush::default())
+}
+
+fn reverb_mix(slot: u8) -> MixerAutomationEvent {
+    MixerAutomationEvent {
+        tick: 0,
+        parameter: MixerParameter::Insert {
+            slot,
+            parameter: EffectParameter::ReverbMix,
+        },
+        value: 0.5,
+    }
+}
+
+#[test]
+fn an_insert_keeps_its_id_when_moved_and_a_file_holds_ids_only_when_they_are_not_the_slots() {
+    let mut project = Project::new("Inserts");
+    project.add_track(Track::default()).unwrap();
+    project.add_insert(0, reverb());
+    project.add_insert(0, bitcrush());
+    assert!(!project.to_json_pretty().unwrap().contains("insert_ids"));
+
+    project.instruments[0].move_insert(0, 1);
+    let moved = project.to_json_pretty().unwrap();
+    assert!(
+        moved.contains(r#""version": 3"#),
+        "a build that knows no insert ids must refuse the file"
+    );
+    let loaded = Project::from_json(&moved).unwrap();
+    assert_eq!(loaded, project);
+    assert_eq!(loaded.instruments[0].insert_slot(0), Some(1));
+    assert_eq!(loaded.instruments[0].insert_slot(1), Some(0));
+
+    project.instruments[0].move_insert(1, 0);
+    let back = project.to_json_pretty().unwrap();
+    assert!(!back.contains("insert_ids"));
+    assert!(back.contains(r#""version": 2"#));
+}
+
+#[test]
+fn an_insert_added_after_one_was_removed_is_not_driven_by_the_points_left_behind() {
+    let mut project = Project::new("Inserts");
+    project.add_track(Track::default()).unwrap();
+    project.add_insert(0, bitcrush());
+    project.add_insert(0, reverb());
+    project.tracks[0].mixer_automation = vec![reverb_mix(1)];
+    project.remove_insert(0, 1);
+    // What holds the id back must survive a save made before the next insert is added.
+    let saved = project.to_json_pretty().unwrap();
+    assert!(saved.contains(r#""version": 3"#));
+    let mut project = Project::from_json(&saved).unwrap();
+    project.add_insert(0, reverb());
+    assert_eq!(project.instruments[0].insert_slot(1), None);
+    assert_eq!(project.instruments[0].insert_id(1), 2);
+    project.validate().unwrap();
+
+    // With the points gone their id is free again.
+    project.tracks[0].mixer_automation.clear();
+    project.remove_insert(0, 1);
+    project.add_insert(0, reverb());
+    assert_eq!(project.instruments[0].insert_id(1), 1);
+    assert!(project.instruments[0].retired_insert_ids.is_empty());
+}
+
+#[test]
+fn an_instruments_first_insert_is_driven_by_a_pattern_another_instrument_automated() {
+    let mut project = Project::new("Inserts");
+    for _ in 0..2 {
+        project.add_track(Track::default()).unwrap();
+    }
+    project.add_insert(0, reverb());
+    project
+        .add_pattern(Pattern {
+            mixer_automation: vec![reverb_mix(0)],
+            ..Pattern::default()
+        })
+        .unwrap();
+    project.add_insert(1, reverb());
+    assert_eq!(project.instruments[1].insert_slot(0), Some(0));
+}
+
+#[test]
+fn insert_ids_that_do_not_name_each_insert_once_are_refused() {
+    let mut project = Project::new("Inserts");
+    project.add_track(Track::default()).unwrap();
+    project.add_insert(0, reverb());
+    project.add_insert(0, bitcrush());
+    for ids in [vec![1], vec![3, 3], vec![0, 1, 2]] {
+        project.instruments[0].insert_ids = ids.clone();
+        assert!(project.validate().is_err(), "{ids:?}");
+    }
+    project.instruments[0].insert_ids = vec![7, 3];
+    project.validate().unwrap();
+}

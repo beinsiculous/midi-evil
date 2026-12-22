@@ -164,11 +164,10 @@ pub fn followed(before: &[Note], selection: &Selection, after: &[Note]) -> Follo
         return Followed::CursorOnly(Selection::one(cursor));
     }
     let anchor = selection.anchor().and_then(now_at).unwrap_or(cursor);
-    Followed::Whole(Selection::extended(
-        anchor,
-        cursor,
-        found.iter().copied().flatten(),
-    ))
+    Followed::Whole(
+        Selection::extended(anchor, cursor, found.iter().copied().flatten())
+            .marking(selection.marked().iter().copied().filter_map(now_at)),
+    )
 }
 
 /// Where notes are after a whole-sequence change that may re-sort the list. It follows only a
@@ -351,6 +350,18 @@ mod tests {
         assert_eq!(keeper.reconcile(CONTEXT, &re_sorted), Reconciled::Followed);
         assert_eq!(keeper.selection(CONTEXT).notes(), [1, 2]);
         assert_eq!(keeper.index(CONTEXT), Some(1));
+
+        keeper.set_selection(CONTEXT, Selection::one(1).marking([2]), &re_sorted);
+        assert_eq!(
+            keeper.reconcile(CONTEXT, &[high, middle, low]),
+            Reconciled::Followed
+        );
+        assert_eq!(
+            keeper.selection(CONTEXT),
+            &Selection::one(1).marking([0]),
+            "a mark follows its note"
+        );
+        keeper.set_selection(CONTEXT, Selection::of(1, [1, 2]), &re_sorted);
 
         // A twin of a selected note that is not the cursor's: only the cursor's can be proved.
         let twinned = [low, middle, high, high];

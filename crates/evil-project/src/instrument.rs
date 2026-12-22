@@ -18,6 +18,16 @@ pub struct Instrument {
     pub pitch_bend_range_semitones: f32,
     /// Ordered channel inserts applied after the instrument's legacy patch effects.
     pub inserts: Vec<InsertEffect>,
+    /// The id mixer automation addresses each insert by, in the inserts' order. Empty when every
+    /// id is the insert's own slot, as in every file written before inserts had ids: change the
+    /// inserts through `move_insert`, `Project::remove_insert` and `Project::add_insert`, which
+    /// keep them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub insert_ids: Vec<u8>,
+    /// Ids of removed inserts that automation still named: no insert added later takes one while
+    /// it does, or points left behind would drive an effect they were not written for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retired_insert_ids: Vec<u8>,
     pub send_gains: [f32; SEND_COUNT],
 }
 
@@ -46,6 +56,8 @@ impl Default for Instrument {
             pan: 0.0,
             pitch_bend_range_semitones: 2.0,
             inserts: Vec::new(),
+            insert_ids: Vec::new(),
+            retired_insert_ids: Vec::new(),
             send_gains: [0.0; SEND_COUNT],
         }
     }
@@ -85,6 +97,54 @@ impl Instrument {
         }
     }
 
+    /// The id of the insert in a slot.
+    pub fn insert_id(&self, slot: usize) -> u8 {
+        self.insert_ids.get(slot).copied().unwrap_or(slot as u8)
+    }
+
+    /// The slot of the insert with this id, or none when the instrument has no such insert.
+    pub fn insert_slot(&self, id: u8) -> Option<usize> {
+        (0..self.inserts.len()).find(|&slot| self.insert_id(slot) == id)
+    }
+
+    /// Swaps two inserts, each keeping its id.
+    pub fn move_insert(&mut self, from: usize, to: usize) {
+        let mut ids = self.every_insert_id();
+        self.inserts.swap(from, to);
+        ids.swap(from, to);
+        self.keep_insert_ids(ids);
+    }
+
+    /// Removes an insert; the others keep their ids.
+    pub(crate) fn take_insert(&mut self, slot: usize) -> InsertEffect {
+        let mut ids = self.every_insert_id();
+        ids.remove(slot);
+        let removed = self.inserts.remove(slot);
+        self.keep_insert_ids(ids);
+        removed
+    }
+
+    pub(crate) fn push_insert(&mut self, effect: InsertEffect, id: u8) {
+        let mut ids = self.every_insert_id();
+        ids.push(id);
+        self.inserts.push(effect);
+        self.keep_insert_ids(ids);
+    }
+
+    fn every_insert_id(&self) -> Vec<u8> {
+        (0..self.inserts.len())
+            .map(|slot| self.insert_id(slot))
+            .collect()
+    }
+
+    fn keep_insert_ids(&mut self, ids: Vec<u8>) {
+        let each_is_its_slot = ids
+            .iter()
+            .enumerate()
+            .all(|(slot, &id)| usize::from(id) == slot);
+        self.insert_ids = if each_is_its_slot { Vec::new() } else { ids };
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         if self.name.trim().is_empty() {
             return Err(invalid("instrument name cannot be empty"));
@@ -122,6 +182,13 @@ impl Instrument {
         }
         if self.inserts.len() > INSERT_LIMIT {
             return Err(invalid("an instrument supports at most four inserts"));
+        }
+        let repeats_an_id = (1..self.insert_ids.len())
+            .any(|slot| self.insert_ids[..slot].contains(&self.insert_ids[slot]));
+        if repeats_an_id
+            || (!self.insert_ids.is_empty() && self.insert_ids.len() != self.inserts.len())
+        {
+            return Err(invalid("instrument insert_ids must name each insert once"));
         }
         for effect in &self.inserts {
             effect

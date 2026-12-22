@@ -220,3 +220,36 @@ fn the_insert_that_fills_the_last_slot_takes_the_focus_its_combo_box_can_no_long
         assert_ne!(focused_name(&harness).as_deref(), Some("4 · Delay"));
     }
 }
+
+#[test]
+fn moving_or_removing_an_insert_in_the_mixer_keeps_each_lane_on_its_effect() {
+    let mut project = project_with(&[&[note_at(60, 0, 480)]]);
+    project.add_insert(0, crate::effect_ui::EffectType::Delay.default_effect());
+    project.add_insert(0, crate::effect_ui::EffectType::Reverb.default_effect());
+    let titles = |harness: &Harness| -> Vec<(MixerParameter, String)> {
+        crate::mixer_automation::targets(&harness.app.project, 0)
+            .into_iter()
+            .filter(|target| target.title.ends_with("Wet mix"))
+            .map(|target| (target.parameter, target.title))
+            .collect()
+    };
+    let mut harness = Harness::new(project);
+    harness.app.select_view(View::Mixer);
+    harness.run(vec![]);
+    harness.run(vec![]);
+    let before = titles(&harness);
+    assert!(before[0].1.starts_with("Insert 1 · Delay"), "{before:?}");
+
+    harness.click_in_reading_order("↓ Move later", 0);
+    let moved = titles(&harness);
+    assert_eq!(moved[1].0, before[0].0);
+    assert!(moved[1].1.starts_with("Insert 2 · Delay"), "{moved:?}");
+    assert_eq!(moved[0].0, before[1].0);
+
+    harness.run(vec![]);
+    harness.click_in_reading_order("Remove", 0);
+    let left = titles(&harness);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].0, before[0].0);
+    assert!(left[0].1.starts_with("Insert 1 · Delay"), "{left:?}");
+}

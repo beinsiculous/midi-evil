@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 use evil_beats::{DrumKit, KitHit};
-use evil_project::{InstrumentSource, Project};
+use evil_project::{Instrument, InstrumentSource, MixerAutomationEvent, MixerParameter, Project};
 pub use evil_synth::RenderCancellation;
 use evil_synth::{
     MonoTrack, Patch, SEND_COUNT, SendBus, StereoSound, StereoTrack, SynthAftertouch,
@@ -626,6 +626,35 @@ struct StereoRenderedTrack {
     dc_block: bool,
 }
 
+/// A track's mixer automation as the synthesizer's mix takes it, each insert named by the slot it
+/// is in now. Automation of an insert the instrument no longer has is given a slot no channel
+/// has, which the mix counts as not rendered.
+fn channel_automation(
+    instrument: &Instrument,
+    events: &[MixerAutomationEvent],
+    seconds_at: impl Fn(u64) -> f64,
+) -> Vec<evil_synth::SynthMixerAutomation> {
+    events
+        .iter()
+        .map(|event| evil_synth::SynthMixerAutomation {
+            time_seconds: seconds_at(event.tick),
+            parameter: match event.parameter {
+                MixerParameter::Insert {
+                    slot: id,
+                    parameter,
+                } => MixerParameter::Insert {
+                    slot: instrument
+                        .insert_slot(id)
+                        .unwrap_or(evil_synth::INSERT_LIMIT) as u8,
+                    parameter,
+                },
+                parameter => parameter,
+            },
+            value: event.value,
+        })
+        .collect()
+}
+
 fn render_project_with_analysis_range(
     snapshot: &RenderSnapshot,
     project: &Project,
@@ -709,15 +738,10 @@ fn render_project_with_analysis_range(
                         value: event.value,
                     })
                     .collect();
-                let mixer_automation: Vec<_> = track
-                    .mixer_automation
-                    .iter()
-                    .map(|event| evil_synth::SynthMixerAutomation {
-                        time_seconds: performance.seconds_at(event.tick),
-                        parameter: event.parameter,
-                        value: event.value,
-                    })
-                    .collect();
+                let mixer_automation =
+                    channel_automation(settings, &track.mixer_automation, |tick| {
+                        performance.seconds_at(tick)
+                    });
                 unsupported_controller_events += track
                     .controllers
                     .iter()
@@ -802,15 +826,10 @@ fn render_project_with_analysis_range(
                     project.sample_rate,
                     cancellation,
                 )?;
-                let mixer_automation: Vec<_> = track
-                    .mixer_automation
-                    .iter()
-                    .map(|event| evil_synth::SynthMixerAutomation {
-                        time_seconds: performance.seconds_at(event.tick),
-                        parameter: event.parameter,
-                        value: event.value,
-                    })
-                    .collect();
+                let mixer_automation =
+                    channel_automation(settings, &track.mixer_automation, |tick| {
+                        performance.seconds_at(tick)
+                    });
                 stereo_track_indices.push(track.track_index);
                 stereo_rendered.push(StereoRenderedTrack {
                     sound,
@@ -1524,6 +1543,81 @@ mod tests {
             });
         let unsupported = render_project(&project, Path::new(".")).unwrap();
         assert_eq!(unsupported.unsupported_mixer_automation_events, 1);
+    }
+
+    /// The sound of a song whose two instruments play one pattern, which automates the first
+    /// insert of each, after `change` has been made to the first instrument.
+    fn shared_automation_render(change: impl Fn(&mut Project)) -> RenderOutput {
+        use evil_project::EffectParameter;
+        use evil_synth::{Bitcrush, InsertEffect, Reverb};
+
+        let mut project = Project::new("Shared automation");
+        let part = evil_project::Part {
+            pattern: 0,
+            start_tick: 0,
+            length_ticks: 480,
+        };
+        project
+            .add_pattern(evil_project::Pattern {
+                length_ticks: 480,
+                notes: vec![Note::default()],
+                ..evil_project::Pattern::default()
+            })
+            .unwrap();
+        for instrument in 0..2 {
+            project.add_track(Track::default()).unwrap();
+            project.add_part(instrument, part).unwrap();
+            let reverb = Reverb {
+                mix: 0.0,
+                ..Reverb::default()
+            };
+            // The bypassed neighbour changes no sound wherever it sits.
+            let bypassed = Bitcrush {
+                mix: 0.0,
+                ..Bitcrush::default()
+            };
+            project.add_insert(instrument, InsertEffect::Reverb(reverb));
+            project.add_insert(instrument, InsertEffect::Bitcrush(bypassed));
+        }
+        project.patterns[0].mixer_automation = vec![MixerAutomationEvent {
+            tick: 0,
+            parameter: MixerParameter::Insert {
+                slot: 0,
+                parameter: EffectParameter::ReverbMix,
+            },
+            value: 0.9,
+        }];
+        change(&mut project);
+        render_project(&project, Path::new(".")).unwrap()
+    }
+
+    #[test]
+    fn shared_automation_follows_a_moved_insert_and_still_drives_the_other_instruments() {
+        let before = shared_automation_render(|_| {});
+        assert_eq!(before.unsupported_mixer_automation_events, 0);
+        let moved = shared_automation_render(|project| project.instruments[0].move_insert(0, 1));
+        assert_eq!(moved.unsupported_mixer_automation_events, 0);
+        assert_eq!(moved.sound.left, before.sound.left);
+
+        // With its effect gone the first instrument's lane drives nothing, and says so; the
+        // effect that took the slot is left alone and the second instrument plays as before.
+        let removed = shared_automation_render(|project| {
+            project.remove_insert(0, 0);
+        });
+        assert_eq!(removed.unsupported_mixer_automation_events, 1);
+        assert_ne!(removed.sound.left, before.sound.left);
+        let replaced = shared_automation_render(|project| {
+            project.remove_insert(0, 0);
+            project.add_insert(
+                0,
+                evil_synth::InsertEffect::Reverb(evil_synth::Reverb {
+                    mix: 0.0,
+                    ..evil_synth::Reverb::default()
+                }),
+            );
+        });
+        assert_eq!(replaced.unsupported_mixer_automation_events, 1);
+        assert_eq!(replaced.sound.left, removed.sound.left);
     }
 
     #[test]

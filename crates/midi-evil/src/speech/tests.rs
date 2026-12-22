@@ -53,7 +53,7 @@ fn a_shared_pattern_counts_from_the_pattern_and_an_edit_says_how_far_it_reaches(
     let origin = Origin::Pattern { sharing_parts: 3 };
     let note = note_at(62, 960, 480);
     assert_eq!(
-        roll_name(Some(&note), 1, 1, COMMON_TIME, origin),
+        roll_name(Some(&note), false, 1, 1, COMMON_TIME, origin),
         "Piano roll, D 4, pattern bar 1 beat 3, 1 beat, velocity 100"
     );
     assert_eq!(
@@ -75,7 +75,7 @@ fn a_shared_pattern_counts_from_the_pattern_and_an_edit_says_how_far_it_reaches(
 fn several_selected_notes_are_counted_in_the_name_and_in_what_was_removed() {
     let note = note_at(60, 0, 480);
     assert_eq!(
-        roll_name(Some(&note), 5, 12, COMMON_TIME, Origin::Song),
+        roll_name(Some(&note), false, 5, 12, COMMON_TIME, Origin::Song),
         "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100, 5 notes selected"
     );
     assert_eq!(
@@ -100,14 +100,14 @@ fn several_selected_notes_are_counted_in_the_name_and_in_what_was_removed() {
 fn the_name_carries_state_only_and_never_an_outcome() {
     let note = note_at(60, 0, 480);
     assert_eq!(
-        roll_name(None, 0, 0, COMMON_TIME, Origin::Song),
+        roll_name(None, false, 0, 0, COMMON_TIME, Origin::Song),
         "Piano roll, empty"
     );
     assert_eq!(
-        roll_name(None, 0, 4, COMMON_TIME, Origin::Song),
+        roll_name(None, false, 0, 4, COMMON_TIME, Origin::Song),
         "Piano roll, no note selected"
     );
-    let name = roll_name(Some(&note), 1, 1, COMMON_TIME, Origin::Song).to_lowercase();
+    let name = roll_name(Some(&note), false, 1, 1, COMMON_TIME, Origin::Song).to_lowercase();
     for word in [
         "deleted", "removed", "already", "added", "cannot", "nothing",
     ] {
@@ -127,6 +127,8 @@ fn every_outcome_that_changes_no_note_has_words_of_its_own() {
         Outcome::AlreadyShortest,
         Outcome::AlreadyLongest,
         Outcome::AlreadyAllSelected,
+        Outcome::Marked { count: 1 },
+        Outcome::Unmarked,
         Outcome::NoRoom,
         Outcome::NoNoteDrawn,
         Outcome::NoSelection,

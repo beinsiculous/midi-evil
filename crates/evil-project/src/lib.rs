@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +37,11 @@ pub use sequence::{
 pub const FORMAT_NAME: &str = "midi-evil-project";
 pub const LEGACY_FORMAT_NAME: &str = "rusty-music-project";
 pub const FORMAT_VERSION: u32 = 2;
+/// The version a file declares when an insert's id is not its slot, or when a removed insert's id
+/// is held back from the next one added. A build that knows no ids
+/// would play such a song's automation on the wrong effects and drop the ids when it saved, so
+/// the file is one it refuses. Loaded, the project is of the current version like any other.
+const INSERT_IDS_VERSION: u32 = 3;
 pub const FILE_EXTENSION: &str = "evil";
 pub const LEGACY_FILE_EXTENSION: &str = "rmp";
 pub const NEW_TRACK_INSTRUMENT: usize = usize::MAX;
@@ -244,6 +250,52 @@ impl Project {
         }
     }
 
+    /// Adds an insert at the end of an instrument's channel, under the lowest id free. Points
+    /// that a removed insert of this instrument left never drive it; a shared pattern's points
+    /// for an insert this instrument has never had do, as they drive the other instruments'.
+    pub fn add_insert(&mut self, instrument: usize, effect: evil_synth::InsertEffect) {
+        let automated = self.automated_insert_ids();
+        let instrument = &mut self.instruments[instrument];
+        instrument
+            .retired_insert_ids
+            .retain(|id| automated.contains(id));
+        let free = |id: &u8| instrument.insert_slot(*id).is_none();
+        let id = (0..=u8::MAX)
+            .filter(free)
+            .find(|id| !instrument.retired_insert_ids.contains(id))
+            .or_else(|| (0..=u8::MAX).find(free))
+            .expect("an instrument has far fewer inserts than there are ids");
+        instrument.push_insert(effect, id);
+    }
+
+    /// Removes an insert from an instrument's channel. The others keep their automation, and
+    /// the removed one's stays where it is and drives nothing.
+    pub fn remove_insert(&mut self, instrument: usize, slot: usize) -> evil_synth::InsertEffect {
+        let automated = self.automated_insert_ids();
+        let instrument = &mut self.instruments[instrument];
+        let id = instrument.insert_id(slot);
+        if automated.contains(&id) {
+            instrument.retired_insert_ids.push(id);
+        }
+        instrument.take_insert(slot)
+    }
+
+    /// Every insert id that automation of a track or a pattern names.
+    fn automated_insert_ids(&self) -> BTreeSet<u8> {
+        let tracks = self.tracks.iter().flat_map(|track| &track.mixer_automation);
+        let patterns = self
+            .patterns
+            .iter()
+            .flat_map(|pattern| &pattern.mixer_automation);
+        tracks
+            .chain(patterns)
+            .filter_map(|event| match event.parameter {
+                MixerParameter::Insert { slot, .. } => Some(slot),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn bar_ticks(&self) -> u64 {
         (u64::from(self.ticks_per_quarter) * 4 * u64::from(self.beats_per_bar)
             / u64::from(self.beat_unit.max(1)))
@@ -424,6 +476,9 @@ impl Project {
         } else {
             serde_json::from_str::<Self>(json)?
         };
+        if project.version == INSERT_IDS_VERSION {
+            project.version = FORMAT_VERSION;
+        }
         if project.format == LEGACY_FORMAT_NAME {
             project.format = FORMAT_NAME.to_owned();
         }
@@ -433,6 +488,14 @@ impl Project {
 
     pub fn to_json_pretty(&self) -> Result<String, Error> {
         self.validate()?;
+        let names_inserts_by_id = self.instruments.iter().any(|instrument| {
+            !(instrument.insert_ids.is_empty() && instrument.retired_insert_ids.is_empty())
+        });
+        if names_inserts_by_id {
+            let mut declaring = self.clone();
+            declaring.version = INSERT_IDS_VERSION;
+            return Ok(serde_json::to_string_pretty(&declaring)?);
+        }
         Ok(serde_json::to_string_pretty(self)?)
     }
 

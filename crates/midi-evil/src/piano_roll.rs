@@ -264,6 +264,7 @@ impl EditedSequence {
         let cursor = selection.cursor().and_then(|index| notes.get(index));
         speech::roll_name(
             cursor,
+            selection.marks_the_cursor(),
             selection.len(),
             notes.len(),
             self.meter,

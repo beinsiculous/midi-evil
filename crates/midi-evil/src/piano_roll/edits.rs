@@ -33,6 +33,7 @@ pub enum RollCommand {
     ExtendFirst,
     ExtendLast,
     SelectAll,
+    Mark,
     Add,
     Delete,
     ClearSelection,
@@ -40,7 +41,7 @@ pub enum RollCommand {
 }
 
 impl RollCommand {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Previous,
         Self::Next,
         Self::First,
@@ -58,6 +59,7 @@ impl RollCommand {
         Self::ExtendFirst,
         Self::ExtendLast,
         Self::SelectAll,
+        Self::Mark,
         Self::Add,
         Self::Delete,
         Self::ClearSelection,
@@ -88,6 +90,8 @@ impl RollCommand {
             Self::ExtendFirst => (CommandShift, Key::Home),
             Self::ExtendLast => (CommandShift, Key::End),
             Self::SelectAll => (Command, Key::A),
+            // A plain letter neither the piano nor the pads take, as I is below.
+            Self::Mark => (None, Key::M),
             Self::Add => (None, Key::Enter),
             Self::Delete => (None, Key::Delete),
             Self::ClearSelection => (None, Key::Escape),
@@ -126,12 +130,12 @@ impl RollCommand {
         )
     }
 
-    /// The commands that edit the selected notes: with nothing selected their buttons are
+    /// The commands that act on the selected notes: with nothing selected their buttons are
     /// disabled.
-    pub fn edits_the_selection(self) -> bool {
+    pub fn needs_a_selection(self) -> bool {
         matches!(
             self,
-            Self::Earlier | Self::Later | Self::Shorter | Self::Longer | Self::Delete
+            Self::Mark | Self::Earlier | Self::Later | Self::Shorter | Self::Longer | Self::Delete
         )
     }
 
@@ -174,6 +178,12 @@ pub enum Outcome {
     AlreadyShortest,
     AlreadyLongest,
     AlreadyAllSelected,
+    /// The selected notes stay selected while the cursor walks on.
+    Marked {
+        count: usize,
+    },
+    /// The cursor's note stays selected only until the cursor leaves it.
+    Unmarked,
     NoRoom,
     /// A click on empty space while the pointer adds to the selection: it draws nothing.
     NoNoteDrawn,
@@ -196,7 +206,7 @@ pub struct EditGrid {
 
 /// The notes an edit acts on, as indices into the notes. With one note it is what the cursor
 /// alone was. Its constructors keep it whole: no note without a cursor, the cursor and the anchor
-/// among the notes, the notes ascending and without repeats.
+/// among the notes, the marked notes among them too, the notes ascending and without repeats.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
     /// The note the roll's name reads and the arrows walk from.
@@ -204,6 +214,10 @@ pub struct Selection {
     /// Where a range extension began; the cursor's note when nothing extended.
     anchor: Option<usize>,
     notes: Vec<usize>,
+    /// The notes that stay selected wherever the cursor walks, ascending: how the keys select
+    /// notes that are not neighbours. The cursor's note is selected whether marked or not, so
+    /// every edit still changes the note the roll's name reads.
+    marked: Vec<usize>,
 }
 
 impl Selection {
@@ -212,6 +226,7 @@ impl Selection {
             cursor: None,
             anchor: None,
             notes: Vec::new(),
+            marked: Vec::new(),
         }
     }
 
@@ -238,7 +253,20 @@ impl Selection {
             cursor: Some(cursor),
             anchor: Some(anchor),
             notes,
+            marked: Vec::new(),
         }
+    }
+
+    /// The same selection with these notes marked, each of which joins it.
+    pub fn marking(mut self, marked: impl IntoIterator<Item = usize>) -> Self {
+        let mut marked: Vec<usize> = marked.into_iter().collect();
+        marked.sort_unstable();
+        marked.dedup();
+        self.notes.extend_from_slice(&marked);
+        self.notes.sort_unstable();
+        self.notes.dedup();
+        self.marked = marked;
+        self
     }
 
     pub fn cursor(&self) -> Option<usize> {
@@ -252,6 +280,23 @@ impl Selection {
     /// Every selected note, ascending.
     pub fn notes(&self) -> &[usize] {
         &self.notes
+    }
+
+    /// The same notes and marks with the cursor on this note, which joins them, and a later
+    /// extension starting from it: what the pointer's gestures leave.
+    fn with_cursor(&self, cursor: usize) -> Self {
+        Self::of(cursor, self.notes.iter().copied()).marking(self.marked.iter().copied())
+    }
+
+    /// Every marked note, ascending.
+    pub fn marked(&self) -> &[usize] {
+        &self.marked
+    }
+
+    /// Whether the cursor's note is marked.
+    pub fn marks_the_cursor(&self) -> bool {
+        self.cursor
+            .is_some_and(|cursor| self.marked.binary_search(&cursor).is_ok())
     }
 
     pub fn len(&self) -> usize {
@@ -326,6 +371,7 @@ pub fn apply(
         }
         RollCommand::ReadTransport => return Edited::selecting(selection, Outcome::Moved),
         RollCommand::Add => return add_after(notes, selection, grid),
+        RollCommand::Mark => return mark(selection),
         _ => {}
     }
     if notes.is_empty() {
@@ -342,6 +388,7 @@ pub fn apply(
             Ok(target) => target,
             Err(refusal) => return Edited::selecting(selection, refusal),
         };
+        let marked = selection.marked().to_vec();
         // An extension with nothing to extend from is the plain move.
         let anchor = selection
             .anchor()
@@ -357,7 +404,7 @@ pub fn apply(
             ),
             None => Selection::one(order[target]),
         };
-        return Edited::selecting(selection, Outcome::Moved);
+        return Edited::selecting(selection.marking(marked), Outcome::Moved);
     }
     let Some(place) = place else {
         return Edited::new(None, Outcome::NoSelection);
@@ -388,6 +435,27 @@ fn walk(command: RollCommand, place: Option<usize>, last_place: usize) -> Result
         (Previous | ExtendPrevious, Some(place)) => Ok(place - 1),
         (_, Some(_)) => Ok(0),
     }
+}
+
+/// Marks every selected note, or, when all of them are marked already, takes the mark off the
+/// cursor's. Marking the whole selection is what lets a run be extended, marked and left for
+/// another run.
+fn mark(selection: Selection) -> Edited {
+    let Some(cursor) = selection.cursor() else {
+        return Edited::new(None, Outcome::NoSelection);
+    };
+    if selection.marked() == selection.notes() {
+        let still_marked: Vec<usize> = selection
+            .marked()
+            .iter()
+            .copied()
+            .filter(|&index| index != cursor)
+            .collect();
+        return Edited::selecting(selection.marking(still_marked), Outcome::Unmarked);
+    }
+    let count = selection.len();
+    let every_note = selection.notes().to_vec();
+    Edited::selecting(selection.marking(every_note), Outcome::Marked { count })
 }
 
 /// Every note selected; the cursor stays where it is, or goes to the first note of the walk.
@@ -496,7 +564,7 @@ pub fn grab(notes: &[Note], selection: &Selection, index: usize, adding: bool) -
     let selection = selection.clone().within(notes.len());
     let kept = selection.holds(index) || adding;
     let grabbed = if kept {
-        Selection::of(index, selection.notes().iter().copied())
+        selection.with_cursor(index)
     } else {
         Selection::one(index)
     };
@@ -512,8 +580,7 @@ pub fn toggle(notes: &[Note], selection: &Selection, index: usize) -> Edited {
         return Edited::selecting(selection, Outcome::Moved);
     }
     if !selection.holds(index) {
-        let joined = Selection::of(index, selection.notes().iter().copied());
-        return Edited::selecting(joined, Outcome::Moved);
+        return Edited::selecting(selection.with_cursor(index), Outcome::Moved);
     }
     let left: Vec<usize> = selection
         .notes()
@@ -530,7 +597,13 @@ pub fn toggle(notes: &[Note], selection: &Selection, index: usize) -> Edited {
         return Edited::new(None, Outcome::Moved);
     };
     let anchor = selection.anchor().filter(still_held).unwrap_or(cursor);
-    Edited::selecting(Selection::extended(anchor, cursor, left), Outcome::Moved)
+    let marked = selection
+        .marked()
+        .iter()
+        .copied()
+        .filter(|&held| held != index);
+    let toggled = Selection::extended(anchor, cursor, left).marking(marked);
+    Edited::selecting(toggled, Outcome::Moved)
 }
 
 /// The pointer releasing a rectangle dragged over the notes it touched: they are the selection,
@@ -558,7 +631,9 @@ pub fn select_touched(
     else {
         return Edited::new(None, Outcome::Moved);
     };
-    Edited::selecting(Selection::of(cursor, selected), Outcome::Moved)
+    let marked = selection.marked().iter().copied().filter(|_| adding);
+    let touching = Selection::of(cursor, selected).marking(marked);
+    Edited::selecting(touching, Outcome::Moved)
 }
 
 fn first_in_walk_order(notes: &[Note], indices: &[usize]) -> Option<usize> {
@@ -595,7 +670,7 @@ pub fn move_selection_to(
         notes[grabbed].start_tick = start_tick;
         return Edited::new(Some(grabbed), Outcome::Edited);
     }
-    let moved = Selection::of(grabbed, selection.notes().iter().copied());
+    let moved = selection.with_cursor(grabbed);
     let room = |of: &dyn Fn(&Note) -> u64| {
         selection
             .notes()
@@ -654,19 +729,61 @@ fn whole_snaps_within(wanted: u64, room: u64, snap: u64) -> u64 {
     wanted.saturating_sub(back)
 }
 
-/// The pointer dragging a note's end to a snapped tick; never shorter than one snap.
-pub fn resize_to(notes: &mut [Note], index: usize, end_tick: u64, grid: EditGrid) -> Edited {
-    let Some(note) = notes.get_mut(index) else {
+/// The pointer dragging a note's end to a snapped tick; never shorter than one snap. A note
+/// selected with others takes them along: every one changes by the same amount, the nearest to
+/// the pointer, in whole snaps, that leaves none of them shorter than a snap.
+pub fn resize_selection_to(
+    notes: &mut [Note],
+    selection: &Selection,
+    grabbed: usize,
+    end_tick: u64,
+    grid: EditGrid,
+) -> Edited {
+    let Some(note) = notes.get(grabbed).copied() else {
         return Edited::new(None, Outcome::NoSelection);
     };
-    let duration = end_tick
-        .saturating_sub(note.start_tick)
-        .max(grid.snap.max(1));
-    if note.duration_ticks == duration {
-        return Edited::new(Some(index), Outcome::Moved);
+    let snap = grid.snap.max(1);
+    let duration = end_tick.saturating_sub(note.start_tick).max(snap);
+    let selection = selection.clone().within(notes.len());
+    let resized = if selection.holds(grabbed) {
+        selection.with_cursor(grabbed)
+    } else {
+        Selection::one(grabbed)
+    };
+    let room = |of: &dyn Fn(&Note) -> u64| {
+        resized
+            .notes()
+            .iter()
+            .map(|&index| of(&notes[index]))
+            .min()
+            .unwrap_or(0)
+    };
+    let longer = duration >= note.duration_ticks;
+    let ticks = if longer {
+        whole_snaps_within(
+            duration - note.duration_ticks,
+            room(&|note| (u64::MAX - note.start_tick).saturating_sub(note.duration_ticks)),
+            snap,
+        )
+    } else {
+        whole_snaps_within(
+            note.duration_ticks - duration,
+            room(&|note| note.duration_ticks.saturating_sub(snap)),
+            snap,
+        )
+    };
+    if ticks == 0 {
+        return Edited::selecting(resized, Outcome::Moved);
     }
-    note.duration_ticks = duration;
-    Edited::new(Some(index), Outcome::Edited)
+    for &index in resized.notes() {
+        let note = &mut notes[index];
+        if longer {
+            note.duration_ticks += ticks;
+        } else {
+            note.duration_ticks -= ticks;
+        }
+    }
+    Edited::selecting(resized, Outcome::Edited)
 }
 
 /// The last start a note may have: the pattern's last snap, or where its end would overflow.
