@@ -1,4 +1,4 @@
-//! Native development conversation. Audio and project data never enter the chat pipe.
+//! Native development conversation. Song context is limited to an optional text preview.
 
 mod bridge;
 #[cfg(unix)]
@@ -93,6 +93,7 @@ impl StudioApp {
             });
         }
         if self.question_holds_the_application() || self.popup_or_window_open(context) {
+            self.chat.chat.attachment = None;
             self.chat.open = false;
             self.chat.previous = None;
             return false;
@@ -111,9 +112,28 @@ impl StudioApp {
                 panel.open = true;
                 panel.focus_message = true;
             }
-            panel.show(context);
+            panel.show(context, || {
+                let project = &self.project;
+                let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
+                let mut summary = format!(
+                    "Initial tempo {} BPM, {} tempo changes. Meter {}/{}. {} ticks per quarter.\nTracks: {}. Patterns: {}.",
+                    project.tempo_bpm, project.tempo_changes.len(), project.beats_per_bar,
+                    project.beat_unit, project.ticks_per_quarter, project.tracks.len(), project.patterns.len()
+                );
+                if let Some(track) = project.tracks.get(shown.track) {
+                    let sequence = if shown.pattern.is_some() { "pattern" } else { "timeline" };
+                    let notes = crate::piano_roll::sequence_notes(project, shown);
+                    let selected = self.roll.cursor.selection(shown).notes().len();
+                    summary.push_str(&format!(
+                        "\nPiano roll: track {} ({}), {sequence}. Notes selected: {selected} of {}.",
+                        shown.track + 1, if track.muted { "muted" } else { "unmuted" }, notes.len()
+                    ));
+                }
+                summary
+            });
         }
         if !panel.open {
+            panel.chat.attachment = None;
             context.request_repaint();
         }
         // Performance views read held keys independently of command dispatch.
@@ -161,7 +181,7 @@ impl Panel {
         }
     }
 
-    fn show(&mut self, context: &egui::Context) {
+    fn show(&mut self, context: &egui::Context, song_summary: impl FnOnce() -> String) {
         let size = context.content_rect().size();
         let modal = egui::Modal::new(egui::Id::new("development-chat")).show(context, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 540.0));
@@ -173,21 +193,37 @@ impl Panel {
                 ui.horizontal_wrapped(|ui| {
                     for (claude, label) in [(false, "Ask Codex"), (true, "Ask Claude")] {
                         if ui.radio(chosen == claude, label).clicked() && chosen != claude {
+                            self.chat.attachment = None;
                             std::mem::swap(&mut self.chat, &mut self.other);
                         }
+                    }
+                    if self.chat.attachment.is_some() {
+                        if ui.button("Remove summary").clicked() {
+                            self.chat.attachment = None;
+                        }
+                    } else if ui.button("Preview song summary").clicked() {
+                        self.chat.attachment = Some(bridge::Attachment {
+                            summary: song_summary(),
+                            png_hex: None,
+                        });
                     }
                 });
             });
             let claude = self.chat.claude;
             ui.separator();
             egui::ScrollArea::vertical()
-                .id_salt(("harness-transcript", claude))
+                .id_salt(("harness-transcript", claude, self.chat.attachment.is_some()))
                 .stick_to_bottom(true)
                 .max_height((size.y - 220.0).clamp(64.0, 350.0))
                 .show(ui, |ui| {
+                    if let Some(attachment) = &self.chat.attachment {
+                        ui.strong("Review this snapshot, then choose Send with summary");
+                        ui.label(&attachment.summary);
+                        return;
+                    }
                     if self.chat.transcript.is_empty() {
                         ui.label(if claude {
-                            "Claude sees only what you type here. It cannot read files, songs or audio."
+                            "Claude receives your messages and any summary you choose to send."
                         } else {
                             "Ask about MIDI Evil. No song or audio is attached."
                         });
@@ -220,7 +256,9 @@ impl Panel {
             }
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             ui.horizontal_wrapped(|ui| {
-                let send = if self.chat.error.is_some() {
+                let send = if self.chat.attachment.is_some() {
+                    "Send with summary"
+                } else if self.chat.error.is_some() {
                     "Retry"
                 } else {
                     "Send"
@@ -231,7 +269,7 @@ impl Panel {
                         egui::Button::new(send),
                     )
                     .clicked()
-                    || enter
+                    || (enter && self.chat.attachment.is_none())
                 {
                     self.chat.send(false);
                     self.focus_message = true;
@@ -301,6 +339,40 @@ mod tests {
         harness.run(vec![release(Key::A)]);
         harness.run(vec![]);
         assert!(harness.roll_focused());
+    }
+
+    #[test]
+    fn song_preview_is_private_until_confirmed_and_stays_with_one_chat() {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.key(plain(Key::F8));
+        harness.run(vec![egui::Event::Text("question".into())]);
+        assert!(harness.app.chat.chat.attachment.is_none());
+        harness.click("Preview song summary");
+        harness.run(vec![]);
+        let snapshot = harness.app.chat.chat.attachment.as_ref().unwrap();
+        assert!(snapshot.png_hex.is_none());
+        let text = snapshot.summary.clone();
+        assert!(text.is_ascii() && text.len() <= 1024);
+        assert!(text.contains("Notes selected: 0 of 1"));
+        assert!(!text.contains("Keys") && !text.contains("Track 1"));
+        harness.app.project.tempo_bpm += 1.0;
+        harness.run(vec![]);
+        harness.node("Send with summary");
+        let message = harness.node("Harness message").0;
+        harness.action(message, egui::accesskit::Action::Focus, None);
+        harness.key(plain(Key::Enter));
+        assert_eq!(
+            harness.app.chat.chat.attachment.as_ref().unwrap().summary,
+            text
+        );
+        assert!(!harness.app.chat.chat.pending);
+        harness.click("Ask Claude");
+        assert!(harness.app.chat.chat.attachment.is_none());
+        assert!(harness.app.chat.other.attachment.is_none());
+        harness.run(vec![]);
+        harness.click("Preview song summary");
+        harness.key(plain(Key::Escape));
+        assert!(harness.app.chat.chat.attachment.is_none());
     }
 
     #[test]

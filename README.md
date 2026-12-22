@@ -39,9 +39,17 @@ When the message field is empty, choose **Edit last question** to bring back
 that assistant’s last answered question. Edit it and press Enter to send.
 Reset chat also clears that assistant’s saved question.
 
+Choose **Preview song summary** to review a snapshot of the starting tempo,
+tempo change count, meter, ticks per quarter, track and pattern counts, and
+piano-roll track, mute state, sequence type and note counts. It omits names,
+paths, note contents and audio. Use **Send with summary** to confirm. Enter
+in the message field alone won't send it. **Remove summary**, switching
+assistants or closing chat discards an unsent preview. A failed send keeps it
+for retry while chat stays open. A reply can quote the summary in later turns.
+
 Codex runs in its read-only shell sandbox from the launch directory. It can read
-project files and send context to its service. Claude receives only the text typed
-in its chat and runs in an empty temporary directory without tools. It uses your
+project files and send context to its service. Claude receives chat text and any
+confirmed summary. It runs in an empty temporary directory without tools. It uses your
 Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count toward
 your plan or are billed to the key. It may see your account email.
 
