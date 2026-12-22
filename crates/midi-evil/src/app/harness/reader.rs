@@ -5,8 +5,8 @@ use super::{
 };
 use eframe::egui::{self, Key, Modifiers, Ui};
 
-fn render_answer(ui: &mut Ui, answer: &str) {
-    for block in blocks(answer) {
+fn render_answer(ui: &mut Ui, parts: Vec<Block<'_>>) {
+    for block in parts {
         match block {
             Block::Prose(text) => {
                 ui.add(egui::Label::new(text.strip_suffix('\n').unwrap_or(text)).wrap());
@@ -35,8 +35,10 @@ fn render_answer(ui: &mut Ui, answer: &str) {
 
 impl Panel {
     fn browse_controls(&mut self, ui: &mut Ui) -> bool {
-        let moved = ui.input_mut(|input| {
-            if input.consume_key(Modifiers::COMMAND, Key::PageUp) {
+        let mut moved = ui.input_mut(|input| {
+            if self.chat.reading.is_some() && input.consume_key(Modifiers::NONE, Key::F1) {
+                self.chat.cycle_code()
+            } else if input.consume_key(Modifiers::COMMAND, Key::PageUp) {
                 self.chat.browse(true)
             } else if input.consume_key(Modifiers::COMMAND, Key::PageDown) {
                 self.chat.browse(false)
@@ -67,6 +69,9 @@ impl Panel {
                 {
                     direction = Some(false);
                 }
+                if ui.button("Cycle code (F1)").clicked() {
+                    moved |= self.chat.cycle_code();
+                }
                 all = ui.button("All replies").clicked();
             } else if ui.button("Read replies").clicked() {
                 direction = Some(true);
@@ -84,7 +89,7 @@ impl Panel {
             }
         });
         if all {
-            self.chat.reading = None;
+            self.chat.select_reply(None);
             return true;
         }
         moved || direction.is_some_and(|older| self.chat.browse(older))
@@ -94,18 +99,23 @@ impl Panel {
         let chat = &self.chat;
         let available = !chat.pending && chat.attachment.is_none() && !chat.transcript.is_empty();
         let changed = available && self.browse_controls(ui);
+        if changed {
+            self.copy_notice = None;
+        }
         let chat = &self.chat;
         let preview = chat.attachment.as_ref().filter(|_| !chat.pending);
         let mut copy = None;
+        let mut copy_code = None;
         let mut area = egui::ScrollArea::vertical()
             .id_salt((
                 "harness-transcript",
                 chat.claude,
                 preview.is_some(),
                 chat.reading,
+                chat.code,
             ))
             .stick_to_bottom(chat.reading.is_none())
-            .max_height((height - if available { 276.0 } else { 220.0 }).clamp(64.0, 350.0));
+            .max_height((height - if available { 337.0 } else { 250.0 }).clamp(64.0, 350.0));
         if changed {
             if chat.reading.is_some() {
                 area = area.vertical_scroll_offset(0.0);
@@ -142,7 +152,14 @@ impl Panel {
                             copy = Some(index);
                         }
                     });
-                    render_answer(ui, answer);
+                    if let Some((language, text)) = chat.snippet() {
+                        render_answer(ui, vec![Block::Code { language, text }]);
+                        if ui.button("Copy code").clicked() {
+                            copy_code = Some(text)
+                        }
+                    } else {
+                        render_answer(ui, blocks(answer));
+                    }
                 } else {
                     ui.label(turn);
                 }
@@ -168,17 +185,24 @@ impl Panel {
                 "Ctrl"
             };
             ui.label(format!(
-                "F2 copy   ·   {modifier}+PgUp/PgDn replies   ·   PgUp/PgDn scroll"
+                "F2 copy {}   ·   {modifier}+PgUp/PgDn replies   ·   PgUp/PgDn scroll",
+                if chat.code.is_some() { "code" } else { "reply" }
             ));
             if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F2)) {
-                copy = Some(index);
+                if let Some((_, text)) = chat.snippet() {
+                    copy_code = Some(text)
+                } else {
+                    copy = Some(index);
+                }
             }
         }
-        if let Some(index) = copy
-            && let Some(answer) = chat.answer(index)
-        {
-            ui.ctx().copy_text(answer.to_owned());
-            let message = format!("Reply {} sent to clipboard", index + 1);
+        let target = copy_code.map(|text| (text, "Code".to_owned())).or_else(|| {
+            let index = copy?;
+            Some((chat.answer(index)?, format!("Reply {}", index + 1)))
+        });
+        if let Some((text, label)) = target {
+            ui.ctx().copy_text(text.to_owned());
+            let message = format!("{label} sent to clipboard");
             self.copy_notice = Some((message.clone(), ui.input(|input| input.time) + 2.0));
             ui.ctx().request_repaint();
             return Some(message);

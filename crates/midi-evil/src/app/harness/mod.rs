@@ -7,8 +7,11 @@ mod commands;
 mod control;
 #[cfg(unix)]
 mod edits;
+mod library;
+mod library_ui;
 mod reader;
 mod replies;
+mod snapshot;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;
@@ -101,7 +104,8 @@ impl StudioApp {
         }
         if self.question_holds_the_application() || self.popup_or_window_open(context) {
             self.chat.copy_notice = None;
-            self.chat.chat.reading = None;
+            self.chat.chat.select_reply(None);
+            self.chat.chat.library = None;
             self.chat.chat.attachment = None;
             self.chat.open = false;
             self.chat.previous = None;
@@ -113,7 +117,11 @@ impl StudioApp {
         if !panel.open && !toggle {
             return false;
         }
-        if panel.open && (toggle || context.input(|input| input.key_pressed(Key::Escape))) {
+        if panel.open
+            && (toggle
+                || panel.chat.library.is_none()
+                    && context.input(|input| input.key_pressed(Key::Escape)))
+        {
             panel.open = false;
         } else {
             if !panel.open {
@@ -122,7 +130,7 @@ impl StudioApp {
                 panel.focus_message = true;
             }
             let pending = panel.chat.pending;
-            let announcement = panel.show(context, || {
+            let announcement = panel.show(context,self.project_path.as_deref(), || {
                 let project = &self.project;
                 let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
                 let mut summary = format!(
@@ -153,7 +161,8 @@ impl StudioApp {
         }
         if !panel.open {
             panel.copy_notice = None;
-            panel.chat.reading = None;
+            panel.chat.select_reply(None);
+            panel.chat.library = None;
             panel.chat.attachment = None;
             context.request_repaint();
         }
@@ -205,6 +214,7 @@ impl Panel {
     fn show(
         &mut self,
         context: &egui::Context,
+        path: Option<&std::path::Path>,
         song_summary: impl FnOnce() -> String,
     ) -> Option<String> {
         let mut announcement = None;
@@ -218,10 +228,17 @@ impl Panel {
                     .as_ref()
                     .filter(|(_, until)| now < *until)
                     .map_or(
-                        "Read-only chat   ·   F8 or Esc to close",
+                        if self.chat.library.is_some() {
+                            "Esc back   ·   F8 close chat"
+                        } else {
+                            "Read-only chat   ·   F8 or Esc to close"
+                        },
                         |(message, _)| message.as_str(),
                     ),
             );
+            if self.library_ui(ui, path, &mut announcement) {
+                return;
+            }
             // Only the shown chat is polled, so the choice waits for its reply.
             let chosen = self.chat.claude;
             ui.add_enabled_ui(!self.chat.pending, |ui| {
@@ -230,7 +247,7 @@ impl Panel {
                         if ui.radio(chosen == claude, label).clicked() && chosen != claude {
                             self.chat.attachment = None;
                             self.copy_notice = None;
-                            self.chat.reading = None;
+                            self.chat.select_reply(None);
                             std::mem::swap(&mut self.chat, &mut self.other);
                         }
                     }
@@ -239,7 +256,7 @@ impl Panel {
                             self.chat.attachment = None;
                         }
                     } else if ui.button("Preview song summary").clicked() {
-                        self.chat.reading = None;
+                        self.chat.select_reply(None);
                         self.chat.attachment = Some(bridge::Attachment {
                             summary: song_summary(),
                             png_hex: None,

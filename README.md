@@ -29,7 +29,7 @@ cargo test --workspace
 From a trusted source checkout with Python 3 and a signed-in Codex or Claude CLI on PATH,
 run `cargo run -p midi-evil --features harness`. Choose **Start composing** or
 open a project, then press **F8**. Type a question and press Enter or Send.
-**Reset chat** clears local conversation history. Escape or F8 returns to the
+**Reset chat** clears the live conversation. Escape or F8 returns to the
 workstation. A pending reply can finish while the panel is closed.
 
 Choose **Cancel request** or press **Ctrl+.** (**Command+.** on macOS) to
@@ -46,6 +46,29 @@ and restores the transcript after the newest. On macOS use Command.
 displayed answer. Copying preserves the original code fences and indentation
 and leaves the draft alone. Close any song preview first.
 
+Remove attachments and wait for idle chat before searching or reading.
+Use **Ctrl+F** to search the active assistant’s four most recent completed
+exchanges. Type up to 64 characters. Each matching exchange appears once,
+newest first. **F1–F4** open the corresponding answer. In the reader **F1**
+cycles through nonempty fenced code blocks and back to the whole answer.
+**F2** copies the current view. A code copy keeps the original whitespace
+including any final newline and omits the fences. Use Command on macOS.
+
+**Ctrl+J** opens local history in idle chat without attachments.
+Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
+**Esc** returns to chat. Saving replaces one plaintext snapshot per assistant
+and absolute song path. Different symlink paths have separate slots.
+All unsaved songs share one slot per assistant.
+Live conversations span song changes. Check the chat before saving. Nothing saves or loads automatically. The file includes the
+project path and up to four completed question and answer pairs. Drafts,
+searches and attachments stay out, but answers may quote sensitive context.
+Restore needs an empty conversation and preserves the unsent draft.
+The next send includes the restored turns. Reset clears the live chat and
+draft. Delete removes the saved file and leaves the live chat alone.
+
+Files live under `insiculous-f8` in `$XDG_STATE_HOME` (default
+`~/.local/state`) or Windows `%LOCALAPPDATA%`. Use trusted local storage.
+
 **Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
 conversation for as long as the application is open, and nothing is copied between
 them. The choice waits while a reply is pending.
@@ -54,7 +77,7 @@ that assistant’s latest answered question. Use **Older question** and
 **Newer question** to browse the last four questions.
 From the newest one, **Blank message** returns to an empty field.
 Editing ends browsing. Recall restores text only and leaves any current
-summary preview in place. **Reset chat** clears that assistant’s history.
+summary preview in place. **Reset chat** clears that assistant’s live history.
 
 Choose **Preview song summary** to review a snapshot of the starting tempo,
 tempo change count, meter, ticks per quarter, track and pattern counts, and
