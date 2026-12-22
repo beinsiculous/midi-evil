@@ -134,8 +134,20 @@ impl Panel {
         }
         area.show(ui, |ui| {
             if let Some(attachment) = preview {
-                ui.strong("Review this snapshot, then choose Send with summary");
-                ui.label(&attachment.summary);
+                if let Some(source) = &attachment.source {
+                    ui.strong(if source.propose {
+                        "Review source before requesting a replacement"
+                    } else {
+                        "Review source before sending"
+                    });
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&attachment.summary).monospace())
+                            .wrap(),
+                    );
+                } else {
+                    ui.strong("Review this snapshot, then choose Send with summary");
+                    ui.label(&attachment.summary);
+                }
                 return;
             }
             if chat.transcript.is_empty() && chat.partial.is_empty() {

@@ -67,8 +67,31 @@ The viewer reads relative source and documentation paths under the launch direct
 Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
 URLs, symlinks and unsupported extensions. Each answer contributes up to 16
 distinct references. Files must be UTF-8 text up to 512 KiB. Long lines show
-512 characters and an ellipsis. The preview stays local and read-only.
-It never becomes an attachment or part of saved or sent chat.
+512 characters and an ellipsis. Clipped lines cannot be sent. Opening a file
+stays local. Paging through the file preserves your selection.
+
+Use Ctrl+Up/Down to move one line and Shift+Up/Down to extend the selection.
+**F2** stages a question about those lines. **F3** stages an edit request.
+Check the preview and write your prompt. **Ctrl+Enter** (Command+Enter on
+macOS) sends the relative path, range and selected lines once, up to 4096
+UTF-8 bytes. Choose Remove source to discard it. Replies can quote source
+and travel with history. Closing chat keeps a pending edit request available
+for review when you return. A malformed proposal keeps the source and prompt
+for retry.
+
+Only an edit request can open a proposed replacement. A single complete
+untagged fenced block supplies the new lines. Adjacent fence lines propose
+deletion. Review the quoted, escaped
+old and new lines with **F3**, then check the destination and press **F6**
+to write. **Esc** discards an unconfirmed proposal. No commands run on
+approval. Use one writer at a time. The app compares file identity and
+contents again before atomic replacement, but cannot lock out a racing
+writer. It preserves ordinary permissions and consistent LF or CRLF endings.
+Read-only and multiply linked files cannot be edited. On Unix, a change of
+owner or group blocks replacement. Avoid files that depend on extended
+attributes, ACLs or Windows ownership and special file attributes. A new file
+may lose those settings. Wait for the save result. F6 can retry a transient
+failure with the same replacement.
 
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
@@ -105,7 +128,7 @@ for retry while chat stays open. A reply can quote the summary in later turns.
 
 Codex runs in its read-only shell sandbox from the launch directory. It can read
 project files and send context to its service. Claude receives chat text and any
-confirmed summary. It runs in an empty temporary directory without tools. It uses your
+confirmed summary or source selection. It runs in an empty temporary directory without tools. It uses your
 Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count toward
 your plan or are billed to the key. It may see your account email.
 

@@ -72,6 +72,34 @@ impl Panel {
                     }
                 }
             });
+            let mut stage = None;
+            ui.horizontal_wrapped(|ui| {
+                for (label, down, extend) in [
+                    ("Line up", false, false),
+                    ("Line down", true, false),
+                    ("Extend up", false, true),
+                    ("Extend down", true, true),
+                ] {
+                    let modifiers = if extend {
+                        Modifiers::SHIFT
+                    } else {
+                        Modifiers::CTRL
+                    };
+                    let key = if down { Key::ArrowDown } else { Key::ArrowUp };
+                    if ui.button(label).clicked()
+                        || ui.input_mut(|input| input.consume_key(modifiers, key))
+                    {
+                        changed |= viewer.step(down, extend);
+                    }
+                }
+                for (label, key) in [("Attach (F2)", Key::F2), ("Suggest edit (F3)", Key::F3)] {
+                    if ui.button(label).clicked()
+                        || ui.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+                    {
+                        stage = Some(key == Key::F3);
+                    }
+                }
+            });
             let shortcut = if !viewer.busy() && action.is_none() && !back {
                 let allow_enter = ui.memory(|memory| memory.focused().is_none());
                 ui.input_mut(|input| {
@@ -126,10 +154,54 @@ impl Panel {
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
                 *announcement = Some(self.chat.position().unwrap_or_else(|| "All replies".into()));
+            } else if let Some(propose) = stage {
+                if self.chat.stage_source(propose) {
+                    self.focus_message = true;
+                    *announcement = Some("Source staged. Review before sending.".into());
+                } else {
+                    if let Some(Library::Source(viewer)) = &self.chat.library {
+                        *announcement = Some(
+                            viewer
+                                .notice
+                                .unwrap_or("Open a nonempty source file first.")
+                                .into(),
+                        );
+                    }
+                }
+                ui.ctx().request_repaint()
             }
             return true;
         }
-        if let Library::Find(query) = view {
+        if let Library::Review(review) = view {
+            let instructions = review.instructions();
+            let label =
+                ui.add(egui::Label::new(egui::RichText::new(&instructions).monospace()).wrap());
+            if updated {
+                *announcement = Some(format!("{instructions} {}", review.controls().join(" ")));
+            }
+            if !review.controls().is_empty() {
+                let (key, number, title) = if !review.confirming_write() {
+                    (Key::F3, 3, "Next (F3)")
+                } else {
+                    (Key::F6, 6, "Apply replacement (F6)")
+                };
+                let visible = ui.clip_rect().contains_rect(label.rect);
+                if !visible {
+                    ui.label("Enlarge window to continue.");
+                }
+                let response = ui
+                    .push_id(number, |ui| {
+                        ui.add_enabled(visible, egui::Button::new(title))
+                    })
+                    .inner;
+                let pressed=ui.input(|input| input.events.iter().any(|event| {
+ matches!(event,egui::Event::Key{key:pressed_key,pressed:true,repeat:false,modifiers,..} if *pressed_key==key&&modifiers.is_none())
+ }));
+                if visible && !updated && (response.clicked() || pressed) {
+                    action = Some(number)
+                }
+            }
+        } else if let Library::Find(query) = view {
             let edit = ui
                 .add(
                     egui::TextEdit::singleline(query)
@@ -181,6 +253,9 @@ impl Panel {
                 }
             });
         }
+        if self.chat.saving_source() {
+            return true;
+        }
         back |= ui.button("Back to chat (Esc)").clicked();
         if back {
             self.chat.library = None
@@ -190,7 +265,13 @@ impl Panel {
                 .chat
                 .library
                 .as_ref()
-                .map(Library::instructions)
+                .map(|view| {
+                    if matches!(view, Library::Review(_)) {
+                        format!("{} {}", view.instructions(), view.controls().join(" "))
+                    } else {
+                        view.instructions()
+                    }
+                })
                 .or_else(|| self.chat.position());
         }
         if self.chat.library.is_none() {

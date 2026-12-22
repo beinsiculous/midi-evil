@@ -11,6 +11,7 @@ mod edits;
 mod library;
 mod library_ui;
 mod markdown;
+mod proposal;
 mod reader;
 mod replies;
 mod snapshot;
@@ -69,7 +70,9 @@ impl StudioApp {
         if panel.chat.poll() && panel.open {
             panel.focus_message = true;
             self.announcer.announce(panel.chat.error.unwrap_or(
-                if panel.chat.transcript.is_empty() {
+                if matches!(panel.chat.library, Some(library::Library::Review(_))) {
+                    "Checking proposed replacement"
+                } else if panel.chat.transcript.is_empty() {
                     "Conversation reset"
                 } else {
                     "Reply received"
@@ -108,8 +111,10 @@ impl StudioApp {
         if self.question_holds_the_application() || self.popup_or_window_open(context) {
             self.chat.copy_notice = None;
             self.chat.chat.select_reply(None);
-            self.chat.chat.library = None;
-            self.chat.chat.attachment = None;
+            if !matches!(self.chat.chat.library, Some(library::Library::Review(_))) {
+                self.chat.chat.library = None;
+            }
+            self.chat.chat.hide_attachment();
             self.chat.open = false;
             self.chat.previous = None;
             return false;
@@ -121,6 +126,7 @@ impl StudioApp {
             return false;
         }
         if panel.open
+            && !panel.chat.saving_source()
             && (toggle
                 || panel.chat.library.is_none()
                     && context.input(|input| input.key_pressed(Key::Escape)))
@@ -166,7 +172,7 @@ impl StudioApp {
             panel.copy_notice = None;
             panel.chat.select_reply(None);
             panel.chat.library = None;
-            panel.chat.attachment = None;
+            panel.chat.hide_attachment();
             context.request_repaint();
         }
         // Performance views read held keys independently of command dispatch.
@@ -234,7 +240,7 @@ impl Panel {
                         if self.chat.library.is_some() {
                             "Esc back   ·   F8 close chat"
                         } else {
-                            "Read-only chat   ·   F8 or Esc to close"
+                            "Development chat   ·   F8 or Esc to close"
                         },
                         |(message, _)| message.as_str(),
                     ),
@@ -255,12 +261,20 @@ impl Panel {
                         }
                     }
                     if self.chat.attachment.is_some() {
-                        if ui.button("Remove summary").clicked() {
+                        if ui
+                            .button(if self.chat.excerpt().is_some() {
+                                "Remove source"
+                            } else {
+                                "Remove summary"
+                            })
+                            .clicked()
+                        {
                             self.chat.attachment = None;
                         }
                     } else if ui.button("Preview song summary").clicked() {
                         self.chat.select_reply(None);
                         self.chat.attachment = Some(bridge::Attachment {
+                            source: None,
                             summary: song_summary(),
                             png_hex: None,
                         });
@@ -307,7 +321,13 @@ impl Panel {
             }
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             ui.horizontal_wrapped(|ui| {
-                let send = if self.chat.attachment.is_some() {
+                let send = if let Some(source) = self.chat.excerpt() {
+                    if source.propose {
+                        "Request edit"
+                    } else {
+                        "Send with source"
+                    }
+                } else if self.chat.attachment.is_some() {
                     "Send with summary"
                 } else if self.chat.error.is_some() {
                     "Retry"
@@ -321,6 +341,11 @@ impl Panel {
                     )
                     .clicked()
                     || (enter && self.chat.attachment.is_none())
+                    || (active
+                        && self.chat.excerpt().is_some()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::COMMAND, Key::Enter)
+                        }))
                 {
                     self.copy_notice = None;
                     self.chat.send(false);
