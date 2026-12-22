@@ -19,6 +19,7 @@ import {
 } from "./web-app-files-rows.mjs";
 import { expectPlayWorks, privateBytes, privateSize, sampleResident } from "./web-app-made-files-rows.mjs";
 import { FRAME_BOUND_MILLISECONDS, longestFrame } from "./web-app-playing-rows.mjs";
+import { soundMebibytes } from "./web-app-estimate.mjs";
 import { browserResidentKibibytes } from "./web-app-worker-rows.mjs";
 
 const probes = dirname(fileURLToPath(import.meta.url));
@@ -48,10 +49,6 @@ const COMMAND_FRAME_MILLISECONDS = 500;
 const GROWTH_BOUND_MEBIBYTES = 1024;
 // The most the estimate lets one entry's render cost the worker, as platform/zip.rs bounds it.
 const ENTRY_BOUND_MEBIBYTES = 768;
-// What the estimate charges a minute of an entry rendered from the song's start, and the
-// worker's base, as platform/zip.rs charges them.
-const ENTRY_MEBIBYTES_A_MINUTE = 59.5 + 15.5 + 31.2;
-const WORKER_BASE_MEBIBYTES = 2;
 // The room a row at the bytes' limit needs on the disk under target/: the zip in the private
 // file system, and its copy in the place or the downloads, with a gibibyte to spare.
 const LIMIT_ROW_DISK_GIBIBYTES = 8;
@@ -1028,7 +1025,7 @@ const ROWS = {
   },
 
   "zip-long-note-in-a-short-part": {
-    title: "An early one-beat part whose note lasts eight minutes, past the worker's bound: stems and parts each refused before a place",
+    title: "An early one-beat part whose note lasts thirteen minutes, past the worker's bound: stems and parts each refused before a place",
     query: "generate=zip-long-note&save-to=private",
     async run(probe) {
       await expectRefusedBeforeAPlace(probe, "Track stems…", sentence.tooMuch, "the long note's stems");
@@ -1163,7 +1160,7 @@ const ROWS = {
       if (!expectDiskRoom(probe, LIMIT_ROW_DISK_GIBIBYTES)) return;
       // The costliest stem: seven minutes from the song's start, its request apart, which is a few
       // mebibytes and charged three times over.
-      const costliest = ENTRY_MEBIBYTES_A_MINUTE * 7 + WORKER_BASE_MEBIBYTES;
+      const costliest = soundMebibytes([{ heldMinutes: 7, keptMinutes: (128 * 0.62) / 60 }]);
       const workerBound = Math.min(costliest + 3 * 4, ENTRY_BOUND_MEBIBYTES);
       await nameTheNextPrivateFile(probe, "Stems.zip");
       const write = await measured(probe, "the write at the limit", workerBound, async () => {
@@ -1212,7 +1209,7 @@ const ROWS = {
       const projectPath = join(UNZIPPED, "zip-at-the-limit.evil");
       writeFileSync(projectPath, project);
       try {
-        await openWith(probe, "fixture=one-track-at-the-wav-limit&save-to=download");
+        await openWith(probe, "fixture=one-track-at-the-limit&save-to=download");
         const startMebibytes = Math.round(browserResidentKibibytes() / 1024);
         const most = sampleResident();
         const wav = probe.page.waitForEvent("download", { timeout: AT_THE_LIMIT_MILLISECONDS });

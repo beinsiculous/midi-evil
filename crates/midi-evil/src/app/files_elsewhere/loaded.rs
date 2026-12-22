@@ -97,8 +97,8 @@ impl LoadedFiles {
 }
 
 impl crate::platform::SoundFiles for LoadedFiles {
-    fn tail_seconds(&self, kind: SourceKind, reference: &str) -> Option<f64> {
-        LoadedFiles::satisfying(self, kind, reference).map(|loaded| loaded.inspected.tail_seconds)
+    fn sound_costs(&self, kind: SourceKind, reference: &str) -> Option<evil_render::SoundCosts> {
+        LoadedFiles::satisfying(self, kind, reference).map(|loaded| loaded.inspected.costs)
     }
 }
 
@@ -127,7 +127,7 @@ mod tests {
             midi_program: None,
             send_gains: [0.0; evil_synth::SEND_COUNT],
             crc,
-            tail_seconds: 0.0,
+            costs: crate::platform::NO_COSTS,
         }
     }
 

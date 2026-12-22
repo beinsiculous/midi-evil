@@ -1,3 +1,4 @@
+use crate::buffer::lengthen;
 use crate::delay::{
     allocated_tail_frames, delay_frame_count, maximum_delay_frames, stereo_delay_frame_counts,
     stereo_delay_input, tempo_bpm_at,
@@ -76,9 +77,9 @@ pub(crate) fn apply_delay_automation_with_cancellation(
     let maximum_delay =
         maximum_automated_delay_frames(sample_rate, base, controllers, tempo_changes);
     let original_len = samples.len();
-    samples.resize(
+    lengthen(
+        samples,
         original_len + allocated_tail_frames(sample_rate, maximum_delay, base),
-        0.0,
     );
     let mut delay_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;
@@ -134,8 +135,8 @@ pub(crate) fn apply_stereo_delay_automation_with_tempo_and_cancellation(
         maximum_automated_delay_frames(sample_rate, base, controllers, tempo_changes);
     let original_len = left.len();
     let tail_frames = allocated_tail_frames(sample_rate, maximum_delay, base);
-    left.resize(original_len + tail_frames, 0.0);
-    right.resize(original_len + tail_frames, 0.0);
+    lengthen(left, original_len + tail_frames);
+    lengthen(right, original_len + tail_frames);
     let mut left_line = vec![0.0; maximum_delay + 1];
     let mut right_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;

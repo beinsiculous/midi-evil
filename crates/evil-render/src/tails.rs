@@ -5,45 +5,92 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use evil_beats::DrumKit;
 use evil_project::{Instrument, Project};
+use evil_synth::{Patch, SEND_COUNT};
 
 use crate::sources::{SourceKind, built_in_kit, is_built_in};
 
-/// Each built-in sound's tail found so far, by its kind and name; `None` for a name that is no
-/// built-in sound.
-type FoundTails = HashMap<(SourceKind, String), Option<f64>>;
+/// What a sound costs a render that plays it, beside its notes: what a front end that cannot open
+/// the sound's file must be told of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoundCosts {
+    /// The channels a track of it is held in until it is mixed.
+    pub channels: u8,
+    /// The most a track of it is held past its last note, in seconds.
+    pub held_tail_seconds: f64,
+    /// How much longer than that it rings while it is mixed, in seconds: its delay.
+    pub ring_seconds: f64,
+    /// Whether the sound itself feeds each send, whatever its channel's sends are set to.
+    pub feeds_sends: [bool; SEND_COUNT],
+}
 
-/// The tail of a built-in sound named `reference` of `kind`, in seconds; `None` when the
-/// reference names a file, or a built-in sound that does not exist, which its render refuses.
-/// Each built-in's tail is found the first time it is asked and kept: finding a kit's builds its
-/// every pad, far too much to do again each time a front end judges a render.
+impl SoundCosts {
+    pub fn of_patch(patch: &Patch) -> Self {
+        let held_tail_seconds = patch.held_tail_seconds();
+        Self {
+            channels: if patch.has_stereo_sample() { 2 } else { 1 },
+            held_tail_seconds,
+            ring_seconds: patch.tail_seconds() - held_tail_seconds,
+            feeds_sends: patch.performance_send_deltas().map(|delta| delta > 0.0),
+        }
+    }
+
+    pub fn of_kit(kit: &DrumKit) -> Self {
+        Self {
+            channels: 2,
+            held_tail_seconds: kit.tail_seconds(),
+            ring_seconds: 0.0,
+            feeds_sends: [false; SEND_COUNT],
+        }
+    }
+
+    /// The most a render of the sound allocates past its last note, in seconds.
+    pub fn tail_seconds(&self) -> f64 {
+        self.held_tail_seconds + self.ring_seconds
+    }
+}
+
+/// Each built-in sound's costs found so far, by its kind and name; `None` for a name that is no
+/// built-in sound.
+type FoundCosts = HashMap<(SourceKind, String), Option<SoundCosts>>;
+
+/// The tail of a built-in sound, as `built_in_sound_costs` finds it.
 pub fn built_in_tail_seconds(kind: SourceKind, reference: &str) -> Option<f64> {
+    built_in_sound_costs(kind, reference).map(|costs| costs.tail_seconds())
+}
+
+/// The costs of a built-in sound named `reference` of `kind`; `None` when the reference names a
+/// file, or a built-in sound that does not exist, which its render refuses. Each built-in's are
+/// found the first time they are asked and kept: finding a kit's builds its every pad, far too
+/// much to do again each time a front end judges a render.
+pub fn built_in_sound_costs(kind: SourceKind, reference: &str) -> Option<SoundCosts> {
     if !is_built_in(kind, reference) {
         return None;
     }
-    static FOUND: OnceLock<Mutex<FoundTails>> = OnceLock::new();
+    static FOUND: OnceLock<Mutex<FoundCosts>> = OnceLock::new();
     let found = FOUND.get_or_init(Mutex::default);
     let key = (kind, reference.to_owned());
-    if let Some(tail) = found.lock().ok()?.get(&key) {
-        return *tail;
+    if let Some(costs) = found.lock().ok()?.get(&key) {
+        return *costs;
     }
-    let tail = built_in_tail_found(kind, reference);
-    found.lock().ok()?.insert(key, tail);
-    tail
+    let costs = built_in_costs_found(kind, reference);
+    found.lock().ok()?.insert(key, costs);
+    costs
 }
 
-/// A built-in sound's tail, found by making the sound.
-fn built_in_tail_found(kind: SourceKind, reference: &str) -> Option<f64> {
+/// A built-in sound's costs, found by making the sound.
+fn built_in_costs_found(kind: SourceKind, reference: &str) -> Option<SoundCosts> {
     match kind {
         SourceKind::Patch => evil_synth::preset(reference)
             .ok()
-            .map(|patch| patch.tail_seconds()),
+            .map(|patch| SoundCosts::of_patch(&patch)),
         SourceKind::Kit => {
             #[cfg(test)]
             KITS_BUILT.with(|built| built.set(built.get() + 1));
             built_in_kit(reference)
                 .and_then(|built_in| built_in().ok())
-                .map(|kit| kit.tail_seconds())
+                .map(|kit| SoundCosts::of_kit(&kit))
         }
     }
 }
@@ -81,10 +128,10 @@ pub fn send_tail_seconds(project: &Project) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use evil_beats::{DrumFilter, DrumKit, DrumPad, KitPad};
+    use evil_beats::{DrumFilter, DrumPad, KitPad};
     use evil_project::{Note, Track};
     use evil_synth::{
-        Bitcrush, Delay, InsertEffect, Patch, PerformanceDestination, PerformancePatchbay,
+        Bitcrush, Delay, InsertEffect, PerformanceDestination, PerformancePatchbay,
         PerformanceRoute, PerformanceSource, Reverb,
     };
 
@@ -234,6 +281,34 @@ mod tests {
         }
         assert_eq!(KITS_BUILT.with(std::cell::Cell::get), built);
         assert!(first.is_some_and(|tail| tail > 0.0));
+    }
+
+    #[test]
+    fn a_patch_s_costs_part_its_release_from_its_ring_and_tell_its_channels_and_sends() {
+        let ringing = SoundCosts::of_patch(&minute_delay());
+        assert!(ringing.held_tail_seconds < 1.0, "{ringing:?}");
+        assert!(ringing.ring_seconds >= 60.0, "{ringing:?}");
+        assert_eq!(ringing.tail_seconds(), minute_delay().tail_seconds());
+
+        let mut routed = routed_release();
+        assert!(SoundCosts::of_patch(&routed).held_tail_seconds > 2.0);
+        assert_eq!(
+            SoundCosts::of_patch(&routed).feeds_sends,
+            [false; SEND_COUNT]
+        );
+        routed.performance.as_mut().unwrap().routes[0].destination = PerformanceDestination::Send2;
+        assert_eq!(SoundCosts::of_patch(&routed).feeds_sends, [false, true]);
+
+        let mut stereo = evil_synth::preset("lead").unwrap();
+        assert_eq!(SoundCosts::of_patch(&stereo).channels, 1);
+        stereo.oscillators[0].sample = Some(evil_synth::SampleOscillator::new_stereo(
+            vec![0.5; 64],
+            vec![0.25; 64],
+            48_000,
+        ));
+        stereo.oscillators[0].waveform = evil_synth::Waveform::Sample;
+        assert_eq!(SoundCosts::of_patch(&stereo).channels, 2);
+        assert_eq!(SoundCosts::of_kit(&filtered_kit()).channels, 2);
     }
 
     #[test]

@@ -19,10 +19,9 @@ use super::work::{
     tempo_steps, tempo_work,
 };
 use super::{
-    EACH_TRACK_MEBIBYTES_A_MINUTE, Judged, KIT_TRACK_MEBIBYTES, KIT_TRACK_MEBIBYTES_A_MINUTE,
-    LONGEST_TRACK_MEBIBYTES_A_MINUTE, MEASURED_SAMPLE_RATE, REQUEST_TIMES_OVER, SoundFiles,
-    WAV_BYTES_MEBIBYTES_A_MINUTE, controller_index_mebibytes, expanded_event_mebibytes,
-    plays_a_kit, uses_voice_controller_index, voice_controller_count,
+    Judged, JudgedChannel, MEASURED_SAMPLE_RATE, REQUEST_TIMES_OVER, SoundFiles,
+    controller_index_mebibytes, expanded_event_mebibytes, uses_voice_controller_index,
+    voice_controller_count,
 };
 use crate::render_elsewhere::ZipBatch;
 
@@ -38,10 +37,6 @@ const ZIP_LIMIT_ENTRIES: u64 = 5_000;
 /// The most an entry's render is estimated to cost the worker, in mebibytes: under the WAV's
 /// bound, since one browser keeps its copy of a WAV let go as the zip's worker begins.
 const ZIP_ENTRY_MEBIBYTES: f64 = 768.0;
-
-/// What the zip's worker holds apart from any entry, in mebibytes: a batch of a mebibyte or two
-/// is under the module's own base.
-const ZIP_WORKER_BASE_MEBIBYTES: f64 = 2.0;
 
 /// A minute of sixteen-bit stereo at the rate the estimate's minutes are scaled to.
 const WAV_BYTES_A_MINUTE: f64 = MEASURED_SAMPLE_RATE * 4.0 * 60.0;
@@ -170,8 +165,8 @@ impl ZipEstimate {
         for (track_index, track) in candidates {
             let estimated = !(broken.muted_tracks_left_out && track.muted);
             let uses_controller_index = uses_voice_controller_index(project, track);
-            let kit = plays_a_kit(project, track);
-            let tail = song.tail(track) + song.send_tail;
+            let channel = song.channel(track);
+            let tail = channel.mixed_tail + song.send_tail;
             let archived_tail = if broken.archive_without_tails {
                 0.0
             } else {
@@ -231,12 +226,11 @@ impl ZipEstimate {
                     estimate.count(name_bytes, bytes, events, &mut all_events);
                     if estimated {
                         estimate.charge(
-                            &timing,
-                            0,
-                            (bound_tick, tail),
+                            &song,
+                            channel,
+                            (0.0, timing.minutes_to(bound_tick)),
                             events,
                             voice_controllers,
-                            kit,
                         );
                     }
                 }
@@ -268,12 +262,14 @@ impl ZipEstimate {
                         estimate.count(name_bytes, bytes, facts.events, &mut all_events);
                         if estimated {
                             estimate.charge(
-                                &timing,
-                                part.start_tick,
-                                (facts.bound_tick, tail),
+                                &song,
+                                channel,
+                                (
+                                    timing.minutes_to(part.start_tick),
+                                    timing.minutes_to(facts.bound_tick),
+                                ),
                                 facts.events,
                                 facts.voice_controllers,
-                                kit,
                             );
                         }
                     }
@@ -308,30 +304,20 @@ impl ZipEstimate {
         *all_events = all_events.saturating_add(events);
     }
 
-    /// Charges the worker for an entry rendered alone from the song's start to `bound_tick` and
-    /// its tail of `tail` minutes past it, laying out `events`, keeping the sound from
-    /// `kept_from_tick`: the WAV's terms, one track the longest and the only one, no silence past
-    /// it, a kit's own cost when it plays one, and the events'.
+    /// Charges the worker for an entry of one track costing `channel`, rendered alone from the
+    /// song's start to `bound_minutes`, where its notes end at the latest, and through its tail,
+    /// laying out `events`, and made a WAV of from `kept_from_minutes`.
     fn charge(
         &mut self,
-        timing: &PreparedTiming,
-        kept_from_tick: u64,
-        (bound_tick, tail): (u64, f64),
+        song: &Judged,
+        channel: JudgedChannel,
+        (kept_from_minutes, bound_minutes): (f64, f64),
         events: u64,
         voice_controllers: u64,
-        kit: bool,
     ) {
-        let length = timing.minutes_to(bound_tick) + tail;
-        let kept = (length - timing.minutes_to(kept_from_tick)).max(0.0);
-        let kit_mebibytes = if kit {
-            KIT_TRACK_MEBIBYTES_A_MINUTE * length + KIT_TRACK_MEBIBYTES
-        } else {
-            0.0
-        };
-        let mebibytes = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * length
-            + kit_mebibytes
-            + WAV_BYTES_MEBIBYTES_A_MINUTE * kept
-            + ZIP_WORKER_BASE_MEBIBYTES
+        let mut memory = song.memory(std::iter::once((channel, bound_minutes)));
+        memory.wav_minutes = (memory.sound_minutes() - kept_from_minutes).max(0.0);
+        let mebibytes = memory.mebibytes()
             + controller_index_mebibytes(voice_controllers)
             + expanded_event_mebibytes(events);
         self.costliest_entry_mebibytes = self.costliest_entry_mebibytes.max(mebibytes);
@@ -661,29 +647,24 @@ mod tests {
         let bound = 960 + 480 + 57_600;
         // Each entry runs on to its sound's tail, and lays out its notes.
         let length = minutes(bound) + lead_tail();
-        let expected = (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * length
-            + WAV_BYTES_MEBIBYTES_A_MINUTE * (length - minutes(960))
-            + ZIP_WORKER_BASE_MEBIBYTES
-            + expanded_event_mebibytes(2);
+        // Either is under the kept voices' charge of 132 and the track once more.
+        let expected =
+            (2.0 + 2.0 / 64.0) * 12.0 * length + 132.0 + 2.0 + expanded_event_mebibytes(2);
         assert!(
             (parts.costliest_entry_mebibytes - expected).abs() < 1e-9,
             "{} {expected}",
             parts.costliest_entry_mebibytes
         );
         let stems = estimate(&project, ZipBatch::Stems);
-        let expected = (LONGEST_TRACK_MEBIBYTES_A_MINUTE
-            + EACH_TRACK_MEBIBYTES_A_MINUTE
-            + WAV_BYTES_MEBIBYTES_A_MINUTE)
-            * length
-            + ZIP_WORKER_BASE_MEBIBYTES
-            + expanded_event_mebibytes(3);
+        let expected =
+            (2.0 + 2.0 / 64.0) * 12.0 * length + 132.0 + 2.0 + expanded_event_mebibytes(3);
         assert!((stems.costliest_entry_mebibytes - expected).abs() < 1e-9);
     }
 
     #[test]
     fn a_kits_stem_is_charged_a_kits_cost_beside_a_synths() {
         let mut project = project();
-        let length = 3 * 60 * 2 * 480;
+        let length = 6 * 60 * 2 * 480;
         add_track(
             &mut project,
             "Lead",
@@ -695,22 +676,19 @@ mod tests {
         let synth = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
         project.instruments[0] = Instrument::drum_kit("Kit", "maxwell");
         let kit = estimate(&project, ZipBatch::Stems).costliest_entry_mebibytes;
-        // Each runs on to its own sound's tail.
+        // Each runs on to its own sound's tail, and the synth keeps its one voice besides.
         let kit_tail = tail_of(evil_render::SourceKind::Kit, "maxwell");
-        let longer = (LONGEST_TRACK_MEBIBYTES_A_MINUTE
-            + EACH_TRACK_MEBIBYTES_A_MINUTE
-            + WAV_BYTES_MEBIBYTES_A_MINUTE)
-            * (kit_tail - lead_tail());
-        let expected = longer
-            + KIT_TRACK_MEBIBYTES_A_MINUTE * (minutes(length) + kit_tail)
-            + KIT_TRACK_MEBIBYTES;
+        let meter = 2.0 / 64.0;
+        let expected = 12.0
+            * ((6.0 + meter) * (minutes(length) + kit_tail)
+                - (6.0 + meter) * (minutes(length) + lead_tail()));
         assert!((kit - synth - expected).abs() < 1e-9, "{kit} {synth}");
     }
 
     #[test]
-    fn a_stem_is_refused_from_about_seven_minutes_of_its_track_muted_or_not() {
+    fn a_stem_is_refused_from_about_eleven_minutes_of_its_track_muted_or_not() {
         for muted in [false, true] {
-            for (minutes_long, fits) in [(7, true), (8, false)] {
+            for (minutes_long, fits) in [(10, true), (12, false)] {
                 let mut project = project();
                 add_track(
                     &mut project,
@@ -746,7 +724,7 @@ mod tests {
             &mut project,
             "Long",
             Track {
-                notes: vec![note(0, 7 * 60 * 2 * 480)],
+                notes: vec![note(0, 10 * 60 * 2 * 480)],
                 ..Track::default()
             },
         );
@@ -1119,7 +1097,7 @@ mod tests {
             "Long",
             Track {
                 muted: true,
-                notes: vec![note(0, 10 * 60 * 2 * 480)],
+                notes: vec![note(0, 13 * 60 * 2 * 480)],
                 ..Track::default()
             },
         );
@@ -1312,8 +1290,15 @@ mod tests {
     struct LoadedTail(f64);
 
     impl SoundFiles for LoadedTail {
-        fn tail_seconds(&self, _kind: evil_render::SourceKind, _reference: &str) -> Option<f64> {
-            Some(self.0)
+        fn sound_costs(
+            &self,
+            _kind: evil_render::SourceKind,
+            _reference: &str,
+        ) -> Option<evil_render::SoundCosts> {
+            Some(evil_render::SoundCosts {
+                held_tail_seconds: self.0,
+                ..crate::platform::NO_COSTS
+            })
         }
     }
 

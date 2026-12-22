@@ -62,6 +62,7 @@ pub fn render_kit_with_cancellation(
     let mut buses = BusMixer::new(kit.buses);
 
     let mut scheduled: Vec<(usize, usize, PlaybackVoice)> = Vec::with_capacity(hits.len());
+    let mut last_end_seconds = 0.0_f64;
     for (index, hit) in hits.iter().enumerate() {
         cancellation.check()?;
         if hit.pad_index >= PAD_COUNT {
@@ -89,13 +90,23 @@ pub fn render_kit_with_cancellation(
         if hit.start_seconds + duration > crate::MAX_RENDER_SECONDS {
             return Err(Error::RenderTooLong);
         }
+        last_end_seconds = last_end_seconds.max(hit.start_seconds + duration);
         let start_frame = (hit.start_seconds * f64::from(sample_rate)).round() as usize;
         scheduled.push((start_frame, index, voice));
     }
     scheduled.sort_by_key(|(start, index, _)| (*start, *index));
 
-    let mut left = Vec::new();
-    let mut right = Vec::new();
+    // Room for every hit's end and the bus filters' longest ring, so the frames pushed one at a
+    // time below never double the buffers.
+    let ring_seconds = if kit.buses.iter().any(|bus| bus.filter.is_some()) {
+        f64::from(MAX_BUS_TAIL_SECONDS)
+    } else {
+        0.0
+    };
+    let expected_frames =
+        ((last_end_seconds + ring_seconds) * f64::from(sample_rate)).ceil() as usize + 2;
+    let mut left = Vec::with_capacity(expected_frames);
+    let mut right = Vec::with_capacity(expected_frames);
     let mut active: Vec<PlaybackVoice> = Vec::with_capacity(VOICE_LIMIT);
     let mut scheduled = scheduled.into_iter().peekable();
     let mut processed_frames = 0_usize;

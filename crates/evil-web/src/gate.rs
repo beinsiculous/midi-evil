@@ -186,7 +186,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 28] = [
+const FIXTURES: [(&str, &str); 26] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -206,10 +206,6 @@ const FIXTURES: [(&str, &str); 28] = [
     (
         "chords-at-the-limit",
         include_str!("../../../coordination/web/probes/fixtures/chords-at-the-limit.evil"),
-    ),
-    (
-        "chords-at-the-wav-limit",
-        include_str!("../../../coordination/web/probes/fixtures/chords-at-the-wav-limit.evil"),
     ),
     (
         "chords-over-the-limit",
@@ -250,10 +246,6 @@ const FIXTURES: [(&str, &str); 28] = [
     (
         "one-track-at-the-limit",
         include_str!("../../../coordination/web/probes/fixtures/one-track-at-the-limit.evil"),
-    ),
-    (
-        "one-track-at-the-wav-limit",
-        include_str!("../../../coordination/web/probes/fixtures/one-track-at-the-wav-limit.evil"),
     ),
     (
         "pad-and-ten-parts",
@@ -1062,11 +1054,10 @@ fn generated(name: &str) -> Result<String, JsValue> {
             name,
             &[
                 ZipTrack::sounding(TICKS_A_MINUTE / 4),
-                // Eight minutes over a stem's bound; a part's, of a cheaper render, is passed only
-                // past ten.
-                ZipTrack::sounding(8 * TICKS_A_MINUTE)
+                // Thirteen minutes, over an entry's bound, and a short part that ends past it too.
+                ZipTrack::sounding(13 * TICKS_A_MINUTE)
                     .muted()
-                    .with_part_at(11 * TICKS_A_MINUTE),
+                    .with_part_at(13 * TICKS_A_MINUTE),
             ],
         ),
         // Long enough to stop, or to open a second page beside, and small enough that its zip and
@@ -1082,7 +1073,7 @@ fn generated(name: &str) -> Result<String, JsValue> {
             name,
             &[
                 ZipTrack::sounding(TICKS_A_MINUTE / 4),
-                ZipTrack::sounding(8 * TICKS_A_MINUTE).muted(),
+                ZipTrack::sounding(13 * TICKS_A_MINUTE).muted(),
             ],
         ),
         // Every note in a part, none direct.
@@ -1286,7 +1277,7 @@ fn zip_project(
     Ok(project)
 }
 
-/// A one-beat part at the song's start whose one note lasts eight minutes, past the worker's bound
+/// A one-beat part at the song's start whose one note lasts thirteen minutes, past the worker's bound
 /// for a part, beside a short sounding track.
 fn long_note_in_a_short_part(name: &str) -> Result<evil_project::Project, evil_project::Error> {
     let mut project = zip_project(name, &[ZipTrack::sounding(480)])?;
@@ -1297,7 +1288,7 @@ fn long_note_in_a_short_part(name: &str) -> Result<evil_project::Project, evil_p
             pitch: 60,
             velocity: 100,
             start_tick: 0,
-            duration_ticks: 8 * TICKS_A_MINUTE,
+            duration_ticks: 13 * TICKS_A_MINUTE,
         }],
         ..evil_project::Pattern::default()
     })?;
@@ -1379,14 +1370,14 @@ fn many_entries(name: &str) -> Result<evil_project::Project, evil_project::Error
         padding_notes =
             (padding_notes as f64 * NEAR_THE_OPEN_LIMIT_BYTES as f64 / saved_bytes) as u64;
     }
-    // The part's estimate, as platform/zip.rs makes it: 106.2 MiB a minute to its bound, two
-    // more, and four and a half times the request, which is the project as the application
-    // sends it.
+    // The part's estimate, as platform/memory.rs makes it: 60.75 MiB a minute to its bound, two
+    // more and sixteen for its voices, and four and a half times the request, which is the
+    // project as the application sends it.
     let request_mebibytes = serde_json::to_string(&project)
         .map(|text| text.len())
         .unwrap_or(NEAR_THE_OPEN_LIMIT_BYTES) as f64
         / 1_048_576.0;
-    let minutes = (768.0 - 3.0 - 2.0 - 4.5 * request_mebibytes) / 106.2;
+    let minutes = (768.0 - 3.0 - 2.0 - 16.0 - 4.5 * request_mebibytes) / 60.75;
     let bound_ticks = (minutes * TICKS_A_MINUTE as f64) as u64;
     // The last part repeats the beat to its bound, the beat's note a beat past its end: a synth
     // note lasts at most a minute.

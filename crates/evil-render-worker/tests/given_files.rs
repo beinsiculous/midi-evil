@@ -4,7 +4,7 @@
 //! refused by its place before anything parses it.
 
 use evil_project::Project;
-use evil_render::{MemorySources, SourceKind};
+use evil_render::{MemorySources, SoundCosts, SourceKind};
 use evil_render_worker::wire::{
     self, Answer, AnswerBuffers, AnswerForm, Failure, FailureStage, GivenFile, Inspection, Request,
 };
@@ -83,7 +83,12 @@ fn an_inspections_request_and_its_answers_round_trip() {
         midi_program: Some(81),
         send_gains: [0.25, 0.5],
         crc: 0xDEAD_BEEF,
-        tail_seconds: 1.25,
+        costs: SoundCosts {
+            channels: 1,
+            held_tail_seconds: 1.25,
+            ring_seconds: 30.0,
+            feeds_sends: [false, true],
+        },
     };
     assert_eq!(
         answer_round_trip(Answer::Inspected(inspection.clone())),
@@ -94,7 +99,12 @@ fn an_inspections_request_and_its_answers_round_trip() {
         midi_program: None,
         send_gains: [0.0, 0.0],
         crc: 7,
-        tail_seconds: 0.0,
+        costs: SoundCosts {
+            channels: 2,
+            held_tail_seconds: 0.0,
+            ring_seconds: 0.0,
+            feeds_sends: [false; 2],
+        },
     };
     assert_eq!(
         answer_round_trip(Answer::Inspected(no_program.clone())),
@@ -182,7 +192,7 @@ fn a_patch_and_a_kit_are_inspected_as_their_loaders_read_them() {
     assert_eq!(inspection.name, patch.name);
     assert_eq!(inspection.midi_program, patch.midi_program);
     assert_eq!(inspection.send_gains, patch.send_gains);
-    assert_eq!(inspection.tail_seconds, patch.tail_seconds());
+    assert_eq!(inspection.costs, SoundCosts::of_patch(&patch));
     let given = GivenFile::new(SourceKind::Patch, "lead.json", LEAD.to_vec());
     assert_eq!(inspection.crc, given.crc);
     let Answer::Inspected(kit) = inspected(SourceKind::Kit, DRUMS) else {
@@ -192,7 +202,7 @@ fn a_patch_and_a_kit_are_inspected_as_their_loaders_read_them() {
     kits.insert(SourceKind::Kit, "drums.evilkit", DRUMS);
     let loaded_kit = evil_render::load_drum_kit("drums.evilkit", &kits).unwrap();
     assert_eq!(kit.name, loaded_kit.name);
-    assert_eq!(kit.tail_seconds, loaded_kit.tail_seconds());
+    assert_eq!(kit.costs, SoundCosts::of_kit(&loaded_kit));
     assert_eq!(kit.midi_program, None);
 }
 

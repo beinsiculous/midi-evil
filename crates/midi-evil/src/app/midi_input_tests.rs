@@ -191,7 +191,7 @@ fn record_over_the_limit_goes_on_by_its_own_clock_and_says_why_there_is_no_sound
     let mut harness = browser_reading(over_the_limit(), &midi);
     let output = harness.play_on_a_scripted_output();
     // A take repeats its section; this one is the whole song and a bar more.
-    harness.app.transport.set_bars(1, 182, 1_920);
+    harness.app.transport.set_bars(1, 212, 1_920);
     choose_by_keys(&mut harness, "Keys");
     let pressed = spoken_click(&mut harness, "Record");
     assert_eq!(
@@ -382,7 +382,7 @@ fn expect_a_note_in_the_take(harness: &mut Harness, midi: &ScriptedMidi) {
 fn a_take_over_the_limit(midi: &ScriptedMidi) -> Harness {
     let mut harness = browser_reading(over_the_limit(), midi);
     harness.play_on_a_scripted_output();
-    harness.app.transport.set_bars(1, 182, 1_920);
+    harness.app.transport.set_bars(1, 212, 1_920);
     choose_by_keys(&mut harness, "Keys");
     harness.click("Record");
     spoken(&mut harness, vec![]);
@@ -465,7 +465,7 @@ fn record_over_the_limit_stops_the_preview_that_was_playing() {
     spoken(&mut harness, vec![plain(egui::Key::Space)]);
     frames_until_rendered(&mut harness);
     assert!(harness.app.preview.is_some(), "{}", harness.app.status);
-    harness.app.transport.set_bars(1, 182, 1_920);
+    harness.app.transport.set_bars(1, 212, 1_920);
     let pressed = spoken_click(&mut harness, "Record");
     assert_eq!(
         pressed.happened.outcome.as_deref(),

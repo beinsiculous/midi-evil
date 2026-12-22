@@ -14,7 +14,7 @@
 //! at. A zip's bytes never travel at all: the worker writes them to a file of the origin's private
 //! file system the request names, and its answer names their count.
 
-use evil_render::{RenderOutput, SourceKind};
+use evil_render::{RenderOutput, SoundCosts, SourceKind};
 
 use crate::work::INSPECTED_NAME_LIMIT_BYTES;
 pub use crate::zip::DosTime;
@@ -237,14 +237,14 @@ pub enum Answer {
 
 /// What an inspection learned of a picked patch or kit: the name inside it, what assigning a
 /// patch copies to its instrument — none of it for a kit — the CRC-32 of the bytes read, and the
-/// sound's tail: the most its render allocates past the last note, in seconds.
+/// sound's costs, which every estimate of a render that plays it charges.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inspection {
     pub name: String,
     pub midi_program: Option<u8>,
     pub send_gains: [f32; evil_synth::SEND_COUNT],
     pub crc: u32,
-    pub tail_seconds: f64,
+    pub costs: SoundCosts,
 }
 
 /// Why a zip's worker refused its batch.
@@ -911,6 +911,11 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             form.f32(pre_saturator_peak[1]);
             form.count(clipped_frames);
             form.count(channel_meters.len());
+            let blocks: usize = channel_meters
+                .iter()
+                .map(|(_, meter)| meter.meter_blocks.len())
+                .sum();
+            encoded.meter_blocks.reserve_exact(2 * blocks);
             for (channel, meter) in channel_meters {
                 let ChannelMeter {
                     pre_sum_peak,
@@ -1000,7 +1005,7 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
             midi_program,
             send_gains,
             crc,
-            tail_seconds,
+            costs,
         }) => {
             form.text(&name);
             form.u8(u8::from(midi_program.is_some()));
@@ -1009,7 +1014,12 @@ fn encode(answer: Answer, worker_memory_bytes: Option<u64>) -> EncodedAnswer {
                 form.f32(send);
             }
             form.u32(crc);
-            form.f64(tail_seconds);
+            form.u8(costs.channels);
+            form.f64(costs.held_tail_seconds);
+            form.f64(costs.ring_seconds);
+            for fed in costs.feeds_sends {
+                form.u8(u8::from(fed));
+            }
         }
         Answer::FileChanged { place } => form.count(place),
         Answer::Failed(Failure {
@@ -1215,7 +1225,18 @@ pub fn decode_answer(form: &[u8], buffers: AnswerBuffers) -> Result<DecodedAnswe
                 midi_program: has_program.then_some(program),
                 send_gains,
                 crc: reader.u32()?,
-                tail_seconds: reader.f64()?,
+                costs: SoundCosts {
+                    channels: reader.u8()?,
+                    held_tail_seconds: reader.f64()?,
+                    ring_seconds: reader.f64()?,
+                    feeds_sends: {
+                        let mut feeds_sends = [false; evil_synth::SEND_COUNT];
+                        for fed in &mut feeds_sends {
+                            *fed = reader.flag()?;
+                        }
+                        feeds_sends
+                    },
+                },
             })
         }
         FILE_CHANGED_ANSWER => AnswerForm::FileChanged {

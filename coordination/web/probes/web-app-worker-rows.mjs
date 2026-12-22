@@ -208,7 +208,7 @@ async function failsThenPlays(probe, label, text, milliseconds = RENDER_DEADLINE
 
 export const WORKER_ROWS = {
   "long-at-the-limit": {
-    title: "a long single track at the maximum — thirteen and a half minutes, which the track-minute rule refused: from Play to the first sound no frame is over the bound, the transport never reads playing before the sound is heard; the wall time and the worker's memory are printed",
+    title: "a long single track at the maximum — sixteen and a half minutes, which the track-minute rule refused: from Play to the first sound no frame is over the bound, the transport never reads playing before the sound is heard; the wall time and the worker's memory are printed",
     fixture: "one-track-at-the-limit",
     deadlineSeconds: 240,
     async run(probe) {
@@ -217,7 +217,7 @@ export const WORKER_ROWS = {
       probe.check(played.longest <= FRAME_BOUND_MILLISECONDS, `a frame from Play to the first sound took ${Math.round(played.longest)} ms`);
       expectNotPlayingBeforeHeard(probe, played, "the long track");
       const { workerMemory } = await published(probe);
-      probe.log(`    MEASURED: the long track heard ${((played.heardAt - played.playedAt) / 1000).toFixed(2)} s after Play; the worker's memory ${mebibytes(workerMemory)} MiB against an estimate of 1013.3 MiB with its request`);
+      probe.log(`    MEASURED: the long track heard ${((played.heardAt - played.playedAt) / 1000).toFixed(2)} s after Play; the worker's memory ${mebibytes(workerMemory)} MiB against an estimate of 1020.8 MiB with its request`);
       const said = (await probe.read()).writes.map(plain);
       probe.check(!said.some((write) => write.includes("Too much to play")), `the long track was refused: ${JSON.stringify(said)}`);
       await stopAndSilence(probe, "Space, to stop the long track");

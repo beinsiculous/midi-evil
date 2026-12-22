@@ -217,9 +217,9 @@ pub(super) fn lines(tracks: usize, beats: u64) -> Project {
     project
 }
 
-/// Eight tracks of six minutes: a little more than the browser's worker is estimated to hold.
+/// Eight tracks of seven minutes: a little more than the browser's worker is estimated to hold.
 pub(super) fn over_the_limit() -> Project {
-    lines(8, 6 * 120)
+    lines(8, 7 * 120)
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn in_the_browser_a_preview_over_the_limit_is_refused_aloud_and_nothing_renders(
 
     // The limit itself plays: Space begins its render, through workers a test plays the page's
     // part for, so nothing of it is rendered here.
-    let at_the_limit = lines(8, 5 * 120);
+    let at_the_limit = lines(8, 6 * 120);
     let (mut harness, workers, _output) = super::render_elsewhere_tests::elsewhere(at_the_limit);
     let frame = spoken(&mut harness, vec![plain(egui::Key::Space)]);
     assert_eq!(

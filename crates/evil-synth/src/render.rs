@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use crate::buffer::lengthen;
 use crate::delay::{apply_delay_with_cancellation, tempo_bpm_at};
 use crate::insert_automation::{
     apply_delay_automation_with_cancellation, apply_waveshaper_automation_with_cancellation,
@@ -358,10 +359,21 @@ impl RenderBuffers {
 
     fn resize(&mut self, len: usize) {
         match self {
-            Self::Mono(samples) => samples.resize(len, 0.0),
+            Self::Mono(samples) => lengthen(samples, len),
             Self::Stereo { left, right } => {
-                left.resize(len, 0.0);
-                right.resize(len, 0.0);
+                lengthen(left, len);
+                lengthen(right, len);
+            }
+        }
+    }
+
+    /// Room for `len` frames at once, so growing to them note by note copies nothing.
+    fn reserve(&mut self, len: usize) {
+        match self {
+            Self::Mono(samples) => samples.reserve_exact(len),
+            Self::Stereo { left, right } => {
+                left.reserve_exact(len);
+                right.reserve_exact(len);
             }
         }
     }
@@ -432,7 +444,7 @@ fn kept_voices_limit_bytes() -> usize {
 }
 
 /// The most voices a track's render looks up: past it, every note renders its own voice.
-const KEPT_VOICES_LIMIT: usize = 128;
+pub const KEPT_VOICES_LIMIT: usize = 128;
 
 /// What a voice is kept by: its pitch, its frames rendered and gated, its length and velocity.
 type VoiceKey = (u8, u32, u32, u32, u8);
@@ -699,6 +711,18 @@ fn render_notes_channels_keeping_within<const STEREO: bool>(
             .all(|oscillator| !matches!(oscillator.waveform, Waveform::Noise));
     let mut kept = KeptVoices::within(kept_limit_bytes);
     let mut buffers = RenderBuffers::new(STEREO);
+    // To the last note's release, up to the first note the loop refuses. A voice counts its own
+    // frames from a shorter float, so one may still pass this by a few and lengthen the buffers.
+    let last_end_seconds = notes
+        .iter()
+        .enumerate()
+        .map_while(|(index, note)| validate_note(note, index).ok().map(|()| note))
+        .map(|note| note.start_seconds + note.duration_seconds)
+        .fold(0.0, f64::max);
+    if !notes.is_empty() {
+        let seconds = last_end_seconds + f64::from(patch.envelope.release_seconds);
+        buffers.reserve((seconds * f64::from(sample_rate)).round() as usize + 1);
+    }
     for (index, note) in notes.iter().enumerate() {
         cancellation.check()?;
         validate_note(note, index)?;

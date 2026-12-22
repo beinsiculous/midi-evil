@@ -7,7 +7,7 @@
 
 use evil_project::{Part, Pattern, Project, Track};
 
-use super::voice_controller_count;
+use super::{automates_a_send, voice_controller_count};
 
 /// The most events a browser render or export may lay out, counted as above, judged before any
 /// walk of the project and before anything is gathered for it. The costliest shape to lay out on
@@ -126,6 +126,7 @@ pub(super) struct PatternFacts {
     pub(super) events: u64,
     pub(super) voice_controllers: u64,
     pub(super) longest_note_ticks: u64,
+    pub(super) automates_a_send: bool,
     /// Note starts within the pattern's length in order, with the latest end of the notes up to
     /// and including each and of those from each on.
     starts: Vec<u64>,
@@ -174,6 +175,7 @@ impl PatternFacts {
                 .map(|note| note.duration_ticks)
                 .max()
                 .unwrap_or(0),
+            automates_a_send: automates_a_send(read.mixer_automation),
             starts: inside.iter().map(|(start, _)| *start).collect(),
             latest_end_up_to,
             latest_end_from,
@@ -244,6 +246,7 @@ fn part_length_before(part: &Part, end_tick: Option<u64>) -> u64 {
 struct ReadEvents<'a> {
     notes: &'a [evil_project::Note],
     controllers: &'a [evil_project::ControllerEvent],
+    mixer_automation: &'a [evil_project::MixerAutomationEvent],
 }
 
 fn read_events(pattern: &Pattern) -> ReadEvents<'_> {
@@ -252,6 +255,7 @@ fn read_events(pattern: &Pattern) -> ReadEvents<'_> {
     ReadEvents {
         notes: &pattern.notes,
         controllers: &pattern.controllers,
+        mixer_automation: &pattern.mixer_automation,
     }
 }
 

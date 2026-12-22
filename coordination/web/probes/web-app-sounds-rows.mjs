@@ -25,6 +25,7 @@ import {
   expectSilence, firstSoundSince, FRAME_BOUND_MILLISECONDS, longestFrame, readTransport, setTransportBox,
 } from "./web-app-playing-rows.mjs";
 import { enterTheEditor, plain } from "./web-app-rows.mjs";
+import { soundMebibytes } from "./web-app-estimate.mjs";
 import { browserResidentKibibytes } from "./web-app-worker-rows.mjs";
 import {
   expectRefusedBeforeAPlace, readZip, untilWaitedFor, wavProblem, zipByDownload, zipCommand, zipSentence,
@@ -42,10 +43,12 @@ const MUTED_PATCH_EXPORT = join(repository, "wasm-tests", "fixtures", "expected"
 const LOADED_LIMIT_BYTES = 64 * 1048576;
 const LOADED_PICK_LIMIT = 64;
 const HEARD_MILLISECONDS = 60000;
-// The most long-release tracks the estimate admits render for about two minutes in Firefox
-// before a sound, and so may any song the estimate admits near its bound or the laid-out work's
+// The most long-release tracks the estimate admits render for about three minutes in
+// Firefox before a sound, and so may any song the estimate admits near its bound or the laid-out work's
 // ceiling: those rows are about the bound, which holds, not the render's speed.
-const LONG_RELEASE_HEARD_MILLISECONDS = 180000;
+const LONG_RELEASE_HEARD_MILLISECONDS = 360000;
+// The tracks of a long delay it admits are over three hundred, each rendered and rung by itself.
+const LONG_DELAY_HEARD_MILLISECONDS = 450000;
 
 // The sentences crates/midi-evil/src/speech/sounds.rs says, and a render's failure before them.
 const COULD_NOT_RENDER = "Could not render audio: ";
@@ -308,11 +311,6 @@ const GROWTH_BOUND_MEBIBYTES = 1024;
 // crates/midi-evil/src/platform.rs holds them.
 const WORKER_BOUND_MEBIBYTES = 1024;
 const REQUEST_TIMES_OVER = 4.5;
-const SYNTH_MEBIBYTES_A_MINUTE = 75;
-const LONGEST_TRACK_MEBIBYTES_A_MINUTE = 59.5;
-const EACH_TRACK_MEBIBYTES_A_MINUTE = 15.5;
-const KIT_MEBIBYTES_A_MINUTE = 17;
-const KIT_TRACK_MEBIBYTES = 4.5;
 // Each laid-out event, as crates/midi-evil/src/platform.rs charges it.
 const EXPANDED_EVENT_MEBIBYTES = 387 / 5_000_000;
 // drums.evilkit's tail as `DrumKit::tail_seconds` finds it, which the inspection carries to the
@@ -432,7 +430,7 @@ function aTrackAfterTheSection() {
 }
 
 // What the estimate charges a Play of `kitSong`'s `beats` given its kit of `kitBytes`, in
-// mebibytes: the track's minutes to its last hit's end at a synth's cost and a kit's beside it,
+// mebibytes: the track's minutes to its last hit's end, in a kit's two channels,
 // and the request — the project's text, and the kit posted once and parsed once — at its times
 // over. The project's text is counted as the file is written, which the page's own differs from
 // by a few bytes of every hit at most.
@@ -446,8 +444,8 @@ const LONG_RELEASE_TAIL_SECONDS = 50.000125;
 
 // The lead patch with a stored release of a second that its performance knob, at its stored
 // value, raises by a route to eleven, and a delay that rings a minute; and its tail as
-// `Patch::tail_seconds` finds it: the raised release, the delay's tail and a frame at the lowest
-// rate for each. Should the patch's code change, the row fails at a track more than it admits,
+// `SoundCosts::of_patch` finds it: the raised release a track is held for, and the delay's ring it
+// is only mixed through, with a frame at the lowest rate for each. Should the patch's code change, the row fails at a track more than it admits,
 // the estimate here no longer the page's.
 function routedDelayPatch() {
   const lead = JSON.parse(LEAD.toString("utf8"));
@@ -459,7 +457,7 @@ function routedDelayPatch() {
     delay: { time_seconds: 0.5, feedback: 0.5, mix: 0.3, tail_seconds: 60 },
   }));
 }
-const ROUTED_DELAY_TAIL_SECONDS = 71.00025;
+const ROUTED_TAIL = { heldSeconds: 11.000125, ringSeconds: 60.000125 };
 
 // One track at 48 kHz on `long.json` of 128 one-second notes, each of a pitch and a velocity of
 // its own, `beats` beats apart at 120 beats a minute: every note's voice a buffer of the note and
@@ -486,19 +484,17 @@ const KEPT_VOICES_HEARD_MILLISECONDS = 450000;
 
 // The estimate of `keptVoicesSong` of notes `beats` beats apart, given its patch of
 // `patchBytes`: one track to its last note's end and the patch's tail, the request and the posted
-// patch, and a unit of work a note. The kept voices are not charged: they live while their track
-// renders, before the mix and the output the longest track is charged for.
+// patch, and a unit of work a note; and the voices the track keeps, each a note and the tail.
 function keptVoicesEstimate(song, beats, patchBytes) {
   const minutes = ((KEPT_VOICES - 1) * beats / 2 + 1 + LONG_RELEASE_TAIL_SECONDS) / 60;
-  return (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * minutes
+  const keptMinutes = (KEPT_VOICES * (1 + LONG_RELEASE_TAIL_SECONDS)) / 60;
+  return soundMebibytes([{ heldMinutes: minutes, keptMinutes }])
     + REQUEST_TIMES_OVER * (song.length + 2 * patchBytes) / MEBIBYTE
     + EXPANDED_EVENT_MEBIBYTES * KEPT_VOICES;
 }
 
-// The laid-out work's ceiling, as crates/midi-evil/src/platform/work.rs holds it, and the WAV's
-// bytes a minute, as crates/midi-evil/src/platform.rs charges them.
+// The laid-out work's ceiling, as crates/midi-evil/src/platform/work.rs holds it.
 const RENDER_LIMIT_EVENTS = 4_000_000;
-const WAV_BYTES_MEBIBYTES_A_MINUTE = 31.2;
 // The lead preset's tail as `evil_render::built_in_tail_seconds` finds it. Should the preset
 // change, the work rows' most admitted song is refused, the estimate here no longer the page's.
 const LEAD_TAIL_SECONDS = 0.120125;
@@ -539,10 +535,12 @@ function workEvents({ beats = 0, repeats, direct = 0 }) {
 // estimate here is never over the page's.
 function workEstimate(shape, { wav = false } = {}) {
   const minutes = Math.max(shape.repeats / 480, shape.beats ?? 0) / 120 + LEAD_TAIL_SECONDS / 60;
-  return (LONGEST_TRACK_MEBIBYTES_A_MINUTE + EACH_TRACK_MEBIBYTES_A_MINUTE) * minutes
+  // The longest notes' voices: the song's, of half a second, and the work's, of a tick.
+  const songVoices = Math.min(shape.beats ?? 0, KEPT_VOICES);
+  const keptMinutes = (songVoices * 0.5 + (KEPT_VOICES - songVoices) / 960 + KEPT_VOICES * LEAD_TAIL_SECONDS) / 60;
+  return soundMebibytes([{ heldMinutes: minutes, keptMinutes }], { wavMinutes: wav ? minutes : 0 })
     + REQUEST_TIMES_OVER * workSong("estimated", shape).length / MEBIBYTE
-    + EXPANDED_EVENT_MEBIBYTES * workEvents(shape)
-    + (wav ? WAV_BYTES_MEBIBYTES_A_MINUTE * minutes : 0);
+    + EXPANDED_EVENT_MEBIBYTES * workEvents(shape);
 }
 
 // The most beats of song beside the work's `repeats(beats)` the estimate admits, with a mebibyte
@@ -600,20 +598,20 @@ function longReleaseSong(name, tracks, patch = "long.json") {
 }
 
 // The estimate of a long-release song of `tracks` tracks, as crates/midi-evil/src/platform.rs
-// makes it: every track sounds its note and the patch's tail of `tailSeconds`, the longest
-// charged in full and each besides, the request and the posted patch, and a unit of work a note.
-function longReleaseEstimate(song, tracks, patchBytes, tailSeconds = LONG_RELEASE_TAIL_SECONDS) {
-  const minutes = (1 + tailSeconds) / 60;
-  return LONGEST_TRACK_MEBIBYTES_A_MINUTE * minutes + EACH_TRACK_MEBIBYTES_A_MINUTE * tracks * minutes
+// makes it: every track held for its note and `heldSeconds` of the patch's tail, and mixed one at a
+// time through `ringSeconds` more, the request and the posted patch, and a unit of work a note.
+function longReleaseEstimate(song, tracks, patchBytes, { heldSeconds = LONG_RELEASE_TAIL_SECONDS, ringSeconds = 0 } = {}) {
+  const heldMinutes = (1 + heldSeconds) / 60;
+  return soundMebibytes([{ count: tracks, heldMinutes, keptMinutes: heldMinutes, mixedMinutes: heldMinutes + ringSeconds / 60 }])
     + REQUEST_TIMES_OVER * (song.length + 2 * patchBytes) / MEBIBYTE
     + EXPANDED_EVENT_MEBIBYTES * tracks;
 }
 
-// The most tracks of `longReleaseSong` on a patch of `patchBytes` whose tail is `tailSeconds` that
-// the estimate admits, with a mebibyte to spare.
-function mostLongReleaseTracks(patchBytes, tailSeconds, patch) {
+// The most tracks of `longReleaseSong` on a patch of `patchBytes` of the tail `tail` that the
+// estimate admits, with a mebibyte to spare.
+function mostLongReleaseTracks(patchBytes, tail, patch) {
   let tracks = 1;
-  while (longReleaseEstimate(longReleaseSong("most", tracks + 1, patch), tracks + 1, patchBytes, tailSeconds) <= WORKER_BOUND_MEBIBYTES - 1) tracks += 1;
+  while (longReleaseEstimate(longReleaseSong("most", tracks + 1, patch), tracks + 1, patchBytes, tail) <= WORKER_BOUND_MEBIBYTES - 1) tracks += 1;
   return tracks;
 }
 
@@ -660,7 +658,7 @@ async function heardOrFailed(probe, label, milliseconds) {
 function kitSongEstimate(song, beats, kitBytes) {
   // The track sounds to its last hit's end and on through the kit's tail.
   const minutes = (beats - 0.5) / 120 + DRUMS_TAIL_SECONDS / 60;
-  return (SYNTH_MEBIBYTES_A_MINUTE + KIT_MEBIBYTES_A_MINUTE) * minutes + KIT_TRACK_MEBIBYTES
+  return soundMebibytes([{ channels: 2, heldMinutes: minutes }])
     + REQUEST_TIMES_OVER * (song.length + 2 * kitBytes) / MEBIBYTE
     + EXPANDED_EVENT_MEBIBYTES * beats;
 }
@@ -1342,11 +1340,12 @@ Object.assign(ROWS, {
         const firstPage = after[0].page;
         const lastPage = after.at(-1).page;
         probe.check(lastPage - firstPage < LOADED_LIMIT_BYTES / MEBIBYTE / 2, `the page's memory climbed by ${(lastPage - firstPage).toFixed(1)} MiB from the first Play to the last`);
-        // Firefox collects the Plays' garbage every few Plays, so the browser's resident memory
-        // saws up and down; a copy kept per Play raises its floor, which is judged.
-        const floor = (stretch) => Math.min(...stretch.map(({ resident }) => resident));
-        const climbed = floor(after.slice(-5)) - floor(after.slice(0, 5));
-        probe.check(climbed < 4 * LOADED_LIMIT_BYTES / MEBIBYTE, `the browser's floor climbed by ${climbed} MiB from the first five Plays to the last five`);
+        // A stopped worker's memory is given back some while after its Play, so the browser's
+        // resident memory saws up and down by most of a render. A copy kept per Play makes the last
+        // ten Plays' mean ten copies more than the first ten's; half of that is a climb.
+        const mean = (stretch) => stretch.reduce((sum, { resident }) => sum + resident, 0) / stretch.length;
+        const climbed = Math.round(mean(after.slice(plays / 2)) - mean(after.slice(0, plays / 2)));
+        probe.check(climbed < (plays / 4) * LOADED_LIMIT_BYTES / MEBIBYTE, `the browser's mean climbed by ${climbed} MiB from the first ten Plays to the last ten`);
 
         const over = kitSong("a-bar-more", "large.evilkit", beats + 8);
         await openSaying(probe, made("a-bar-more.evil", over), "Opened a-bar-more.evil, 1 track", "opening a-bar-more.evil");
@@ -1364,14 +1363,14 @@ Object.assign(ROWS, {
     heavy: true,
     title: "Tracks of a one-second note on a loaded patch of fifty seconds' release: a track more than the estimate admits, and five hundred and twelve, refused at Play, no worker, the frame within its bound; the most it admits heard, the worker's peak within the estimate",
     fixture: "missing-patch",
-    deadlineSeconds: 600,
+    deadlineSeconds: 900,
     async run(probe) {
       await expectFixture(probe, "missing-patch", 1);
       const patch = longReleasePatch();
       const longRefused = (tracks) => playRefused(probe, `long-${tracks}.evil`, longReleaseSong(`long-${tracks}`, tracks), tracks, `Play of ${tracks} tracks`);
       await loadAndSay(probe, [made("long.json", patch)], said.loaded(1), "loading long.json");
       await untilNoWorker(probe, "after the load");
-      const tracks = mostLongReleaseTracks(patch.length, LONG_RELEASE_TAIL_SECONDS);
+      const tracks = mostLongReleaseTracks(patch.length);
       // A track more first: uncharged, its tails are about a gibibyte, where five hundred and
       // twelve tracks' would be several. Admitted, it renders: the row ends there.
       if (!(await longRefused(tracks + 1))) return;
@@ -1392,20 +1391,20 @@ Object.assign(ROWS, {
     heavy: true,
     title: "Tracks of a one-second note on a loaded patch whose release a route raises to eleven seconds and whose delay rings a minute: a track more than the estimate admits refused at Play, no worker, the frame within its bound; the most it admits heard, the worker's peak within the estimate",
     fixture: "missing-patch",
-    deadlineSeconds: 600,
+    deadlineSeconds: 900,
     async run(probe) {
       await expectFixture(probe, "missing-patch", 1);
       const patch = routedDelayPatch();
       await loadAndSay(probe, [made("routed.json", patch)], said.loaded(1), "loading routed.json");
       await untilNoWorker(probe, "after the load");
-      const tracks = mostLongReleaseTracks(patch.length, ROUTED_DELAY_TAIL_SECONDS, "routed.json");
+      const tracks = mostLongReleaseTracks(patch.length, ROUTED_TAIL, "routed.json");
       const over = tracks + 1;
       if (!(await playRefused(probe, `routed-${over}.evil`, longReleaseSong(`routed-${over}`, over, "routed.json"), over, `Play of ${over} routed tracks`))) return;
 
       const song = longReleaseSong(`routed-${tracks}`, tracks, "routed.json");
-      const estimate = longReleaseEstimate(song, tracks, patch.length, ROUTED_DELAY_TAIL_SECONDS);
+      const estimate = longReleaseEstimate(song, tracks, patch.length, ROUTED_TAIL);
       await openSaying(probe, made(`routed-${tracks}.evil`, song), `Opened routed-${tracks}.evil, ${tracks} tracks`, `opening routed-${tracks}.evil`);
-      await playUntilHeard(probe, `the ${tracks} routed tracks the estimate admits`, LONG_RELEASE_HEARD_MILLISECONDS);
+      await playUntilHeard(probe, `the ${tracks} routed tracks the estimate admits`, LONG_DELAY_HEARD_MILLISECONDS);
       const played = await memories(probe);
       probe.log(`    MEASURED: ${tracks} routed tracks: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
       probe.check(played.worker <= estimate, `the ${tracks} routed tracks' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);

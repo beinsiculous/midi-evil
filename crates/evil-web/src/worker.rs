@@ -355,7 +355,7 @@ pub(crate) fn inspected(inspection: wire::Inspection) -> Inspected {
         midi_program: inspection.midi_program,
         send_gains: inspection.send_gains,
         crc: inspection.crc,
-        tail_seconds: inspection.tail_seconds,
+        costs: inspection.costs,
     }
 }
 

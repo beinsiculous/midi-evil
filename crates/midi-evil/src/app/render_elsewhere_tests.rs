@@ -846,7 +846,7 @@ fn inspected_sound(crc: u32) -> crate::files_elsewhere::Inspected {
         midi_program: None,
         send_gains: [0.0; evil_synth::SEND_COUNT],
         crc,
-        tail_seconds: 0.0,
+        costs: crate::platform::NO_COSTS,
     }
 }
 
@@ -1375,7 +1375,7 @@ fn record_on_a_project_now_too_much_cancels_the_render_in_flight() {
     assert_eq!(workers.count(), 1);
     workers.worker(0).borrow_mut().answer = Some(Ok(held(4, 96_000)));
     // The whole song and a bar more, which is too much to play.
-    harness.app.transport.set_bars(1, 182, 1_920);
+    harness.app.transport.set_bars(1, 212, 1_920);
     assert_eq!(
         record(&mut harness),
         [speech::recording_without_preview(speech::TOO_MUCH_TO_PLAY)]
@@ -1509,15 +1509,15 @@ fn play_within_the_bound_without_its_files_but_over_it_with_them_is_still_refuse
 
 #[test]
 fn a_take_that_carries_the_project_over_the_limit_is_refused_at_play_and_kept() {
-    // Five minutes on eight tracks plays; a note taken a minute and a half past the song's end
+    // Six minutes on eight tracks plays; a note taken three minutes past the song's end
     // on one of them does not.
     let (mut harness, workers, _output) =
-        elsewhere(super::front_end_browser_tests::lines(8, 5 * 120));
-    let late_tick = 13 * 60 * 480;
+        elsewhere(super::front_end_browser_tests::lines(8, 6 * 120));
+    let late_tick = 18 * 60 * 480;
     let mut recorder = crate::recording::Recorder::new(
         crate::recording::RecordingTarget::Track(0),
         0,
-        8 * 120 * 480,
+        10 * 120 * 480,
         None,
     );
     recorder.hit(72, 100, late_tick, &harness.app.project);

@@ -1064,7 +1064,7 @@ for browser in $browsers; do
     must_fail files "$browser" export-on-the-page export-midi-large \
         "FAILED: a frame from Export MIDI to its end took"
     must_fail files "$browser" wav-through-memory render-wav-at-the-limit \
-        "FAILED: one-track-at-the-wav-limit: the application's wasm memory grew"
+        "FAILED: one-track-at-the-limit: the application's wasm memory grew"
     must_fail files "$browser" blob-kept render-wav-stopped \
         "FAILED: a Blob is held after a render written"
     must_fail files "$browser" written-without-comparing render-wav-over-a-changed-file \

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::delay::apply_stereo_delay_with_tempo_and_cancellation;
+use crate::buffer::lengthen;
+use crate::delay::{apply_stereo_delay_with_tempo_and_cancellation, longest_tail_seconds};
 use crate::effects::{
     AutomatedInsertOptions, apply_insert_automated_with_cancellation,
     apply_insert_with_tempo_and_cancellation, effect_parameter, insert_is_bypassed,
@@ -419,9 +420,31 @@ pub fn mix_stereo_with_sends_and_tempo_analyzed_range_and_cancellation(
         .chain(stereo_tracks.iter().map(|track| track.sound.left.len()))
         .max()
         .unwrap_or(0);
+    // Each buffer is given room at once for all it may be lengthened by — its channel's tails, the
+    // buses' ring past them, the silence to the range's end — so none is copied to a longer one
+    // while the rest are held.
+    let longest_channel_frames = tracks
+        .iter()
+        .map(|track| {
+            track.sound.samples.len() + tail_frames(track.delay, track.inserts, sample_rate)
+        })
+        .chain(stereo_tracks.iter().map(|track| {
+            track.sound.left.len() + tail_frames(track.delay, track.inserts, sample_rate)
+        }))
+        .max()
+        .unwrap_or(0);
+    let send_frames = longest_channel_frames
+        + send_buses
+            .iter()
+            .filter_map(|bus| bus.effect.as_ref())
+            .map(|effect| tail_frames(None, std::slice::from_ref(effect), sample_rate))
+            .max()
+            .unwrap_or(0);
+    let range_end = analysis_range.map_or(0, |(_, end)| if end == usize::MAX { 0 } else { end });
     let mut buffers = MixBuffers {
-        left: vec![0.0; frame_count],
-        right: vec![0.0; frame_count],
+        left: silence_with_room(frame_count, send_frames.max(range_end)),
+        right: silence_with_room(frame_count, send_frames.max(range_end)),
+        send_frames,
         send_left: std::array::from_fn(|_| Vec::new()),
         send_right: std::array::from_fn(|_| Vec::new()),
     };
@@ -458,8 +481,10 @@ pub fn mix_stereo_with_sends_and_tempo_analyzed_range_and_cancellation(
         let mut left_gain = angle.cos() * track.gain * master_gain;
         let mut right_gain = angle.sin() * track.gain * master_gain;
         let has_gain_or_pan = automation.has_gain_or_pan();
-        let mut track_left = vec![0.0; track.sound.samples.len()];
-        let mut track_right = vec![0.0; track.sound.samples.len()];
+        let frames = track.sound.samples.len();
+        let room = frames + tail_frames(track.delay, track.inserts, sample_rate);
+        let mut track_left = silence_with_room(frames, room);
+        let mut track_right = silence_with_room(frames, room);
         for (frame, sample) in track.sound.samples.iter().enumerate() {
             cancellation.check_frame(frame)?;
             if has_gain_or_pan {
@@ -538,8 +563,11 @@ pub fn mix_stereo_with_sends_and_tempo_analyzed_range_and_cancellation(
         };
         let mut gain = track.gain;
         let has_gain_or_pan = automation.has_gain_or_pan();
-        let mut track_left = track.sound.left.clone();
-        let mut track_right = track.sound.right.clone();
+        let room = track.sound.left.len() + tail_frames(track.delay, track.inserts, sample_rate);
+        let mut track_left = Vec::with_capacity(room);
+        track_left.extend_from_slice(&track.sound.left);
+        let mut track_right = Vec::with_capacity(room);
+        track_right.extend_from_slice(&track.sound.right);
         for frame in 0..track_left.len() {
             cancellation.check_frame(frame)?;
             if has_gain_or_pan {
@@ -597,10 +625,8 @@ pub fn mix_stereo_with_sends_and_tempo_analyzed_range_and_cancellation(
                 cancellation,
             )?;
         }
-        if buffers.left.len() < bus_left.len() {
-            buffers.left.resize(bus_left.len(), 0.0);
-            buffers.right.resize(bus_left.len(), 0.0);
-        }
+        lengthen(&mut buffers.left, bus_left.len());
+        lengthen(&mut buffers.right, bus_left.len());
         for frame in 0..bus_left.len() {
             cancellation.check_frame(frame)?;
             buffers.left[frame] += bus_left[frame] * bus.gain;
@@ -712,11 +738,48 @@ fn apply_instrument_inserts(
     Ok(())
 }
 
+/// The longest a channel's delay and its inserts, as many as it may have, may all ring in series.
+const LONGEST_TAILS_SECONDS: f64 = 61.0 * (1 + INSERT_LIMIT) as f64;
+
+/// The most frames a channel's delay and `inserts` may add past its sound, whatever the tempo and
+/// its automation do to them. They are read before they are validated, so what they say is held to
+/// the longest valid ones could.
+fn tail_frames(delay: Option<&Delay>, inserts: &[InsertEffect], sample_rate: u32) -> usize {
+    let seconds = delay.map_or(0.0, longest_tail_seconds)
+        + inserts.iter().map(InsertEffect::tail_seconds).sum::<f64>();
+    (seconds.min(LONGEST_TAILS_SECONDS) * f64::from(sample_rate)).ceil() as usize
+}
+
+/// `frames` of silence with room for `room`.
+fn silence_with_room(frames: usize, room: usize) -> Vec<f32> {
+    let mut samples = Vec::with_capacity(room.max(frames));
+    samples.resize(frames, 0.0);
+    samples
+}
+
 struct MixBuffers {
     left: Vec<f32>,
     right: Vec<f32>,
+    /// The longest a send's buffers may be, its bus's ring included.
+    send_frames: usize,
     send_left: [Vec<f32>; SEND_COUNT],
     send_right: [Vec<f32>; SEND_COUNT],
+}
+
+impl MixBuffers {
+    /// Lengthens the buffers of the send at `index` to `frames`, given their room when first used:
+    /// a channel of events and no sound uses none.
+    fn lengthen_send(&mut self, index: usize, frames: usize) {
+        if frames == 0 {
+            return;
+        }
+        for samples in [&mut self.send_left[index], &mut self.send_right[index]] {
+            if samples.is_empty() {
+                samples.reserve_exact(self.send_frames);
+            }
+            lengthen(samples, frames);
+        }
+    }
 }
 
 struct ProcessedChannel<'a> {
@@ -785,10 +848,8 @@ fn mix_channel(
             )?;
         }
     }
-    if buffers.left.len() < track_left.len() {
-        buffers.left.resize(track_left.len(), 0.0);
-        buffers.right.resize(track_left.len(), 0.0);
-    }
+    lengthen(&mut buffers.left, track_left.len());
+    lengthen(&mut buffers.right, track_left.len());
     for frame in 0..track_left.len() {
         cancellation.check_frame(frame)?;
         buffers.left[frame] += track_left[frame];
@@ -796,10 +857,7 @@ fn mix_channel(
     }
     if automation.has_send() {
         for index in 0..SEND_COUNT {
-            if buffers.send_left[index].len() < track_left.len() {
-                buffers.send_left[index].resize(track_left.len(), 0.0);
-                buffers.send_right[index].resize(track_left.len(), 0.0);
-            }
+            buffers.lengthen_send(index, track_left.len());
         }
         for frame in 0..track_left.len() {
             cancellation.check_frame(frame)?;
@@ -816,10 +874,7 @@ fn mix_channel(
             if gain == 0.0 {
                 continue;
             }
-            if buffers.send_left[index].len() < track_left.len() {
-                buffers.send_left[index].resize(track_left.len(), 0.0);
-                buffers.send_right[index].resize(track_left.len(), 0.0);
-            }
+            buffers.lengthen_send(index, track_left.len());
             for frame in 0..track_left.len() {
                 cancellation.check_frame(frame)?;
                 buffers.send_left[index][frame] += track_left[frame] * gain;
@@ -827,7 +882,14 @@ fn mix_channel(
             }
         }
     }
-    let mut meter = ChannelMeter::default();
+    // Room for the blocks of the whole mix, which every channel's meter is lengthened to.
+    let metered_frames = analysis_end
+        .min(buffers.send_frames)
+        .saturating_sub(analysis_start);
+    let mut meter = ChannelMeter {
+        meter_blocks: Vec::with_capacity(metered_frames.div_ceil(METER_BLOCK_FRAMES)),
+        ..ChannelMeter::default()
+    };
     let analysis_end = analysis_end.min(track_left.len());
     let analysis_start = analysis_start.min(analysis_end);
     for frame in analysis_start..analysis_end {
@@ -849,6 +911,22 @@ fn mix_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_of_no_sound_makes_no_send() {
+        let mut buffers = MixBuffers {
+            left: Vec::new(),
+            right: Vec::new(),
+            send_frames: 48_000,
+            send_left: std::array::from_fn(|_| Vec::new()),
+            send_right: std::array::from_fn(|_| Vec::new()),
+        };
+        buffers.lengthen_send(0, 0);
+        assert_eq!(buffers.send_left[0].capacity(), 0);
+        buffers.lengthen_send(0, 1);
+        assert_eq!(buffers.send_right[0].len(), 1);
+        assert!(buffers.send_right[0].capacity() >= 48_000);
+    }
 
     #[test]
     fn mixes_different_lengths_with_equal_power_panning() {

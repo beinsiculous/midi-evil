@@ -299,7 +299,7 @@ fn a_zip_over_a_limit_or_the_workers_bound_is_refused_before_a_place_in_its_sent
     assert!(files.script().saves.is_empty());
     // A muted track over the worker's bound alone, beside a short one that sounds.
     let mut long = four_tracks();
-    long.tracks[2].notes[0].duration_ticks = 480 * 2 * 60 * 8;
+    long.tracks[2].notes[0].duration_ticks = 480 * 2 * 60 * 13;
     let (mut harness, files, _maker) = zipping(long, true);
     stems(&mut harness);
     assert_eq!(

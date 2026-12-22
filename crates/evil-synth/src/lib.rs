@@ -5,6 +5,7 @@ use std::sync::{
 
 mod aiff;
 mod aux_envelope;
+mod buffer;
 mod delay;
 mod dynamics;
 mod effects;
@@ -32,6 +33,7 @@ mod wav;
 mod waveshaper;
 mod wavetable;
 
+pub use buffer::{crop, lengthen};
 pub use live::{LiveControls, LiveSynth};
 
 pub use aiff::decode_aiff;
@@ -71,10 +73,11 @@ pub use presets::{PRESET_NAMES, preset};
 #[cfg(feature = "gate")]
 pub use render::keep_voices_unbounded_for_the_gate;
 pub use render::{
-    KEPT_VOICES_LIMIT_BYTES, RenderedSound, SynthAftertouch, SynthController, SynthNote,
-    SynthPitchBend, SynthTempoChange, controller_is_voice_automation, render, render_notes,
-    render_notes_dry, render_notes_dry_with_automation, render_notes_dry_with_full_automation,
-    render_notes_dry_with_pitch_bend, render_notes_dry_with_tempo_and_full_automation,
+    KEPT_VOICES_LIMIT, KEPT_VOICES_LIMIT_BYTES, RenderedSound, SynthAftertouch, SynthController,
+    SynthNote, SynthPitchBend, SynthTempoChange, controller_is_voice_automation, render,
+    render_notes, render_notes_dry, render_notes_dry_with_automation,
+    render_notes_dry_with_full_automation, render_notes_dry_with_pitch_bend,
+    render_notes_dry_with_tempo_and_full_automation,
     render_notes_dry_with_tempo_and_full_automation_and_cancellation, render_notes_stereo_dry,
     render_notes_stereo_dry_with_tempo_and_full_automation,
     render_notes_stereo_dry_with_tempo_and_full_automation_and_cancellation,

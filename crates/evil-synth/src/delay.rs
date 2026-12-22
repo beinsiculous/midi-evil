@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::buffer::lengthen;
 use crate::{Error, Patch, RenderCancellation, SynthTempoChange};
 
 const DELAY_TAIL_TAPS: usize = 16;
@@ -181,8 +182,8 @@ pub(crate) fn apply_stereo_delay_with_tempo_and_cancellation(
     let maximum_delay = maximum_delay_frames(sample_rate, delay, tempo_changes);
     let original_len = left.len();
     let tail_frames = allocated_tail_frames(sample_rate, maximum_delay, delay);
-    left.resize(original_len + tail_frames, 0.0);
-    right.resize(original_len + tail_frames, 0.0);
+    lengthen(left, original_len + tail_frames);
+    lengthen(right, original_len + tail_frames);
     let mut left_line = vec![0.0; maximum_delay + 1];
     let mut right_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;
@@ -221,9 +222,9 @@ fn apply_mono_delay_with_cancellation(
 ) -> Result<(), Error> {
     let maximum_delay = maximum_delay_frames(sample_rate, delay, tempo_changes);
     let original_len = samples.len();
-    samples.resize(
+    lengthen(
+        samples,
         original_len + allocated_tail_frames(sample_rate, maximum_delay, delay),
-        0.0,
     );
     let mut delay_line = vec![0.0; maximum_delay + 1];
     let mut position = 0;

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::buffer::lengthen;
 use crate::delay::{
     allocated_tail_frames, apply_stereo_delay_with_tempo_and_cancellation, longest_tail_seconds,
     maximum_delay_frames, stereo_delay_frame_counts, stereo_delay_input, tempo_bpm_at,
@@ -316,8 +317,8 @@ pub(crate) fn apply_insert_with_tempo_and_cancellation(
         )?,
         InsertEffect::Bitcrush(effect) => {
             let original_len = left.len();
-            left.resize(original_len + usize::from(effect.downsample) - 1, 0.0);
-            right.resize(original_len + usize::from(effect.downsample) - 1, 0.0);
+            lengthen(left, original_len + usize::from(effect.downsample) - 1);
+            lengthen(right, original_len + usize::from(effect.downsample) - 1);
             let mut held = [0.0; 2];
             for (frame, (left, right)) in left.iter_mut().zip(right).enumerate() {
                 cancellation.check_frame(frame)?;
@@ -480,8 +481,8 @@ pub(crate) fn apply_insert_automated_with_cancellation(
     options.cancellation.check()?;
     effect.validate()?;
     let original_len = left.len();
-    left.resize(original_len + options.tail_frames, 0.0);
-    right.resize(original_len + options.tail_frames, 0.0);
+    lengthen(left, original_len + options.tail_frames);
+    lengthen(right, original_len + options.tail_frames);
     let mut processor = InsertProcessor::new(effect, sample_rate);
     for (frame, (left, right)) in left.iter_mut().zip(right).enumerate() {
         options.cancellation.check_frame(frame)?;
@@ -509,8 +510,8 @@ fn apply_stateful_insert(
     cancellation: &RenderCancellation,
 ) -> Result<(), Error> {
     let original_len = left.len();
-    left.resize(original_len + tail_frames, 0.0);
-    right.resize(original_len + tail_frames, 0.0);
+    lengthen(left, original_len + tail_frames);
+    lengthen(right, original_len + tail_frames);
     let mut processor = InsertProcessor::new(effect, sample_rate);
     for (frame, (left, right)) in left.iter_mut().zip(right).enumerate() {
         cancellation.check_frame(frame)?;

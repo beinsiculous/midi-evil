@@ -392,8 +392,8 @@ export const PLAYING_ROWS = {
         await expectSilence(probe, pressedAt, label);
       };
       await refuse("Space, the whole of the chords a bar too long");
-      // Start bar 202 of 203, playing through to the end: the renderer still works from the start.
-      await setTransportBox(probe, "Start bar", "202");
+      // Start bar 246 of 247, playing through to the end: the renderer still works from the start.
+      await setTransportBox(probe, "Start bar", "246");
       await probe.pressUntil("Alt+PageDown", "Song,");
       await refuse("Space, its last two bars");
       // Bars 1 to 2, repeated: well within the limit.

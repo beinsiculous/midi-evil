@@ -220,13 +220,19 @@ impl Patch {
     /// still hold — and the delay insert's longest tail, the waveshaper adding none; and a frame
     /// at the lowest rate for the release's rounding to frames.
     pub fn tail_seconds(&self) -> f64 {
-        let applied = self.with_applied_performance();
-        let release = f64::from(applied.envelope.release_seconds) + LOWEST_RATE_FRAME_SECONDS;
-        release
-            + applied
+        self.held_tail_seconds()
+            + self
+                .with_applied_performance()
                 .delay
                 .as_ref()
                 .map_or(0.0, crate::delay::longest_tail_seconds)
+    }
+
+    /// The part of `tail_seconds` a track's own sound is rendered through, before it is mixed: the
+    /// release alone. The delay rings only while the track is mixed, one track at a time.
+    pub fn held_tail_seconds(&self) -> f64 {
+        f64::from(self.with_applied_performance().envelope.release_seconds)
+            + LOWEST_RATE_FRAME_SECONDS
     }
 
     pub(crate) fn sync_ratio(&self) -> f32 {

@@ -197,15 +197,23 @@ impl StereoSound {
     }
 }
 
+/// The bytes before the samples of a WAV this module writes.
+const WAV_HEADER_BYTES: usize = 44;
+
 fn planar_wav_bytes(
     sample_rate: u32,
     channels: &[&[f32]],
     cancellation: &RenderCancellation,
 ) -> Result<Vec<u8>, Error> {
+    let samples = channels.iter().map(|channel| channel.len()).sum::<usize>();
+    let encoded_bytes = WAV_HEADER_BYTES + samples * std::mem::size_of::<i16>();
     let mut bytes = Cursor::new(Vec::new());
     // Handed by reference: hound's finalize consumes the writer, and the bytes must outlive it.
     write_planar_wav(
-        |spec| WavWriter::new(&mut bytes, spec),
+        |spec| {
+            bytes.get_mut().reserve_exact(encoded_bytes);
+            WavWriter::new(&mut bytes, spec)
+        },
         sample_rate,
         channels,
         cancellation,

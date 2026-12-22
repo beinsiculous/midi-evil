@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use evil_project::Project;
-use evil_render::{MemorySources, RenderCancellation, RenderSnapshot, SourceKind};
+use evil_render::{MemorySources, RenderCancellation, RenderSnapshot, SoundCosts, SourceKind};
 
 use crate::wire::{
     Answer, DraftFigures, DraftLimits, DraftRefusal, Failure, FailureStage, GivenFile, Inspection,
@@ -152,13 +152,18 @@ pub fn answer_tails_from_the_stored_envelope(stored_alone: bool) {
     TAIL_FROM_THE_STORED_ENVELOPE.store(stored_alone, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A patch's tail as an inspection answers it.
-fn inspected_tail_seconds(patch: &evil_synth::Patch) -> f64 {
+/// A patch's costs as an inspection answers them.
+fn inspected_costs(patch: &evil_synth::Patch) -> SoundCosts {
+    let costs = SoundCosts::of_patch(patch);
     #[cfg(feature = "gate")]
     if TAIL_FROM_THE_STORED_ENVELOPE.load(std::sync::atomic::Ordering::Relaxed) {
-        return f64::from(patch.envelope.release_seconds);
+        return SoundCosts {
+            held_tail_seconds: f64::from(patch.envelope.release_seconds),
+            ring_seconds: 0.0,
+            ..costs
+        };
     }
-    patch.tail_seconds()
+    costs
 }
 
 /// The files given, as the sources a render or an export reads, each file's bytes held once
@@ -179,7 +184,7 @@ fn sources_of(files: Vec<GivenFile>) -> Result<MemorySources, usize> {
 }
 
 /// What a picked file is, read as a render's loader reads it: its name and, for a patch, what
-/// assigning it copies, with the CRC-32 of its bytes and its sound's tail; or the loader's
+/// assigning it copies, with the CRC-32 of its bytes and what its sound costs; or the loader's
 /// refusal in its own words, cut at `INSPECTION_REFUSAL_LIMIT_BYTES`. The bytes are let go before
 /// the name is answered.
 fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
@@ -198,17 +203,12 @@ fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
     sources.insert(kind, reference, bytes);
     let loaded = match kind {
         SourceKind::Patch => evil_render::load_patch(reference, &sources).map(|patch| {
-            let tail_seconds = inspected_tail_seconds(&patch);
-            (
-                patch.name,
-                patch.midi_program,
-                patch.send_gains,
-                tail_seconds,
-            )
+            let costs = inspected_costs(&patch);
+            (patch.name, patch.midi_program, patch.send_gains, costs)
         }),
         SourceKind::Kit => evil_render::load_drum_kit(reference, &sources).map(|kit| {
-            let tail_seconds = kit.tail_seconds();
-            (kit.name, None, [0.0; evil_synth::SEND_COUNT], tail_seconds)
+            let costs = SoundCosts::of_kit(&kit);
+            (kit.name, None, [0.0; evil_synth::SEND_COUNT], costs)
         }),
     };
     drop(sources);
@@ -216,12 +216,12 @@ fn inspect(kind: SourceKind, file_name: &str, bytes: Vec<u8>) -> Answer {
         Ok((name, ..)) if name.len() > INSPECTED_NAME_LIMIT_BYTES => {
             Answer::Failed(failure(FailureStage::Resolution, NAME_TOO_LONG))
         }
-        Ok((name, midi_program, send_gains, tail_seconds)) => Answer::Inspected(Inspection {
+        Ok((name, midi_program, send_gains, costs)) => Answer::Inspected(Inspection {
             name,
             midi_program,
             send_gains,
             crc,
-            tail_seconds,
+            costs,
         }),
         Err(error) => {
             let mut message = error.to_string();

@@ -29,7 +29,10 @@ pub use sources::{
     InstrumentSources, MemorySources, SourceBytes, SourceError, SourceKind, instrument_reference,
     is_built_in, required_sources,
 };
-pub use tails::{built_in_tail_seconds, channel_tail_seconds, send_tail_seconds};
+pub use tails::{
+    SoundCosts, built_in_sound_costs, built_in_tail_seconds, channel_tail_seconds,
+    send_tail_seconds,
+};
 
 /// Selects the original project material included in a render.
 /// Track and timeline-part indices are zero-based positions in the original project.
@@ -539,13 +542,13 @@ pub fn render_snapshot_scoped_range(
     if let Some(end_frame) = end_frame
         && end_frame > output.sound.left.len()
     {
-        output.sound.left.resize(end_frame, 0.0);
-        output.sound.right.resize(end_frame, 0.0);
+        evil_synth::lengthen(&mut output.sound.left, end_frame);
+        evil_synth::lengthen(&mut output.sound.right, end_frame);
     }
     let start_frame = start_frame.min(output.sound.left.len());
     let end_frame = end_frame.unwrap_or(output.sound.left.len());
-    output.sound.left = output.sound.left[start_frame..end_frame].to_vec();
-    output.sound.right = output.sound.right[start_frame..end_frame].to_vec();
+    evil_synth::crop(&mut output.sound.left, start_frame, end_frame);
+    evil_synth::crop(&mut output.sound.right, start_frame, end_frame);
     output.note_count = note_count;
     Ok(output)
 }

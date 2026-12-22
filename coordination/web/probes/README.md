@@ -44,23 +44,20 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   beat 3), and a Bitcrush insert whose bits and the channel's gain each have one point, for the
   lane rows of the native gate and of the web gate's lanes group; `clean` and `saved` — one note each, nothing unsaved; `arrangement` — two tracks, the
   first playing one shared pattern in bars 1 and 3, the second a unique timeline of one note;
-  `bach-at-the-limit` — the Bach invention played again and again from its start and cut at 180
-  bars, eleven and a quarter minutes, the most of it the browser's render worker is estimated to
+  `bach-at-the-limit` — the Bach invention played again and again from its start and cut at 217
+  bars, thirteen and a half minutes, the most of it the browser's render worker is estimated to
   hold (`the_bach_invention_at_the_limit_is_the_tracked_project_played_again_and_cut_there` holds
-  it to `bach.evil`); `chords-at-the-limit` — four tracks of four-note chords, one a beat, 202
+  it to `bach.evil`); `chords-at-the-limit` — four tracks of four-note chords, one a beat, 246
   bars at 96 beats a minute, at the same estimate; `chords-over-the-limit` — the same a bar
   longer, which the browser refuses to play; `one-track-at-the-limit` — one track of a note a
-  beat at 120 beats a minute for thirteen and a half minutes, at the estimate, which the
+  beat at 120 beats a minute for sixteen and a half minutes, at the estimate, which the
   track-minute rule before it refused; `pad-and-ten-parts` — a pad of a whole note a bar for
   twelve minutes and ten tracks each playing one bar's part, admitted only because each track is
   charged for its own minutes; `missing-patch` — three notes on a patch file nobody gives;
   `missing-patch-muted` — `long` beside a muted track on such a file; `large-kit` — a drum track
   on `large.evilkit`, which only the gate's `?give=large-kit` gives; `take-over-a-long-render` —
   an empty track a take records into, and eight minutes of a note a beat beside it;
-  `one-track-at-the-wav-limit` and `chords-at-the-wav-limit` — `one-track-at-the-limit` cut to
-  1,156 notes and `chords-at-the-limit` to 160 bars, as long as a WAV of each is estimated to fit
-  (`the_wav_fixtures_are_as_long_as_a_wav_admits_and_a_bar_more_is_refused` holds them);
-  `quiet-for-a-section` — `three-notes` at 48 kHz, whose section to bar 576, all but its first
+  `quiet-for-a-section` — `three-notes` at 48 kHz, whose section to bar 851, all but its first
   bar silent, is the longest section a WAV admits; `native-only-automation` — `three-notes` with
   three send-gain automation events a MIDI file cannot carry, beside one of gain.
 

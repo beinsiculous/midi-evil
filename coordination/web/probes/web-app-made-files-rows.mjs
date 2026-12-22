@@ -38,7 +38,7 @@ const IMPORT_TRACK_LIMIT = 512;
 const EXPORT_NOTE_LIMIT = 131067;
 // The end bar of the longest section of quiet-for-a-section a WAV admits, as platform.rs's
 // QUIET_SECTION_END_BAR holds it.
-const QUIET_SECTION_END_BAR = 576;
+const QUIET_SECTION_END_BAR = 851;
 // The most the worker is estimated to hold, as platform.rs's BROWSER_WORKER_MEBIBYTES.
 const WORKER_LIMIT_MEBIBYTES = 1024;
 // How long a made file of a fixture at the limit may take, from its command to its end.
@@ -734,7 +734,7 @@ const ROWS = {
 
   "render-wav-stopped": {
     title: "Space during a long render: the render's stopped sentence, the file empty, the may-be-empty sentence, no Blob held; and none held after a render written",
-    fixture: "one-track-at-the-wav-limit",
+    fixture: "one-track-at-the-limit",
     query: "save-to=private",
     deadlineSeconds: 300,
     async run(probe) {
@@ -768,7 +768,7 @@ const ROWS = {
 
   "render-wav-over-a-changed-file": {
     title: "A place changed by another while the WAV is made: the Replace question; No leaves it as the other left it and says nothing of empty",
-    fixture: "one-track-at-the-wav-limit",
+    fixture: "one-track-at-the-limit",
     query: "save-to=private",
     deadlineSeconds: 300,
     async run(probe) {
@@ -829,15 +829,15 @@ const ROWS = {
   "render-wav-at-the-limit": {
     heavy: true,
     title: "WAVs as long as the term admits, by download — one track, the longest quiet section, four tracks of chords, and the chords again while the last is kept: the application's memory where it was within the request and 1 MiB, the worker's peak within its limit, one Blob held after each; the memories printed",
-    fixture: "one-track-at-the-wav-limit",
+    fixture: "one-track-at-the-limit",
     query: "save-to=download",
     deadlineSeconds: 400,
     async run(probe) {
       const renders = [
-        { fixture: "one-track-at-the-wav-limit", item: "Render WAV…", minutes: 1156 / 120, playFirst: true },
+        { fixture: "one-track-at-the-limit", item: "Render WAV…", minutes: 1992 / 120, playFirst: true },
         { fixture: "quiet-for-a-section", item: "Render section WAV…", minutes: QUIET_SECTION_END_BAR / 30, section: QUIET_SECTION_END_BAR, playFirst: true },
-        { fixture: "chords-at-the-wav-limit", item: "Render WAV…", minutes: (160 * 2.5) / 60, playFirst: true },
-        { fixture: "chords-at-the-wav-limit", item: "Render WAV…", minutes: (160 * 2.5) / 60, again: true },
+        { fixture: "chords-at-the-limit", item: "Render WAV…", minutes: (246 * 2.5) / 60, playFirst: true },
+        { fixture: "chords-at-the-limit", item: "Render WAV…", minutes: (246 * 2.5) / 60, again: true },
       ];
       for (const render of renders) {
         const turn = `${render.fixture}${render.again ? ", again while the last download is kept" : ""}`;
@@ -868,7 +868,7 @@ const ROWS = {
         probe.check(after - before <= requestMebibytes + 1, `${turn}: the application's wasm memory grew by ${(after - before).toFixed(1)} MiB, more than the request's ${requestMebibytes.toFixed(1)} and 1`);
         probe.check(wavPeak <= WORKER_LIMIT_MEBIBYTES, `${turn}: the worker peaked at ${wavPeak.toFixed(1)} MiB, over its ${WORKER_LIMIT_MEBIBYTES}`);
         probe.check(Number(state.heldFiles) === 1, `${turn}: ${state.heldFiles} Blobs held, not the one download kept`);
-        if (render.fixture === "one-track-at-the-wav-limit") {
+        if (render.fixture === "one-track-at-the-limit") {
           probe.check(longest <= FRAME_BOUND_MILLISECONDS, `${turn}: a frame from Render WAV to its end took ${Math.round(longest)} ms`);
         }
       }
@@ -928,20 +928,14 @@ const ROWS = {
   },
 
   "render-wav-too-much": {
-    title: "A WAV too long for the worker, sounding or of a long quiet section, is refused before a place is asked for; Play of one-track-at-the-limit still plays",
-    fixture: "one-track-at-the-limit",
+    title: "A WAV too long for the worker, sounding or of a long quiet section, is refused before a place is asked for",
+    fixture: "chords-over-the-limit",
     query: "save-to=private",
     async run(probe) {
       await nameTheNextPrivateFile(probe, "long.wav");
       let pressed = await makeFromTheMenu(probe, "Render WAV…");
       await untilWritten(probe, sentence.tooMuch, "a sounding WAV too long", writesOf(pressed));
       probe.check((await privateSize(probe, "long.wav")) === null, "a place was asked for the WAV too long");
-      await toTheTransport(probe);
-      await probe.press("Space", "Space, one-track-at-the-limit");
-      await untilPhase(probe, "playing", "Play of one-track-at-the-limit");
-      await probe.press("Space", "Space, stopping the playback");
-      await untilPhase(probe, "stopped", "Stop", 5000);
-
       await openWith(probe, "fixture=quiet-for-a-section&save-to=private");
       await setTheSection(probe, QUIET_SECTION_END_BAR + 1);
       await nameTheNextPrivateFile(probe, "silence.wav");
@@ -962,7 +956,7 @@ const ROWS = {
       const bytes = await privateBytes(probe, "fresh.mid");
       probe.check(bytes !== null && bytes.equals(readFileSync(BACH_EXPORT)), "the export to a new name is not the native export's bytes");
 
-      await openWith(probe, "fixture=one-track-at-the-wav-limit&save-to=private&place=absent");
+      await openWith(probe, "fixture=one-track-at-the-limit&save-to=private&place=absent");
       await nameTheNextPrivateFile(probe, "late.wav");
       const pressed = await makeFromTheMenu(probe, "Render WAV…");
       await untilWritten(probe, sentence.rendering, "the render", writesOf(pressed));
@@ -1011,7 +1005,7 @@ const ROWS = {
       // Made: the longest WAV admitted, begun again for each command, since it can end in the time
       // three commands take.
       for (const command of ["Export MIDI…", "Render WAV…", "Save"]) {
-        await openWith(probe, "fixture=one-track-at-the-wav-limit&save-to=private");
+        await openWith(probe, "fixture=one-track-at-the-limit&save-to=private");
         await nameTheNextPrivateFile(probe, "long.wav");
         const rendering = await makeFromTheMenu(probe, "Render WAV…");
         await untilWritten(probe, sentence.rendering, "the long render", writesOf(rendering));
@@ -1138,7 +1132,7 @@ const ROWS = {
 
   "leaving-while-a-file-is-made": {
     title: "A clean document: the page asks before it is left during a render and during a slow write; after, it does not",
-    fixture: "one-track-at-the-wav-limit",
+    fixture: "one-track-at-the-limit",
     query: "save-to=private",
     deadlineSeconds: 300,
     async run(probe) {
