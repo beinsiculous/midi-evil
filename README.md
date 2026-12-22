@@ -36,8 +36,11 @@ workstation. A pending reply can finish while the panel is closed.
 conversation for as long as the application is open, and nothing is copied between
 them. The choice waits while a reply is pending.
 When the message field is empty, choose **Edit last question** to bring back
-that assistant’s last answered question. Edit it and press Enter to send.
-Reset chat also clears that assistant’s saved question.
+that assistant’s latest answered question. Use **Older question** and
+**Newer question** to browse the last four questions.
+From the newest one, **Blank message** returns to an empty field.
+Editing ends browsing. Recall restores text only and leaves any current
+summary preview in place. **Reset chat** clears that assistant’s history.
 
 Choose **Preview song summary** to review a snapshot of the starting tempo,
 tempo change count, meter, ticks per quarter, track and pattern counts, and

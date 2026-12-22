@@ -250,6 +250,9 @@ impl Panel {
                         .hint_text("Ask about MIDI Evil"),
                 )
                 .named("Harness message");
+            if edit.changed() {
+                self.chat.recall_depth = 0;
+            }
             if active && self.focus_message {
                 edit.request_focus();
                 self.focus_message = false;
@@ -281,13 +284,30 @@ impl Panel {
                     self.chat.send(true);
                     self.focus_message = true;
                 }
-                if active
-                    && self.chat.draft.is_empty()
-                    && !self.chat.last_question.is_empty()
-                    && ui.button("Edit last question").clicked()
-                {
-                    self.chat.draft.clone_from(&self.chat.last_question);
-                    self.focus_message = true;
+                let depth = self.chat.recall_depth;
+                if active && (self.chat.draft.is_empty() || depth > 0) {
+                    let older = if depth == 0 {
+                        "Edit last question"
+                    } else {
+                        "Older question"
+                    };
+                    let newer = if depth == 1 {
+                        "Blank message"
+                    } else {
+                        "Newer question"
+                    };
+                    let target = if depth < self.chat.questions.len() && ui.button(older).clicked()
+                    {
+                        Some(depth + 1)
+                    } else if depth > 0 && ui.button(newer).clicked() {
+                        Some(depth - 1)
+                    } else {
+                        None
+                    };
+                    if let Some(question) = target.and_then(|target| self.chat.recall(target)) {
+                        self.chat.draft = question;
+                        self.focus_message = true;
+                    }
                 }
                 if ui.button("Close chat").clicked() {
                     self.open = false;
@@ -379,14 +399,24 @@ mod tests {
     fn recall_edits_only_the_chosen_assistants_question_without_sending() {
         let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
         harness.key(plain(Key::F8));
-        harness.app.chat.chat.last_question = "first".into();
+        harness.app.chat.chat.questions.push_back("first".into());
         harness.click("Ask Claude");
-        harness.app.chat.chat.last_question = "second".into();
+        harness.app.chat.chat.questions.push_back("older".into());
+        harness.app.chat.chat.questions.push_back("second".into());
         harness.run(vec![]);
         harness.click("Edit last question");
         harness.run(vec![]);
         assert!(harness.context.text_edit_focused());
         assert_eq!(harness.app.chat.chat.draft, "second");
+        harness.click("Older question");
+        assert_eq!(harness.app.chat.chat.draft, "older");
+        harness.run(vec![]);
+        harness.click("Newer question");
+        assert_eq!(harness.app.chat.chat.draft, "second");
+        harness.run(vec![]);
+        harness.click("Blank message");
+        assert!(harness.app.chat.chat.draft.is_empty());
+        harness.run(vec![]);
         assert!(!harness.app.chat.chat.pending);
         harness.click("Ask Codex");
         harness.run(vec![]);
