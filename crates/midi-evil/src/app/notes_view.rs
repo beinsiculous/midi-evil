@@ -1,5 +1,5 @@
 //! The Notes view: the roll and the note inspector under it, in the editor region, and the
-//! Automation panel, a region of its own.
+//! Automation panel, a region of its own. They are drawn in that order, which is Tab's.
 
 use super::*;
 use crate::accessibility::Accessible;
@@ -142,7 +142,7 @@ impl StudioApp {
 
     /// Whether the Automation panel is drawn this frame. The drawing asks it, and so does every
     /// route to the lane that runs before the drawing: last frame's lane may since have been
-    /// hidden by a toggle activated without moving focus.
+    /// hidden by another view chosen or another song opened.
     pub(super) fn automation_panel_shown(&self) -> bool {
         self.view() == View::Notes
             && self.show_automation

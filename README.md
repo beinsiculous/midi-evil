@@ -68,7 +68,7 @@ The session then has six tools:
 | --- | --- |
 | `song` | Describes the open song: tempo, meter, tracks and their sounds, patterns, the selection, the view and the transport. |
 | `notes` | Lists the notes of one track or one pattern, 500 at a time. |
-| `play` | Starts playback and says whether it began, was already playing, or was refused and why. |
+| `play` | Starts playback, of the window's own range or once through a range it names, which leaves the window's alone, and says whether it began, was already playing, or was refused and why. |
 | `stop` | Stops playback. |
 | `edit_notes` | Removes, changes and adds notes on one track or in one pattern, all of it or none of it. |
 | `add_track` | Adds a synth track with the Lead sound or a drum track with the Maxwell kit. |

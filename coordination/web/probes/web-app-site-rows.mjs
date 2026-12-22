@@ -280,7 +280,7 @@ async function expectItFits(probe, where) {
         canvasInView: rect(canvas).top < window.innerHeight && rect(canvas).bottom > 0,
         currentInView: inView(current),
         activeInView: inView(document.activeElement),
-        scroll: [window.scrollX, window.scrollY, document.scrollingElement.scrollTop, document.scrollingElement.scrollLeft],
+        scroll: window.midiEvilGate.pageScroll(),
         sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth || workspace.scrollWidth > workspace.clientWidth,
       };
     });
@@ -301,7 +301,7 @@ async function expectItFits(probe, where) {
   probe.check(leaving.activeInView, `${where}: the focused Leave the editor is out of the window`);
   probe.check(leaving.currentInView, `${where}: the current element is out of the window beside the focused Leave the editor`);
   for (const measured of [entered, leaving]) {
-    probe.check(measured.scroll.every((offset) => offset === 0), `${where}: the document scrolled to ${measured.scroll}`);
+    probe.check(measured.scroll.every((offset) => offset === 0), `${where}: the document or the body scrolled to ${measured.scroll}`);
     probe.check(!measured.sideways, `${where}: the page scrolls sideways`);
   }
 }

@@ -42,6 +42,11 @@
      floor up before the current element or Leave the editor is pushed out of sight. */
   #midi-evil-canvas { display: block; width: 100%; flex: 1 1 auto; min-height: min(240px, 40vh); }
   #midi-evil-canvas[hidden] { display: none; }
+  /* With the notes open in a window that short, their least height and the floor together would
+     push Leave the editor out of it, so the floor is lower for as long as they are open. */
+  @media (max-height: 25em) {
+    #midi-evil-notes:not([hidden]) ~ #midi-evil-canvas { min-height: 20vh; }
+  }
   /* Set apart from the canvas by a gap, never a line: a capture of a canvas whose height is
      fractional takes in the next pixel row. */
   #midi-evil-current-section { margin-top: 0.25rem; padding: 0 1rem; flex: none; }

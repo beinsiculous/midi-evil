@@ -353,10 +353,10 @@ run "R-10: the roll's description names every chord of the model" \
     --expect-description "Up a semitone higher" --expect-description "Down a semitone lower" \
     --expect-description "Shift+Up an octave higher" \
     --expect-description "Shift+Down an octave lower" \
-    --expect-description "Control+Left moves the note earlier" \
-    --expect-description "Control+Right moves the note later" \
+    --expect-description "Control+Left moves the selection earlier" \
+    --expect-description "Control+Right moves the selection later" \
     --expect-description "Shift+Left shorter" --expect-description "Shift+Right longer" \
-    --expect-description "Enter adds a note" --expect-description "Delete removes the note" \
+    --expect-description "Enter adds a note" --expect-description "Delete removes the selection" \
     --expect-description "Escape clears the selection" \
     --expect-description "I reads the transport" --expect-description "F6 and Shift+F6"
 

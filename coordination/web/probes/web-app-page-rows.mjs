@@ -283,7 +283,7 @@ export const PAGE_ROWS = {
       state = await probe.read();
       const after = await probe.page.evaluate(() => document.getElementById("midi-evil-notes").scrollTop);
       probe.check(after > scrolled, `Down did not scroll the notes: ${scrolled} then ${after}`);
-      probe.check(state.scroll.every((offset) => offset === 0), `the document scrolled to ${state.scroll}`);
+      probe.check(state.scroll.every((offset) => offset === 0), `the document or the body scrolled to ${state.scroll}`);
       state = await probe.press("Tab", "Tab into the editor");
       probe.check(state.activeId === "midi-evil-canvas" && state.edge === "first", `Tab from the notes reached ${state.activeId}, edge ${state.edge}`);
       await probe.expectFocus("About MIDI Evil, button");
@@ -298,22 +298,21 @@ export const PAGE_ROWS = {
 
   "layout": {
     group: "page",
-    title: "the layout at 1366 by 768, at the page's text size and at twice it, at 683 by 384, a 1366 by 768 window at twice the zoom, and at 320 by 568, a phone, the notes closed and open; and at 568 by 320, a phone on its side, the notes closed: the current element is two lines high, and four on the phone upright, whether its text takes one line or more, with each stop's name, role and state in sight, the transport's the widest, so the canvas keeps one height from a one-line description to the arranger's and the roll's longer ones; the current element and Leave the editor stay in the window, Leave the editor is reached by Tab, and the canvas keeps 240 pixels wherever the window has them",
+    title: "the layout at 1366 by 768, at the page's text size and at twice it, at 683 by 384, a 1366 by 768 window at twice the zoom, at 320 by 568, a phone, and at 568 by 320, a phone on its side, the notes closed and open: the current element is two lines high, and four on the phone upright, whether its text takes one line or more, with each stop's name, role and state in sight, the transport's the widest, so the canvas keeps one height from a one-line description to the arranger's and the roll's longer ones; the current element and Leave the editor stay in the window, Leave the editor is reached by Tab, and the canvas keeps 240 pixels wherever the window has them",
     opens: false,
     async run(probe) {
       const floors = {};
       // Each window and text size, the lines the current element reserves there, and the notes'
       // states tried: two lines, and four where its section is 34em wide or less in its own text
-      // and the window is 30em tall, as on a phone upright. A phone on its side keeps two, and its
-      // notes stay closed: open, their 3em and the canvas's floor push Leave the editor out of a
-      // 320-pixel window once the current element holds two lines, as they did before it had a
-      // height of its own, when Leave needed 352 pixels.
+      // and the window is 30em tall, as on a phone upright. A phone on its side keeps two, and
+      // with its notes open the canvas gives up more of its floor, or Leave the editor would need
+      // 352 pixels of a 320-pixel window.
       for (const [width, height, textSize, reservedLines, notesStates] of [
         [1366, 768, "100%", 2, [false, true]],
         [1366, 768, "200%", 2, [false, true]],
         [683, 384, "100%", 2, [false, true]],
         [320, 568, "100%", 4, [false, true]],
-        [568, 320, "100%", 2, [false]],
+        [568, 320, "100%", 2, [false, true]],
       ]) {
         for (const notesOpen of notesStates) {
           const where = `${width} by ${height}, text at ${textSize}, notes ${notesOpen ? "open" : "closed"}`;
@@ -351,9 +350,6 @@ export const PAGE_ROWS = {
           for (let count = 0; count < 160 && state.activeId !== "midi-evil-leave"; count += 1) {
             state = await probe.press("Tab", "Tab", 20);
           }
-          // The body hides its overflow under a root that hides its own, so it is a scroll
-          // container of its own, and focusing a control below the window scrolls it, not the
-          // document: its offset is read beside the document's.
           const layout = await probe.page.evaluate(() => {
             const rect = (id) => document.getElementById(id).getBoundingClientRect();
             return {
@@ -362,7 +358,7 @@ export const PAGE_ROWS = {
               leaveTop: rect("midi-evil-leave").top,
               leaveBottom: rect("midi-evil-leave").bottom,
               height: window.innerHeight,
-              scroll: [window.scrollX, window.scrollY, document.scrollingElement.scrollTop, document.body.scrollTop],
+              scroll: window.midiEvilGate.pageScroll(),
               notes: rect("midi-evil-notes").height,
               floor: getComputedStyle(document.getElementById("midi-evil-canvas")).minHeight,
             };

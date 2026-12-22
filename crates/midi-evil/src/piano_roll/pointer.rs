@@ -2,7 +2,7 @@
 //! selects or draws a note, a drag moves or resizes one, and a drag from empty space selects the
 //! notes its rectangle touches.
 
-use eframe::egui::{self, Rect, Vec2};
+use eframe::egui::{self, Pos2, Rect, Vec2};
 use evil_project::{EventSequence, Note};
 
 use super::{
@@ -13,6 +13,12 @@ use crate::announcer::Announcer;
 
 /// How near a note's end, in points, a press resizes it rather than moves it.
 const RESIZE_REACH: f32 = 4.0;
+/// How near the edit area's edge, in points, a marquee's pointer scrolls the roll that way.
+const EDGE_SCROLL_REACH: f32 = 16.0;
+/// How fast it scrolls there, in points a second.
+const EDGE_SCROLL_SPEED: f32 = 480.0;
+/// The longest a frame counts for in that scroll, in seconds: a stall is not a leap.
+const LONGEST_SCROLL_STEP: f32 = 0.1;
 
 /// Where the canvas is: the visible edit area, the whole grid, and its scale.
 #[derive(Clone, Copy)]
@@ -29,7 +35,10 @@ pub(super) struct Canvas {
 pub(super) struct Marquee {
     /// Where the press was, from the grid's origin, so a scroll under the drag does not move it.
     pressed: Vec2,
-    /// Where the pointer is, from the same origin.
+    /// Where the press was on the screen, which a scroll leaves alone: which way the pointer is
+    /// being dragged now.
+    pressed_on_screen: Pos2,
+    /// Where the pointer is, from the same origin as `pressed`.
     pointer: Vec2,
     /// Whether the notes it touches join the selection or replace it.
     adding: bool,
@@ -63,6 +72,41 @@ impl Marquee {
     fn selecting(self, notes: &[Note], selection: &Selection, canvas: Canvas) -> Selection {
         edits::select_touched(notes, selection, &self.touched(notes, canvas), self.adding).selection
     }
+}
+
+/// Scrolls the roll towards an edge a marquee's pointer is at or past, for as long as it is held
+/// there. The marquee keeps its press from the grid's origin, so it grows by what scrolls in.
+/// Only the way it is being dragged: one begun beside an edge does not run off at once.
+fn scroll_at_the_edge(ui: &egui::Ui, marquee: Marquee, canvas: Canvas) {
+    let reach = canvas.edit_area.shrink(EDGE_SCROLL_REACH);
+    let pointer = canvas.rect.min + marquee.pointer;
+    let dragged = pointer - marquee.pressed_on_screen;
+    // Positive brings in what lies before the edge: earlier ticks, higher pitches.
+    let direction = |pointer: f32, dragged: f32, near: f32, far: f32| {
+        if pointer < near && dragged < 0.0 {
+            1.0
+        } else if pointer > far && dragged > 0.0 {
+            -1.0
+        } else {
+            0.0
+        }
+    };
+    let direction = Vec2::new(
+        direction(pointer.x, dragged.x, reach.left(), reach.right()),
+        direction(pointer.y, dragged.y, reach.top(), reach.bottom()),
+    );
+    let seconds = ui.input(|input| input.stable_dt).min(LONGEST_SCROLL_STEP);
+    // Never past the grid's own edge: egui adds up what is asked for beyond it, and the way back
+    // would first have to undo that.
+    let before = (canvas.edit_area.min - canvas.rect.min).max(Vec2::ZERO);
+    let after = (canvas.rect.max - canvas.edit_area.max).max(Vec2::ZERO);
+    let step = (direction * EDGE_SCROLL_SPEED * seconds).clamp(-after, before);
+    if step == Vec2::ZERO {
+        return;
+    }
+    ui.scroll_with_delta_animation(step, egui::style::ScrollAnimation::none());
+    // A pointer held still sends no events, so the next step is asked for.
+    ui.ctx().request_repaint();
 }
 
 /// A marquee in progress: its rectangle, and the selection releasing it now would make. The
@@ -114,6 +158,7 @@ pub(super) fn edit(
                 let pressed = position - rect.min;
                 state.marquee = Some(Marquee {
                     pressed,
+                    pressed_on_screen: position,
                     pointer: pressed,
                     adding,
                 });
@@ -141,6 +186,9 @@ pub(super) fn edit(
         && let Some(position) = response.interact_pointer_pos()
     {
         marquee.pointer = position - rect.min;
+        if response.dragged() {
+            scroll_at_the_edge(ui, *marquee, canvas);
+        }
     }
     if response.dragged()
         && let Some(position) = response.interact_pointer_pos()

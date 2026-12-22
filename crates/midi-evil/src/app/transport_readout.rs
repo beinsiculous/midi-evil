@@ -266,9 +266,28 @@ impl StudioApp {
             return self.recording_tick();
         }
         if let Some(preview) = &self.preview {
-            return self.tick_at_elapsed(preview.position().as_secs_f64());
+            let elapsed = preview.position().as_secs_f64();
+            return match self.previewed_range {
+                Some(range) => self.previewed_tick(range, elapsed),
+                None => self.tick_at_elapsed(elapsed),
+            };
         }
         self.transport.start_tick
+    }
+
+    /// Where a preview of `range` is. One that repeats wraps at its end; one that does not stays
+    /// there, as when the song's last notes ring out past it.
+    pub(super) fn previewed_tick(&self, range: PreviewedRange, elapsed: f64) -> u64 {
+        let wrap_at = range.repeats.then_some(range.end_tick);
+        crate::recording::recording_tick_at_elapsed(
+            &self.project,
+            range.start_tick,
+            wrap_at,
+            elapsed,
+        )
+        .unwrap_or(range.start_tick)
+        // A start past the song's end plays only what still rings there.
+        .min(range.end_tick.max(range.start_tick))
     }
 
     pub(super) fn recording_tick(&self) -> u64 {

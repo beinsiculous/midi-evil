@@ -2,6 +2,7 @@
 {"tool":"notes","arguments":{"track":0}}
 {"tool":"notes","arguments":{"pattern":1,"start_tick":0,"end_tick":1920,"offset":500}}
 {"tool":"play","arguments":{}}
+{"tool":"play","arguments":{"start_tick":0,"end_tick":15360}}
 {"tool":"stop","arguments":{}}
 {"tool":"edit_notes","arguments":{"revision":"18f2a-1","track":0,"remove":[2],"change":[{"position":0,"pitch":62,"velocity":90,"start_tick":0,"duration_ticks":240}],"add":[{"pitch":60,"velocity":100,"start_tick":480,"duration_ticks":480}]}}
 {"tool":"edit_notes","arguments":{"revision":"18f2a-1","pattern":1,"change":[{"position":3,"velocity":64}]}}

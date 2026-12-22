@@ -80,12 +80,22 @@ TOOLS = [
     {
         "name": "play",
         "description": (
-            "Start playing the song from the transport's start. The outcome is rendering, "
+            "Start playing the song. With neither tick it plays the window's own range, from the "
+            "transport's start. With start_tick, end_tick or both it plays that range once, "
+            "without repeating: from the song's start when only the end is named, to the song's "
+            "end when only the start is. A named range is used for this playback alone and leaves "
+            "the window's range and repeat as the person set them. A range that does not end "
+            "after its start, starts at or past the song's end_tick, or ends past the bar line "
+            "that follows it, is refused. The outcome is rendering, "
             "queued, already_playing, or refused with the reason. Rendering means sound is "
             "being prepared, which can take several seconds, not that it has been heard; song "
             "reports the transport state, and stop during rendering cancels it."
         ),
-        "inputSchema": NO_ARGUMENTS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {"start_tick": WHOLE_NUMBER, "end_tick": WHOLE_NUMBER},
+            "additionalProperties": False,
+        },
     },
     {
         "name": "stop",

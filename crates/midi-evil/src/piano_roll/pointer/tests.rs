@@ -469,3 +469,131 @@ fn the_canvas_stays_where_it_is_whatever_the_toolbar_says_about_the_selection() 
         );
     }
 }
+
+/// Where the grid's origin is on screen, which a scroll moves.
+fn grid_origin(roll: &Roll) -> Pos2 {
+    roll.context
+        .read_response(roll.state.widget_id.unwrap())
+        .unwrap()
+        .rect
+        .min
+        + Vec2::new(KEYBOARD_WIDTH, RULER_HEIGHT)
+}
+
+#[test]
+fn a_marquee_held_at_the_edge_scrolls_the_roll_and_reaches_notes_that_were_off_screen() {
+    let mut notes = three_notes();
+    // Well past the 900 points the window is wide, at a pitch the drag's height covers.
+    notes.push(note_at(62, 9_600, 240));
+    let mut roll = Roll::new(notes.clone());
+    assert!(
+        roll.rect_of(3).left() > 900.0,
+        "the last note is off screen"
+    );
+    let from = roll.around(0, 2).0;
+    let pressed_on_the_grid = from - grid_origin(&roll);
+    let held = Pos2::new(895.0, roll.rect_of(2).top() - 6.0);
+    roll.drag_to(from, held, Modifiers::NONE);
+
+    // A scroll is seen two frames after it is asked for: it is applied to the next frame, and
+    // a widget's place is read from the frame before.
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    let mut last = grid_origin(&roll).x;
+    let mut steps = Vec::new();
+    for _ in 0..8 {
+        // The pointer stays where it is: nothing but time passes.
+        roll.frame(vec![], Modifiers::NONE);
+        let origin = grid_origin(&roll).x;
+        steps.push(last - origin);
+        last = origin;
+    }
+    assert!(steps[0] > 0.0, "the roll scrolls towards later notes");
+    assert!(
+        steps.iter().all(|step| (step - steps[0]).abs() < 0.5),
+        "at a steady rate: {steps:?}"
+    );
+    assert_eq!(
+        roll.state.marquee.unwrap().pressed,
+        pressed_on_the_grid,
+        "the pressed corner keeps its tick and pitch"
+    );
+    for _ in 0..100 {
+        if roll.rect_of(3).right() < 880.0 {
+            break;
+        }
+        roll.frame(vec![], Modifiers::NONE);
+    }
+    roll.release(held, Modifiers::NONE);
+    assert_eq!(roll.selected(), [0, 1, 2, 3]);
+    assert_eq!(roll.notes(), notes);
+
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    let rested = grid_origin(&roll);
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    assert_eq!(grid_origin(&roll), rested, "let go, it stops");
+}
+
+#[test]
+fn a_marquee_scrolls_up_and_only_the_way_it_is_dragged() {
+    let mut roll = Roll::new(three_notes());
+    let start = grid_origin(&roll);
+    let top = roll
+        .context
+        .read_response(roll.state.widget_id.unwrap())
+        .unwrap()
+        .interact_rect
+        .top()
+        + RULER_HEIGHT;
+    // Pressed beside the top edge and dragged away from it: near the edge, not towards it.
+    let still_near = Pos2::new(700.0, top + 14.0);
+    roll.drag_to(Pos2::new(700.0, top + 2.0), still_near, Modifiers::NONE);
+    assert!(roll.state.marquee.is_some());
+    for _ in 0..4 {
+        roll.frame(vec![], Modifiers::NONE);
+    }
+    assert_eq!(grid_origin(&roll), start);
+    // Then up past the top of the roll: higher pitches come in, and nothing moves sideways.
+    roll.frame(
+        vec![egui::Event::PointerMoved(Pos2::new(700.0, 2.0))],
+        Modifiers::NONE,
+    );
+    for _ in 0..4 {
+        roll.frame(vec![], Modifiers::NONE);
+    }
+    let scrolled = grid_origin(&roll);
+    assert!(scrolled.y > start.y, "{start:?} then {scrolled:?}");
+    assert_eq!(scrolled.x, start.x);
+}
+
+#[test]
+fn a_marquee_that_scrolled_too_far_scrolls_back_when_the_pointer_turns_round() {
+    let mut notes = three_notes();
+    notes.push(note_at(62, 9_600, 240));
+    let mut roll = Roll::new(notes);
+    let from = roll.around(0, 2).0;
+    let height = roll.rect_of(2).top() - 6.0;
+    roll.drag_to(from, Pos2::new(895.0, height), Modifiers::NONE);
+    for _ in 0..30 {
+        roll.frame(vec![], Modifiers::NONE);
+    }
+    let overshot = grid_origin(&roll).x;
+    let marquee = roll.state.marquee.unwrap();
+    assert!(
+        overshot + marquee.pressed.x < 0.0,
+        "the pressed corner is off the screen"
+    );
+    roll.frame(
+        vec![egui::Event::PointerMoved(Pos2::new(64.0, height))],
+        Modifiers::NONE,
+    );
+    for _ in 0..5 {
+        roll.frame(vec![], Modifiers::NONE);
+    }
+    assert!(
+        grid_origin(&roll).x > overshot,
+        "earlier notes come back in"
+    );
+}

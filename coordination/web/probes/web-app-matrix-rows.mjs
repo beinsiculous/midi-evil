@@ -108,9 +108,9 @@ export async function hold(probe, key, repeats) {
 const ROLL_CHORDS = [
   "Left previous note", "Right next note", "Home first note", "End last note",
   "Up a semitone higher", "Down a semitone lower", "Shift+Up an octave higher",
-  "Shift+Down an octave lower", "Control+Left moves the note earlier",
-  "Control+Right moves the note later", "Shift+Left shorter", "Shift+Right longer",
-  "Enter adds a note", "Delete removes the note", "Escape clears the selection",
+  "Shift+Down an octave lower", "Control+Left moves the selection earlier",
+  "Control+Right moves the selection later", "Shift+Left shorter", "Shift+Right longer",
+  "Enter adds a note", "Delete removes the selection", "Escape clears the selection",
   "I reads the transport", "Alt+Page Down and Alt+Page Up",
 ];
 const KEPT_BY_A_BROWSER = ["F6", "Alt+Left", "Alt+Right", "Control+N", "Control+O"];

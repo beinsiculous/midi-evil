@@ -211,19 +211,18 @@ fn delete_goes_only_to_the_focused_editor_of_the_two() {
 }
 
 #[test]
-fn the_lane_is_reached_by_shift_tab_from_the_roll_and_names_its_cursors_point() {
+fn the_lane_is_reached_by_tab_from_the_roll_and_names_its_cursors_point() {
     let mut harness = lane_harness(&[bend(0, 0), bend(480, 1024)]);
     assert_eq!(lane_name(&harness), "Automation lane, Pitch bend, 2 points");
     harness.focus_roll();
-    // The panel is drawn before the roll, so the lane and its row are just behind it.
+    // The panel is under the roll and the note inspector, and Tab reaches it after both.
     for _ in 0..20 {
         if lane_focused(&harness) {
             break;
         }
-        // egui moves focus backwards a frame after the key.
-        harness.key(press(egui::Key::Tab, egui::Modifiers::SHIFT));
+        harness.key(plain(egui::Key::Tab));
     }
-    assert!(lane_focused(&harness), "Shift+Tab reaches the lane");
+    assert!(lane_focused(&harness), "Tab reaches the lane");
     harness.key(plain(egui::Key::End));
     assert_eq!(
         lane_name(&harness),
@@ -1046,8 +1045,8 @@ fn a_lane_hidden_by_a_toggle_that_moved_no_focus_takes_no_key_in_the_next_frame(
     harness.action(toggle, accesskit::Action::Click, None);
     assert!(!harness.app.show_automation, "the click hid the panel");
     assert!(
-        lane_focused(&harness),
-        "the click moved no focus: egui's focus is still the lane's"
+        !harness.app.lane_shown(),
+        "the lane is gone from the frame the click was in"
     );
     harness.run(vec![plain(DELETE)]);
     assert_eq!(
@@ -1600,4 +1599,55 @@ fn every_list_the_lane_controls_open_is_named() {
         assert_eq!(harness.node(menu).1.role(), accesskit::Role::Menu, "{list}");
         harness.key(plain(egui::Key::Escape));
     }
+}
+
+#[test]
+fn tab_passes_the_editor_and_the_note_inspector_before_the_automation_panel() {
+    use crate::regions::{Region, region_of, tab_order};
+    let mut harness = lane_harness(&[bend(0, 0)]);
+    harness.focus_roll();
+    harness.run(vec![plain(egui::Key::ArrowRight)]);
+    harness.run(Vec::new());
+    let regions: Vec<Region> = tab_order(&harness.context)
+        .into_iter()
+        .filter_map(|widget| region_of(&harness.context, widget))
+        .collect();
+    let mut passed = regions.clone();
+    passed.dedup();
+    assert_eq!(
+        passed,
+        Region::ORDER,
+        "Tab passes each region once, in the order F6 does"
+    );
+}
+
+#[test]
+fn the_roll_gives_the_automation_panel_its_room_when_it_opens_and_takes_it_back() {
+    let mut harness = lane_harness(&[bend(0, 0)]);
+    let panel_top = |harness: &Harness| {
+        egui::PanelState::load(&harness.context, egui::Id::new("automation"))
+            .unwrap()
+            .outer_rect
+            .top()
+    };
+    let visible_bottom = |harness: &Harness| {
+        harness
+            .context
+            .read_response(harness.app.roll.widget_id.unwrap())
+            .unwrap()
+            .interact_rect
+            .bottom()
+    };
+    // One frame to measure the panel, one to make room, and one because a widget's place is
+    // read from the frame before.
+    let settle = |harness: &mut Harness| (0..3).for_each(|_| harness.run(Vec::new()));
+    settle(&mut harness);
+    let beside_the_panel = visible_bottom(&harness);
+    assert!(beside_the_panel <= panel_top(&harness));
+    harness.app.show_automation = false;
+    settle(&mut harness);
+    assert!(visible_bottom(&harness) > beside_the_panel);
+    harness.app.show_automation = true;
+    settle(&mut harness);
+    assert_eq!(visible_bottom(&harness), beside_the_panel);
 }

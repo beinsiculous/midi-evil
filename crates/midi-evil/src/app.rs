@@ -123,8 +123,12 @@ pub struct StudioApp {
     view: view_selection::SelectedView,
     show_export: bool,
     show_automation: bool,
+    /// How much of the Notes view the note inspector and the Automation panel took last frame.
+    height_under_the_notes: f32,
     show_about: bool,
     preview: Option<Box<dyn PlayingPreview>>,
+    /// What the last rendered preview was rendered from.
+    previewed_range: Option<PreviewedRange>,
     preview_output: Box<dyn PreviewOutput>,
     /// What the status says once a preview that is still being handed over has started; until
     /// then it says a render is running.
@@ -224,6 +228,17 @@ enum PendingRender {
     },
 }
 
+/// The part of the song a preview was rendered from, kept beside it: a range asked for by name
+/// is not the transport's, and the playhead follows what sounds.
+#[derive(Clone, Copy)]
+struct PreviewedRange {
+    start_tick: u64,
+    /// The range's end, or the song's when it named none.
+    end_tick: u64,
+    /// Whether it wraps there.
+    repeats: bool,
+}
+
 struct AcceptedRender {
     action: PendingRender,
     snapshot: std::sync::Arc<evil_render::RenderSnapshot>,
@@ -296,8 +311,10 @@ impl StudioApp {
             view: view_selection::SelectedView::new(context),
             show_export: false,
             show_automation: false,
+            height_under_the_notes: 0.0,
             show_about: true,
             preview: None,
+            previewed_range: None,
             preview_output,
             preview_status_once_started: None,
             preview_device_stopped_at: None,
@@ -1050,7 +1067,19 @@ impl StudioApp {
         self.render_job = None;
         let action = self.pending_render.take();
         match (action, result) {
-            (Some(PendingRender::Preview { repeat, .. }), Ok(rendered)) => {
+            (
+                Some(PendingRender::Preview {
+                    start_tick,
+                    end_tick,
+                    repeat,
+                }),
+                Ok(rendered),
+            ) => {
+                self.previewed_range = Some(PreviewedRange {
+                    start_tick,
+                    end_tick: end_tick.unwrap_or_else(|| self.project.end_tick()),
+                    repeats: repeat && end_tick.is_some(),
+                });
                 let status = automation::render_status(
                     format!("Previewing {} notes", rendered.note_count),
                     rendered.unsupported_controller_events,
@@ -1737,19 +1766,46 @@ impl eframe::App for StudioApp {
         }
         // Set again as the lane is drawn.
         self.automation.editor.drawn = false;
-        if self.view() == View::Notes {
-            self.note_inspector(root);
-            self.automation_panel(root);
-        }
+        // The panels under the notes are drawn after the editor, because Tab follows the order
+        // things are drawn in and the editor comes before them. So the editor leaves them the
+        // height they took last frame, and a frame in which that changes asks for another.
+        let whole = root.available_rect_before_wrap();
+        let notes_shown = self.view() == View::Notes;
+        let reserved = if notes_shown {
+            self.height_under_the_notes
+        } else {
+            0.0
+        };
+        let mut above = whole;
+        above.max.y = (whole.max.y - reserved).max(whole.min.y);
         // Under an id of its own: a panel shown or hidden above would otherwise shift every id
         // the editor's controls are given, and the control that showed it would lose the focus.
-        root.scope_builder(egui::UiBuilder::new().id(egui::Id::new("editor")), |root| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
-                .show(root, |ui| {
-                    regions::group(ui, Region::Editor, |ui| self.editor(ui));
-                });
-        });
+        root.scope_builder(
+            egui::UiBuilder::new()
+                .id(egui::Id::new("editor"))
+                .max_rect(above),
+            |root| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
+                    .show(root, |ui| {
+                        regions::group(ui, Region::Editor, |ui| self.editor(ui));
+                    });
+            },
+        );
+        if notes_shown {
+            let mut under = root.new_child(
+                egui::UiBuilder::new()
+                    .id(egui::Id::new("under-the-notes"))
+                    .max_rect(whole),
+            );
+            self.note_inspector(&mut under);
+            self.automation_panel(&mut under);
+            let taken = whole.height() - under.available_rect_before_wrap().height();
+            if taken != self.height_under_the_notes {
+                self.height_under_the_notes = taken;
+                root.ctx().request_repaint();
+            }
+        }
         self.sync_sound_drafts();
         self.about_window(root.ctx());
         self.sound_browser(root.ctx());

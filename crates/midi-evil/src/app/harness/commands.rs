@@ -30,7 +30,10 @@ enum Request {
         end_tick: Option<u64>,
         offset: Option<usize>,
     },
-    Play {},
+    Play {
+        start_tick: Option<u64>,
+        end_tick: Option<u64>,
+    },
     Stop {},
     EditNotes(NoteEdits),
     AddTrack(NewTrack),
@@ -149,7 +152,13 @@ impl StudioApp {
             } => self
                 .list_notes(track, pattern, start_tick, end_tick, offset.unwrap_or(0))
                 .map_err(invalid),
-            Request::Play {} => Ok(self.play_as_asked()),
+            Request::Play {
+                start_tick,
+                end_tick,
+            } => self
+                .preview_asked_for(start_tick, end_tick)
+                .map(|preview| self.play_as_asked(preview))
+                .map_err(invalid),
             Request::Stop {} => Ok(self.stop_as_asked()),
             Request::EditNotes(edits) => self.edit_notes(edits),
             Request::AddTrack(new) => self.add_track_as_asked(new),
@@ -306,9 +315,49 @@ impl StudioApp {
         }))
     }
 
+    /// What `play` is to render: the window's own range when it names none; otherwise the range
+    /// it names, once through, from the song's start or to its end where it names one side.
+    fn preview_asked_for(
+        &self,
+        start_tick: Option<u64>,
+        end_tick: Option<u64>,
+    ) -> Result<PendingRender, String> {
+        if start_tick.is_none() && end_tick.is_none() {
+            return Ok(self.preview_action());
+        }
+        let start_tick = start_tick.unwrap_or(0);
+        let song_end = self.project.end_tick();
+        // The bar line after the last note: a range counted in bars ends there, not on the note.
+        let last_bar_line = self.project.next_bar_tick();
+        if let Some(end_tick) = end_tick {
+            if end_tick <= start_tick {
+                return Err(format!(
+                    "The range ends at tick {end_tick}, which is not after its start at tick \
+                     {start_tick}."
+                ));
+            }
+            if end_tick > last_bar_line {
+                return Err(format!(
+                    "The range ends at tick {end_tick}, past the song's last bar line at tick \
+                     {last_bar_line}."
+                ));
+            }
+        }
+        if start_tick >= song_end {
+            return Err(format!(
+                "The range starts at tick {start_tick}, and the song ends at tick {song_end}."
+            ));
+        }
+        Ok(PendingRender::Preview {
+            start_tick,
+            end_tick,
+            repeat: false,
+        })
+    }
+
     /// Play, without the key's toggle and with an outcome that can be read: the key's own path
     /// reports a refusal on the status line and returns as if it had begun.
-    fn play_as_asked(&mut self) -> Value {
+    fn play_as_asked(&mut self, preview: PendingRender) -> Value {
         let refused = |reason: String| json!({"outcome": "refused", "reason": reason});
         let mut answer = if self.window_is_hidden() {
             refused(
@@ -328,7 +377,7 @@ impl StudioApp {
             )
         {
             json!({"outcome": "already_playing"})
-        } else if !self.preview_unless_too_much(self.platform()) {
+        } else if !self.start_render_within(preview, Some(self.platform())) {
             refused(speech::TOO_MUCH_TO_PLAY.to_owned())
         } else if self.queued_render.is_some() {
             json!({"outcome": "queued"})
@@ -393,6 +442,7 @@ impl StudioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PreviewedRange;
     use crate::app::harness::control::Control;
     use crate::app::question::Asking;
     use crate::app::test_harness::*;
@@ -539,6 +589,144 @@ mod tests {
         let stopped = ask(&mut harness, r#"{"command":"stop"}"#);
         assert_eq!(stopped["outcome"], "stopped");
         assert_eq!(harness.notes(0).len(), 3);
+    }
+
+    #[test]
+    fn a_named_range_is_played_once_and_leaves_the_windows_own_range_alone() {
+        let mut harness = two_tracks();
+        let output = harness.play_on_a_scripted_output();
+        harness.app.transport.repeat = true;
+        let windows_own = harness.app.transport;
+        let begun = ask(
+            &mut harness,
+            r#"{"command":"play","start_tick":480,"end_tick":720}"#,
+        );
+        assert_eq!(begun["outcome"], "rendering");
+        assert!(matches!(
+            harness.app.pending_render,
+            Some(PendingRender::Preview {
+                start_tick: 480,
+                end_tick: Some(720),
+                repeat: false,
+            })
+        ));
+        for _ in 0..500 {
+            harness.run(Vec::new());
+            if output.plays() > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(output.plays(), 1);
+        let playing = ask(&mut harness, r#"{"command":"song"}"#);
+        assert_eq!(
+            playing["transport"]["position_tick"], 480,
+            "the playhead follows what sounds"
+        );
+        assert_eq!(harness.app.transport, windows_own);
+        ask(&mut harness, r#"{"command":"stop"}"#);
+
+        ask(&mut harness, r#"{"command":"play"}"#);
+        assert!(
+            matches!(
+                harness.app.pending_render,
+                Some(PendingRender::Preview {
+                    start_tick: 0,
+                    end_tick,
+                    repeat: true,
+                }) if end_tick == Some(windows_own.end_tick)
+            ),
+            "the next play that names no range is the window's again"
+        );
+        harness.app.cancel_active_render();
+    }
+
+    #[test]
+    fn a_range_played_once_ends_at_its_end_and_one_that_repeats_wraps() {
+        let harness = two_tracks();
+        let tick_after = |range: (u64, u64, bool), seconds: f64| {
+            let (start_tick, end_tick, repeats) = range;
+            harness.app.previewed_tick(
+                PreviewedRange {
+                    start_tick,
+                    end_tick,
+                    repeats,
+                },
+                seconds,
+            )
+        };
+        // A quarter note is 480 ticks and half a second.
+        assert_eq!(tick_after((480, 720, false), 0.125), 600);
+        assert_eq!(tick_after((480, 720, false), 5.0), 720, "and stays there");
+        assert_eq!(tick_after((480, 720, true), 0.375), 600, "round again");
+        assert_eq!(tick_after((1_920, 720, false), 5.0), 1_920);
+    }
+
+    #[test]
+    fn a_range_with_no_end_named_stops_the_playhead_at_the_songs() {
+        let mut harness = two_tracks();
+        let output = harness.play_on_a_scripted_output();
+        ask(&mut harness, r#"{"command":"play","start_tick":480}"#);
+        for _ in 0..500 {
+            harness.run(Vec::new());
+            if output.plays() > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let range = harness.app.previewed_range.expect("what is playing");
+        assert_eq!((range.start_tick, range.end_tick), (480, 720));
+        assert!(!range.repeats);
+    }
+
+    #[test]
+    fn one_side_of_a_range_is_enough_and_a_range_that_cannot_be_played_says_why() {
+        let mut harness = two_tracks();
+        for (request, expected) in [
+            (r#"{"command":"play","start_tick":480}"#, (480, None)),
+            (r#"{"command":"play","end_tick":1920}"#, (0, Some(1_920))),
+        ] {
+            assert_eq!(ask(&mut harness, request)["outcome"], "rendering");
+            let Some(PendingRender::Preview {
+                start_tick,
+                end_tick,
+                ..
+            }) = harness.app.pending_render
+            else {
+                panic!("{request} renders no preview");
+            };
+            assert_eq!((start_tick, end_tick), expected, "{request}");
+            harness.app.cancel_active_render();
+            harness.app.render_job = None;
+            harness.app.pending_render = None;
+        }
+        for (request, reason) in [
+            (
+                r#"{"command":"play","start_tick":480,"end_tick":480}"#,
+                "not after its start",
+            ),
+            (
+                r#"{"command":"play","start_tick":480,"end_tick":240}"#,
+                "not after its start",
+            ),
+            (
+                r#"{"command":"play","start_tick":0,"end_tick":1921}"#,
+                "last bar line at tick 1920",
+            ),
+            (
+                r#"{"command":"play","start_tick":720}"#,
+                "the song ends at tick 720",
+            ),
+        ] {
+            let refused = ask(&mut harness, request);
+            assert_eq!(refused["error"], "invalid", "{request}");
+            assert!(
+                refused["message"].as_str().unwrap().contains(reason),
+                "{request}: {}",
+                refused["message"]
+            );
+            assert!(harness.app.render_job.is_none(), "{request}");
+        }
     }
 
     #[test]

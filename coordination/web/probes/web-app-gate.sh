@@ -94,13 +94,15 @@
 # among them; rows named with no group, or more than one, are refused. A part that holds says
 # "PART ONLY, and so not the gate" and never the gate's own last line: every row leans on what
 # the other groups hold, so only the whole run judges a change.
-# Then one hundred and four negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and five negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
 #                       described by a control it is no longer on;
 #   binds-not-bound     the page turns Control+O, a chord the browser keeps, into the
 #                       application's Save, cancelling the browser's own meaning of it;
+#   body-scrolled       the page's body, and not its document, scrolls by twelve pixels under a key,
+#                       so the row that says the page never scrolls fails;
 #   shows-desktop       the gate's bundle drawing what the desktop draws, on which the absence
 #                       walk must find the Mixer's tab;
 #   play-never-pressed  the page keeps Space from the application, so Play is never pressed and
@@ -269,7 +271,8 @@
 #                       held nudge's slowest twentieth fails the frame bound and its longest
 #                       frame twice it;
 #   undo-unheard        the live region ignores a write that says an edit was undone.
-# The first three are copies of the visitor's bundle with one line put into the page,
+# The first three and body-scrolled are copies of the visitor's bundle with one line put into the
+# page,
 # play-never-pressed and the lanes' seven copies of the gate's bundle with one line put into the
 # page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
@@ -290,7 +293,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all two hundred and eight controls (one hundred and four in each browser) failed as they must.
+# and all two hundred and ten controls (one hundred and five in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -446,6 +449,7 @@ PYTHON
 control live-never-written '<script>Object.defineProperty(document.getElementById("midi-evil-live"), "textContent", { get() { return ""; }, set() {} });</script>'
 control current-stale '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); let writes = 0; Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { if (writes++ === 0) descriptor.set.call(current, text); } }); })();</script>'
 control binds-not-bound '<script>window.addEventListener("keydown", (event) => { if (event.ctrlKey && event.key.toLowerCase() === "o") { event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); } }, true);</script>'
+control body-scrolled '<div style="flex: none; height: 2000px"></div><script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowDown") document.body.scrollTop = 12; }, true);</script>'
 control play-never-pressed '<script>window.addEventListener("keydown", (event) => { if (event.key === " ") event.stopImmediatePropagation(); }, true);</script>' gate
 control lane-passed-by-tab '<script>window.addEventListener("keydown", (event) => { if (event.key === "Tab" && !event.shiftKey && event.isTrusted && document.getElementById("midi-evil-current").textContent.startsWith("Automation lane kind")) { event.stopImmediatePropagation(); event.preventDefault(); document.getElementById("midi-evil-canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true })); } }, true);</script>' gate
 control buttons-heard-as-nothing '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { const current = document.getElementById("midi-evil-current").textContent; if (!/^(Previous point|Next point|Point earlier|Point later|Add point|Delete point), button/.test(current) || /, button/.test(text)) descriptor.set.call(live, text); } }); })();</script>' gate
@@ -950,7 +954,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=104
+controls_in_each_browser=105
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -978,6 +982,8 @@ for browser in $browsers; do
         "does not hold \"About MIDI Evil, button\" ($judge)"
     must_fail keys-and-bridge "$browser" binds-not-bound browser-chords \
         "FAILED: Control+o was cancelled" "FAILED: Control+o, which is the browser's: $saved_writes writes, not 0"
+    must_fail page "$browser" body-scrolled page-order \
+        "FAILED: the document or the body scrolled to 0,0,0,0,0,12"
     must_fail absence "$browser" shows-desktop absence-walk \
         "FAILED: the walk reached MIXER, which the browser leaves out"
     must_fail lanes "$browser" lane-passed-by-tab lane-reach-by-tab \

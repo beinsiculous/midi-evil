@@ -199,7 +199,21 @@ function loadPlaywright() {
 // it reached the canvas or the text entry — eframe's listeners are there — and whether its default
 // was cancelled once the whole dispatch had run.
 function instrumentPage() {
-  window.midiEvilGate = { writes: [], keys: [] };
+  window.midiEvilGate = {
+    writes: [],
+    keys: [],
+    // Every offset that can move the page, both ways. The body is one beside the document: it
+    // hides its overflow under a root that hides its own, so it is a scroll container, and
+    // focusing a control below the window scrolls the body and not the document.
+    pageScroll: () => [
+      window.scrollX,
+      window.scrollY,
+      document.scrollingElement.scrollLeft,
+      document.scrollingElement.scrollTop,
+      document.body.scrollLeft,
+      document.body.scrollTop,
+    ],
+  };
   const gate = window.midiEvilGate;
   window.addEventListener(
     "keydown",
@@ -250,7 +264,7 @@ function readPage() {
     keys: gate.keys.splice(0),
     edge: canvas.dataset.focusEdge ?? "",
     unsaved: canvas.dataset.unsaved === "true",
-    scroll: [window.scrollX, window.scrollY, document.scrollingElement.scrollTop],
+    scroll: gate.pageScroll(),
   };
 }
 
