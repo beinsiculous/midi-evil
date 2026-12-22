@@ -16,6 +16,7 @@ mod reader;
 mod replies;
 mod snapshot;
 mod source;
+mod test_runner;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;

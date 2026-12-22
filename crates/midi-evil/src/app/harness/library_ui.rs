@@ -26,6 +26,15 @@ impl Panel {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
+                } else if shortcut(ui, "Tests", Key::T) {
+                    self.chat.library = Some(Library::Tests(super::test_runner::Tests::preview(
+                        std::env::current_dir().ok(),
+                    )));
+                } else if shortcut(ui, "Undo edit", Key::U) {
+                    self.chat.review_undo();
+                    if self.chat.library.is_none() {
+                        *announcement = self.chat.error.map(str::to_owned);
+                    }
                 } else if shortcut(ui, "Local history", Key::J) {
                     self.chat.library = Some(Library::snapshots(Scope {
                         app: "midi-evil",
@@ -172,7 +181,55 @@ impl Panel {
             }
             return true;
         }
-        if let Library::Review(review) = view {
+        if let Library::Tests(tests) = view {
+            let instructions = tests.instructions();
+            let height = (ui.ctx().content_rect().height() - 260.0).max(80.0);
+            let output = egui::ScrollArea::vertical()
+                .id_salt("test-output")
+                .max_height(height)
+                .show(ui, |ui| {
+                    let label = ui.add(
+                        egui::Label::new(egui::RichText::new(&instructions).monospace()).wrap(),
+                    );
+                    for (key, offset) in
+                        [(Key::PageUp, height * 0.8), (Key::PageDown, -height * 0.8)]
+                    {
+                        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                            ui.scroll_with_delta(egui::vec2(0.0, offset));
+                        }
+                    }
+                    label.rect
+                });
+            if opened || updated {
+                *announcement = Some(if opened {
+                    instructions
+                } else {
+                    instructions.lines().next().unwrap_or_default().to_owned()
+                });
+            }
+            if tests.busy() {
+                if ui.button("Cancel tests (F1)").clicked()
+                    || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1))
+                {
+                    action = Some(1);
+                }
+            } else if tests.confirming() {
+                let visible = output.inner_rect.contains_rect(output.inner)
+                    && ui.clip_rect().contains_rect(output.inner);
+                if !visible {
+                    ui.label("Enlarge window to run tests.");
+                }
+                let clicked = ui
+                    .add_enabled(visible, egui::Button::new("Run tests (F6)"))
+                    .clicked();
+                let pressed=ui.input(|input|input.events.iter().any(|event|{
+ matches!(event,egui::Event::Key{key:Key::F6,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())
+ }));
+                if visible && !opened && (clicked || pressed) {
+                    action = Some(6);
+                }
+            }
+        } else if let Library::Review(review) = view {
             let instructions = review.instructions();
             let label =
                 ui.add(egui::Label::new(egui::RichText::new(&instructions).monospace()).wrap());
