@@ -266,6 +266,14 @@ impl Drop for ResolutionActivity<'_> {
     }
 }
 
+/// How far a render has got: how many of its tracks are rendered. Once all of them are, they are
+/// being mixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderProgress {
+    pub rendered_tracks: usize,
+    pub tracks: usize,
+}
+
 pub struct RenderOutput {
     pub sound: StereoSound,
     pub mix_analysis: evil_synth::MixAnalysis,
@@ -446,7 +454,7 @@ pub fn render_snapshot_scoped(
         return render_snapshot_scoped_range(snapshot, scope, part.start_tick, None, cancellation);
     }
     let input = scoped_project(&snapshot.project, scope)?;
-    render_project_with_analysis_range(snapshot, &input, None, cancellation)
+    render_project_with_analysis_range(snapshot, &input, None, cancellation, &mut |_| {})
 }
 
 /// Render from a timeline tick, optionally stopping at a loop boundary.
@@ -467,12 +475,25 @@ pub fn render_snapshot_range(
     end_tick: Option<u64>,
     cancellation: &RenderCancellation,
 ) -> Result<RenderOutput, Error> {
-    render_snapshot_scoped_range(
+    render_snapshot_range_reporting(snapshot, start_tick, end_tick, cancellation, &mut |_| {})
+}
+
+/// As `render_snapshot_range`, telling `report` how far it has got: before the first track, and as
+/// each is rendered. The sound is the same whatever `report` does.
+pub fn render_snapshot_range_reporting(
+    snapshot: &RenderSnapshot,
+    start_tick: u64,
+    end_tick: Option<u64>,
+    cancellation: &RenderCancellation,
+    report: &mut dyn FnMut(RenderProgress),
+) -> Result<RenderOutput, Error> {
+    render_scoped_range_reporting(
         snapshot,
         RenderScope::FullMix,
         start_tick,
         end_tick,
         cancellation,
+        report,
     )
 }
 
@@ -507,6 +528,24 @@ pub fn render_snapshot_scoped_range(
     end_tick: Option<u64>,
     cancellation: &RenderCancellation,
 ) -> Result<RenderOutput, Error> {
+    render_scoped_range_reporting(
+        snapshot,
+        scope,
+        start_tick,
+        end_tick,
+        cancellation,
+        &mut |_| {},
+    )
+}
+
+fn render_scoped_range_reporting(
+    snapshot: &RenderSnapshot,
+    scope: RenderScope,
+    start_tick: u64,
+    end_tick: Option<u64>,
+    cancellation: &RenderCancellation,
+    report: &mut dyn FnMut(RenderProgress),
+) -> Result<RenderOutput, Error> {
     if end_tick.is_some_and(|end| end <= start_tick) {
         return Err(Error::InvalidSection(
             "end tick must be greater than start tick".to_owned(),
@@ -538,6 +577,7 @@ pub fn render_snapshot_scoped_range(
         &input,
         Some((start_frame, end_frame.unwrap_or(usize::MAX))),
         cancellation,
+        report,
     )?;
     if let Some(end_frame) = end_frame
         && end_frame > output.sound.left.len()
@@ -663,6 +703,7 @@ fn render_project_with_analysis_range(
     project: &Project,
     analysis_range: Option<(usize, usize)>,
     cancellation: &RenderCancellation,
+    report: &mut dyn FnMut(RenderProgress),
 ) -> Result<RenderOutput, Error> {
     snapshot.resolve(cancellation)?;
     let performance = project.to_performance()?;
@@ -683,6 +724,11 @@ fn render_project_with_analysis_range(
             bpm: 60_000_000.0 / change.microseconds_per_quarter as f32,
         })
         .collect();
+    let mut progress = RenderProgress {
+        rendered_tracks: 0,
+        tracks: performance.tracks.len(),
+    };
+    report(progress);
     for track in &performance.tracks {
         cancellation.check()?;
         let settings = project.instrument_for_track(track.track_index)?;
@@ -854,6 +900,8 @@ fn render_project_with_analysis_range(
             }
         }
         cancellation.check()?;
+        progress.rendered_tracks += 1;
+        report(progress);
     }
 
     cancellation.check()?;

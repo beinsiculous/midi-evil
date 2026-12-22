@@ -1,8 +1,9 @@
 // MIDI Evil's render worker. The page makes one module worker from this script for each render,
 // as worker.js?<its release>, posts it one request once it says it is ready, and terminates it
 // when the render ends, however it ends. What this script says is plain messages of its own —
-// ready, could-not-load, another-release, started, read, could-not-read, stopped, answer — never
-// the wire, which needs a module that loaded: this script speaks exactly when there may be none.
+// ready, could-not-load, another-release, started, read, could-not-read, progress, stopped,
+// answer — never the wire, which needs a module that loaded: this script speaks exactly when
+// there may be none.
 //
 // A request may carry picked files, each with the size it was picked at: a draft's recording, a
 // render's loaded sound files, or the one sound file an inspection reads. Each is read here, in
@@ -96,6 +97,11 @@ async function answer(request) {
   // voices are unbounded.
   module.set_tail_from_the_stored_envelope?.(request.tailFromTheStoredEnvelope === true);
   module.set_kept_voices_unbounded?.(request.keptVoicesUnbounded === true);
+  // Posted from inside the render, and heard while it goes on: the page is another thread. The
+  // gate's control says none of it.
+  if (!(module.gate_marker && request.progressUnsaid)) {
+    module.set_progress_reporter((rendered, tracks) => say({ kind: "progress", rendered, tracks }));
+  }
   const opened = request.zip ? await openZip(request.zip, zipStandIn(request)) : null;
   let answered;
   try {

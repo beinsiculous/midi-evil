@@ -331,6 +331,7 @@ struct Settings {
     tail_from_the_stored_envelope: bool,
     /// The negative control whose renders keep every voice they meet, whatever its bytes.
     kept_voices_unbounded: bool,
+    progress_unsaid: bool,
 }
 
 /// A route in progress, and what it has found.
@@ -416,6 +417,7 @@ pub fn application(
         tail_from_the_stored_envelope: query(&search, "files-control").as_deref()
             == Some("tail-from-the-stored-envelope"),
         kept_voices_unbounded: query(&search, "kept-voices").as_deref() == Some("unbounded"),
+        progress_unsaid: query(&search, "progress").as_deref() == Some("unsaid"),
     };
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
@@ -1772,8 +1774,8 @@ pub fn crc_uncompared() -> bool {
 }
 
 /// The names of the negative controls the page's query asks of every worker, said beside each
-/// request: inspections that answer a patch's tail as its stored envelope's release alone, and
-/// renders that keep every voice they meet.
+/// request: inspections that answer a patch's tail as its stored envelope's release alone,
+/// renders that keep every voice they meet, and renders that never say how far they have got.
 pub fn worker_controls() -> Vec<&'static str> {
     SETTINGS.with(|settings| {
         let settings = settings.borrow();
@@ -1783,6 +1785,7 @@ pub fn worker_controls() -> Vec<&'static str> {
                 "tailFromTheStoredEnvelope",
             ),
             (settings.kept_voices_unbounded, "keptVoicesUnbounded"),
+            (settings.progress_unsaid, "progressUnsaid"),
         ]
         .into_iter()
         .filter_map(|(asked, name)| asked.then_some(name))

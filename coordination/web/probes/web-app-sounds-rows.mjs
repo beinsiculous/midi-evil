@@ -43,9 +43,10 @@ const MUTED_PATCH_EXPORT = join(repository, "wasm-tests", "fixtures", "expected"
 const LOADED_LIMIT_BYTES = 64 * 1048576;
 const LOADED_PICK_LIMIT = 64;
 const HEARD_MILLISECONDS = 60000;
-// The most long-release tracks the estimate admits render for about three minutes in
-// Firefox before a sound, and so may any song the estimate admits near its bound or the laid-out work's
-// ceiling: those rows are about the bound, which holds, not the render's speed.
+// The most long-release tracks the estimate admits render for about three minutes in the
+// gate's Firefox before a sound, and so may any song the estimate admits near its bound or the laid-out
+// work's ceiling: those rows are about the bound, which holds, not the render's speed. The Firefox a
+// visitor has takes about twenty seconds, as Chromium does; README.md, "Playwright's Firefox", says why.
 const LONG_RELEASE_HEARD_MILLISECONDS = 360000;
 // The tracks of a long delay it admits are over three hundred, each rendered and rung by itself.
 const LONG_DELAY_HEARD_MILLISECONDS = 450000;
@@ -1384,6 +1385,39 @@ Object.assign(ROWS, {
       probe.log(`    MEASURED: ${tracks} tracks: the worker's peak ${played.worker.toFixed(1)} MiB against its estimate of ${estimate.toFixed(1)}`);
       probe.check(played.worker <= estimate, `the ${tracks} tracks' worker reached ${played.worker.toFixed(1)} MiB, over its estimate of ${estimate.toFixed(1)}`);
       await stopAndSilence(probe, `Space, to stop the ${tracks} tracks`);
+    },
+  },
+
+  "long-render-says-so": {
+    title: "The most long-release tracks the estimate admits, played: some ten seconds on, one sentence says the render goes on and how many tracks are done, the transport read by I says the same, and Space stops it",
+    fixture: "missing-patch",
+    heavy: true,
+    async run(probe) {
+      await expectFixture(probe, "missing-patch", 1);
+      const patch = longReleasePatch();
+      await loadAndSay(probe, [made("long.json", patch)], said.loaded(1), "loading long.json");
+      await untilNoWorker(probe, "after the load");
+      const tracks = mostLongReleaseTracks(patch.length);
+      await openSaying(probe, made(`long-${tracks}.evil`, longReleaseSong(`long-${tracks}`, tracks)), `Opened long-${tracks}.evil, ${tracks} tracks`, `opening long-${tracks}.evil`);
+      await toTheSong(probe);
+      const playedAt = Date.now();
+      await probe.page.keyboard.press("Space");
+      let writes = await untilWritten(probe, "Still rendering", "ten seconds into the render", [], 20000);
+      probe.log(`    MEASURED: said ${((Date.now() - playedAt) / 1000).toFixed(1)} s after Play: ${JSON.stringify(writes)}`);
+      const counts = /Still rendering, (\d+) of (\d+) tracks done\./;
+      // A slow machine may truly say none are done at ten seconds, and some at a later sentence.
+      for (let sentences = 1; sentences < 6 && writes.some((write) => counts.exec(write)?.[1] === "0"); sentences += 1) {
+        writes = await untilWritten(probe, "Still rendering", "ten seconds later", [], 20000);
+      }
+      const counted = writes.map((write) => counts.exec(write)).find(Boolean);
+      probe.check(Boolean(counted), `the sentence said during the render counts no tracks: ${JSON.stringify(writes)}`);
+      const [, done, of] = (counted ?? [null, 0, 0]).map(Number);
+      probe.check(done > 0 && done < of && of === tracks, `the sentence counts ${done} of ${of} tracks, of the song's ${tracks}`);
+      const transport = await readTransport(probe, "I, while the song renders");
+      probe.check(transport.playing === "rendering" && new RegExp(`rendering, (\\d+ of ${tracks} tracks done|mixing ${tracks} tracks), tempo`).test(transport.text), `I, while the song renders, reads ${transport.text}`);
+      await probe.page.keyboard.press("Space");
+      await untilWritten(probe, "Render stopped.", "Space, to stop the render", [], 5000);
+      await untilNoWorker(probe, "after the render was stopped");
     },
   },
 

@@ -479,8 +479,9 @@ as soon as it has said each reason the control exists to show (`--stop-once-said
 change needs is in the repository's `CLAUDE.md`, "How much of the browser gate to run".
 
 Parts may run at once in one checkout, each serving its copy of the bundle from a directory of its
-own under `target/web-files/`. The **files**, **recover** and **zip** groups are the exception: their
-rows write to places they share, so run those in one part, and never one group in two. The **playing** group measures frames, so
+own under `target/web-files/`. The **files**, **recover**, **sounds** and **zip** groups are the
+exception: their rows write to places they share, so run those in one part, and never one group in
+two, not even one browser in each: a browser refuses a picked file another run has rewritten. The **playing** group measures frames, so
 run it on a machine with little else to do.
 
 ```sh
@@ -647,3 +648,12 @@ machine's subscribed to it — so a note sent into it could reach a synthesizer 
 the tooling's failure, exit status 2, and nothing is sent. The midi group listens through the tap
 (Record plays), so the tap's own check runs before it as before the playing group, and a browser
 with nowhere to play to refuses the group.
+
+## Playwright's Firefox is no measure of speed
+
+The Firefox Playwright brings never turns on its optimizing WebAssembly compiler
+([playwright#42199](https://github.com/microsoft/playwright/issues/42199)): every module stays in
+the quick tier, whatever the preferences. On Iroh the worker rendered 92 tracks of fifty seconds'
+release in 162 s there, in 21 s in Chromium, and in 19 s in the installed Firefox 161, the same
+bytes each time. So a row's time in Firefox bounds that browser alone: read a slow render or a frame
+near its bound there as the gate's until a Firefox a person installed says the same.

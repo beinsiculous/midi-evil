@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use evil_project::Project;
-use evil_render::{MemorySources, RenderCancellation, RenderSnapshot, SoundCosts, SourceKind};
+use evil_render::{
+    MemorySources, RenderCancellation, RenderProgress, RenderSnapshot, SoundCosts, SourceKind,
+};
 
 use crate::wire::{
     Answer, DraftFigures, DraftLimits, DraftRefusal, Failure, FailureStage, GivenFile, Inspection,
@@ -60,6 +62,11 @@ pub fn answer_into(request: Request, sink: &mut dyn Sink, breakage: ZipBreakage)
 
 /// The answer to `request`; a zip's, which needs a sink, fails.
 pub fn answer(request: Request) -> Answer {
+    answer_reporting(request, &mut |_| {})
+}
+
+/// As `answer`, telling `report` how far a render to play has got; no other request reports.
+pub fn answer_reporting(request: Request, report: &mut dyn FnMut(RenderProgress)) -> Answer {
     match request {
         Request::RenderZip { .. } => Answer::Failed(failure(
             FailureStage::Resolution,
@@ -70,7 +77,7 @@ pub fn answer(request: Request) -> Answer {
             start_tick,
             end_tick,
             files,
-        } => render(&project_text, start_tick, end_tick, files)
+        } => render(&project_text, start_tick, end_tick, files, report)
             .map_or_else(Answer::from, Answer::Rendered),
         Request::RenderWav {
             project_text,
@@ -109,6 +116,7 @@ fn render(
     start_tick: u64,
     end_tick: Option<u64>,
     files: Vec<GivenFile>,
+    report: &mut dyn FnMut(RenderProgress),
 ) -> Result<evil_render::RenderOutput, Unmade> {
     let project = Project::from_json(project_text)
         .map_err(|error| failed(FailureStage::Resolution, error))?;
@@ -119,8 +127,14 @@ fn render(
     snapshot
         .resolve(&cancellation)
         .map_err(|error| failed(FailureStage::Resolution, error))?;
-    evil_render::render_snapshot_range(&snapshot, start_tick, end_tick, &cancellation)
-        .map_err(|error| failed(FailureStage::Render, error))
+    evil_render::render_snapshot_range_reporting(
+        &snapshot,
+        start_tick,
+        end_tick,
+        &cancellation,
+        report,
+    )
+    .map_err(|error| failed(FailureStage::Render, error))
 }
 
 /// The gate's negative control that parses a given file without comparing its CRC-32.
@@ -243,7 +257,7 @@ fn render_wav(
     end_tick: Option<u64>,
     files: Vec<GivenFile>,
 ) -> Result<Answer, Unmade> {
-    let output = render(project_text, start_tick, end_tick, files)?;
+    let output = render(project_text, start_tick, end_tick, files, &mut |_| {})?;
     let bytes = output
         .sound
         .to_wav_bytes_with_cancellation(&RenderCancellation::default())

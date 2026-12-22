@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use evil_project::Project;
-use evil_render::SourceKind;
+use evil_render::{RenderProgress, SourceKind};
 
 use crate::files_elsewhere::HeldFile;
 use crate::preview_output::HeldSound;
@@ -196,6 +196,11 @@ pub trait RenderHandle {
     /// Whether it has answered: nothing yet, then once its sound and what it reported, or why it
     /// failed. Asked once a frame, and never again once it has answered.
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>>;
+
+    /// How far it has got, once it has said.
+    fn progress(&self) -> Option<RenderProgress> {
+        None
+    }
 
     /// Stops the render wherever it has got to and lets go of anything it holds. Nothing is
     /// asked of it afterwards: the job answers its cancellation itself, as a cancelled thread's

@@ -10,6 +10,8 @@
 
 use std::time::Duration;
 
+use evil_render::RenderProgress;
+
 use crate::speech::RenderWorkerFailure;
 
 /// A slow disk's rate of reading a recording, and not a write's: a read is given a second more
@@ -65,6 +67,8 @@ pub enum WorkerEvent {
     Read { bytes: u64 },
     /// The worker could not read its recording, or the next file it was given.
     CouldNotReadRecording,
+    /// How far its render has got, said while it goes on.
+    Progress(RenderProgress),
     /// It stopped in the middle of the render; with the panic's own message, when one was
     /// handed over before the stop.
     Stopped { panic: Option<String> },
@@ -298,6 +302,7 @@ impl WorkerConversation {
             | (Phase::Sent | Phase::Reading | Phase::Started, WorkerEvent::Error { .. }) => {
                 RenderWorkerFailure::StoppedUnexpectedly
             }
+            (Phase::Started, WorkerEvent::Progress(_)) => return WorkerStep::Wait,
             // A deadline that came round after the start belongs to no one.
             (Phase::Started, WorkerEvent::Deadline) => return WorkerStep::Wait,
             _ => RenderWorkerFailure::CouldNotRead,
@@ -324,6 +329,30 @@ mod tests {
         assert_eq!(conversation.hear(ready()), WorkerStep::SendRequest);
         assert_eq!(conversation.hear(WorkerEvent::Started), WorkerStep::Wait);
         conversation
+    }
+
+    #[test]
+    fn progress_is_heard_only_while_the_render_goes_on() {
+        let progress = || {
+            WorkerEvent::Progress(RenderProgress {
+                rendered_tracks: 1,
+                tracks: 2,
+            })
+        };
+        let mut conversation = WorkerConversation::new(PAGE);
+        conversation.hear(ready());
+        assert_eq!(
+            conversation.clone().hear(progress()),
+            WorkerStep::Fail(RenderWorkerFailure::CouldNotRead),
+            "before it said it had started"
+        );
+        conversation.hear(WorkerEvent::Started);
+        assert_eq!(conversation.hear(progress()), WorkerStep::Wait);
+        assert_eq!(
+            conversation.hear(WorkerEvent::Answer),
+            WorkerStep::ReadAnswer
+        );
+        assert_eq!(conversation.hear(progress()), WorkerStep::Wait);
     }
 
     #[test]

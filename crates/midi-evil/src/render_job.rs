@@ -28,7 +28,7 @@ use std::thread::JoinHandle;
 use evil_render::RenderOutput;
 #[cfg(not(target_arch = "wasm32"))]
 use evil_render::{ExportPlan, ExportSpec, RenderScope};
-use evil_render::{RenderCancellation, RenderSnapshot};
+use evil_render::{RenderCancellation, RenderProgress, RenderSnapshot};
 use evil_synth::{ChannelMeter, MixAnalysis};
 
 use crate::preview_output::PreviewSound;
@@ -711,6 +711,11 @@ impl RenderJob {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains(&self.generation)
+    }
+
+    /// How far a render elsewhere has got, once it has said; a thread's says nothing.
+    pub fn progress(&self) -> Option<RenderProgress> {
+        self.handle_elsewhere()?.borrow().progress()
     }
 
     /// The seam's handle, which only work elsewhere has.

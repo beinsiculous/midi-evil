@@ -219,6 +219,8 @@
 #                       a render that keeps every voice it meets whatever its bytes, so a track
 #                       of 128 voices, each of fifty seconds' release and none alike, peaks
 #                       over its estimate;
+#   progress-unsaid     a worker that never says how far its render has got, so the sentence said
+#                       during a long one counts no tracks;
 #   work-uncounted      no laid-out work counted, so a part an event over the ceiling is played;
 #   work-term-left-out  the work bounded but left out of the estimate, so work at the ceiling
 #                       beside a song at the minutes' limit is played;
@@ -941,6 +943,7 @@ declare -A gate_query=(
     [tails-uncharged]=files-control=tails-uncharged
     [tail-from-the-stored-envelope]=files-control=tail-from-the-stored-envelope
     [kept-voices-unbounded]=kept-voices=unbounded
+    [progress-unsaid]=progress=unsaid
     [work-uncounted]=files-control=work-uncounted
     [work-term-left-out]=files-control=work-term-left-out
     [archive-counted-without-tails]=files-control=archive-counted-without-tails
@@ -1175,6 +1178,8 @@ for browser in $browsers; do
         "routed tracks: nothing holding"
     must_fail sounds "$browser" kept-voices-unbounded kept-voices-long-release \
         "FAILED: the 128 voices' worker reached"
+    must_fail sounds "$browser" progress-unsaid long-render-says-so \
+        "FAILED: the sentence said during the render counts no tracks"
     must_fail sounds "$browser" work-uncounted over-the-laid-out-work \
         "FAILED: Play of the work an event over the ceiling: nothing holding"
     must_fail sounds "$browser" work-term-left-out work-beside-a-long-song \

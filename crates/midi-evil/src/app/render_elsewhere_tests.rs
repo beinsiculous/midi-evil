@@ -11,6 +11,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
+use evil_render::RenderProgress;
+
 use super::front_end_tests::*;
 use super::midi_input_tests::{browser_reading, choose_by_keys, granted, send_note};
 use super::test_harness::*;
@@ -31,6 +33,8 @@ pub(super) struct Worker {
     said: VecDeque<WorkerEvent>,
     /// What its answer reads as, once it has said it.
     answer: Option<Result<RenderSuccess, RenderError>>,
+    /// How far it last said its render had got.
+    progress: Option<RenderProgress>,
     posted: bool,
     cancelled: usize,
 }
@@ -84,6 +88,7 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedWorkers {
             request,
             said: VecDeque::new(),
             answer: None,
+            progress: None,
             posted: false,
             cancelled: 0,
         }));
@@ -127,6 +132,9 @@ impl RenderHandle for ScriptedHandle {
     fn answer(&mut self) -> Option<Result<RenderSuccess, RenderError>> {
         let mut worker = self.worker.borrow_mut();
         while let Some(event) = worker.said.pop_front() {
+            if let WorkerEvent::Progress(progress) = event {
+                worker.progress = Some(progress);
+            }
             match self.conversation.hear(event) {
                 WorkerStep::SendRequest => worker.posted = true,
                 WorkerStep::Wait => {}
@@ -143,6 +151,10 @@ impl RenderHandle for ScriptedHandle {
             }
         }
         None
+    }
+
+    fn progress(&self) -> Option<RenderProgress> {
+        self.worker.borrow().progress
     }
 
     /// The page ends the worker, and with it lets go of an answer it holds.
@@ -283,6 +295,71 @@ fn frame(harness: &mut Harness) -> Vec<String> {
 
 fn phase(harness: &Harness) -> PlayingState {
     harness.app.transport_phase()
+}
+
+/// Frames until `seconds` have passed, and everything announced in them.
+fn frames_for(harness: &mut Harness, seconds: f64) -> Vec<String> {
+    let until = harness.time + seconds;
+    let mut heard = Vec::new();
+    while harness.time < until {
+        heard.extend(frame(harness));
+    }
+    heard
+}
+
+fn done(rendered_tracks: usize, tracks: usize) -> WorkerEvent {
+    WorkerEvent::Progress(RenderProgress {
+        rendered_tracks,
+        tracks,
+    })
+}
+
+#[test]
+fn a_long_render_says_every_ten_seconds_how_far_it_has_got_and_the_transport_reads_it() {
+    let (mut harness, workers, _) = elsewhere(three_notes());
+    assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+    workers.say([ready(), WorkerEvent::Started, done(0, 92)]);
+    assert!(frames_for(&mut harness, 9.0).is_empty(), "said too soon");
+    workers.say([done(1, 92), done(45, 92)]);
+    assert_eq!(
+        frames_for(&mut harness, 2.0),
+        ["Still rendering, 45 of 92 tracks done."],
+        "each track is not a sentence of its own"
+    );
+    assert_eq!(harness.app.status, "Rendering in the background…");
+    assert!(
+        speech::describe_transport(&harness.app.transport_state())
+            .starts_with("Transport, rendering, 45 of 92 tracks done, tempo ")
+    );
+    workers.say([done(92, 92)]);
+    assert_eq!(
+        frames_for(&mut harness, 10.0),
+        ["Still rendering, mixing 92 tracks."]
+    );
+    workers.last().borrow_mut().answer = Some(Ok(held(1, 48_000)));
+    workers.say([WorkerEvent::Answer]);
+    frame(&mut harness);
+    assert_eq!(phase(&harness), PlayingState::HandingOver);
+    assert_eq!(harness.app.transport_state().rendering, None);
+    assert!(frames_for(&mut harness, 12.0).is_empty(), "said once over");
+}
+
+#[test]
+fn a_render_after_a_stopped_one_counts_its_ten_seconds_from_its_own_start() {
+    let (mut harness, workers, _) = elsewhere(three_notes());
+    space(&mut harness);
+    workers.say([ready(), WorkerEvent::Started]);
+    assert!(frames_for(&mut harness, 8.0).is_empty());
+    space(&mut harness);
+    assert_eq!(frames_for(&mut harness, 1.0), [speech::RENDER_STOPPED]);
+    assert_eq!(space(&mut harness), ["Rendering in the background…"]);
+    workers.say([ready(), WorkerEvent::Started]);
+    assert!(frames_for(&mut harness, 8.0).is_empty());
+    assert_eq!(
+        frames_for(&mut harness, 3.0),
+        ["Still rendering."],
+        "a worker that has said nothing of its progress"
+    );
 }
 
 #[test]
@@ -509,6 +586,28 @@ fn a_render_queued_behind_a_cancel_sends_the_project_as_it_was_accepted() {
     let request = workers.worker(1).borrow().request.clone();
     assert_eq!(Project::from_json(&request.project_text).unwrap(), accepted);
     assert!(harness.app.render_job.is_some());
+}
+
+#[test]
+fn a_render_queued_behind_a_cancel_counts_its_ten_seconds_from_its_own_start() {
+    let (mut harness, workers, _output) = elsewhere(three_notes());
+    space(&mut harness);
+    workers.say([ready(), WorkerEvent::Started]);
+    assert!(frames_for(&mut harness, 8.0).is_empty());
+    // Stop and Play in one frame, so no frame passes with nothing rendering.
+    harness.app.cancel_active_render();
+    harness.app.play(crate::platform::Platform::Browser);
+    frame(&mut harness);
+    assert_eq!(workers.count(), 2);
+    workers.say([ready(), WorkerEvent::Started]);
+    let still = |heard: Vec<String>| {
+        heard
+            .iter()
+            .filter(|said| said.starts_with("Still"))
+            .count()
+    };
+    assert_eq!(still(frames_for(&mut harness, 8.0)), 0, "said too soon");
+    assert_eq!(still(frames_for(&mut harness, 3.0)), 1);
 }
 
 #[test]

@@ -27,7 +27,7 @@ use evil_render_worker::wire;
 use midi_evil::{
     DraftFigures, DraftHandle, Drafted, FailedDraft, FileHandle, FileMade, FileNotMade, HeldFile,
     HeldSound, InspectHandle, Inspected, Made, PreviewSound, RenderError, RenderHandle,
-    RenderRequest, RenderStage, RenderSuccess, RenderWorkerFailure, TempoCandidate,
+    RenderProgress, RenderRequest, RenderStage, RenderSuccess, RenderWorkerFailure, TempoCandidate,
     WorkerConversation, WorkerEvent, WorkerStep, ZipBatch, ZipOrder, ZipRefusal,
 };
 use wasm_bindgen::{JsCast, prelude::*};
@@ -393,6 +393,10 @@ impl RenderHandle for PageRender {
             Ok(_) => Err(failure(&RenderWorkerFailure::CouldNotRead)),
             Err(error) => Err(error),
         })
+    }
+
+    fn progress(&self) -> Option<RenderProgress> {
+        self.0.0.borrow().progress
     }
 
     fn cancel(&mut self) {
@@ -767,6 +771,8 @@ struct Job {
     /// loaded files, each with the size it was picked at, until posted.
     files: Vec<(Blob, u64)>,
     saying: Saying,
+    /// How far the worker last said its render has got.
+    progress: Option<RenderProgress>,
     outcome: Option<Result<Answered, RenderError>>,
     /// Asked for a frame when the outcome is set, so the application takes it at its next frame
     /// rather than at its next idle repaint.
@@ -929,6 +935,7 @@ impl WorkerJob {
             beside: Vec::new(),
             files,
             saying,
+            progress: None,
             outcome: None,
             wake,
             listeners: None,
@@ -1007,6 +1014,9 @@ impl Job {
         };
         if job.worker.is_none() {
             return;
+        }
+        if let WorkerEvent::Progress(progress) = event {
+            job.progress = Some(progress);
         }
         let started = event == WorkerEvent::Started;
         let was_reading = job.conversation.is_reading();
@@ -1300,6 +1310,13 @@ fn read_message(event: &MessageEvent) -> (WorkerEvent, Option<AnswerArrays>) {
             .ok()
             .and_then(|value| value.as_string())
     };
+    let count = |name: &str| {
+        Reflect::get(&data, &name.into())
+            .ok()
+            .and_then(|value| value.as_f64())
+            .filter(|value| *value >= 0.0 && value.fract() == 0.0)
+            .map(|value| value as u64)
+    };
     let heard = match text("kind").as_deref() {
         Some("ready") => text("identity").map_or(WorkerEvent::Unreadable, |identity| {
             WorkerEvent::Ready { identity }
@@ -1309,13 +1326,16 @@ fn read_message(event: &MessageEvent) -> (WorkerEvent, Option<AnswerArrays>) {
         },
         Some("another-release") => WorkerEvent::AnotherRelease,
         Some("started") => WorkerEvent::Started,
-        Some("read") => Reflect::get(&data, &"bytes".into())
-            .ok()
-            .and_then(|bytes| bytes.as_f64())
-            .filter(|bytes| *bytes >= 0.0 && bytes.fract() == 0.0)
-            .map_or(WorkerEvent::Unreadable, |bytes| WorkerEvent::Read {
-                bytes: bytes as u64,
+        Some("read") => {
+            count("bytes").map_or(WorkerEvent::Unreadable, |bytes| WorkerEvent::Read { bytes })
+        }
+        Some("progress") => match (count("rendered"), count("tracks")) {
+            (Some(rendered), Some(tracks)) => WorkerEvent::Progress(RenderProgress {
+                rendered_tracks: rendered as usize,
+                tracks: tracks as usize,
             }),
+            _ => WorkerEvent::Unreadable,
+        },
         Some("could-not-read") => WorkerEvent::CouldNotReadRecording,
         Some("stopped") => WorkerEvent::Stopped {
             panic: text("panic"),

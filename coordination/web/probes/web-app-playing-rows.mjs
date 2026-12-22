@@ -44,7 +44,7 @@ function tap(probe, read, ...values) {
 // "Transport, playing, tempo 120 beats per minute, 4 4 time, bar 3 beat 2, position 0 minutes,
 // 5 seconds", as numbers: where it is, in seconds from the song's start by its bar and beat.
 export function transportOf(text) {
-  const found = /^Transport, (\w+), tempo ([\d.]+) beats per minute, (\d+) (\d+) time, bar (\d+) beat (\d+)/.exec(plain(text));
+  const found = /^Transport, (\w+),(?: [^,]+,)? tempo ([\d.]+) beats per minute, (\d+) (\d+) time, bar (\d+) beat (\d+)/.exec(plain(text));
   if (!found) return null;
   const [, playing, tempo, beatsPerBar, , bar, beat] = found;
   const beats = (Number(bar) - 1) * Number(beatsPerBar) + Number(beat) - 1;

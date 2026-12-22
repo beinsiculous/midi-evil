@@ -6,7 +6,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use evil_project::Project;
-use evil_render::{MemorySources, RenderOutput, SourceKind};
+use evil_render::{MemorySources, RenderOutput, RenderProgress, SourceKind};
 use evil_render_worker::wire::{
     self, Answer, AnswerBuffers, AnswerForm, DraftFigures, DraftLimits, DraftRefusal, Failure,
     FailureStage, GivenFile, MadeFigures, MadeKind, Request, TempoCandidate,
@@ -896,4 +896,33 @@ fn an_export_that_cannot_be_made_fails_in_the_exports_own_words() {
     };
     assert_eq!(failure.stage, FailureStage::Render);
     assert_eq!(failure.message, expected.to_string());
+}
+
+#[test]
+fn a_render_to_play_reports_each_track_and_sounds_as_one_that_reports_nothing() {
+    let request = || Request::Render {
+        project_text: SONG.to_owned(),
+        start_tick: 0,
+        end_tick: None,
+        files: files(),
+    };
+    let mut heard = Vec::new();
+    let reported =
+        evil_render_worker::work::answer_reporting(request(), &mut |progress| heard.push(progress));
+    let (Answer::Rendered(reported), Answer::Rendered(silent)) =
+        (reported, evil_render_worker::work::answer(request()))
+    else {
+        panic!("a render answered something else");
+    };
+    let tracks = silent.track_count;
+    assert!(tracks > 1);
+    let expected: Vec<_> = (0..=tracks)
+        .map(|rendered_tracks| RenderProgress {
+            rendered_tracks,
+            tracks,
+        })
+        .collect();
+    assert_eq!(heard, expected);
+    assert_eq!(reported.sound.left, silent.sound.left);
+    assert_eq!(reported.sound.right, silent.sound.right);
 }

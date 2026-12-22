@@ -3,6 +3,7 @@
 //! stated origin, so no surface words the same thing differently.
 
 use evil_project::{Note, Project};
+use evil_render::RenderProgress;
 
 use crate::arranger::cursor::{self as arranger_cursor, SongCursor};
 use crate::arranger::edits::{SongCommand, SongOutcome};
@@ -344,6 +345,8 @@ impl PlayingState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransportState {
     pub playing: PlayingState,
+    /// How far the render has got, while one is under way that says.
+    pub rendering: Option<RenderProgress>,
     pub tempo_beats_per_minute: f32,
     pub meter: Meter,
     /// Where the playhead is in the song.
@@ -361,6 +364,38 @@ pub fn bar_and_beat(tick: u64, meter: Meter) -> (u64, u64) {
     )
 }
 
+/// "45 of 92 tracks done", then "mixing 92 tracks" once all are. A song of one track has nothing
+/// to count until it is mixed.
+fn render_progress(progress: RenderProgress) -> Option<String> {
+    let RenderProgress {
+        rendered_tracks,
+        tracks,
+    } = progress;
+    let noun = if tracks == 1 { "track" } else { "tracks" };
+    if rendered_tracks >= tracks {
+        Some(format!("mixing {tracks} {noun}"))
+    } else if tracks == 1 {
+        None
+    } else {
+        Some(format!("{rendered_tracks} of {tracks} {noun} done"))
+    }
+}
+
+/// Said at intervals while a render to play goes on, so that a long wait is never silence.
+pub fn still_rendering(progress: Option<RenderProgress>) -> String {
+    progress.and_then(render_progress).map_or_else(
+        || "Still rendering.".to_owned(),
+        |progress| format!("Still rendering, {progress}."),
+    )
+}
+
+/// What the readout shows in place of the playhead's bar and beat while a render says how far it
+/// has got: nothing moves the playhead until the song is heard. "45 OF 92 TRACKS", the "done" of
+/// the spoken sentence left out, since the readout pushes what follows it along.
+pub fn rendering_shown(progress: RenderProgress) -> Option<String> {
+    render_progress(progress).map(|progress| progress.trim_end_matches(" done").to_uppercase())
+}
+
 /// "Transport, playing, tempo 120 beats per minute, 4 4 time, bar 3 beat 2, position 1 minute,
 /// 5 seconds".
 pub fn describe_transport(transport: &TransportState) -> String {
@@ -368,8 +403,12 @@ pub fn describe_transport(transport: &TransportState) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
     let (bar, beat) = bar_and_beat(transport.position_tick, transport.meter);
+    let progress = transport
+        .rendering
+        .and_then(render_progress)
+        .map_or_else(String::new, |progress| format!(" {progress},"));
     format!(
-        "Transport, {}, tempo {} beats per minute, {} {} time, bar {bar} beat {beat}, \
+        "Transport, {},{progress} tempo {} beats per minute, {} {} time, bar {bar} beat {beat}, \
          position {minutes} {}, {seconds} {}",
         transport.playing.word(),
         decimal(f64::from(transport.tempo_beats_per_minute)),

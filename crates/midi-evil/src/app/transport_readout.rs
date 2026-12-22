@@ -10,6 +10,10 @@ use crate::preview_output::PreviewStart;
 use crate::regions::{self, Region};
 use crate::speech::{self, Meter, PlayingState, TransportState};
 
+/// How long a render to play goes on between one sentence that says so and the next: rare enough
+/// not to talk over the editing that goes on meanwhile.
+const STILL_RENDERING_SECONDS: f64 = 10.0;
+
 impl StudioApp {
     pub(super) fn transport_block(&mut self, ui: &mut egui::Ui) {
         let cancelling = self.render_is_cancelling();
@@ -168,8 +172,12 @@ impl StudioApp {
     fn transport_readout(&mut self, ui: &mut egui::Ui, active: bool) {
         let state = self.transport_state();
         let (bar, beat) = speech::bar_and_beat(state.position_tick, state.meter);
+        let place = state
+            .rendering
+            .and_then(speech::rendering_shown)
+            .unwrap_or_else(|| format!("BAR {bar} BEAT {beat}"));
         let shown = format!(
-            "{}  ·  BAR {bar} BEAT {beat}",
+            "{}  ·  {place}",
             if state.playing == PlayingState::Stopped {
                 "READY".to_owned()
             } else {
@@ -241,13 +249,38 @@ impl StudioApp {
 
     /// What the transport is doing now, made from live state each time it is asked for.
     pub(super) fn transport_state(&self) -> TransportState {
+        let playing = self.transport_phase();
         TransportState {
-            playing: self.transport_phase(),
+            playing,
+            rendering: (playing == PlayingState::Rendering)
+                .then(|| self.render_job.as_ref()?.progress())
+                .flatten(),
             tempo_beats_per_minute: self.project.tempo_bpm,
             meter: Meter::of(&self.project),
             position_tick: self.song_playhead_tick(),
             position_milliseconds: self.playing_time().as_millis(),
         }
+    }
+
+    /// Says a render to play elsewhere goes on, and how far it has got, each time another
+    /// `STILL_RENDERING_SECONDS` of it have passed: Play's own words are long gone by then, and
+    /// nothing else is heard until the song. A key held down is left to finish first. `now` is
+    /// egui's clock, in seconds.
+    pub(super) fn say_a_long_render_goes_on(&mut self, now: f64) {
+        let waited_for = self.platform().renders_elsewhere()
+            && self.transport_phase() == PlayingState::Rendering
+            && matches!(self.pending_render, Some(PendingRender::Preview { .. }));
+        if !waited_for {
+            self.rendering_last_said_at = None;
+            return;
+        }
+        let last_said_at = *self.rendering_last_said_at.get_or_insert(now);
+        if now - last_said_at < STILL_RENDERING_SECONDS || self.announcer.is_holding() {
+            return;
+        }
+        self.rendering_last_said_at = Some(now);
+        let progress = self.transport_state().rendering;
+        self.announcer.announce(speech::still_rendering(progress));
     }
 
     /// How long the song has been playing, by the clock the playhead follows: a take's own

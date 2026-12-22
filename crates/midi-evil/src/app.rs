@@ -144,6 +144,8 @@ pub struct StudioApp {
     resetting_document: bool,
     saved_this_frame: Option<Project>,
     render_job: Option<RenderJob>,
+    /// When a render to play was last said to go on, or began, on egui's clock.
+    rendering_last_said_at: Option<f64>,
     draining_render: Option<RenderJob>,
     draining_action: Option<PendingRender>,
     render_owner: RenderOwner,
@@ -326,6 +328,7 @@ impl StudioApp {
             resetting_document: false,
             saved_this_frame: None,
             render_job: None,
+            rendering_last_said_at: None,
             draining_render: None,
             draining_action: None,
             render_owner: RenderOwner::default(),
@@ -968,6 +971,8 @@ impl StudioApp {
             snapshot,
             place,
         } = accepted;
+        // A queued render may begin with no frame between it and the one it follows.
+        self.rendering_last_said_at = None;
         let job = match &action {
             PendingRender::Preview {
                 start_tick,
@@ -1718,6 +1723,7 @@ impl eframe::App for StudioApp {
         self.poll_files();
         self.poll_preview_start();
         self.begin_a_take_that_waits_for_its_song();
+        self.say_a_long_render_goes_on(root.ctx().input(|input| input.time));
         self.poll_instance(root.ctx());
         self.poll_midi_input();
         self.sync_sound_drafts();

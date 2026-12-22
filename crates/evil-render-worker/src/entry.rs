@@ -1,13 +1,14 @@
 //! The worker's entry: what `worker.js` calls once the module is ready. A request comes in as its
 //! form and its buffers and goes out as the answer's, each buffer a fresh array the script can
-//! transfer to the page; nothing is kept between calls but the function a panic is reported to. A
-//! made file goes out as one `Blob`, made from the module's own memory, which the script posts as
+//! transfer to the page; nothing is kept between calls but the functions a panic and a render's
+//! progress are reported to. A made file goes out as one `Blob`, made from the module's own memory, which the script posts as
 //! it is: a `Blob` crosses to the page without its bytes being copied again. A zip goes out as
 //! nothing at all: the script opens the file of the origin's private file system the request
 //! names, and the entry writes the archive into it through its sync access handle as it is made.
 
 use std::cell::RefCell;
 
+use evil_render::RenderProgress;
 use js_sys::{Array, Float32Array, Function, Uint8Array};
 use wasm_bindgen::{JsCast, prelude::*};
 
@@ -17,6 +18,8 @@ use crate::work::{Sink, SinkError, ZipBreakage};
 thread_local! {
     /// The script's function a panic's message is handed to, as the panic happens.
     static PANIC_REPORTER: RefCell<Option<Function>> = const { RefCell::new(None) };
+    /// The script's function a render's progress is handed to, as each track is rendered.
+    static PROGRESS_REPORTER: RefCell<Option<Function>> = const { RefCell::new(None) };
     /// What the gate asked the next zip to do wrong.
     static BREAKAGE: RefCell<Breakage> = RefCell::new(Breakage::default());
 }
@@ -56,13 +59,32 @@ pub fn set_panic_reporter(report: Function) {
     }));
 }
 
+/// Hands how far a render to play has got to `report` while it goes on: how many tracks are
+/// rendered, and of how many.
+#[wasm_bindgen]
+pub fn set_progress_reporter(report: Function) {
+    PROGRESS_REPORTER.set(Some(report));
+}
+
+fn report_progress(progress: RenderProgress) {
+    PROGRESS_REPORTER.with_borrow(|reporter| {
+        if let Some(report) = reporter {
+            let _ = report.call2(
+                &JsValue::NULL,
+                &JsValue::from_f64(progress.rendered_tracks as f64),
+                &JsValue::from_f64(progress.tracks as f64),
+            );
+        }
+    });
+}
+
 /// The answer to the request `form` and `buffers` make: `[form, left, right, meter blocks]`, a
 /// byte array and three arrays of `f32`, each made here and owned by nobody else; and for a made
 /// file a fifth, the file as a `Blob`.
 #[wasm_bindgen]
 pub fn answer_request(form: &[u8], buffers: Array) -> Array {
     let answer = match decode(form, buffers) {
-        Ok(request) => crate::work::answer(request),
+        Ok(request) => crate::work::answer_reporting(request, &mut report_progress),
         Err(answer) => answer,
     };
     answered(answer)

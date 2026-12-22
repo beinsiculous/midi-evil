@@ -41,8 +41,8 @@ const RENDER_STOPPED = "Render stopped.";
 const COULD_NOT_RENDER = "Could not render audio: ";
 const WITHOUT_PREVIEW = "Recording with the independent clock; audio preview unavailable: ";
 const PANIC = "the gate asked for a panic";
-// The longest a render in either browser takes here: Firefox renders the longest fixture in
-// about a minute.
+// The longest a render in either browser takes here: the gate's Firefox, slower than a visitor's,
+// renders the longest fixture in about a minute.
 const RENDER_DEADLINE_MILLISECONDS = 120000;
 // How far the browser's whole memory may stay above where it was once a worker that ran out of
 // memory has ended.

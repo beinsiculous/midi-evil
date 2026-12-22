@@ -59,6 +59,7 @@ mod workspace;
 pub use app::FilesBroken;
 pub use app::StudioApp;
 pub use dialogs::Dialogs;
+pub use evil_render::RenderProgress;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use files_elsewhere::{
     AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES,

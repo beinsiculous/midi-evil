@@ -164,6 +164,7 @@ fn a_lane_says_what_it_automates_and_how_many_points_it_holds() {
 fn the_transport_says_its_state_tempo_meter_and_position_in_bars_and_in_time() {
     let mut transport = TransportState {
         playing: PlayingState::Stopped,
+        rendering: None,
         tempo_beats_per_minute: 64.0,
         meter: COMMON_TIME,
         position_tick: 0,
@@ -186,6 +187,31 @@ fn the_transport_says_its_state_tempo_meter_and_position_in_bars_and_in_time() {
     transport.meter = SIX_EIGHT;
     transport.position_tick = 1_440 + 5 * 240;
     assert!(describe_transport(&transport).contains("6 8 time, bar 2 beat 6,"));
+}
+
+#[test]
+fn a_render_says_its_tracks_done_then_that_they_are_mixed() {
+    let progress = |rendered_tracks, tracks| {
+        Some(RenderProgress {
+            rendered_tracks,
+            tracks,
+        })
+    };
+    for (progress, sentence) in [
+        (None, "Still rendering."),
+        (progress(0, 1), "Still rendering."),
+        (progress(1, 1), "Still rendering, mixing 1 track."),
+        (progress(0, 2), "Still rendering, 0 of 2 tracks done."),
+        (progress(45, 92), "Still rendering, 45 of 92 tracks done."),
+        (progress(92, 92), "Still rendering, mixing 92 tracks."),
+    ] {
+        assert_eq!(still_rendering(progress), sentence);
+    }
+    let shown =
+        |rendered_tracks, tracks| rendering_shown(progress(rendered_tracks, tracks).unwrap());
+    assert_eq!(shown(45, 92).as_deref(), Some("45 OF 92 TRACKS"));
+    assert_eq!(shown(92, 92).as_deref(), Some("MIXING 92 TRACKS"));
+    assert_eq!(shown(0, 1), None, "the bar and beat stay");
 }
 
 #[test]
