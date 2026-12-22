@@ -7,6 +7,8 @@ mod commands;
 mod control;
 #[cfg(unix)]
 mod edits;
+mod reader;
+mod replies;
 
 use super::StudioApp;
 use crate::accessibility::Accessible;
@@ -26,6 +28,7 @@ pub(super) struct Panel {
     pub(super) open: bool,
     previous: Option<egui::Id>,
     focus_message: bool,
+    copy_notice: Option<(String, f64)>,
     held: std::collections::HashSet<Key>,
 }
 
@@ -45,6 +48,7 @@ impl Default for Panel {
             open: false,
             previous: None,
             focus_message: false,
+            copy_notice: None,
             held: Default::default(),
         }
     }
@@ -96,6 +100,8 @@ impl StudioApp {
             });
         }
         if self.question_holds_the_application() || self.popup_or_window_open(context) {
+            self.chat.copy_notice = None;
+            self.chat.chat.reading = None;
             self.chat.chat.attachment = None;
             self.chat.open = false;
             self.chat.previous = None;
@@ -116,7 +122,7 @@ impl StudioApp {
                 panel.focus_message = true;
             }
             let pending = panel.chat.pending;
-            panel.show(context, || {
+            let announcement = panel.show(context, || {
                 let project = &self.project;
                 let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
                 let mut summary = format!(
@@ -135,6 +141,9 @@ impl StudioApp {
                 }
                 summary
             });
+            if let Some(message) = announcement {
+                self.announcer.announce(message);
+            }
             if pending
                 && !panel.chat.pending
                 && let Some(error) = panel.chat.error
@@ -143,6 +152,8 @@ impl StudioApp {
             }
         }
         if !panel.open {
+            panel.copy_notice = None;
+            panel.chat.reading = None;
             panel.chat.attachment = None;
             context.request_repaint();
         }
@@ -191,12 +202,26 @@ impl Panel {
         }
     }
 
-    fn show(&mut self, context: &egui::Context, song_summary: impl FnOnce() -> String) {
+    fn show(
+        &mut self,
+        context: &egui::Context,
+        song_summary: impl FnOnce() -> String,
+    ) -> Option<String> {
+        let mut announcement = None;
         let size = context.content_rect().size();
         let modal = egui::Modal::new(egui::Id::new("development-chat")).show(context, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 540.0));
             ui.heading("Harness");
-            ui.label("Read-only chat   ·   F8 or Esc to close");
+            let now = ui.input(|input| input.time);
+            ui.label(
+                self.copy_notice
+                    .as_ref()
+                    .filter(|(_, until)| now < *until)
+                    .map_or(
+                        "Read-only chat   ·   F8 or Esc to close",
+                        |(message, _)| message.as_str(),
+                    ),
+            );
             // Only the shown chat is polled, so the choice waits for its reply.
             let chosen = self.chat.claude;
             ui.add_enabled_ui(!self.chat.pending, |ui| {
@@ -204,6 +229,8 @@ impl Panel {
                     for (claude, label) in [(false, "Ask Codex"), (true, "Ask Claude")] {
                         if ui.radio(chosen == claude, label).clicked() && chosen != claude {
                             self.chat.attachment = None;
+                            self.copy_notice = None;
+                            self.chat.reading = None;
                             std::mem::swap(&mut self.chat, &mut self.other);
                         }
                     }
@@ -212,6 +239,7 @@ impl Panel {
                             self.chat.attachment = None;
                         }
                     } else if ui.button("Preview song summary").clicked() {
+                        self.chat.reading = None;
                         self.chat.attachment = Some(bridge::Attachment {
                             summary: song_summary(),
                             png_hex: None,
@@ -221,33 +249,7 @@ impl Panel {
             });
             let claude = self.chat.claude;
             ui.separator();
-            let preview = self.chat.attachment.as_ref().filter(|_| !self.chat.pending);
-            egui::ScrollArea::vertical()
-                .id_salt(("harness-transcript", claude, preview.is_some()))
-                .stick_to_bottom(true)
-                .max_height((size.y - 220.0).clamp(64.0, 350.0))
-                .show(ui, |ui| {
-                    if let Some(attachment) = preview {
-                        ui.strong("Review this snapshot, then choose Send with summary");
-                        ui.label(&attachment.summary);
-                        return;
-                    }
-                    if self.chat.transcript.is_empty() && self.chat.partial.is_empty() {
-                        ui.label(if claude {
-                            "Claude receives your messages and any summary you choose to send."
-                        } else {
-                            "Ask about MIDI Evil. No song or audio is attached."
-                        });
-                    }
-                    for turn in &self.chat.transcript {
-                        ui.label(turn);
-                        ui.separator();
-                    }
-                    if !self.chat.partial.is_empty() {
-                        ui.strong("Assistant (in progress)");
-                        ui.label(&self.chat.partial);
-                    }
-                });
+            announcement = self.transcript(ui, size.y);
             let active = !self.chat.pending;
             if !active {
                 let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Period);
@@ -297,6 +299,7 @@ impl Panel {
                     .clicked()
                     || (enter && self.chat.attachment.is_none())
                 {
+                    self.copy_notice = None;
                     self.chat.send(false);
                     context.request_repaint();
                     self.focus_message = true;
@@ -305,6 +308,7 @@ impl Panel {
                     .add_enabled(active, egui::Button::new("Reset chat"))
                     .clicked()
                 {
+                    self.copy_notice = None;
                     self.chat.send(true);
                     self.focus_message = true;
                 }
@@ -342,6 +346,7 @@ impl Panel {
             node.set_role(egui::accesskit::Role::Dialog);
             node.set_label("Harness");
         });
+        announcement
     }
 }
 

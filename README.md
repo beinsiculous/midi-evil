@@ -38,6 +38,14 @@ recall data already sent. Claude shows incremental text. Codex shows completed
 assistant messages, sometimes only at the end. Cancelled and failed replies
 disappear. Only successful final answers enter the conversation.
 
+Use **Copy reply** beside any completed answer in idle chat, or choose
+**Read replies** to focus on one at a time. **Ctrl+Page Up** opens the newest
+answer and steps back through earlier ones. **Ctrl+Page Down** moves forward
+and restores the transcript after the newest. On macOS use Command.
+**Page Up** and **Page Down** scroll. In the reader, **F2** copies the
+displayed answer. Copying preserves the original code fences and indentation
+and leaves the draft alone. Close any song preview first.
+
 **Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
 conversation for as long as the application is open, and nothing is copied between
 them. The choice waits while a reply is pending.
