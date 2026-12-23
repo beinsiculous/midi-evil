@@ -22,6 +22,10 @@ impl Panel {
         if self.chat.pending {
             return false;
         }
+        if self.formatter.is_some() {
+            self.format_ui(ui, announcement);
+            return true;
+        }
         let mut opened = false;
         if self.chat.library.is_none() {
             ui.horizontal_wrapped(|ui| {
@@ -205,6 +209,22 @@ impl Panel {
                     }
                 }
             });
+            if !back
+                && !changed
+                && !viewer.busy()
+                && stage.is_none()
+                && self.chat.attachment.is_none()
+                && let Some((source, target)) = viewer.opened()
+                && super::formatting::eligible(source, target)
+                && (ui.button("Format file… (F5)").clicked()
+                    || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F5)))
+            {
+                let preview = super::formatting::Format::new(source.clone(), target.clone());
+                *announcement = Some(preview.prompt());
+                self.formatter = Some(preview);
+                ui.ctx().request_repaint();
+                return true;
+            }
             let from_project = viewer.explorer.is_some();
             let from_tests = viewer.tests.is_some();
             if back
@@ -443,7 +463,21 @@ impl Panel {
         if self.chat.saving_source() {
             return true;
         }
-        back |= ui.button("Back to chat (Esc)").clicked();
+        if let Some(Library::Review(review)) = &mut self.chat.library
+            && review.return_source.is_some()
+        {
+            if back || ui.button("Back to source (Esc)").clicked() {
+                self.chat.library = review
+                    .return_source
+                    .take()
+                    .map(|viewer| Library::Source(*viewer));
+                *announcement = Some("Back to source. File unchanged.".into());
+                ui.ctx().request_repaint();
+                return true;
+            }
+        } else {
+            back |= ui.button("Back to chat (Esc)").clicked();
+        }
         if (open_location || matches!(action, Some(2 | 3 | 4 | 6)))
             && !self.chat.validate_tests(&mut self.other)
         {

@@ -15,6 +15,7 @@ mod diagnostics;
 #[cfg(unix)]
 mod edits;
 mod explorer;
+mod formatting;
 mod library;
 mod library_ui;
 mod markdown;
@@ -47,6 +48,7 @@ pub(super) struct Panel {
     revisions: commands::Revisions,
     pub(super) open: bool,
     previous: Option<egui::Id>,
+    formatter: Option<formatting::Format>,
     focus_message: bool,
     staged_document: Option<u64>,
     shown_item: Option<(bool, u64)>,
@@ -71,6 +73,7 @@ impl Default for Panel {
             revisions: Default::default(),
             open: false,
             previous: None,
+            formatter: None,
             focus_message: false,
             staged_document: None,
             shown_item: None,
@@ -136,6 +139,7 @@ impl StudioApp {
                 self.chat.chat.library = None;
             }
             self.chat.chat.hide_attachment();
+            self.chat.formatter = None;
             self.chat.open = false;
             self.chat.previous = None;
             return false;
@@ -202,6 +206,7 @@ impl StudioApp {
             }
         }
         if !panel.open {
+            panel.formatter = None;
             panel.copy_notice = None;
             panel.chat.select_reply(None);
             panel.chat.library = None;

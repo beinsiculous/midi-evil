@@ -207,6 +207,18 @@ There is no push or remote operation.
 
 ## Local verification
 
+For one Rust file in MIDI Evil, open its source with no attachments
+and choose **F5 Format file**. Check the path and arguments. **F6**
+runs the installed rustfmt on standard input with Rust 2024 defaults
+in a temporary directory. It skips child modules and project style
+settings. Esc cancels. No source has changed yet.
+
+Review the escaped changes with **F3**. Use **F6** on the final page
+to replace the reviewed file, or Esc to discard. **Ctrl+U** reviews
+undo. The usual source identity and conflict checks apply. Keep files
+within 512 KiB and changed spans within 16 KiB and 200 lines combined.
+The original BOM, newline convention and final newline choice survive.
+
 **Ctrl+T** (Command+T on macOS) previews workspace tests. **F2** opens
 Development commands. Use Up and Down to choose, then Enter to preview.
 
