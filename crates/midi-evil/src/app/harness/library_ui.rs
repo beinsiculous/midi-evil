@@ -34,6 +34,8 @@ impl Panel {
                 let staged = self.chat.attachment.is_some();
                 if shortcut(ui, "Context", Key::I) {
                     self.chat.manifest(self.chat.draft.len());
+                } else if !staged && shortcut(ui, "Git", Key::G) {
+                    self.chat.changes(Some(".".into()));
                 } else if !staged && shortcut(ui, "Find", Key::F) {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
@@ -72,6 +74,9 @@ impl Panel {
             return true;
         }
         if self.choose_command(ui, announcement) {
+            return true;
+        }
+        if self.changes_ui(ui, announcement, opened || updated) {
             return true;
         }
         let mut open_location = false;
@@ -203,8 +208,12 @@ impl Panel {
             let from_project = viewer.explorer.is_some();
             let from_tests = viewer.tests.is_some();
             if back
+                || (viewer.changes.is_some()
+                    && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)))
                 || ui
-                    .button(if viewer.explorer.is_some() {
+                    .button(if viewer.changes.is_some() {
+                        "Back to Git (F1 or Esc)"
+                    } else if viewer.explorer.is_some() {
                         "Back to project (Esc)"
                     } else if from_tests {
                         "Back to tests (Esc)"
@@ -223,13 +232,17 @@ impl Panel {
                 self.follow_diagnostic = from_tests;
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
-                *announcement = Some(if from_project {
-                    "Project files".into()
-                } else if from_tests {
-                    "Test results".into()
-                } else {
-                    self.chat.position().unwrap_or_else(|| "All replies".into())
-                });
+                *announcement = Some(
+                    if let Some(Library::Changes(changes)) = &self.chat.library {
+                        changes.display.clone()
+                    } else if from_project {
+                        "Project files".into()
+                    } else if from_tests {
+                        "Test results".into()
+                    } else {
+                        self.chat.position().unwrap_or_else(|| "All replies".into())
+                    },
+                );
             } else if let Some(propose) = stage {
                 if self.chat.stage_source(propose) {
                     self.focus_message = true;

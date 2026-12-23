@@ -1,6 +1,8 @@
 //! Native development conversation. Song context is limited to an optional text preview.
 
 mod bridge;
+mod changes;
+mod changes_ui;
 mod checked_file;
 mod command_ui;
 #[cfg(unix)]
@@ -22,6 +24,7 @@ mod project_ui;
 mod proposal;
 mod reader;
 mod replies;
+mod repository;
 mod retained;
 mod snapshot;
 mod source;
