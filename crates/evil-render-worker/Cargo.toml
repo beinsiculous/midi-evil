@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "MIDI Evil's browser render worker: the wire a page and its worker speak, and the worker's entry"
 # The browser's private wire, a sibling of evil-web: it describes what two builds of this one
 # repository say to each other and nothing outside it links it.

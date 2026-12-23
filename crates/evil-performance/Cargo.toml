@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 include.workspace = true
 description = "Tempo maps and neutral musical performance data for MIDI Evil"
 readme = "README.md"

@@ -278,7 +278,7 @@ mod tests {
         let mut kit = DrumKit::empty("Portable audit");
         kit.gain = 0.5;
         let mut source_paths = Vec::new();
-        for index in 0..PAD_COUNT {
+        for (index, slot) in kit.pads.iter_mut().enumerate() {
             let path = directory.path().join(format!("pad-{index}.wav"));
             let stereo = index % 2 == 1;
             let mut writer = hound::WavWriter::create(
@@ -314,7 +314,7 @@ mod tests {
             let mut pad = KitPad::new(voice);
             pad.pan = -1.0 + index as f32 * 2.0 / (PAD_COUNT - 1) as f32;
             pad.gate_seconds = Some(0.04);
-            kit.pads[index] = Some(pad);
+            *slot = Some(pad);
         }
 
         let kit_path = directory.path().join("portable.evilkit");

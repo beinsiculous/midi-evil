@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 include.workspace = true
 description = "Sample-pad drum kits, voices, and deterministic stereo rendering for MIDI Evil"
 readme = "README.md"

@@ -1755,7 +1755,7 @@ mod tests {
         let sample_rate = patch.sample_rate;
         let mut dc = DcBlocker::default();
         let mut live = LiveSynth::new(patch).unwrap();
-        for frame in 0..dry.samples.len() {
+        for (frame, dry_sample) in dry.samples.iter().enumerate() {
             for note in notes {
                 let end = ((note.start_seconds + note.duration_seconds)
                     * f64::from(live.sample_rate()))
@@ -1770,7 +1770,7 @@ mod tests {
                     live.note_on(note.pitch, note.velocity).unwrap();
                 }
             }
-            let expected = (dry.samples[frame] * 0.8 * std::f32::consts::FRAC_1_SQRT_2).tanh();
+            let expected = (dry_sample * 0.8 * std::f32::consts::FRAC_1_SQRT_2).tanh();
             let expected = if uses_output_dc_block {
                 dc.process(expected, sample_rate)
             } else {

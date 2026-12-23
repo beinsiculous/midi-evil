@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 include.workspace = true
 description = "Engine-compatible Standard MIDI export and event-preserving edits for MIDI Evil"
 readme = "README.md"
