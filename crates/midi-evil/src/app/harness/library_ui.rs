@@ -36,9 +36,8 @@ impl Panel {
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
                 } else if shortcut(ui, "Tests", Key::T) {
-                    self.chat.library = Some(Library::Tests(super::test_runner::Tests::preview(
-                        std::env::current_dir().ok(),
-                    )));
+                    // Resolve the live working directory again before approval, even after a rename.
+                    self.chat.preview_tests(&mut self.other, Some(".".into()));
                 } else if shortcut(ui, "Undo edit", Key::U) {
                     self.chat.review_undo();
                     if self.chat.library.is_none() {
@@ -61,6 +60,12 @@ impl Panel {
             opened = true;
         }
         let mut updated = self.chat.poll_library();
+        if updated && !self.chat.validate_tests(&mut self.other) {
+            ui.ctx().request_repaint();
+            *announcement = self.chat.error.map(str::to_owned);
+            self.focus_message = true;
+            return true;
+        }
         let mut open_location = false;
         let mut action = None;
         let mut back = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
@@ -179,6 +184,12 @@ impl Panel {
                     .clicked()
             {
                 self.chat.close_source();
+                if !self.chat.validate_tests(&mut self.other) {
+                    *announcement = self.chat.error.map(str::to_owned);
+                    self.focus_message = true;
+                    ui.ctx().request_repaint();
+                    return true;
+                }
                 self.follow_diagnostic = from_tests;
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
@@ -206,6 +217,9 @@ impl Panel {
             return true;
         }
         if let Library::Tests(tests) = view {
+            if tests.previous() {
+                ui.strong("Previous results · source may have changed");
+            }
             if let Some(result) = tests.result.as_mut().filter(|result| result.available()) {
                 ui.horizontal_wrapped(|ui| {
                     // egui also matches Shift+Arrow against an unmodified arrow.
@@ -245,6 +259,9 @@ impl Panel {
                             && ui
                                 .input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)));
                 });
+            }
+            if updated {
+                tests.remember_selection(&mut self.chat.retained);
             }
             let follow = std::mem::take(&mut self.follow_diagnostic) || updated;
             let (instructions, focus) = if let Some(result) = &tests.result {
@@ -310,7 +327,24 @@ impl Panel {
                 let pressed=ui.input(|input|input.events.iter().any(|event|{
  matches!(event,egui::Event::Key{key:Key::F6,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())
  }));
-                if visible && !opened && (clicked || pressed) {
+                if self.chat.retained.is_some() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, key, number) in [
+                            ("Reopen (F3)", Key::F3, 3),
+                            ("Clear results (F4)", Key::F4, 4),
+                        ] {
+                            let clicked = ui.button(label).clicked();
+                            if !opened
+                                && (clicked
+                                    || ui
+                                        .input_mut(|input| input.consume_key(Modifiers::NONE, key)))
+                            {
+                                action = Some(number);
+                            }
+                        }
+                    });
+                }
+                if visible && !opened && action.is_none() && (clicked || pressed) {
                     action = Some(6);
                 }
             }
@@ -399,6 +433,14 @@ impl Panel {
             return true;
         }
         back |= ui.button("Back to chat (Esc)").clicked();
+        if (open_location || matches!(action, Some(2 | 3 | 4 | 6)))
+            && !self.chat.validate_tests(&mut self.other)
+        {
+            *announcement = self.chat.error.map(str::to_owned);
+            self.focus_message = true;
+            ui.ctx().request_repaint();
+            return true;
+        }
         if back {
             self.chat.library = None
         } else if open_location {
@@ -468,6 +510,28 @@ mod tests {
         );
         assert!(!chat.pending);
         assert_eq!(chat.draft, "why");
+    }
+
+    #[test]
+    fn invalidated_test_approval_returns_to_a_named_send_action() {
+        use super::super::{library::Library, test_runner::Tests};
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("Cargo.toml");
+        std::fs::write(&manifest, "[workspace]").unwrap();
+        let chat = &mut harness.app.chat.chat;
+        chat.draft = "keep".into();
+        chat.library = Some(Library::Tests(Tests::preview(Some(root.path().into()))));
+        harness.run(vec![]);
+        std::fs::remove_file(manifest).unwrap();
+        harness.key(plain(Key::F6));
+        harness.run(vec![]);
+        harness.node("Send");
+        let chat = &harness.app.chat.chat;
+        assert!(chat.library.is_none() && !chat.pending);
+        assert_eq!(chat.draft, "keep");
+        assert_eq!(chat.error, Some("Project changed. Reopen tests."));
     }
 
     #[test]

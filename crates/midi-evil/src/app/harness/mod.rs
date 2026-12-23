@@ -15,6 +15,7 @@ mod markdown;
 mod proposal;
 mod reader;
 mod replies;
+mod retained;
 mod snapshot;
 mod source;
 mod test_runner;
@@ -293,6 +294,16 @@ impl Panel {
             if self.chat.library.is_some() {
                 return;
             }
+            if self.chat.can_clear_staged()
+                && (ui
+                    .button("Clear test results, keep selection (F4)")
+                    .clicked()
+                    || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::F4)))
+            {
+                self.chat.clear_staged_results();
+                self.focus_message = true;
+                announcement = Some("Results cleared. Selection still staged.".into());
+            }
             let active = !self.chat.pending;
             if !active {
                 let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Period);
@@ -337,8 +348,6 @@ impl Panel {
                     "Send with diagnostics"
                 } else if self.chat.attachment.is_some() {
                     "Send with summary"
-                } else if self.chat.error.is_some() {
-                    "Retry"
                 } else {
                     "Send"
                 };
