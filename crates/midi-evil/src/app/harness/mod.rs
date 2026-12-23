@@ -2,6 +2,7 @@
 
 mod bridge;
 mod checked_file;
+mod command_ui;
 #[cfg(unix)]
 mod commands;
 mod context;
@@ -15,6 +16,7 @@ mod explorer;
 mod library;
 mod library_ui;
 mod markdown;
+mod operations;
 mod project_files;
 mod project_ui;
 mod proposal;

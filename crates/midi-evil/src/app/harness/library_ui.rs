@@ -71,6 +71,9 @@ impl Panel {
             self.focus_message = true;
             return true;
         }
+        if self.choose_command(ui, announcement) {
+            return true;
+        }
         let mut open_location = false;
         let mut action = None;
         let mut back = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
@@ -290,7 +293,9 @@ impl Panel {
                 });
             }
             if updated {
-                tests.remember_selection(&mut self.chat.retained);
+                tests.remember_selection(
+                    tests.saved_slot(&mut self.chat.retained, &mut self.chat.verification),
+                );
             }
             let follow = std::mem::take(&mut self.follow_diagnostic) || updated;
             let (instructions, focus) = if let Some(result) = &tests.result {
@@ -338,45 +343,9 @@ impl Panel {
                     diagnostic_announcement(&instructions)
                 });
             }
-            if tests.busy() {
-                if ui.button("Cancel tests (F1)").clicked()
-                    || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1))
-                {
-                    action = Some(1);
-                }
-            } else if tests.confirming() {
-                let visible = output.inner_rect.contains_rect(output.inner)
-                    && ui.clip_rect().contains_rect(output.inner);
-                if !visible {
-                    ui.label("Enlarge window to run tests.");
-                }
-                let clicked = ui
-                    .add_enabled(visible, egui::Button::new("Run tests (F6)"))
-                    .clicked();
-                let pressed=ui.input(|input|input.events.iter().any(|event|{
- matches!(event,egui::Event::Key{key:Key::F6,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())
- }));
-                if self.chat.retained.is_some() {
-                    ui.horizontal_wrapped(|ui| {
-                        for (label, key, number) in [
-                            ("Reopen (F3)", Key::F3, 3),
-                            ("Clear results (F4)", Key::F4, 4),
-                        ] {
-                            let clicked = ui.button(label).clicked();
-                            if !opened
-                                && (clicked
-                                    || ui
-                                        .input_mut(|input| input.consume_key(Modifiers::NONE, key)))
-                            {
-                                action = Some(number);
-                            }
-                        }
-                    });
-                }
-                if visible && !opened && action.is_none() && (clicked || pressed) {
-                    action = Some(6);
-                }
-            }
+            let visible = output.inner_rect.contains_rect(output.inner)
+                && ui.clip_rect().contains_rect(output.inner);
+            action = super::command_ui::command_controls(ui, tests, visible, opened, action);
         } else if let Library::Review(review) = view {
             let instructions = review.instructions();
             let label =
