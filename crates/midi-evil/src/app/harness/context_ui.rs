@@ -6,6 +6,16 @@ fn key(ui: &Ui, code: Key) -> bool {
 }
 
 impl Panel {
+    pub(super) fn stage_song(&mut self, summary: String) {
+        self.chat.select_reply(None);
+        if let Err(error) = self.chat.add_item(Attachment {
+            selection: None,
+            summary,
+            png_hex: None,
+        }) {
+            self.chat.error = Some(error);
+        }
+    }
     pub(super) fn attachment_controls(
         &mut self,
         ui: &mut Ui,
@@ -43,14 +53,7 @@ impl Panel {
                     && !self.chat.editing()
                     && (ui.button("Preview song summary").clicked() || key(ui, Key::F10))
                 {
-                    self.chat.select_reply(None);
-                    if let Err(error) = self.chat.add_item(Attachment {
-                        selection: None,
-                        summary: song_summary(),
-                        png_hex: None,
-                    }) {
-                        self.chat.error = Some(error);
-                    }
+                    self.stage_song(song_summary());
                     self.focus_message = true;
                 }
             });

@@ -13,6 +13,7 @@ mod continuity;
 #[cfg(unix)]
 mod control;
 mod diagnostics;
+mod directory;
 #[cfg(unix)]
 mod edits;
 mod explorer;
@@ -20,6 +21,7 @@ mod formatting;
 mod library;
 mod library_ui;
 mod markdown;
+mod navigation;
 mod operations;
 mod project_files;
 mod project_ui;
@@ -38,6 +40,7 @@ use crate::accessibility::Accessible;
 use eframe::egui::{self, Key};
 
 pub(super) struct Panel {
+    navigator: navigation::Navigator,
     sessions: session_ui::Sessions,
     chat: bridge::Chat,
     /// The assistant not shown. Its draft and conversation wait here, and nothing crosses over.
@@ -66,6 +69,7 @@ impl Default for Panel {
         let mut other = bridge::Chat::default();
         other.claude = true;
         Self {
+            navigator: Default::default(),
             sessions: Default::default(),
             chat: bridge::Chat::default(),
             other,
@@ -191,6 +195,7 @@ impl StudioApp {
                 self.chat.chat.library = None;
             }
             self.chat.chat.hide_attachment();
+            self.chat.navigator = Default::default();
             self.chat.sessions.menu = None;
             self.chat.formatter = None;
             self.chat.open = false;
@@ -209,6 +214,7 @@ impl StudioApp {
             && !panel.chat.saving_source()
             && (toggle
                 || panel.chat.library.is_none()
+                    && panel.navigator.menu.is_none()
                     && panel.sessions.menu.is_none()
                     && context.input(|input| input.key_pressed(Key::Escape)))
         {
@@ -246,6 +252,7 @@ impl StudioApp {
             }
         }
         if !panel.open {
+            panel.navigator = Default::default();
             panel.sessions.menu = None;
             panel.formatter = None;
             panel.copy_notice = None;
@@ -317,7 +324,7 @@ impl Panel {
                     .as_ref()
                     .filter(|(_, until)| now < *until)
                     .map_or(
-                        if self.chat.library.is_some() {
+                        if self.chat.library.is_some() || self.navigator.menu.is_some() || self.sessions.menu.is_some() {
                             "Esc back   ·   F8 close chat"
                         } else {
                             "Development chat   ·   F8 or Esc to close"
@@ -325,10 +332,17 @@ impl Panel {
                         |(message, _)| message.as_str(),
                     ),
             );
-            if self.session_ui(ui,path,&mut announcement)||self.library_ui(ui, path, &mut announcement) {
+            let mut song = Some(song_summary);
+            if self.wait_for_release(ui)
+                || self.directory_ui(ui, path, &mut announcement, &mut song)
+                || self.session_ui(ui, path, &mut announcement)
+                || self.library_ui(ui, path, &mut announcement)
+            {
                 return;
             }
-            self.attachment_controls(ui, song_summary);
+            if let Some(capture) = song {
+                self.attachment_controls(ui, capture);
+            }
             let claude = self.chat.claude;
             ui.separator();
             announcement = if self.chat.attachment.is_some() && !self.chat.pending {

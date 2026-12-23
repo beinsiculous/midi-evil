@@ -30,6 +30,7 @@ impl Panel {
         {
             return;
         }
+        self.navigator = Default::default();
         self.sessions.menu = None;
         self.sessions.generation += 1;
         self.formatter = None;
@@ -68,7 +69,10 @@ impl Panel {
         if self.sessions.menu.is_none() {
             if reset {
                 self.begin_reset(path);
-            } else if ui.button("Sessions (F5)").clicked() || pressed(ui, Key::F5) {
+            } else if std::mem::take(&mut self.navigator.request_sessions)
+                || ui.button("Sessions (F5)").clicked()
+                || pressed(ui, Key::F5)
+            {
                 if !self.chat.can_switch(&self.other) {
                     self.chat.error = Some("Remove attachments before switching.");
                     return true;

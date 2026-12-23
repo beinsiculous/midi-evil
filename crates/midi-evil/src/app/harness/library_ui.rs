@@ -26,13 +26,15 @@ impl Panel {
             self.format_ui(ui, announcement);
             return true;
         }
-        let mut opened = false;
+        let mut opened = std::mem::take(&mut self.navigator.opened_library);
         if self.chat.library.is_none() {
             ui.horizontal_wrapped(|ui| {
                 let shortcut = |ui: &mut Ui, label, key| {
                     let shortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, key);
-                    ui.button(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)))
-                        .clicked()
+                    matches!(key, Key::P | Key::T | Key::I)
+                        && ui
+                            .button(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)))
+                            .clicked()
                         || ui.input_mut(|input| input.consume_shortcut(&shortcut))
                 };
                 let staged = self.chat.attachment.is_some();

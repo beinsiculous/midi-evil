@@ -14,7 +14,7 @@ pub(super) fn show(
     focus_next: &mut bool,
     announcement: &mut Option<String>,
 ) -> bool {
-    if browser.confirming() && ui.ctx().content_rect().height()<300.0 {
+    if browser.confirming() && ui.ctx().content_rect().height() < 300.0 {
         ui.strong("Enlarge the window to review project access.");
         return ui.button("Back to chat (Esc)").clicked();
     }
