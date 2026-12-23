@@ -662,4 +662,31 @@ mod tests {
         assert!(!chat.claude && chat.draft == "for codex" && chat.transcript.len() == 1);
         assert_eq!(harness.notes(0).len(), 1);
     }
+
+    #[test]
+    fn choosing_the_other_assistant_puts_the_first_typed_character_in_its_message() {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.key(plain(Key::F8));
+        harness.run(vec![egui::Event::Text("for codex".into())]);
+        harness.click("Ask Claude");
+        harness.run(vec![egui::Event::Text("p".into())]);
+        assert_eq!(harness.app.chat.chat.draft, "p");
+        assert_eq!(harness.app.chat.other.draft, "for codex");
+
+        // The keyboard goes on from the message, and Enter on a choice is not Enter in the
+        // message it moves to: a waiting draft is not sent.
+        harness.key(plain(Key::Tab));
+        assert!(!harness.context.text_edit_focused());
+        let codex = harness.node("Ask Codex").0;
+        harness.action(codex, egui::accesskit::Action::Focus, None);
+        harness.key(plain(Key::Enter));
+        harness.run(vec![]);
+        let panel = &harness.app.chat;
+        assert!(!panel.chat.claude && !panel.chat.pending && !panel.other.pending);
+        assert_eq!(panel.chat.draft, "for codex");
+        assert!(harness.context.text_edit_focused());
+        harness.run(vec![egui::Event::Text("!".into())]);
+        assert_eq!(harness.app.chat.chat.draft, "for codex!");
+        assert_eq!(harness.app.chat.other.draft, "p");
+    }
 }

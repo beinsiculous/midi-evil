@@ -158,11 +158,25 @@ impl MakingFile {
             .is_some_and(|request| request.sends_held(number))
     }
 
+    /// What to say of this file's render at intervals, while the worker renders it.
+    pub(in crate::app) fn still_rendering(&self) -> Option<String> {
+        let making = self.to_make.making();
+        match &self.stage {
+            Stage::Making { handle } if making != Making::Midi => {
+                Some(making.still_rendering(handle.progress()))
+            }
+            _ => None,
+        }
+    }
+
     /// The refusal of a file command while this is under way.
     pub(super) fn refusal(&self) -> String {
         match self.stage {
             Stage::Placing { .. } => said::choosing_where(&self.name),
-            Stage::Making { .. } => self.to_make.making().still_making(&self.name),
+            Stage::Making { ref handle } => self
+                .to_make
+                .making()
+                .still_making(&self.name, handle.progress()),
             Stage::Writing { .. } | Stage::AskingReplace => said::still_writing(&self.name),
         }
     }

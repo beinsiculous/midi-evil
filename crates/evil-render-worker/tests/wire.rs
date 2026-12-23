@@ -926,3 +926,21 @@ fn a_render_to_play_reports_each_track_and_sounds_as_one_that_reports_nothing() 
     assert_eq!(reported.sound.left, silent.sound.left);
     assert_eq!(reported.sound.right, silent.sound.right);
 }
+
+#[test]
+fn a_wav_reports_each_track_as_a_render_to_play_does() {
+    let mut heard = Vec::new();
+    let answer = evil_render_worker::work::answer_reporting(
+        Request::RenderWav {
+            project_text: SONG.to_owned(),
+            start_tick: 0,
+            end_tick: None,
+            files: files(),
+        },
+        &mut |progress| heard.push(progress.rendered_tracks),
+    );
+    let Answer::Made { figures, .. } = answer else {
+        panic!("a WAV answered something else");
+    };
+    assert_eq!(heard, (0..=figures.track_count).collect::<Vec<_>>());
+}

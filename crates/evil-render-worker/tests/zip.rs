@@ -9,9 +9,7 @@ use evil_render_worker::wire::{
     self, Answer, AnswerBuffers, AnswerForm, DosTime, FailureStage, GivenFile, MadeFigures,
     MadeKind, Request, ZipBatch, ZipRefusal,
 };
-use evil_render_worker::work::{
-    Concatenating, Sink, SinkError, ZipBreakage, ZipOrder, answer_into, make_zip,
-};
+use evil_render_worker::work::{Concatenating, Sink, SinkError, ZipBreakage, ZipOrder, make_zip};
 
 const SONG: &str = include_str!("../../../wasm-tests/fixtures/song.evil");
 const LEAD: &[u8] = include_bytes!("../../../wasm-tests/fixtures/lead.json");
@@ -487,11 +485,16 @@ fn a_zip_asked_with_no_sink_fails_and_one_with_a_sink_is_made() {
         Answer::Failed(_)
     ));
     let mut sink = Concatenating::default();
-    assert!(matches!(
-        answer_into(request, &mut sink, ZipBreakage::default()),
-        Answer::MadeInStore { .. }
-    ));
+    let mut heard = Vec::new();
+    let answer = evil_render_worker::work::answer_into_reporting(
+        request,
+        &mut sink,
+        ZipBreakage::default(),
+        &mut |progress| heard.push((progress.rendered_tracks, progress.tracks)),
+    );
+    assert!(matches!(answer, Answer::MadeInStore { .. }));
     assert_eq!(read(&sink.0).len(), 2);
+    assert_eq!(heard, [(0, 2), (1, 2), (2, 2)], "it counts its entries");
 }
 
 /// The gate's zip fixture, its muted track's patch given as the gate's `give=patch` gives it.
