@@ -9,9 +9,12 @@ mod control;
 mod diagnostics;
 #[cfg(unix)]
 mod edits;
+mod explorer;
 mod library;
 mod library_ui;
 mod markdown;
+mod project_files;
+mod project_ui;
 mod proposal;
 mod reader;
 mod replies;

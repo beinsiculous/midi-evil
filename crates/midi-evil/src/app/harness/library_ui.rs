@@ -35,6 +35,8 @@ impl Panel {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
+                } else if shortcut(ui, "Project", Key::P) {
+                    self.chat.browse_project(Some(".".into()));
                 } else if shortcut(ui, "Tests", Key::T) {
                     // Resolve the live working directory again before approval, even after a rename.
                     self.chat.preview_tests(&mut self.other, Some(".".into()));
@@ -79,6 +81,22 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_millis(40))
         }
         let keys = [Key::F1, Key::F2, Key::F3, Key::F4];
+        if let Library::Project(browser) = view {
+            let close = super::project_ui::show(
+                ui,
+                browser,
+                opened,
+                updated,
+                &mut self.focus_message,
+                announcement,
+            );
+            if back || close {
+                self.chat.library = None;
+                self.focus_message = true;
+                ui.ctx().request_repaint();
+            }
+            return true;
+        }
         if let Library::Source(viewer) = view {
             let mut action = None;
             let mut changed = updated || opened;
@@ -90,6 +108,9 @@ impl Panel {
                     ("Earlier lines", Key::ArrowUp),
                     ("Later lines", Key::ArrowDown),
                 ] {
+                    if viewer.explorer.is_some() && !matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        continue;
+                    }
                     let response = ui.add_enabled(!viewer.busy(), egui::Button::new(label));
                     if response.clicked() {
                         action = Some(key)
@@ -165,7 +186,7 @@ impl Panel {
                 ui.ctx().request_repaint();
             }
             area.show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(body).monospace()).wrap());
+                super::project_ui::source_rows(ui, viewer, &body, announcement);
                 let page = ui.clip_rect().height() * 0.8;
                 for (key, delta) in [(Key::PageUp, page), (Key::PageDown, -page)] {
                     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
@@ -173,10 +194,13 @@ impl Panel {
                     }
                 }
             });
+            let from_project = viewer.explorer.is_some();
             let from_tests = viewer.tests.is_some();
             if back
                 || ui
-                    .button(if from_tests {
+                    .button(if viewer.explorer.is_some() {
+                        "Back to project (Esc)"
+                    } else if from_tests {
                         "Back to tests (Esc)"
                     } else {
                         "Back to reply (Esc)"
@@ -193,7 +217,9 @@ impl Panel {
                 self.follow_diagnostic = from_tests;
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
-                *announcement = Some(if from_tests {
+                *announcement = Some(if from_project {
+                    "Project files".into()
+                } else if from_tests {
                     "Test results".into()
                 } else {
                     self.chat.position().unwrap_or_else(|| "All replies".into())
