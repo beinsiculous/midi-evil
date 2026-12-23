@@ -34,15 +34,13 @@ impl Panel {
                 let staged = self.chat.attachment.is_some();
                 if shortcut(ui, "Context", Key::I) {
                     self.chat.manifest(self.chat.draft.len());
-                } else if self.chat.editing() {
-                    ui.label("Edit request only");
                 } else if !staged && shortcut(ui, "Find", Key::F) {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
                 } else if shortcut(ui, "Project", Key::P) {
                     self.chat.browse_project(Some(".".into()));
-                } else if shortcut(ui, "Tests", Key::T) {
+                } else if !self.chat.editing() && shortcut(ui, "Tests", Key::T) {
                     // Resolve the live working directory again before approval, even after a rename.
                     self.chat.preview_tests(&mut self.other, Some(".".into()));
                 } else if !staged && shortcut(ui, "Undo edit", Key::U) {
@@ -386,28 +384,20 @@ impl Panel {
             if updated {
                 *announcement = Some(format!("{instructions} {}", review.controls().join(" ")));
             }
-            if !review.controls().is_empty() {
-                let (key, number, title) = if !review.confirming_write() {
-                    (Key::F3, 3, "Next (F3)")
-                } else {
-                    (Key::F6, 6, "Apply replacement (F6)")
-                };
-                let visible = ui.clip_rect().contains_rect(label.rect);
-                if !visible {
-                    ui.label("Enlarge window to continue.");
-                }
-                let response = ui
-                    .push_id(number, |ui| {
-                        ui.add_enabled(visible, egui::Button::new(title))
-                    })
-                    .inner;
-                let pressed=ui.input(|input| input.events.iter().any(|event| {
- matches!(event,egui::Event::Key{key:pressed_key,pressed:true,repeat:false,modifiers,..} if *pressed_key==key&&modifiers.is_none())
- }));
-                if visible && !updated && (response.clicked() || pressed) {
-                    action = Some(number)
-                }
+            let visible = ui.clip_rect().contains_rect(label.rect);
+            if !visible {
+                ui.label("Enlarge window to continue.");
             }
+            ui.horizontal_wrapped(|ui|{
+                for title in review.controls(){
+                    let (key,number)=match title.as_bytes()[1]{
+                        b'1'=>(Key::F1,1),b'2'=>(Key::F2,2),b'3'=>(Key::F3,3),b'4'=>(Key::F4,4),b'6'=>(Key::F6,6),_=>continue,
+                    };
+                    let button=ui.push_id(title,|ui|ui.add_enabled(visible,egui::Button::new(*title))).inner;
+                    let pressed=ui.input(|input| input.events.iter().any(|event| matches!(event,egui::Event::Key{key:pressed_key,pressed:true,repeat:false,modifiers,..} if *pressed_key==key&&modifiers.is_none())));
+                    if visible && !updated && ui.clip_rect().contains_rect(button.rect) && (button.clicked() || pressed){action=Some(number);}
+                }
+            });
         } else if let Library::Find(query) = view {
             let edit = ui
                 .add(
