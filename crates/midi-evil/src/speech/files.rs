@@ -4,6 +4,7 @@
 //! is ever said there but the one a zip with nothing to export shares with the desktop's batches.
 
 use crate::render_elsewhere::{ZipBatch, ZipRefusal};
+use evil_render::RenderProgress;
 
 /// The most a browser opens, as a sentence gives it: "19 MiB".
 fn limit(bytes: u64) -> String {
@@ -280,14 +281,42 @@ impl Making {
         }
     }
 
-    /// The refusal of a command while the worker makes the file.
-    pub fn still_making(self, name: &str) -> String {
-        match self {
-            Self::Midi => format!("Exporting {name}; stop it or wait for it to finish."),
-            Self::Wav | Self::Zip(_) => {
-                format!("Rendering {name}; stop it or wait for it to finish.")
-            }
-        }
+    /// "3 of 8 stems done": a WAV counts its tracks as Play does, and a zip its entries.
+    fn progress(self, progress: RenderProgress) -> Option<String> {
+        let entries = match self {
+            Self::Midi => return None,
+            Self::Wav => return super::render_progress(progress),
+            Self::Zip(ZipBatch::Stems) => "stems",
+            Self::Zip(ZipBatch::Parts) => "parts",
+        };
+        (progress.tracks > 1).then(|| {
+            format!(
+                "{} of {} {entries} done",
+                progress.rendered_tracks, progress.tracks
+            )
+        })
+    }
+
+    /// Said at intervals while the file's render goes on, as Play's is.
+    pub fn still_rendering(self, progress: Option<RenderProgress>) -> String {
+        progress
+            .and_then(|progress| self.progress(progress))
+            .map_or_else(
+                || super::still_rendering(None),
+                |progress| format!("Still rendering, {progress}."),
+            )
+    }
+
+    /// The refusal of a command while the worker makes the file, and how far it has got.
+    pub fn still_making(self, name: &str, progress: Option<RenderProgress>) -> String {
+        let verb = match self {
+            Self::Midi => "Exporting",
+            Self::Wav | Self::Zip(_) => "Rendering",
+        };
+        let progress = progress
+            .and_then(|progress| self.progress(progress))
+            .map_or_else(String::new, |progress| format!(" {progress}."));
+        format!("{verb} {name}; stop it or wait for it to finish.{progress}")
     }
 
     fn again(self) -> &'static str {
@@ -738,11 +767,11 @@ mod tests {
         assert_eq!(Making::Midi.stopped(), "Export stopped.");
         assert_eq!(Making::Wav.stopped(), "Render stopped.");
         assert_eq!(
-            Making::Midi.still_making("a.mid"),
+            Making::Midi.still_making("a.mid", None),
             "Exporting a.mid; stop it or wait for it to finish."
         );
         assert_eq!(
-            Making::Wav.still_making("a.wav"),
+            Making::Wav.still_making("a.wav", None),
             "Rendering a.wav; stop it or wait for it to finish."
         );
         assert_eq!(

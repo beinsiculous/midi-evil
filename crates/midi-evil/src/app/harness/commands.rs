@@ -665,6 +665,7 @@ mod tests {
     #[test]
     fn a_range_with_no_end_named_stops_the_playhead_at_the_songs() {
         let mut harness = two_tracks();
+        harness.app.transport.repeat = true;
         let output = harness.play_on_a_scripted_output();
         ask(&mut harness, r#"{"command":"play","start_tick":480}"#);
         for _ in 0..500 {
@@ -677,6 +678,11 @@ mod tests {
         let range = harness.app.previewed_range.expect("what is playing");
         assert_eq!((range.start_tick, range.end_tick), (480, 720));
         assert!(!range.repeats);
+        let summary = harness.app.song_capture();
+        assert!(
+            summary.contains("Loop setting true. Active range repeats: false."),
+            "{summary}"
+        );
     }
 
     #[test]

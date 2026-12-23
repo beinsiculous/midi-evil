@@ -230,6 +230,10 @@ pub struct EditedSequence {
 }
 
 impl EditedSequence {
+    pub(crate) fn snap_ticks(project: &Project) -> u64 {
+        (u64::from(project.ticks_per_quarter) / 4).max(1)
+    }
+
     pub fn new(project: &Project, context: SequenceContext) -> Self {
         let beat = u64::from(project.ticks_per_quarter.max(1));
         let origin = match context.pattern {
@@ -243,7 +247,7 @@ impl EditedSequence {
             meter: Meter::of(project),
             origin,
             grid: EditGrid {
-                snap: (beat / 4).max(1),
+                snap: Self::snap_ticks(project),
                 beat,
                 pattern_length: context
                     .pattern

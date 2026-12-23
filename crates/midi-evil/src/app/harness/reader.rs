@@ -112,18 +112,12 @@ impl Panel {
             self.copy_notice = None;
         }
         let chat = &self.chat;
-        let preview = chat.attachment.as_ref().filter(|_| !chat.pending);
+
         let mut source = None;
         let mut copy = None;
         let mut copy_code = None;
         let mut area = egui::ScrollArea::vertical()
-            .id_salt((
-                "harness-transcript",
-                chat.claude,
-                preview.is_some(),
-                chat.reading,
-                chat.code,
-            ))
+            .id_salt(("harness-transcript", chat.claude, chat.reading, chat.code))
             .stick_to_bottom(chat.reading.is_none())
             .max_height((height - if available { 337.0 } else { 250.0 }).clamp(64.0, 350.0));
         if changed {
@@ -133,23 +127,6 @@ impl Panel {
             ui.ctx().request_repaint();
         }
         area.show(ui, |ui| {
-            if let Some(attachment) = preview {
-                if let Some(source) = &attachment.source {
-                    ui.strong(if source.propose {
-                        "Review source before requesting a replacement"
-                    } else {
-                        "Review source before sending"
-                    });
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&attachment.summary).monospace())
-                            .wrap(),
-                    );
-                } else {
-                    ui.strong("Review this snapshot, then choose Send with summary");
-                    ui.label(&attachment.summary);
-                }
-                return;
-            }
             if chat.transcript.is_empty() && chat.partial.is_empty() {
                 ui.label(if chat.claude {
                     "Claude receives your messages and any summary you choose to send."

@@ -59,8 +59,8 @@ pub fn set_panic_reporter(report: Function) {
     }));
 }
 
-/// Hands how far a render to play has got to `report` while it goes on: how many tracks are
-/// rendered, and of how many.
+/// Hands how far a render has got to `report` while it goes on: how many tracks, or entries of
+/// a zip, are rendered, and of how many.
 #[wasm_bindgen]
 pub fn set_progress_reporter(report: Function) {
     PROGRESS_REPORTER.set(Some(report));
@@ -151,7 +151,8 @@ fn write_zip(request: wire::Request, handle: SyncAccessHandle, breakage: Breakag
     {
         return sink.ended(&error);
     }
-    let answer = crate::work::answer_into(request, &mut sink, breakage.work);
+    let answer =
+        crate::work::answer_into_reporting(request, &mut sink, breakage.work, &mut report_progress);
     if !matches!(answer, Answer::MadeInStore { .. }) {
         return answer;
     }

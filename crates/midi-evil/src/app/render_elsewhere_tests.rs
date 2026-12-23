@@ -1472,6 +1472,8 @@ fn record_on_a_project_now_too_much_cancels_the_render_in_flight() {
     harness.app.transport.set_bars(1, 3, 1_920);
     space(&mut harness);
     assert_eq!(workers.count(), 1);
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    assert!(harness.app.song_capture().contains("Phase rendering."));
     workers.worker(0).borrow_mut().answer = Some(Ok(held(4, 96_000)));
     // The whole song and a bar more, which is too much to play.
     harness.app.transport.set_bars(1, 212, 1_920);
@@ -1497,6 +1499,13 @@ fn record_on_a_project_now_too_much_cancels_the_render_in_flight() {
         "the cancelled render was played"
     );
     assert_eq!(phase(&harness), PlayingState::Recording);
+    #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
+    assert!(
+        harness
+            .app
+            .song_capture()
+            .contains("playing false, recording true. Phase recording.")
+    );
 }
 
 #[test]

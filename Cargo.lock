@@ -2101,6 +2101,7 @@ dependencies = [
  "evil-render-worker",
  "evil-synth",
  "hound",
+ "libc",
  "midir",
  "png",
  "rfd",

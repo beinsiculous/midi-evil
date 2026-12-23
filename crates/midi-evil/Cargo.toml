@@ -19,7 +19,7 @@ description = "Desktop music workstation for original synthesis, drums, MIDI, an
 readme = "README.md"
 
 [features]
-harness = ["dep:tempfile"]
+harness = ["dep:libc", "dep:tempfile"]
 # What the browser gate's own bundle adds, and a visitor's never has: the application started
 # from a project given as text, and shown as the desktop is shown, for the gate's negative
 # control. Off by default; nothing a desktop build or a visitor's bundle runs is behind it.
@@ -41,6 +41,9 @@ evil-beats = { path = "../evil-beats", version = "0.1.0" }
 evil-project = { path = "../evil-project", version = "0.1.0" }
 evil-render = { path = "../evil-render", version = "0.1.0" }
 evil-synth = { path = "../evil-synth", version = "0.1.0" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tempfile = { version = "3", optional = true }

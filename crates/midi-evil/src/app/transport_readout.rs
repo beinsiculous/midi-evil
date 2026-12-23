@@ -262,25 +262,29 @@ impl StudioApp {
         }
     }
 
-    /// Says a render to play elsewhere goes on, and how far it has got, each time another
+    /// Says a render elsewhere goes on, to play or to a WAV or a zip, and how far it has got, each time another
     /// `STILL_RENDERING_SECONDS` of it have passed: Play's own words are long gone by then, and
     /// nothing else is heard until the song. A key held down is left to finish first. `now` is
     /// egui's clock, in seconds.
     pub(super) fn say_a_long_render_goes_on(&mut self, now: f64) {
-        let waited_for = self.platform().renders_elsewhere()
+        let to_play = self.platform().renders_elsewhere()
             && self.transport_phase() == PlayingState::Rendering
             && matches!(self.pending_render, Some(PendingRender::Preview { .. }));
-        if !waited_for {
+        let sentence = if to_play {
+            Some(speech::still_rendering(self.transport_state().rendering))
+        } else {
+            self.files.a_render_to_a_file_goes_on()
+        };
+        let Some(sentence) = sentence else {
             self.rendering_last_said_at = None;
             return;
-        }
+        };
         let last_said_at = *self.rendering_last_said_at.get_or_insert(now);
         if now - last_said_at < STILL_RENDERING_SECONDS || self.announcer.is_holding() {
             return;
         }
         self.rendering_last_said_at = Some(now);
-        let progress = self.transport_state().rendering;
-        self.announcer.announce(speech::still_rendering(progress));
+        self.announcer.announce(sentence);
     }
 
     /// How long the song has been playing, by the clock the playhead follows: a take's own

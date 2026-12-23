@@ -3,6 +3,15 @@ use crate::accessibility::Accessible;
 use eframe::egui::{self, Key, Modifiers, Ui};
 use std::path::Path;
 
+fn diagnostic_announcement(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut announcement = lines.by_ref().take(3).collect::<Vec<_>>();
+    if let Some(cursor) = lines.find(|line| line.starts_with("> ")) {
+        announcement.push(cursor);
+    }
+    announcement.join("\n")
+}
+
 impl Panel {
     pub(super) fn library_ui(
         &mut self,
@@ -10,32 +19,44 @@ impl Panel {
         path: Option<&Path>,
         announcement: &mut Option<String>,
     ) -> bool {
-        if self.chat.pending || self.chat.attachment.is_some() {
+        if self.chat.pending {
             return false;
         }
-        let mut opened = false;
+        if self.formatter.is_some() {
+            self.format_ui(ui, announcement);
+            return true;
+        }
+        let mut opened = std::mem::take(&mut self.navigator.opened_library);
         if self.chat.library.is_none() {
             ui.horizontal_wrapped(|ui| {
                 let shortcut = |ui: &mut Ui, label, key| {
                     let shortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, key);
-                    ui.button(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)))
-                        .clicked()
+                    matches!(key, Key::P | Key::T | Key::I)
+                        && ui
+                            .button(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)))
+                            .clicked()
                         || ui.input_mut(|input| input.consume_shortcut(&shortcut))
                 };
-                if shortcut(ui, "Find", Key::F) {
+                let staged = self.chat.attachment.is_some();
+                if shortcut(ui, "Context", Key::I) {
+                    self.chat.manifest(self.chat.draft.len());
+                } else if !staged && shortcut(ui, "Git", Key::G) {
+                    self.chat.changes(Some(".".into()));
+                } else if !staged && shortcut(ui, "Find", Key::F) {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
-                } else if shortcut(ui, "Tests", Key::T) {
-                    self.chat.library = Some(Library::Tests(super::test_runner::Tests::preview(
-                        std::env::current_dir().ok(),
-                    )));
-                } else if shortcut(ui, "Undo edit", Key::U) {
+                } else if shortcut(ui, "Project", Key::P) {
+                    self.chat.browse_project(Some(".".into()));
+                } else if !self.chat.editing() && shortcut(ui, "Tests", Key::T) {
+                    // Resolve the live working directory again before approval, even after a rename.
+                    self.chat.preview_tests(&mut self.other, Some(".".into()));
+                } else if !staged && shortcut(ui, "Undo edit", Key::U) {
                     self.chat.review_undo();
                     if self.chat.library.is_none() {
                         *announcement = self.chat.error.map(str::to_owned);
                     }
-                } else if shortcut(ui, "Local history", Key::J) {
+                } else if !staged && shortcut(ui, "Local history", Key::J) {
                     self.chat.library = Some(Library::snapshots(Scope {
                         app: "midi-evil",
                         project: path.map(Path::to_owned),
@@ -51,7 +72,20 @@ impl Panel {
             self.copy_notice = None;
             opened = true;
         }
-        let updated = self.chat.poll_library();
+        let mut updated = self.chat.poll_library();
+        if updated && !self.chat.validate_tests(&mut self.other) {
+            ui.ctx().request_repaint();
+            *announcement = self.chat.error.map(str::to_owned);
+            self.focus_message = true;
+            return true;
+        }
+        if self.choose_command(ui, announcement) {
+            return true;
+        }
+        if self.changes_ui(ui, announcement, opened || updated) {
+            return true;
+        }
+        let mut open_location = false;
         let mut action = None;
         let mut back = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         let claude = self.chat.claude;
@@ -64,6 +98,22 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_millis(40))
         }
         let keys = [Key::F1, Key::F2, Key::F3, Key::F4];
+        if let Library::Project(browser) = view {
+            let close = super::project_ui::show(
+                ui,
+                browser,
+                opened,
+                updated,
+                &mut self.focus_message,
+                announcement,
+            );
+            if back || close {
+                self.chat.library = None;
+                self.focus_message = true;
+                ui.ctx().request_repaint();
+            }
+            return true;
+        }
         if let Library::Source(viewer) = view {
             let mut action = None;
             let mut changed = updated || opened;
@@ -75,6 +125,9 @@ impl Panel {
                     ("Earlier lines", Key::ArrowUp),
                     ("Later lines", Key::ArrowDown),
                 ] {
+                    if viewer.explorer.is_some() && !matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        continue;
+                    }
                     let response = ui.add_enabled(!viewer.busy(), egui::Button::new(label));
                     if response.clicked() {
                         action = Some(key)
@@ -150,7 +203,7 @@ impl Panel {
                 ui.ctx().request_repaint();
             }
             area.show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(body).monospace()).wrap());
+                super::project_ui::source_rows(ui, viewer, &body, announcement);
                 let page = ui.clip_rect().height() * 0.8;
                 for (key, delta) in [(Key::PageUp, page), (Key::PageDown, -page)] {
                     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
@@ -158,11 +211,60 @@ impl Panel {
                     }
                 }
             });
-            if back || ui.button("Back to reply (Esc)").clicked() {
+            if !back
+                && !changed
+                && !viewer.busy()
+                && stage.is_none()
+                && self.chat.attachment.is_none()
+                && let Some((source, target)) = viewer.opened()
+                && super::formatting::eligible(source, target)
+                && (ui.button("Format file… (F5)").clicked()
+                    || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F5)))
+            {
+                let preview = super::formatting::Format::new(source.clone(), target.clone());
+                *announcement = Some(preview.prompt());
+                self.formatter = Some(preview);
+                ui.ctx().request_repaint();
+                return true;
+            }
+            let from_project = viewer.explorer.is_some();
+            let from_tests = viewer.tests.is_some();
+            if back
+                || (viewer.changes.is_some()
+                    && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)))
+                || ui
+                    .button(if viewer.changes.is_some() {
+                        "Back to Git (F1 or Esc)"
+                    } else if viewer.explorer.is_some() {
+                        "Back to project (Esc)"
+                    } else if from_tests {
+                        "Back to tests (Esc)"
+                    } else {
+                        "Back to reply (Esc)"
+                    })
+                    .clicked()
+            {
                 self.chat.close_source();
+                if !self.chat.validate_tests(&mut self.other) {
+                    *announcement = self.chat.error.map(str::to_owned);
+                    self.focus_message = true;
+                    ui.ctx().request_repaint();
+                    return true;
+                }
+                self.follow_diagnostic = from_tests;
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
-                *announcement = Some(self.chat.position().unwrap_or_else(|| "All replies".into()));
+                *announcement = Some(
+                    if let Some(Library::Changes(changes)) = &self.chat.library {
+                        changes.display.clone()
+                    } else if from_project {
+                        "Project files".into()
+                    } else if from_tests {
+                        "Test results".into()
+                    } else {
+                        self.chat.position().unwrap_or_else(|| "All replies".into())
+                    },
+                );
             } else if let Some(propose) = stage {
                 if self.chat.stage_source(propose) {
                     self.focus_message = true;
@@ -182,53 +284,103 @@ impl Panel {
             return true;
         }
         if let Library::Tests(tests) = view {
-            let instructions = tests.instructions();
-            let height = (ui.ctx().content_rect().height() - 260.0).max(80.0);
-            let output = egui::ScrollArea::vertical()
-                .id_salt("test-output")
-                .max_height(height)
-                .show(ui, |ui| {
-                    let label = ui.add(
-                        egui::Label::new(egui::RichText::new(&instructions).monospace()).wrap(),
-                    );
-                    for (key, offset) in
-                        [(Key::PageUp, height * 0.8), (Key::PageDown, -height * 0.8)]
-                    {
-                        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
-                            ui.scroll_with_delta(egui::vec2(0.0, offset));
+            if tests.previous() {
+                ui.strong("Previous results · source may have changed");
+            }
+            if let Some(result) = tests.result.as_mut().filter(|result| result.available()) {
+                ui.horizontal_wrapped(|ui| {
+                    // egui also matches Shift+Arrow against an unmodified arrow.
+                    for (label, down, extend) in [
+                        ("Extend up", false, true),
+                        ("Extend down", true, true),
+                        ("Line up", false, false),
+                        ("Line down", true, false),
+                    ] {
+                        let key = if down { Key::ArrowDown } else { Key::ArrowUp };
+                        let modifiers = if extend {
+                            Modifiers::SHIFT
+                        } else {
+                            Modifiers::NONE
+                        };
+                        if ui.button(label).clicked()
+                            || ui.input_mut(|input| input.consume_key(modifiers, key))
+                        {
+                            result.step(down, extend);
+                            updated = true;
                         }
                     }
-                    label.rect
                 });
+                ui.horizontal_wrapped(|ui| {
+                    for (label, key, number) in [
+                        ("Attach (F2)", Key::F2, 2),
+                        ("Next location (F4)", Key::F4, 4),
+                    ] {
+                        if ui.button(label).clicked()
+                            || ui.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+                        {
+                            action = Some(number);
+                        }
+                    }
+                    open_location = ui.button("Open (Enter)").clicked()
+                        || (ui.memory(|memory| memory.focused().is_none())
+                            && ui
+                                .input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)));
+                });
+            }
+            if updated {
+                tests.remember_selection(
+                    tests.saved_slot(&mut self.chat.retained, &mut self.chat.verification),
+                );
+            }
+            let follow = std::mem::take(&mut self.follow_diagnostic) || updated;
+            let (instructions, focus) = if let Some(result) = &tests.result {
+                let output = result.output();
+                (output.text, output.focus)
+            } else {
+                (tests.instructions(), 0)
+            };
+            let height = (ui.ctx().content_rect().height() - 260.0).max(80.0);
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("test-output")
+                .max_height(height);
+            if opened || (follow && focus == 0) {
+                area = area.vertical_scroll_offset(0.0);
+            }
+            let output = area.show(ui, |ui| {
+                let (before, current_and_later) = instructions.split_at(focus);
+                if !before.is_empty() {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(before.trim_end_matches('\n')).monospace(),
+                        )
+                        .wrap(),
+                    );
+                }
+                let label = ui.add(
+                    egui::Label::new(egui::RichText::new(current_and_later).monospace()).wrap(),
+                );
+                if follow && focus > 0 {
+                    let mut row = label.rect;
+                    row.max.y = row.min.y + ui.text_style_height(&egui::TextStyle::Monospace);
+                    ui.scroll_to_rect(row, Some(egui::Align::Center));
+                }
+                for (key, offset) in [(Key::PageUp, height * 0.8), (Key::PageDown, -height * 0.8)] {
+                    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                        ui.scroll_with_delta(egui::vec2(0.0, offset));
+                    }
+                }
+                label.rect
+            });
             if opened || updated {
                 *announcement = Some(if opened {
                     instructions
                 } else {
-                    instructions.lines().next().unwrap_or_default().to_owned()
+                    diagnostic_announcement(&instructions)
                 });
             }
-            if tests.busy() {
-                if ui.button("Cancel tests (F1)").clicked()
-                    || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1))
-                {
-                    action = Some(1);
-                }
-            } else if tests.confirming() {
-                let visible = output.inner_rect.contains_rect(output.inner)
-                    && ui.clip_rect().contains_rect(output.inner);
-                if !visible {
-                    ui.label("Enlarge window to run tests.");
-                }
-                let clicked = ui
-                    .add_enabled(visible, egui::Button::new("Run tests (F6)"))
-                    .clicked();
-                let pressed=ui.input(|input|input.events.iter().any(|event|{
- matches!(event,egui::Event::Key{key:Key::F6,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())
- }));
-                if visible && !opened && (clicked || pressed) {
-                    action = Some(6);
-                }
-            }
+            let visible = output.inner_rect.contains_rect(output.inner)
+                && ui.clip_rect().contains_rect(output.inner);
+            action = super::command_ui::command_controls(ui, tests, visible, opened, action);
         } else if let Library::Review(review) = view {
             let instructions = review.instructions();
             let label =
@@ -236,28 +388,20 @@ impl Panel {
             if updated {
                 *announcement = Some(format!("{instructions} {}", review.controls().join(" ")));
             }
-            if !review.controls().is_empty() {
-                let (key, number, title) = if !review.confirming_write() {
-                    (Key::F3, 3, "Next (F3)")
-                } else {
-                    (Key::F6, 6, "Apply replacement (F6)")
-                };
-                let visible = ui.clip_rect().contains_rect(label.rect);
-                if !visible {
-                    ui.label("Enlarge window to continue.");
-                }
-                let response = ui
-                    .push_id(number, |ui| {
-                        ui.add_enabled(visible, egui::Button::new(title))
-                    })
-                    .inner;
-                let pressed=ui.input(|input| input.events.iter().any(|event| {
- matches!(event,egui::Event::Key{key:pressed_key,pressed:true,repeat:false,modifiers,..} if *pressed_key==key&&modifiers.is_none())
- }));
-                if visible && !updated && (response.clicked() || pressed) {
-                    action = Some(number)
-                }
+            let visible = ui.clip_rect().contains_rect(label.rect);
+            if !visible {
+                ui.label("Enlarge window to continue.");
             }
+            ui.horizontal_wrapped(|ui|{
+                for title in review.controls(){
+                    let (key,number)=match title.as_bytes()[1]{
+                        b'1'=>(Key::F1,1),b'2'=>(Key::F2,2),b'3'=>(Key::F3,3),b'4'=>(Key::F4,4),b'6'=>(Key::F6,6),_=>continue,
+                    };
+                    let button=ui.push_id(title,|ui|ui.add_enabled(visible,egui::Button::new(*title))).inner;
+                    let pressed=ui.input(|input| input.events.iter().any(|event| matches!(event,egui::Event::Key{key:pressed_key,pressed:true,repeat:false,modifiers,..} if *pressed_key==key&&modifiers.is_none())));
+                    if visible && !updated && ui.clip_rect().contains_rect(button.rect) && (button.clicked() || pressed){action=Some(number);}
+                }
+            });
         } else if let Library::Find(query) = view {
             let edit = ui
                 .add(
@@ -291,7 +435,15 @@ impl Panel {
                 });
         } else {
             let instructions = view.instructions();
-            ui.label(&instructions);
+            if matches!(view, Library::Manifest(_)) {
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 230.).max(60.))
+                    .show(ui, |ui| {
+                        ui.label(&instructions);
+                    });
+            } else {
+                ui.label(&instructions);
+            }
             if updated || opened {
                 *announcement = Some(instructions)
             }
@@ -313,17 +465,51 @@ impl Panel {
         if self.chat.saving_source() {
             return true;
         }
-        back |= ui.button("Back to chat (Esc)").clicked();
+        if let Some(Library::Review(review)) = &mut self.chat.library
+            && review.return_source.is_some()
+        {
+            if back || ui.button("Back to source (Esc)").clicked() {
+                self.chat.library = review
+                    .return_source
+                    .take()
+                    .map(|viewer| Library::Source(*viewer));
+                *announcement = Some("Back to source. File unchanged.".into());
+                ui.ctx().request_repaint();
+                return true;
+            }
+        } else {
+            back |= ui.button("Back to chat (Esc)").clicked();
+        }
+        if (open_location || matches!(action, Some(2 | 3 | 4 | 6)))
+            && !self.chat.validate_tests(&mut self.other)
+        {
+            *announcement = self.chat.error.map(str::to_owned);
+            self.focus_message = true;
+            ui.ctx().request_repaint();
+            return true;
+        }
         if back {
             self.chat.library = None
+        } else if open_location {
+            self.chat.open_diagnostic();
+            self.follow_diagnostic = matches!(self.chat.library, Some(Library::Tests(_)));
+            *announcement = self
+                .chat
+                .library
+                .as_ref()
+                .map(|view| diagnostic_announcement(&view.instructions()));
+            ui.ctx().request_repaint();
         } else if let Some(number) = action {
             self.chat.library_action(number);
+            self.follow_diagnostic = matches!(self.chat.library, Some(Library::Tests(_)));
             *announcement = self
                 .chat
                 .library
                 .as_ref()
                 .map(|view| {
-                    if matches!(view, Library::Review(_)) {
+                    if matches!(view, Library::Tests(_)) {
+                        diagnostic_announcement(&view.instructions())
+                    } else if matches!(view, Library::Review(_)) {
                         format!("{} {}", view.instructions(), view.controls().join(" "))
                     } else {
                         view.instructions()
@@ -332,7 +518,10 @@ impl Panel {
                 .or_else(|| self.chat.position());
         }
         if self.chat.library.is_none() {
-            self.focus_message = back;
+            self.focus_message = back || self.chat.has_selection();
+            if let Some(item) = &self.chat.attachment {
+                *announcement = Some(format!("{} staged. Review before sending.", item.label()));
+            }
         }
         if opened || back || action.is_some() {
             ui.ctx().request_repaint()
@@ -345,6 +534,53 @@ impl Panel {
 mod tests {
     use super::super::super::test_harness::*;
     use eframe::egui::{Key, Modifiers};
+    #[test]
+    fn shift_extends_diagnostics_and_enter_keeps_the_draft_private() {
+        use super::super::{diagnostics::Diagnostics, library::Library, test_runner::Tests};
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        let mut tests = Tests::preview(std::env::current_dir().ok());
+        tests.result = Some(Diagnostics::new(
+            "Failed\nprivate\nerror\n --> main.rs:3:2".into(),
+        ));
+        harness.app.chat.chat.library = Some(Library::Tests(tests));
+        harness.app.chat.chat.draft = "why".into();
+        harness.key(plain(Key::F4));
+        harness.key(press(Key::ArrowUp, Modifiers::SHIFT));
+        harness.key(plain(Key::F2));
+        harness.run(vec![]);
+        harness.key(plain(Key::Enter));
+        let chat = &harness.app.chat.chat;
+        assert_eq!(
+            chat.attachment.as_ref().unwrap().summary,
+            "error\n --> main.rs:3:2"
+        );
+        assert!(!chat.pending);
+        assert_eq!(chat.draft, "why");
+    }
+
+    #[test]
+    fn invalidated_test_approval_returns_to_a_named_send_action() {
+        use super::super::{library::Library, test_runner::Tests};
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("Cargo.toml");
+        std::fs::write(&manifest, "[workspace]").unwrap();
+        let chat = &mut harness.app.chat.chat;
+        chat.draft = "keep".into();
+        chat.library = Some(Library::Tests(Tests::preview(Some(root.path().into()))));
+        harness.run(vec![]);
+        std::fs::remove_file(manifest).unwrap();
+        harness.key(plain(Key::F6));
+        harness.run(vec![]);
+        harness.node("Send");
+        let chat = &harness.app.chat.chat;
+        assert!(chat.library.is_none() && !chat.pending);
+        assert_eq!(chat.draft, "keep");
+        assert_eq!(chat.error, Some("Project changed. Reopen tests."));
+    }
+
     #[test]
     fn find_keeps_enter_out_of_the_draft_and_escape_returns_to_chat() {
         let mut harness = Harness::new(project_with(&[&[]]));

@@ -29,7 +29,7 @@ cargo test --workspace
 From a trusted source checkout with Python 3 and a signed-in Codex or Claude CLI on PATH,
 run `cargo run -p midi-evil --features harness`. Choose **Start composing** or
 open a project, then press **F8**. Type a question and press Enter or Send.
-**Reset chat** clears the live conversation. Escape or F8 returns to the
+**Reset chat** asks before clearing the live conversation. Escape or F8 returns to the
 workstation. A pending reply can finish while the panel is closed.
 
 Choose **Cancel request** or press **Ctrl+.** (**Command+.** on macOS) to
@@ -46,7 +46,7 @@ and restores the transcript after the newest. On macOS use Command.
 displayed answer. Copying preserves the original code fences and indentation
 and leaves the draft alone. Close any song preview first.
 
-Remove attachments and wait for idle chat before searching or reading.
+Remove attachments before searching chat history or reading individual replies.
 Use **Ctrl+F** to search the active assistant’s four most recent completed
 exchanges. Type up to 64 characters. Each matching exchange appears once,
 newest first. **F1–F4** open the corresponding answer. In the reader **F1**
@@ -62,6 +62,57 @@ the answer. Compiler columns and line ranges open at the first line.
 reply or the full transcript, newest answer first. Select with Left and Right,
 press Enter to open, then use Up and Down for 32-line sections and Page Up or
 Page Down to scroll. Escape returns to the conversation.
+
+**Ctrl+I** (Command+I on macOS) shows the next request. Check the assistant,
+project access, draft size, history count and staged items. Source and
+diagnostics each allow 4096 UTF-8 bytes. Application summaries allow 1024
+ASCII bytes. **F1** cycles previews. **F2 in the context list** removes
+the marked item. Escape returns to chat. Close discards unsent previews.
+
+For an ordinary question you can combine one source selection, one diagnostic
+selection and one frozen application snapshot. Run tests first. With items
+staged, **Ctrl+T** goes straight to retained output and cannot start a run.
+Use **Ctrl+P** or **Ctrl+L** to select more context. **F2 in a source or
+diagnostic view** stages those lines. Remove a duplicate before replacing
+it. An edit request requires an empty list.
+
+Read every preview from the top with Page Down. If you skipped a section,
+page back up and review it. Invisible Unicode formatting characters are
+shown as escapes in the preview. The original selection goes to the assistant.
+
+For multiple items, read each preview through the end, then press **F2 in
+chat** to mark it reviewed. Check the send label for the full list. Changes
+to the list or preview layout require fresh review. **Ctrl+Enter** sends
+the question with reviewed items once. Plain Enter keeps them local. A
+failed or cancelled turn keeps the draft and open previews for deliberate
+retry. History contains completed questions and answers. An answer can
+quote attached data.
+
+Use **Preview song summary** or **F10** to stage a snapshot. **F7** removes the visible item. You can also use the labelled review and send buttons.
+
+**Ctrl+P** (Command+P on macOS) opens Project files from idle chat. Check
+the source root and operation first. **F6** steps through long roots and
+confirms the listing on the last page. Use only trusted local projects.
+In Git this runs the displayed read-only `git ls-files` command, including
+tracked files and untracked files allowed by standard ignores. Git failure
+stops browsing. Outside Git, a local scan skips nested worktrees and trees
+with ignore files. An ancestor ignore file blocks scanning. In a plain
+project **F3** on the last preview page accepts an exact relative path
+instead of listing. Hidden, generated, linked and common sensitive paths
+are filtered. File names alone cannot detect every secret.
+
+Type a case-sensitive path substring. **F2** switches to literal content
+search within that filter. Press Enter to search, then use arrows or page
+keys and Enter to open a result. Click a row to open, click a source line
+to select and Shift-click to extend. Escape returns to results, then chat.
+**F5** prepares a new listing for approval. Refresh after changes to files
+or ignore rules. **F1** requests cancellation. A blocked filesystem call
+can delay cancellation. Queries and results stay in memory in this view.
+Review selected lines before sending.
+
+Queries allow 256 UTF-8 bytes. Listings stop at 20,000 entries or 2 MiB
+of names. Plain scans descend at most 32 directories. Searches stop at
+64 MiB or 200 matching lines. Each operation has a 15-second deadline.
 
 The viewer reads relative source and documentation paths under the launch directory (independent of the song path).
 Use trusted projects on Linux, macOS or Windows. The viewer skips fenced examples, hidden paths, parent traversal,
@@ -79,7 +130,23 @@ and travel with history. Closing chat keeps a pending edit request available
 for review when you return. A malformed proposal keeps the source and prompt
 for retry.
 
-Only an edit request can open a proposed replacement. A single complete
+Use **Ctrl+P** or **Ctrl+L** again and **F3** for up to four disjoint
+ranges. The order in **Ctrl+I** binds each replacement to a local selection.
+Review each preview with **F2** before sending. Multiple targets require a
+JSON array of replacement strings in order. One surrounding untagged or
+json code fence is allowed. Each string can use up to 4096
+decoded bytes. The whole reply including JSON escaping must fit 32768 bytes.
+An empty string deletes that selection. Unchanged targets are skipped.
+
+In a multi-target proposal **F3 Next** advances pages. On the last page,
+even for a single-page change, **F3 Omit** excludes that change. Use
+**F2 Include** to keep it. Review each composed file separately.
+**F4** goes back. **F1** returns the question and unwritten targets for
+revision. **F2** on a file review skips that file. Previous writes remain
+on disk after a failure or cancellation. Use **F3** after saving to
+continue to the next file. Reply history includes rejected proposals.
+
+Only an edit request can open a proposed replacement. For one target, a single complete
 untagged fenced block supplies the new lines. Adjacent fence lines propose
 deletion. Review the quoted, escaped
 old and new lines with **F3**, then check the destination and press **F6**
@@ -93,25 +160,144 @@ attributes, ACLs or Windows ownership and special file attributes. A new file
 may lose those settings. Wait for the save result. F6 can retry a transient
 failure with the same replacement.
 
-**Ctrl+U** (Command+U on macOS) reviews the last source edit made by this
-assistant in this window. Step through the reverse diff with **F3** and
-confirm with **F6**. Undo restores the previous file contents only if the
-saved file is unchanged. It also works after deleting lines. A successful
-undo, reset or new edit clears or replaces the one in-memory undo record.
-It stays out of snapshots, handoffs and provider messages.
+**Ctrl+U** (Command+U on macOS) opens the newest source undo record.
+This assistant keeps the latest edit for each of up to four files in memory.
+A fifth file evicts the oldest record. **F2 Next file** cycles between records.
+Review the reverse diff with **F3** and confirm with **F6**. Undo restores
+the previous contents only if the saved file is unchanged. A successful
+restore removes that record. Reset clears them all. Records stay out of
+snapshots, handoffs and provider messages.
 
-**Ctrl+T** (Command+T on macOS) previews a local test run. It looks for
-Cargo.toml in the source root and then its immediate parent. Check the
-directory and press **F6**. The runner checks the workspace with
-`cargo locate-project --workspace --locked --offline`. A different root
-blocks the run. Open the workspace root to run its tests. A matching root runs
-`cargo test --workspace --locked --offline --color never`. Use trusted
-workspaces only. Tests and build scripts can read files, write files and
-access the network with your permissions. Offline mode applies to Cargo
-dependency fetching. **F1** cancels. Closing the test view also requests
-cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
-the last 16 KiB of combined output. Diagnostics stay local and disappear
-when you leave the view. Neither edits nor assistant replies run tests.
+## Finding tools in F8
+
+Choose **Open tools** or press **Ctrl+K** (**Command+K** on macOS)
+from idle chat. Check the assistant and source root. Use Up and Down
+or Home and End to select a row, then Enter to open it. With the mouse,
+select the row and choose Open. Read the explanation for an unavailable
+action. Escape returns to chat without changing the draft.
+
+The directory opens existing views. Choose Build, check and test for
+the command preview, then F2 for the list. Git inspection and working
+in a Git-backed project each require confirmation. Source undo has
+its own review. App previews stay local until explicitly shared.
+Open Sessions to switch, preview a transfer or recover a parked draft.
+Review attachments before sending. Ordinary questions use Enter.
+
+## Local Git review
+
+Use **Ctrl+G** (Command+G on macOS) with no attachment or pending work.
+Check the repository and source root. **F6** authorizes local inspection.
+Use trusted repositories and one writer. Git reads local configuration.
+The assistant receives no Git status, diff or commit message.
+
+Use Up and Down to select a changed file. The two status columns describe
+the index and working tree. **Enter** opens its staged and unstaged changes,
+including full untracked text. **F3** advances pages, **F4** goes back,
+**Enter** opens the current source. **F1** returns from source to the diff or from the diff to the list.
+Esc returns to chat. **F5** refreshes status. Only supported source files
+inside the project appear. Private names, hidden paths and build outputs
+are excluded. An incomplete diff cannot be approved.
+
+At the end of review choose **F2 Stage**, then **F6** to stage the entire
+file. **F5** refreshes the list. **F3 Unstage** on the last diff page and
+**F6** return an unchanged F8 entry to its prior index state, leaving the
+working file alone even after another edit. Review both versions first.
+Use **F4 Release all** from the list then **F6** to forget ownership without changing Git. Independent staging is protected. An index, branch or
+repository change can release F8 ownership. Reset and application exit
+also forget ownership. These actions leave Git staging intact.
+
+The file list offers **F2 Commit** for up to eight files staged by this
+assistant’s F8 session. Unstage unwanted entries before proceeding.
+Enter a single-line subject, press Enter, review every page with **F3**,
+then **F6** creates the local commit. Other staged changes stay staged.
+Wait for the result. After an interruption, inspect the branch and index
+before retrying. Never remove a lock without checking for its owner.
+
+Writes require an ordinary Unix worktree with an existing local branch
+and regular, unfiltered text files. Unsupported conversions, mode changes,
+renames, deletions, conflicts and in-progress operations may block writes.
+Use the repository workflow for active hooks, signing, independent review
+and working-set wiki gates. F8 declines commits it cannot validate.
+There is no push or remote operation.
+
+## Local verification
+
+For one Rust file in MIDI Evil, open its source with no attachments
+and choose **F5 Format file**. Check the path and arguments. **F6**
+runs the installed rustfmt on standard input with Rust 2024 defaults
+in a temporary directory. It skips child modules and project style
+settings. Esc cancels. No source has changed yet.
+
+Review the escaped changes with **F3**. Use **F6** on the final page
+to replace the reviewed file, or Esc to discard. **Ctrl+U** reviews
+undo. The usual source identity and conflict checks apply. Keep files
+within 512 KiB and changed spans within 16 KiB and 200 lines combined.
+The original BOM, newline convention and final newline choice survive.
+
+**Ctrl+T** (Command+T on macOS) previews workspace tests. **F2** opens
+Development commands. Use Up and Down to choose, then Enter to preview.
+
+| Operation | Scope | Timeout |
+| --- | --- | --- |
+| Workspace tests | All workspace tests with default features | 10 min |
+| Filtered tests | One test-name substring across the workspace | 10 min |
+| Check | Type-check the workspace | 30 min |
+| Build | Debug workspace build | 30 min |
+| Clippy | All targets, warnings treated as errors | 30 min |
+| Formatting check | Check workspace formatting without rewriting source | 3 min |
+
+Filtered tests accept 1–96 ASCII bytes of letters, digits, underscores
+and paired Rust path separators such as `module::test_name`. A successful
+exit without a passing libtest count shows “No matching test verified”.
+The unverified result is retained. If capture stops before a passing count
+is available, “Test count unknown” preserves the previous result instead.
+Esc in the list returns to the previous preview.
+
+Review the arguments and working directory. **F6** advances long previews.
+Only the final **F6** runs the operation. The runner looks for Cargo.toml
+in the source root and then its immediate parent. It checks the workspace
+with `cargo locate-project --workspace --locked --offline` before running.
+A different root blocks the operation. Open the Cargo workspace root to retry.
+
+Use trusted projects only. Cargo dependency fetching is offline. Build
+scripts and tests can read files, write files and access the network with
+your permissions. **F1** cancels. Closing the command view also requests
+cancellation. Wait for the previous run to stop before starting another.
+Page Up and Page Down scroll the last 16 KiB of combined output.
+Edits and assistant replies never launch commands.
+
+A build leaves the running application and its unsaved work open. It cannot
+replace the running code or reconstruct live state. Save work before manually
+relaunching. On Windows the Build action uses `target/f8-build` to avoid
+overwriting a running executable.
+
+To revisit workspace tests, open **Ctrl+T** and press **F3**. To revisit
+the most recent other operation, preview any other command and press **F3**.
+Each assistant keeps both results and their line selections in memory for
+the current project and workspace. Check the operation name and directory.
+Source may have changed since the run. A cancelled, timed-out or blocked
+attempt leaves the last completed result available.
+
+**F4** in the command preview clears the displayed previous result. While
+diagnostics are staged, **F4** clears their retained result and keeps the
+staged lines and draft. Resetting chat clears that assistant’s results.
+Results stay out of saved snapshots. Closing the application forgets them.
+
+After the run, **Up/Down** moves one line and **Shift+Up/Down** extends
+the selection. The cursor uses `>` and other selected lines use `+`.
+Page Up and Page Down scroll without moving the selection.
+**F2** stages just those lines (up to 4096 UTF-8 bytes).
+Check for secrets in the preview. Plain Enter in the message field keeps
+the attachment local. **Ctrl+Enter** (Command+Enter on macOS) sends it
+with your question once. Choose **Remove diagnostics** to discard the preview. An answer may quote diagnostics in later history.
+A diagnostic question cannot request a replacement.
+
+**F4** cycles through relative compiler and panic locations such as
+`--> src/my file.rs:12:4`. **Enter** opens the current location inside the
+source project, even when Cargo ran from its parent. **Esc** returns
+to your selection. To fix a line, check the current source, use **F3**
+to stage an edit request and review the proposed diff as above. After
+saving, reopen **Ctrl+T** and confirm with **F6** to test again.
 
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
@@ -128,32 +314,63 @@ draft. Delete removes the saved file and leaves the live chat alone.
 Files live under `insiculous-f8` in `$XDG_STATE_HOME` (default
 `~/.local/state`) or Windows `%LOCALAPPDATA%`. Use trusted local storage.
 
-**Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
-conversation for as long as the application is open, and nothing is copied between
-them. The choice waits while a reply is pending.
+Each window starts fresh. The last four completed turns travel with the
+next question. A failed turn keeps the draft for manual retry.
+
+Open **F5** in idle chat. The chooser identifies the project, active
+assistant and number of completed turns. **F1** switches without copying
+anything. Remove attachments first. Wait for any pending work.
+
+Read an older answer with Ctrl+Page Up before opening F5 to choose its
+exchange. Otherwise the latest completed exchange is selected. **F3**
+from the chooser reuses the exact question in an empty draft. Finish
+recall first. No attachment or permission comes with the question.
+
+**F2** previews the selected question and answer for the other assistant.
+Check for secrets, including attachments quoted in a reply. **F3** in
+this preview copies the displayed text into the other assistant’s draft.
+Nothing is sent until you send the draft yourself. Escape cancels.
+The destination needs an empty draft and history. The preview converts
+CRLF to LF and tabs to four spaces. For text beyond printable ASCII
+and line breaks, over 8192 bytes or too long to display in full, use
+F1 and write a summary.
+
+**F9** lists what the current assistant will lose. **F6** confirms,
+Escape cancels. Reset leaves manual checkpoints and actual Git staging
+alone. On project change the new chat starts without the old history.
+**F5** then **F4** restores the oldest parked draft for that assistant.
+With two parked drafts, recover one before continuing. Review private
+details and shorten oversized messages before sending. Replacing a
+document cancels a pending reply, even with chat closed. The question
+may already have reached the provider.
+
+**Ask Codex** and **Ask Claude** switch between separate conversations
+for the same song. Shift+Enter inserts a new line. Changing documents starts new conversations.
 When the message field is empty, choose **Edit last question** to bring back
 that assistant’s latest answered question. Use **Older question** and
 **Newer question** to browse the last four questions.
 From the newest one, **Blank message** returns to an empty field.
 Editing ends browsing. Recall restores text only and leaves any current
-summary preview in place. **Reset chat** clears that assistant’s live history.
+summary preview in place. **Reset chat** asks before clearing that assistant’s live history.
 
 Choose **Preview song summary** to review a snapshot of the starting tempo,
 tempo change count, meter, ticks per quarter, track and pattern counts, and
-piano-roll track, mute state, sequence type and note counts. It omits names,
+piano-roll track, mute state, sequence type and note counts. Playback,
+recording, transport phase, loop setting, active range repeat state,
+playhead tick and grid ticks reflect the instant of capture.
+Playback can advance without changing the preview. The summary omits names,
 paths, note contents and audio. Use **Send with summary** to confirm. Enter
-in the message field alone won't send it. **Remove summary**, switching
-assistants or closing chat discards an unsent preview. A failed send keeps it
+in the message field alone won't send it. **Remove summary** or closing chat discards an unsent preview. A failed send keeps it
 for retry while chat stays open. A reply can quote the summary in later turns.
 
 Codex runs in its read-only shell sandbox from the launch directory. It can read
 project files and send context to its service. Claude receives chat text and any
-confirmed summary or source selection. It runs in an empty temporary directory without tools. It uses your
+confirmed summary, diagnostic lines or source selection. It runs in an empty temporary directory without tools. It uses your
 Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count toward
 your plan or are billed to the key. It may see your account email.
 
 No song, audio or screen capture is automatically attached. The last four successful turns
-are kept in memory and sent with the next question. Reset before changing projects.
+are kept in memory and sent with the next question.
 This is a separate conversation from a terminal session. The feature is off by
 default and excluded from standard release and browser builds.
 

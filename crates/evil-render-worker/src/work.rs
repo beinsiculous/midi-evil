@@ -30,11 +30,23 @@ pub const NAME_TOO_LONG: &str = "its name is longer than the browser lists";
 
 mod zip_batch;
 
-pub use zip_batch::{Concatenating, Sink, SinkError, ZipBreakage, ZipOrder, make_zip};
+pub use zip_batch::{
+    Concatenating, Sink, SinkError, ZipBreakage, ZipOrder, make_zip, make_zip_reporting,
+};
 
 /// The answer to `request`, a zip's written to `sink`: a zip is made only where it has somewhere
 /// to go, and every other request ignores the sink.
 pub fn answer_into(request: Request, sink: &mut dyn Sink, breakage: ZipBreakage) -> Answer {
+    answer_into_reporting(request, sink, breakage, &mut |_| {})
+}
+
+/// As `answer_into`, telling `report` how far it has got: a zip counts its entries, not tracks.
+pub fn answer_into_reporting(
+    request: Request,
+    sink: &mut dyn Sink,
+    breakage: ZipBreakage,
+    report: &mut dyn FnMut(RenderProgress),
+) -> Answer {
     match request {
         Request::RenderZip {
             project_text,
@@ -44,7 +56,7 @@ pub fn answer_into(request: Request, sink: &mut dyn Sink, breakage: ZipBreakage)
             limit_bytes,
             limit_entries,
             file_name: _,
-        } => make_zip(
+        } => make_zip_reporting(
             ZipOrder {
                 project_text,
                 files,
@@ -55,8 +67,9 @@ pub fn answer_into(request: Request, sink: &mut dyn Sink, breakage: ZipBreakage)
             },
             sink,
             breakage,
+            report,
         ),
-        other => answer(other),
+        other => answer_reporting(other, report),
     }
 }
 
@@ -65,7 +78,7 @@ pub fn answer(request: Request) -> Answer {
     answer_reporting(request, &mut |_| {})
 }
 
-/// As `answer`, telling `report` how far a render to play has got; no other request reports.
+/// As `answer`, telling `report` how far a render to play or a WAV has got; no other request reports.
 pub fn answer_reporting(request: Request, report: &mut dyn FnMut(RenderProgress)) -> Answer {
     match request {
         Request::RenderZip { .. } => Answer::Failed(failure(
@@ -84,7 +97,8 @@ pub fn answer_reporting(request: Request, report: &mut dyn FnMut(RenderProgress)
             start_tick,
             end_tick,
             files,
-        } => render_wav(&project_text, start_tick, end_tick, files).unwrap_or_else(Answer::from),
+        } => render_wav(&project_text, start_tick, end_tick, files, report)
+            .unwrap_or_else(Answer::from),
         Request::ExportMidi {
             project_text,
             files,
@@ -256,8 +270,9 @@ fn render_wav(
     start_tick: u64,
     end_tick: Option<u64>,
     files: Vec<GivenFile>,
+    report: &mut dyn FnMut(RenderProgress),
 ) -> Result<Answer, Unmade> {
-    let output = render(project_text, start_tick, end_tick, files, &mut |_| {})?;
+    let output = render(project_text, start_tick, end_tick, files, report)?;
     let bytes = output
         .sound
         .to_wav_bytes_with_cancellation(&RenderCancellation::default())

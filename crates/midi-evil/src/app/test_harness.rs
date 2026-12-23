@@ -756,6 +756,8 @@ pub(super) struct MakerScript {
         crate::render_elsewhere::FileMade,
     )>,
     answer: Option<Result<crate::render_elsewhere::Made, crate::render_elsewhere::FileNotMade>>,
+    /// How far the file being made has said it has got.
+    pub(super) progress: Option<evil_render::RenderProgress>,
     pub(super) cancelled: usize,
     /// The page has found it keeps no store for zips, or, with `store_unknown`, has not yet
     /// found out.
@@ -926,6 +928,10 @@ impl crate::render_elsewhere::FileHandle for ScriptedMade {
         &mut self,
     ) -> Option<Result<crate::render_elsewhere::Made, crate::render_elsewhere::FileNotMade>> {
         self.0.script().answer.take()
+    }
+
+    fn progress(&self) -> Option<evil_render::RenderProgress> {
+        self.0.script().progress
     }
 
     fn cancel(&mut self) {
