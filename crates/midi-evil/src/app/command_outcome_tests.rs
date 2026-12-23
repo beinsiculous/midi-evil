@@ -69,6 +69,33 @@ fn a_roll_key_is_announced_once_though_the_status_line_repeats_the_rolls_name() 
     assert!(harness.announcements().is_empty());
 }
 
+/// Keeps every render worker from starting until the returned sender is dropped, so a test and
+/// not the machine decides whether a render ends in the frame that said it began.
+fn hold_render_workers(harness: &Harness) -> std::sync::mpsc::Sender<()> {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    harness.app.render_owner.set_worker_test_hook(move || {
+        let _ = held
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .recv();
+    });
+    release
+}
+
+/// What is heard from `start`'s render when it outlasts the frame that says it began.
+fn announcements_of_a_render(
+    harness: &mut Harness,
+    start: impl FnOnce(&mut StudioApp),
+) -> Vec<String> {
+    let release = hold_render_workers(harness);
+    start(&mut harness.app);
+    let mut heard = harness.announcements_after_a_frame();
+    drop(release);
+    heard.extend(announcements_until_rendered(harness));
+    heard
+}
+
 fn announcements_until_rendered(harness: &mut Harness) -> Vec<String> {
     let mut heard = Vec::new();
     for _ in 0..200 {
@@ -93,8 +120,9 @@ fn what_a_dialog_command_does_once_its_dialog_has_answered_is_said() {
         ["Exported 1 notes from 1 tracks to song.mid."]
     );
     let wav = directory.path().join("song.wav");
-    harness.app.start_render(PendingRender::Wav(wav.clone()));
-    let heard = announcements_until_rendered(&mut harness);
+    let heard = announcements_of_a_render(&mut harness, |app| {
+        app.start_render(PendingRender::Wav(wav.clone()));
+    });
     assert_eq!(
         heard.first().map(String::as_str),
         Some("Rendering in the background…")
@@ -106,10 +134,9 @@ fn what_a_dialog_command_does_once_its_dialog_has_answered_is_said() {
         "{heard:?}"
     );
     let plan = evil_render::stem_export_plan(&harness.app.project, None).unwrap();
-    harness
-        .app
-        .start_wav_export_plan(directory.path().to_path_buf(), plan);
-    let heard = announcements_until_rendered(&mut harness);
+    let heard = announcements_of_a_render(&mut harness, |app| {
+        app.start_wav_export_plan(directory.path().to_path_buf(), plan);
+    });
     assert!(
         heard[0].starts_with("Rendering export 1 of 1: "),
         "{heard:?}"
@@ -150,16 +177,29 @@ fn a_failed_batch_and_refused_bank_save_are_announced() {
         })
         .unwrap();
     let plan = evil_render::stem_export_plan(&harness.app.project, None).unwrap();
+    let began = "Rendering export 1 of 2: ";
+    let failed =
+        "Export batch stopped before any output; could not resolve instrument source missing.json";
+
+    let heard = announcements_of_a_render(&mut harness, |app| {
+        app.start_wav_export_plan(directory.path().to_path_buf(), plan.clone());
+    });
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with(began), "{heard:?}");
+    assert!(heard[1].starts_with(failed), "{heard:?}");
+
+    // A batch that fails before its first frame is one announcement: the announcer joins what one
+    // frame has to say, in order, so the failure and its reason are still heard.
     harness
         .app
         .start_wav_export_plan(directory.path().to_path_buf(), plan);
+    while harness.app.render_owner.worker_count() > 0 {
+        std::thread::yield_now();
+    }
     let heard = announcements_until_rendered(&mut harness);
-    assert!(
-        heard.iter().any(|text| {
-            text.starts_with("Export batch stopped before any output; could not resolve instrument source missing.json")
-        }),
-        "{heard:?}"
-    );
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].starts_with(began), "{heard:?}");
+    assert!(heard[0].contains(failed), "{heard:?}");
 
     harness.app.select_view(View::Pads);
     let queued = harness
@@ -207,8 +247,9 @@ fn cancelled_exports_and_same_path_retry_do_not_repeat_composed_outcomes() {
         condition.notify_all();
         heard.extend(announcements_until_rendered(&mut harness));
     }
-    harness.app.start_render(PendingRender::Wav(first.clone()));
-    heard.extend(announcements_until_rendered(&mut harness));
+    heard.extend(announcements_of_a_render(&mut harness, |app| {
+        app.start_render(PendingRender::Wav(first.clone()));
+    }));
 
     for output in [&first, &second] {
         let published = format!("Published WAV export to {}", output.display());
