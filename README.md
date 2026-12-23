@@ -340,7 +340,10 @@ summary preview in place. **Reset chat** asks before clearing that assistant’s
 
 Choose **Preview song summary** to review a snapshot of the starting tempo,
 tempo change count, meter, ticks per quarter, track and pattern counts, and
-piano-roll track, mute state, sequence type and note counts. It omits names,
+piano-roll track, mute state, sequence type and note counts. Playback,
+recording, transport phase, loop setting, active range repeat state,
+playhead tick and grid ticks reflect the instant of capture.
+Playback can advance without changing the preview. The summary omits names,
 paths, note contents and audio. Use **Send with summary** to confirm. Enter
 in the message field alone won't send it. **Remove summary** or closing chat discards an unsent preview. A failed send keeps it
 for retry while chat stays open. A reply can quote the summary in later turns.

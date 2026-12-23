@@ -90,6 +90,53 @@ impl Default for Panel {
 }
 
 impl StudioApp {
+    pub(super) fn song_capture(&self) -> String {
+        use crate::speech::PlayingState;
+        let project = &self.project;
+        let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
+        let mut summary = format!(
+            "Initial tempo {} BPM, {} tempo changes. Meter {}/{}. {} ticks per quarter.\nTracks: {}. Patterns: {}.",
+            project.tempo_bpm,
+            project.tempo_changes.len(),
+            project.beats_per_bar,
+            project.beat_unit,
+            project.ticks_per_quarter,
+            project.tracks.len(),
+            project.patterns.len()
+        );
+        if let Some(track) = project.tracks.get(shown.track) {
+            let sequence = if shown.pattern.is_some() {
+                "pattern"
+            } else {
+                "timeline"
+            };
+            let notes = crate::piano_roll::sequence_notes(project, shown);
+            let selected = self.roll.cursor.selection(shown).notes().len();
+            summary.push_str(&format!(
+                "\nPiano roll: track {} ({}), {sequence}. Notes selected: {selected} of {}.",
+                shown.track + 1,
+                if track.muted { "muted" } else { "unmuted" },
+                notes.len()
+            ));
+        }
+        let phase = self.transport_phase();
+        let playing = self.preview.is_some()
+            && matches!(phase, PlayingState::Playing | PlayingState::Recording);
+        let active_loop = match (playing, self.previewed_range) {
+            (false, _) => "inactive",
+            (true, Some(range)) if range.repeats => "true",
+            (true, Some(_)) => "false",
+            (true, None) => "unavailable",
+        };
+        let recording = phase == PlayingState::Recording;
+        let looped = self.transport.repeat;
+        let tick = self.song_playhead_tick();
+        let snap = crate::piano_roll::EditedSequence::snap_ticks(project);
+        format!(
+            "{summary}\nAt capture: playing {playing}, recording {recording}. Phase {}.\nLoop setting {looped}. Active range repeats: {active_loop}.\nPlayhead {tick} ticks. Grid {snap} ticks.",
+            phase.word()
+        )
+    }
     pub(super) fn chat_panel(&mut self, context: &egui::Context) -> bool {
         let panel = &mut self.chat;
         panel.bind_document(self.document);
@@ -152,10 +199,12 @@ impl StudioApp {
         }
         let toggle = context.input(|input| input.events.iter().any(|event| matches!(event,
             egui::Event::Key {key:Key::F8,pressed:true,repeat:false,modifiers,..} if modifiers.is_none() && !self.chat.held.contains(&Key::F8))));
-        let panel = &mut self.chat;
-        if !panel.open && !toggle {
+        if !self.chat.open && !toggle {
             return false;
         }
+        // Split the modal from the workstation so only an explicit preview
+        // borrows the whole application to sample transport and song together.
+        let mut panel = std::mem::take(&mut self.chat);
         if panel.open
             && !panel.chat.saving_source()
             && (toggle
@@ -178,24 +227,8 @@ impl StudioApp {
             if panel.document_changed {
                 panel.chat.error = Some("Document changed. Remove the previous attachments.");
             }
-            let announcement = panel.show(context,self.project_path.as_deref(), || {
-                let project = &self.project;
-                let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
-                let mut summary = format!(
-                    "Initial tempo {} BPM, {} tempo changes. Meter {}/{}. {} ticks per quarter.\nTracks: {}. Patterns: {}.",
-                    project.tempo_bpm, project.tempo_changes.len(), project.beats_per_bar,
-                    project.beat_unit, project.ticks_per_quarter, project.tracks.len(), project.patterns.len()
-                );
-                if let Some(track) = project.tracks.get(shown.track) {
-                    let sequence = if shown.pattern.is_some() { "pattern" } else { "timeline" };
-                    let notes = crate::piano_roll::sequence_notes(project, shown);
-                    let selected = self.roll.cursor.selection(shown).notes().len();
-                    summary.push_str(&format!(
-                        "\nPiano roll: track {} ({}), {sequence}. Notes selected: {selected} of {}.",
-                        shown.track + 1, if track.muted { "muted" } else { "unmuted" }, notes.len()
-                    ));
-                }
-                summary
+            let announcement = panel.show(context, self.project_path.as_deref(), || {
+                self.song_capture()
             });
             if panel.chat.attachment.is_none() {
                 panel.staged_document = None;
@@ -236,6 +269,7 @@ impl StudioApp {
                 )
             });
         });
+        self.chat = panel;
         true
     }
 }
@@ -492,6 +526,10 @@ mod tests {
         let text = snapshot.summary.clone();
         assert!(text.is_ascii() && text.len() <= 1024);
         assert!(text.contains("Notes selected: 0 of 1"));
+        assert!(text.contains("At capture: playing false"));
+        assert!(text.contains("Grid ") && text.contains("Playhead "));
+        harness.app.transport.repeat = !harness.app.transport.repeat;
+        assert_ne!(harness.app.song_capture(), text);
         assert!(!text.contains("Keys") && !text.contains("Track 1"));
         harness.app.project.tempo_bpm += 1.0;
         harness.run(vec![]);
