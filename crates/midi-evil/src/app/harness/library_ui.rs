@@ -19,7 +19,7 @@ impl Panel {
         path: Option<&Path>,
         announcement: &mut Option<String>,
     ) -> bool {
-        if self.chat.pending || self.chat.attachment.is_some() {
+        if self.chat.pending {
             return false;
         }
         let mut opened = false;
@@ -31,7 +31,12 @@ impl Panel {
                         .clicked()
                         || ui.input_mut(|input| input.consume_shortcut(&shortcut))
                 };
-                if shortcut(ui, "Find", Key::F) {
+                let staged = self.chat.attachment.is_some();
+                if shortcut(ui, "Context", Key::I) {
+                    self.chat.manifest(self.chat.draft.len());
+                } else if self.chat.editing() {
+                    ui.label("Edit request only");
+                } else if !staged && shortcut(ui, "Find", Key::F) {
                     self.chat.library = Some(Library::Find(String::new()));
                 } else if self.chat.code.is_none() && shortcut(ui, "Files", Key::L) {
                     self.chat.sources(std::env::current_dir().ok(), None, 0);
@@ -40,12 +45,12 @@ impl Panel {
                 } else if shortcut(ui, "Tests", Key::T) {
                     // Resolve the live working directory again before approval, even after a rename.
                     self.chat.preview_tests(&mut self.other, Some(".".into()));
-                } else if shortcut(ui, "Undo edit", Key::U) {
+                } else if !staged && shortcut(ui, "Undo edit", Key::U) {
                     self.chat.review_undo();
                     if self.chat.library.is_none() {
                         *announcement = self.chat.error.map(str::to_owned);
                     }
-                } else if shortcut(ui, "Local history", Key::J) {
+                } else if !staged && shortcut(ui, "Local history", Key::J) {
                     self.chat.library = Some(Library::snapshots(Scope {
                         app: "midi-evil",
                         project: path.map(Path::to_owned),
@@ -436,7 +441,15 @@ impl Panel {
                 });
         } else {
             let instructions = view.instructions();
-            ui.label(&instructions);
+            if matches!(view, Library::Manifest(_)) {
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 230.).max(60.))
+                    .show(ui, |ui| {
+                        ui.label(&instructions);
+                    });
+            } else {
+                ui.label(&instructions);
+            }
             if updated || opened {
                 *announcement = Some(instructions)
             }
@@ -498,8 +511,8 @@ impl Panel {
         }
         if self.chat.library.is_none() {
             self.focus_message = back || self.chat.has_selection();
-            if self.chat.has_selection() {
-                *announcement = Some("Diagnostics staged. Review before sending.".into());
+            if let Some(item) = &self.chat.attachment {
+                *announcement = Some(format!("{} staged. Review before sending.", item.label()));
             }
         }
         if opened || back || action.is_some() {

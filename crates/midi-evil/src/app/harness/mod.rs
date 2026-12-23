@@ -4,6 +4,8 @@ mod bridge;
 mod checked_file;
 #[cfg(unix)]
 mod commands;
+mod context;
+mod context_ui;
 #[cfg(unix)]
 mod control;
 mod diagnostics;
@@ -41,6 +43,9 @@ pub(super) struct Panel {
     pub(super) open: bool,
     previous: Option<egui::Id>,
     focus_message: bool,
+    staged_document: Option<u64>,
+    shown_item: Option<(bool, u64)>,
+    document_changed: bool,
     follow_diagnostic: bool,
     copy_notice: Option<(String, f64)>,
     held: std::collections::HashSet<Key>,
@@ -62,6 +67,9 @@ impl Default for Panel {
             open: false,
             previous: None,
             focus_message: false,
+            staged_document: None,
+            shown_item: None,
+            document_changed: false,
             follow_diagnostic: false,
             copy_notice: None,
             held: Default::default(),
@@ -147,6 +155,13 @@ impl StudioApp {
                 panel.focus_message = true;
             }
             let pending = panel.chat.pending;
+            panel.document_changed = panel.chat.attachment.is_some()
+                && panel
+                    .staged_document
+                    .is_some_and(|document| document != self.document);
+            if panel.document_changed {
+                panel.chat.error = Some("Document changed. Remove the previous attachments.");
+            }
             let announcement = panel.show(context,self.project_path.as_deref(), || {
                 let project = &self.project;
                 let shown = crate::piano_roll::sequence_context(project, &self.roll, self.document);
@@ -166,6 +181,11 @@ impl StudioApp {
                 }
                 summary
             });
+            if panel.chat.attachment.is_none() {
+                panel.staged_document = None;
+            } else if panel.staged_document.is_none() {
+                panel.staged_document = Some(self.document);
+            }
             if let Some(message) = announcement {
                 self.announcer.announce(message);
             }
@@ -256,44 +276,14 @@ impl Panel {
             if self.library_ui(ui, path, &mut announcement) {
                 return;
             }
-            // Only the shown chat is polled, so the choice waits for its reply.
-            let chosen = self.chat.claude;
-            ui.add_enabled_ui(!self.chat.pending, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (claude, label) in [(false, "Ask Codex"), (true, "Ask Claude")] {
-                        if ui.radio(chosen == claude, label).clicked() && chosen != claude {
-                            self.chat.attachment = None;
-                            self.copy_notice = None;
-                            self.chat.select_reply(None);
-                            std::mem::swap(&mut self.chat, &mut self.other);
-                        }
-                    }
-                    if self.chat.attachment.is_some() {
-                        if ui
-                            .button(if self.chat.excerpt().is_some() {
-                                "Remove source"
-                            } else if self.chat.has_selection() {
-                                "Remove diagnostics"
-                            } else {
-                                "Remove summary"
-                            })
-                            .clicked()
-                        {
-                            self.chat.attachment = None;
-                        }
-                    } else if ui.button("Preview song summary").clicked() {
-                        self.chat.select_reply(None);
-                        self.chat.attachment = Some(bridge::Attachment {
-                            selection: None,
-                            summary: song_summary(),
-                            png_hex: None,
-                        });
-                    }
-                });
-            });
+            self.attachment_controls(ui, song_summary);
             let claude = self.chat.claude;
             ui.separator();
-            announcement = self.transcript(ui, size.y);
+            announcement = if self.chat.attachment.is_some() && !self.chat.pending {
+                self.show_item(ui, size)
+            } else {
+                self.transcript(ui, size.y)
+            };
             if self.chat.library.is_some() {
                 return;
             }
@@ -341,32 +331,7 @@ impl Panel {
             }
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             ui.horizontal_wrapped(|ui| {
-                let send = if let Some(source) = self.chat.excerpt() {
-                    if source.propose {
-                        "Request edit"
-                    } else {
-                        "Send with source"
-                    }
-                } else if self.chat.has_selection() {
-                    "Send with diagnostics"
-                } else if self.chat.attachment.is_some() {
-                    "Send with summary"
-                } else {
-                    "Send"
-                };
-                if ui
-                    .add_enabled(
-                        active && !self.chat.draft.trim().is_empty(),
-                        egui::Button::new(send),
-                    )
-                    .clicked()
-                    || (enter && self.chat.attachment.is_none())
-                    || (active
-                        && self.chat.has_selection()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::COMMAND, Key::Enter)
-                        }))
-                {
+                if self.send_control(ui, active, enter) {
                     self.copy_notice = None;
                     self.chat.send(false);
                     context.request_repaint();
@@ -378,6 +343,7 @@ impl Panel {
                 {
                     self.copy_notice = None;
                     self.chat.send(true);
+                    self.shown_item = None;
                     self.focus_message = true;
                 }
                 let depth = self.chat.recall_depth;
@@ -503,6 +469,10 @@ mod tests {
         assert!(harness.app.chat.chat.attachment.is_none());
         assert!(harness.app.chat.other.attachment.is_none());
         harness.run(vec![]);
+        assert!(harness.context.text_edit_focused());
+        harness.run(vec![egui::Event::Text("separate".into())]);
+        assert_eq!(harness.app.chat.chat.draft, "separate");
+        assert_eq!(harness.app.chat.other.draft, "question");
         harness.click("Preview song summary");
         harness.key(plain(Key::Escape));
         assert!(harness.app.chat.chat.attachment.is_none());
