@@ -186,6 +186,11 @@ pub trait FileHandle {
     /// refused. Asked once a frame, and never again once it has answered.
     fn answer(&mut self) -> Option<Result<Made, FileNotMade>>;
 
+    /// How far its render has got, once it has said: tracks for a WAV, entries for a zip.
+    fn progress(&self) -> Option<RenderProgress> {
+        None
+    }
+
     /// Stops the making wherever it has got to and lets go of anything it holds, an answer not
     /// yet read among them.
     fn cancel(&mut self);

@@ -6,7 +6,7 @@
 //! moment it cannot fit the limits it was given.
 
 use evil_project::Project;
-use evil_render::{RenderCancellation, RenderSnapshot};
+use evil_render::{RenderCancellation, RenderProgress, RenderSnapshot};
 
 use super::{failure, sources_of};
 use crate::crc::crc32;
@@ -72,7 +72,17 @@ pub struct ZipOrder {
 /// its refusal, or its failure. Whatever it answers, the sink may hold part of an archive: what
 /// it is written to is the caller's to remove.
 pub fn make_zip(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> Answer {
-    match zip_batch(order, sink, breakage) {
+    make_zip_reporting(order, sink, breakage, &mut |_| {})
+}
+
+/// As `make_zip`, telling `report` how many entries are written, before the first and after each.
+pub fn make_zip_reporting(
+    order: ZipOrder,
+    sink: &mut dyn Sink,
+    breakage: ZipBreakage,
+    report: &mut dyn FnMut(RenderProgress),
+) -> Answer {
+    match zip_batch(order, sink, breakage, report) {
         Ok(answer) => answer,
         Err(Ended::Refused(refusal)) => Answer::ZipRefused(refusal),
         Err(Ended::Failed(failure)) => Answer::Failed(failure),
@@ -103,7 +113,12 @@ impl From<SinkError> for Ended {
     }
 }
 
-fn zip_batch(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> Result<Answer, Ended> {
+fn zip_batch(
+    order: ZipOrder,
+    sink: &mut dyn Sink,
+    breakage: ZipBreakage,
+    report: &mut dyn FnMut(RenderProgress),
+) -> Result<Answer, Ended> {
     let ZipOrder {
         project_text,
         files,
@@ -154,6 +169,11 @@ fn zip_batch(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> Res
         unsupported_mixer_automation_events: 0,
         skipped_drum_notes: 0,
     };
+    let mut progress = RenderProgress {
+        rendered_tracks: 0,
+        tracks: plan.exports.len(),
+    };
+    report(progress);
     for (place, export) in plan.exports.iter().enumerate() {
         let entry_failed = |error: &dyn std::fmt::Display| {
             failure(
@@ -209,6 +229,8 @@ fn zip_batch(order: ZipOrder, sink: &mut dyn Sink, breakage: ZipBreakage) -> Res
         if let MadeKind::Zip { entries_made, .. } = &mut figures.kind {
             *entries_made += 1;
         }
+        progress.rendered_tracks += 1;
+        report(progress);
     }
     sink.write(&writer.directory())?;
     Ok(Answer::MadeInStore {

@@ -416,6 +416,10 @@ impl FileHandle for PageFile {
         })
     }
 
+    fn progress(&self) -> Option<RenderProgress> {
+        self.0.0.borrow().progress
+    }
+
     fn cancel(&mut self) {
         self.0.end();
     }
@@ -643,6 +647,10 @@ impl FileHandle for PageZip {
                 Some(Err(error.into()))
             }
         }
+    }
+
+    fn progress(&self) -> Option<RenderProgress> {
+        self.0.borrow().job.as_ref()?.0.borrow().progress
     }
 
     fn cancel(&mut self) {

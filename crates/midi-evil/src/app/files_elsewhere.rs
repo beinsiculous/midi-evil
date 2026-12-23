@@ -334,6 +334,14 @@ struct Abandoned {
 }
 
 impl FilesKeptElsewhere {
+    /// What to say at intervals of a WAV or a zip the worker is rendering, while it is.
+    pub(super) fn a_render_to_a_file_goes_on(&self) -> Option<String> {
+        match &self.operation {
+            Some(Operation::MakeFile(making)) => making.still_rendering(),
+            _ => None,
+        }
+    }
+
     pub(super) fn new(seam: Box<dyn FilesElsewhere>) -> Self {
         Self {
             seam,

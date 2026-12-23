@@ -502,3 +502,55 @@ fn the_zip_made_by_the_workers_own_work_holds_the_desktops_wavs() {
         assert_eq!(*bytes, rendered.sound.to_wav_bytes().unwrap());
     }
 }
+
+/// Frames until `seconds` have passed, and everything announced in them.
+fn frames_for(harness: &mut Harness, seconds: f64) -> Vec<String> {
+    let until = harness.time + seconds;
+    let mut announced = Vec::new();
+    while harness.time < until {
+        announced.extend(spoken(harness, vec![]).announcement);
+    }
+    announced
+}
+
+#[test]
+fn a_long_zip_or_wav_says_every_ten_seconds_how_far_it_has_got_and_so_does_its_refusal() {
+    let progress = |rendered_tracks, tracks| {
+        Some(evil_render::RenderProgress {
+            rendered_tracks,
+            tracks,
+        })
+    };
+    let wav = |harness: &mut Harness| command(harness, StudioApp::render_audio);
+    type Ask<'a> = (&'a dyn Fn(&mut Harness), &'a str, &'a str);
+    let asked: [Ask; 3] = [
+        (&stems, "made.zip", "3 of 8 stems done"),
+        (&parts, "made.zip", "3 of 8 parts done"),
+        (&wav, "made.wav", "3 of 8 tracks done"),
+    ];
+    for (ask, name, got) in asked {
+        let (mut harness, files, maker) = zipping(four_tracks(), true);
+        ask(&mut harness);
+        chosen(&mut harness, &files, name);
+        assert_eq!(said(&mut harness), "Rendering in the background…");
+        maker.script().progress = progress(3, 8);
+        assert!(frames_for(&mut harness, 9.0).is_empty(), "said too soon");
+        assert_eq!(
+            frames_for(&mut harness, 2.0),
+            [format!("Still rendering, {got}.")]
+        );
+        wav(&mut harness);
+        assert_eq!(
+            harness.app.status,
+            format!("Rendering {name}; stop it or wait for it to finish. {got}.")
+        );
+        maker.made(9, 1_000, 3, 1);
+        harness.run(vec![]);
+        assert!(
+            frames_for(&mut harness, 12.0)
+                .iter()
+                .all(|line| !line.starts_with("Still")),
+            "said once made"
+        );
+    }
+}
