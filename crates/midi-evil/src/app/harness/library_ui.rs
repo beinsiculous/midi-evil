@@ -3,6 +3,15 @@ use crate::accessibility::Accessible;
 use eframe::egui::{self, Key, Modifiers, Ui};
 use std::path::Path;
 
+fn diagnostic_announcement(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut announcement = lines.by_ref().take(3).collect::<Vec<_>>();
+    if let Some(cursor) = lines.find(|line| line.starts_with("> ")) {
+        announcement.push(cursor);
+    }
+    announcement.join("\n")
+}
+
 impl Panel {
     pub(super) fn library_ui(
         &mut self,
@@ -51,7 +60,8 @@ impl Panel {
             self.copy_notice = None;
             opened = true;
         }
-        let updated = self.chat.poll_library();
+        let mut updated = self.chat.poll_library();
+        let mut open_location = false;
         let mut action = None;
         let mut back = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         let claude = self.chat.claude;
@@ -158,11 +168,25 @@ impl Panel {
                     }
                 }
             });
-            if back || ui.button("Back to reply (Esc)").clicked() {
+            let from_tests = viewer.tests.is_some();
+            if back
+                || ui
+                    .button(if from_tests {
+                        "Back to tests (Esc)"
+                    } else {
+                        "Back to reply (Esc)"
+                    })
+                    .clicked()
+            {
                 self.chat.close_source();
+                self.follow_diagnostic = from_tests;
                 self.focus_message = self.chat.reading.is_none();
                 ui.ctx().request_repaint();
-                *announcement = Some(self.chat.position().unwrap_or_else(|| "All replies".into()));
+                *announcement = Some(if from_tests {
+                    "Test results".into()
+                } else {
+                    self.chat.position().unwrap_or_else(|| "All replies".into())
+                });
             } else if let Some(propose) = stage {
                 if self.chat.stage_source(propose) {
                     self.focus_message = true;
@@ -182,29 +206,90 @@ impl Panel {
             return true;
         }
         if let Library::Tests(tests) = view {
-            let instructions = tests.instructions();
-            let height = (ui.ctx().content_rect().height() - 260.0).max(80.0);
-            let output = egui::ScrollArea::vertical()
-                .id_salt("test-output")
-                .max_height(height)
-                .show(ui, |ui| {
-                    let label = ui.add(
-                        egui::Label::new(egui::RichText::new(&instructions).monospace()).wrap(),
-                    );
-                    for (key, offset) in
-                        [(Key::PageUp, height * 0.8), (Key::PageDown, -height * 0.8)]
-                    {
-                        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
-                            ui.scroll_with_delta(egui::vec2(0.0, offset));
+            if let Some(result) = tests.result.as_mut().filter(|result| result.available()) {
+                ui.horizontal_wrapped(|ui| {
+                    // egui also matches Shift+Arrow against an unmodified arrow.
+                    for (label, down, extend) in [
+                        ("Extend up", false, true),
+                        ("Extend down", true, true),
+                        ("Line up", false, false),
+                        ("Line down", true, false),
+                    ] {
+                        let key = if down { Key::ArrowDown } else { Key::ArrowUp };
+                        let modifiers = if extend {
+                            Modifiers::SHIFT
+                        } else {
+                            Modifiers::NONE
+                        };
+                        if ui.button(label).clicked()
+                            || ui.input_mut(|input| input.consume_key(modifiers, key))
+                        {
+                            result.step(down, extend);
+                            updated = true;
                         }
                     }
-                    label.rect
                 });
+                ui.horizontal_wrapped(|ui| {
+                    for (label, key, number) in [
+                        ("Attach (F2)", Key::F2, 2),
+                        ("Next location (F4)", Key::F4, 4),
+                    ] {
+                        if ui.button(label).clicked()
+                            || ui.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+                        {
+                            action = Some(number);
+                        }
+                    }
+                    open_location = ui.button("Open (Enter)").clicked()
+                        || (ui.memory(|memory| memory.focused().is_none())
+                            && ui
+                                .input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)));
+                });
+            }
+            let follow = std::mem::take(&mut self.follow_diagnostic) || updated;
+            let (instructions, focus) = if let Some(result) = &tests.result {
+                let output = result.output();
+                (output.text, output.focus)
+            } else {
+                (tests.instructions(), 0)
+            };
+            let height = (ui.ctx().content_rect().height() - 260.0).max(80.0);
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("test-output")
+                .max_height(height);
+            if opened || (follow && focus == 0) {
+                area = area.vertical_scroll_offset(0.0);
+            }
+            let output = area.show(ui, |ui| {
+                let (before, current_and_later) = instructions.split_at(focus);
+                if !before.is_empty() {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(before.trim_end_matches('\n')).monospace(),
+                        )
+                        .wrap(),
+                    );
+                }
+                let label = ui.add(
+                    egui::Label::new(egui::RichText::new(current_and_later).monospace()).wrap(),
+                );
+                if follow && focus > 0 {
+                    let mut row = label.rect;
+                    row.max.y = row.min.y + ui.text_style_height(&egui::TextStyle::Monospace);
+                    ui.scroll_to_rect(row, Some(egui::Align::Center));
+                }
+                for (key, offset) in [(Key::PageUp, height * 0.8), (Key::PageDown, -height * 0.8)] {
+                    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                        ui.scroll_with_delta(egui::vec2(0.0, offset));
+                    }
+                }
+                label.rect
+            });
             if opened || updated {
                 *announcement = Some(if opened {
                     instructions
                 } else {
-                    instructions.lines().next().unwrap_or_default().to_owned()
+                    diagnostic_announcement(&instructions)
                 });
             }
             if tests.busy() {
@@ -316,14 +401,26 @@ impl Panel {
         back |= ui.button("Back to chat (Esc)").clicked();
         if back {
             self.chat.library = None
+        } else if open_location {
+            self.chat.open_diagnostic();
+            self.follow_diagnostic = matches!(self.chat.library, Some(Library::Tests(_)));
+            *announcement = self
+                .chat
+                .library
+                .as_ref()
+                .map(|view| diagnostic_announcement(&view.instructions()));
+            ui.ctx().request_repaint();
         } else if let Some(number) = action {
             self.chat.library_action(number);
+            self.follow_diagnostic = matches!(self.chat.library, Some(Library::Tests(_)));
             *announcement = self
                 .chat
                 .library
                 .as_ref()
                 .map(|view| {
-                    if matches!(view, Library::Review(_)) {
+                    if matches!(view, Library::Tests(_)) {
+                        diagnostic_announcement(&view.instructions())
+                    } else if matches!(view, Library::Review(_)) {
                         format!("{} {}", view.instructions(), view.controls().join(" "))
                     } else {
                         view.instructions()
@@ -332,7 +429,10 @@ impl Panel {
                 .or_else(|| self.chat.position());
         }
         if self.chat.library.is_none() {
-            self.focus_message = back;
+            self.focus_message = back || self.chat.has_selection();
+            if self.chat.has_selection() {
+                *announcement = Some("Diagnostics staged. Review before sending.".into());
+            }
         }
         if opened || back || action.is_some() {
             ui.ctx().request_repaint()
@@ -345,6 +445,31 @@ impl Panel {
 mod tests {
     use super::super::super::test_harness::*;
     use eframe::egui::{Key, Modifiers};
+    #[test]
+    fn shift_extends_diagnostics_and_enter_keeps_the_draft_private() {
+        use super::super::{diagnostics::Diagnostics, library::Library, test_runner::Tests};
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.key(plain(Key::F8));
+        let mut tests = Tests::preview(std::env::current_dir().ok());
+        tests.result = Some(Diagnostics::new(
+            "Failed\nprivate\nerror\n --> main.rs:3:2".into(),
+        ));
+        harness.app.chat.chat.library = Some(Library::Tests(tests));
+        harness.app.chat.chat.draft = "why".into();
+        harness.key(plain(Key::F4));
+        harness.key(press(Key::ArrowUp, Modifiers::SHIFT));
+        harness.key(plain(Key::F2));
+        harness.run(vec![]);
+        harness.key(plain(Key::Enter));
+        let chat = &harness.app.chat.chat;
+        assert_eq!(
+            chat.attachment.as_ref().unwrap().summary,
+            "error\n --> main.rs:3:2"
+        );
+        assert!(!chat.pending);
+        assert_eq!(chat.draft, "why");
+    }
+
     #[test]
     fn find_keeps_enter_out_of_the_draft_and_escape_returns_to_chat() {
         let mut harness = Harness::new(project_with(&[&[]]));

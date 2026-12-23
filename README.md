@@ -110,8 +110,24 @@ workspaces only. Tests and build scripts can read files, write files and
 access the network with your permissions. Offline mode applies to Cargo
 dependency fetching. **F1** cancels. Closing the test view also requests
 cancellation. Wait for the previous run to stop before starting another. Runs time out after ten minutes. Page Up and Page Down scroll
-the last 16 KiB of combined output. Diagnostics stay local and disappear
-when you leave the view. Neither edits nor assistant replies run tests.
+the last 16 KiB of combined output. Neither edits nor assistant replies run tests.
+
+After the run, **Up/Down** moves one line and **Shift+Up/Down** extends
+the selection. The cursor uses `>` and other selected lines use `+`.
+Page Up and Page Down scroll without moving the selection.
+**F2** stages just those lines (up to 4096 UTF-8 bytes).
+Check for secrets in the preview. Plain Enter in the message field keeps
+the attachment local. **Ctrl+Enter** (Command+Enter on macOS) sends it
+with your question once. Choose **Remove diagnostics** to discard the preview. The rest of the output is discarded when
+you leave results. An answer may quote diagnostics in later history.
+A diagnostic question cannot request a replacement.
+
+**F4** cycles through relative compiler and panic locations such as
+`--> src/my file.rs:12:4`. **Enter** opens the current location inside the
+source project, even when Cargo ran from its parent. **Esc** returns
+to your selection. To fix a line, check the current source, use **F3**
+to stage an edit request and review the proposed diff as above. After
+saving, reopen **Ctrl+T** and confirm with **F6** to test again.
 
 **Ctrl+J** opens local history in idle chat without attachments.
 Choose **F1 Save**, **F2 Restore** or **F3 Delete**, then **F6** to confirm.
@@ -148,7 +164,7 @@ for retry while chat stays open. A reply can quote the summary in later turns.
 
 Codex runs in its read-only shell sandbox from the launch directory. It can read
 project files and send context to its service. Claude receives chat text and any
-confirmed summary or source selection. It runs in an empty temporary directory without tools. It uses your
+confirmed summary, diagnostic lines or source selection. It runs in an empty temporary directory without tools. It uses your
 Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count toward
 your plan or are billed to the key. It may see your account email.
 

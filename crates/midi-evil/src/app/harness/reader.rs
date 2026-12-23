@@ -124,7 +124,7 @@ impl Panel {
                 chat.reading,
                 chat.code,
             ))
-            .stick_to_bottom(chat.reading.is_none())
+            .stick_to_bottom(chat.reading.is_none() && preview.is_none())
             .max_height((height - if available { 337.0 } else { 250.0 }).clamp(64.0, 350.0));
         if changed {
             if chat.reading.is_some() {
@@ -134,8 +134,10 @@ impl Panel {
         }
         area.show(ui, |ui| {
             if let Some(attachment) = preview {
-                if let Some(source) = &attachment.source {
-                    ui.strong(if source.propose {
+                if attachment.selection.is_some() {
+                    ui.strong(if chat.excerpt().is_none() {
+                        "Review diagnostics for secrets before sending"
+                    } else if chat.excerpt().is_some_and(|source| source.propose) {
                         "Review source before requesting a replacement"
                     } else {
                         "Review source before sending"
@@ -147,6 +149,12 @@ impl Panel {
                 } else {
                     ui.strong("Review this snapshot, then choose Send with summary");
                     ui.label(&attachment.summary);
+                }
+                let page = ui.clip_rect().height() * 0.8;
+                for (key, delta) in [(Key::PageUp, page), (Key::PageDown, -page)] {
+                    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                        ui.scroll_with_delta(egui::vec2(0.0, delta));
+                    }
                 }
                 return;
             }

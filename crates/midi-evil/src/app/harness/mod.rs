@@ -6,6 +6,7 @@ mod checked_file;
 mod commands;
 #[cfg(unix)]
 mod control;
+mod diagnostics;
 #[cfg(unix)]
 mod edits;
 mod library;
@@ -36,6 +37,7 @@ pub(super) struct Panel {
     pub(super) open: bool,
     previous: Option<egui::Id>,
     focus_message: bool,
+    follow_diagnostic: bool,
     copy_notice: Option<(String, f64)>,
     held: std::collections::HashSet<Key>,
 }
@@ -56,6 +58,7 @@ impl Default for Panel {
             open: false,
             previous: None,
             focus_message: false,
+            follow_diagnostic: false,
             copy_notice: None,
             held: Default::default(),
         }
@@ -265,6 +268,8 @@ impl Panel {
                         if ui
                             .button(if self.chat.excerpt().is_some() {
                                 "Remove source"
+                            } else if self.chat.has_selection() {
+                                "Remove diagnostics"
                             } else {
                                 "Remove summary"
                             })
@@ -275,7 +280,7 @@ impl Panel {
                     } else if ui.button("Preview song summary").clicked() {
                         self.chat.select_reply(None);
                         self.chat.attachment = Some(bridge::Attachment {
-                            source: None,
+                            selection: None,
                             summary: song_summary(),
                             png_hex: None,
                         });
@@ -328,6 +333,8 @@ impl Panel {
                     } else {
                         "Send with source"
                     }
+                } else if self.chat.has_selection() {
+                    "Send with diagnostics"
                 } else if self.chat.attachment.is_some() {
                     "Send with summary"
                 } else if self.chat.error.is_some() {
@@ -343,7 +350,7 @@ impl Panel {
                     .clicked()
                     || (enter && self.chat.attachment.is_none())
                     || (active
-                        && self.chat.excerpt().is_some()
+                        && self.chat.has_selection()
                         && ui.input_mut(|input| {
                             input.consume_key(egui::Modifiers::COMMAND, Key::Enter)
                         }))
