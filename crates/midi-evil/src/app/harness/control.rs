@@ -131,7 +131,7 @@ fn converse(mut stream: UnixStream, slot: &Slot, wake: &impl Fn()) {
 }
 
 /// One line, bounded in size and in time whatever the client sends or withholds.
-fn read_request(stream: &mut UnixStream) -> Result<String, &'static str> {
+fn read_request(stream: &mut impl Read) -> Result<String, &'static str> {
     let deadline = Instant::now() + CLIENT_PATIENCE;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
@@ -140,16 +140,15 @@ fn read_request(stream: &mut UnixStream) -> Result<String, &'static str> {
             Ok(read) => read,
             Err(_) => return Err("The request did not arrive in time."),
         };
-        bytes.extend_from_slice(&chunk[..read]);
-        if let Some(end) = bytes.iter().position(|&byte| byte == b'\n') {
-            bytes.truncate(end);
-            break;
-        }
-        if read == 0 {
-            break;
-        }
-        if bytes.len() > MAX_REQUEST_BYTES {
+        // Scan only new bytes. Rescanning the entire prefix can exhaust the client deadline.
+        let end = chunk[..read].iter().position(|&byte| byte == b'\n');
+        let count = end.unwrap_or(read);
+        if bytes.len() + count > MAX_REQUEST_BYTES {
             return Err("The request is larger than 1 MiB.");
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+        if read == 0 || end.is_some() {
+            break;
         }
         if Instant::now() >= deadline {
             return Err("The request did not arrive in time.");
@@ -271,6 +270,21 @@ mod tests {
         let answer = client.join().unwrap();
         assert!(answer.contains(r#""error":"unknown_outcome""#), "{answer}");
         assert!(!control.serve(|_| Some("applied".into())), "it is gone");
+    }
+
+    #[test]
+    fn line_limit_excludes_the_delimiter_and_applies_even_in_the_last_chunk() {
+        let mut request = vec![b'a'; MAX_REQUEST_BYTES];
+        request.extend_from_slice(b"\ntrailing");
+        assert_eq!(
+            read_request(&mut request.as_slice()).unwrap().len(),
+            MAX_REQUEST_BYTES
+        );
+        request.insert(MAX_REQUEST_BYTES, b'a');
+        assert_eq!(
+            read_request(&mut request.as_slice()).err(),
+            Some("The request is larger than 1 MiB.")
+        );
     }
 
     #[test]
