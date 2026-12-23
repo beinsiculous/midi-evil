@@ -9,6 +9,7 @@ mod command_ui;
 mod commands;
 mod context;
 mod context_ui;
+mod continuity;
 #[cfg(unix)]
 mod control;
 mod diagnostics;
@@ -27,6 +28,7 @@ mod reader;
 mod replies;
 mod repository;
 mod retained;
+mod session_ui;
 mod snapshot;
 mod source;
 mod test_runner;
@@ -36,6 +38,7 @@ use crate::accessibility::Accessible;
 use eframe::egui::{self, Key};
 
 pub(super) struct Panel {
+    sessions: session_ui::Sessions,
     chat: bridge::Chat,
     /// The assistant not shown. Its draft and conversation wait here, and nothing crosses over.
     other: bridge::Chat,
@@ -63,6 +66,7 @@ impl Default for Panel {
         let mut other = bridge::Chat::default();
         other.claude = true;
         Self {
+            sessions: Default::default(),
             chat: bridge::Chat::default(),
             other,
             #[cfg(unix)]
@@ -88,6 +92,7 @@ impl Default for Panel {
 impl StudioApp {
     pub(super) fn chat_panel(&mut self, context: &egui::Context) -> bool {
         let panel = &mut self.chat;
+        panel.bind_document(self.document);
         if panel.chat.pending {
             context.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -139,6 +144,7 @@ impl StudioApp {
                 self.chat.chat.library = None;
             }
             self.chat.chat.hide_attachment();
+            self.chat.sessions.menu = None;
             self.chat.formatter = None;
             self.chat.open = false;
             self.chat.previous = None;
@@ -154,6 +160,7 @@ impl StudioApp {
             && !panel.chat.saving_source()
             && (toggle
                 || panel.chat.library.is_none()
+                    && panel.sessions.menu.is_none()
                     && context.input(|input| input.key_pressed(Key::Escape)))
         {
             panel.open = false;
@@ -206,6 +213,7 @@ impl StudioApp {
             }
         }
         if !panel.open {
+            panel.sessions.menu = None;
             panel.formatter = None;
             panel.copy_notice = None;
             panel.chat.select_reply(None);
@@ -283,7 +291,7 @@ impl Panel {
                         |(message, _)| message.as_str(),
                     ),
             );
-            if self.library_ui(ui, path, &mut announcement) {
+            if self.session_ui(ui,path,&mut announcement)||self.library_ui(ui, path, &mut announcement) {
                 return;
             }
             self.attachment_controls(ui, song_summary);
@@ -322,16 +330,18 @@ impl Panel {
             if let Some(error) = self.chat.error {
                 ui.label(error);
             }
-            let edit = ui
+            let edit = egui::ScrollArea::vertical().id_salt(("draft",claude)).max_height(87.0).show(ui,|ui|ui
                 .add_enabled(
                     active,
                     // Each chat's own id, so undo never brings one's draft into the other.
-                    egui::TextEdit::singleline(&mut self.chat.draft)
-                        .id_salt(("harness-message", claude))
+                    egui::TextEdit::multiline(&mut self.chat.draft)
+                        .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT,Key::Enter))
+                        .desired_rows(2)
+                        .id_salt(("harness-message", claude,self.sessions.generation))
                         .desired_width(f32::INFINITY)
-                        .hint_text("Ask about MIDI Evil"),
+                        .hint_text("Ask about MIDI Evil · Shift+Enter for a new line"),
                 )
-                .named("Harness message");
+                .named("Harness message")).inner;
             if edit.changed() {
                 self.chat.recall_depth = 0;
             }
@@ -339,7 +349,15 @@ impl Panel {
                 edit.request_focus();
                 self.focus_message = false;
             }
-            let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            let plain_enter=edit.has_focus()&&ui.input(|input|input.events.iter().any(|event|
+                matches!(event,egui::Event::Key{key:Key::Enter,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())));
+            let enter=plain_enter&&!edit.gained_focus()&&!ui.input(|input|
+                input.events.iter().any(|event|matches!(event,egui::Event::Paste(_)|egui::Event::Ime(_))));
+            if plain_enter&&!enter {
+                let notice="Draft kept. Check the message and press Enter again.";
+                ui.label(notice);
+                announcement=Some(notice.into());
+            }
             ui.horizontal_wrapped(|ui| {
                 if self.send_control(ui, active, enter) {
                     self.copy_notice = None;
@@ -352,7 +370,8 @@ impl Panel {
                     .clicked()
                 {
                     self.copy_notice = None;
-                    self.chat.send(true);
+                    self.begin_reset(path);
+                    context.request_repaint();
                     self.shown_item = None;
                     self.focus_message = true;
                 }
@@ -398,6 +417,16 @@ impl Panel {
 mod tests {
     use super::super::test_harness::*;
     use eframe::egui::{self, Key};
+
+    #[test]
+    fn paste_and_enter_in_one_frame_does_not_send() {
+        let mut harness = Harness::new(project_with(&[&[]]));
+        harness.run(vec![plain(Key::F8)]);
+        harness.run(vec![]);
+        harness.run(vec![egui::Event::Paste("π".into()), plain(Key::Enter)]);
+        assert_eq!(harness.app.chat.chat.draft, "π");
+        assert!(!harness.app.chat.chat.pending);
+    }
 
     #[test]
     fn cancelling_keeps_the_message_and_returns_focus_without_closing_chat() {
@@ -476,6 +505,14 @@ mod tests {
         );
         assert!(!harness.app.chat.chat.pending);
         harness.click("Ask Claude");
+        assert!(!harness.app.chat.chat.claude);
+        assert_eq!(
+            harness.app.chat.chat.attachment.as_ref().unwrap().summary,
+            text
+        );
+        harness.click("Remove summary");
+        harness.run(vec![]);
+        harness.click("Ask Claude");
         assert!(harness.app.chat.chat.attachment.is_none());
         assert!(harness.app.chat.other.attachment.is_none());
         harness.run(vec![]);
@@ -518,6 +555,28 @@ mod tests {
     }
 
     #[test]
+    fn document_change_revokes_a_preview_and_quarantines_drafts() {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.key(plain(Key::F8));
+        harness.app.chat.chat.record("private".into(), "old");
+        harness.app.chat.chat.draft = "old draft".into();
+        harness.app.chat.other.draft = "other".into();
+        harness.key(plain(Key::F9));
+        harness.app.document += 1;
+        harness.run(vec![]);
+        harness.key(plain(Key::F6));
+        assert!(harness.app.chat.sessions.menu.is_none());
+        assert!(harness.app.chat.chat.transcript.is_empty());
+        assert!(harness.app.chat.chat.draft.is_empty());
+        assert_eq!(harness.app.chat.other.recovery.as_deref(), Some("other"));
+        harness.key(plain(Key::F5));
+        harness.run(vec![]);
+        harness.key(plain(Key::F4));
+        assert_eq!(harness.app.chat.chat.draft, "old draft");
+        assert!(!harness.app.chat.chat.pending);
+    }
+
+    #[test]
     fn each_assistant_keeps_its_own_draft_and_conversation() {
         let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
         harness.focus_roll();
@@ -536,6 +595,9 @@ mod tests {
         harness.run(vec![egui::Event::Text("for claude".into())]);
         assert_eq!(harness.app.chat.chat.draft, "for claude");
         harness.click("Reset chat");
+        assert_eq!(harness.app.chat.chat.draft, "for claude");
+        harness.run(vec![]);
+        harness.key(plain(Key::F6));
         assert!(harness.app.chat.chat.claude && harness.app.chat.chat.draft.is_empty());
 
         harness.app.chat.chat.pending = true;

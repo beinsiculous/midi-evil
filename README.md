@@ -29,7 +29,7 @@ cargo test --workspace
 From a trusted source checkout with Python 3 and a signed-in Codex or Claude CLI on PATH,
 run `cargo run -p midi-evil --features harness`. Choose **Start composing** or
 open a project, then press **F8**. Type a question and press Enter or Send.
-**Reset chat** clears the live conversation. Escape or F8 returns to the
+**Reset chat** asks before clearing the live conversation. Escape or F8 returns to the
 workstation. A pending reply can finish while the panel is closed.
 
 Choose **Cancel request** or press **Ctrl+.** (**Command+.** on macOS) to
@@ -299,22 +299,50 @@ draft. Delete removes the saved file and leaves the live chat alone.
 Files live under `insiculous-f8` in `$XDG_STATE_HOME` (default
 `~/.local/state`) or Windows `%LOCALAPPDATA%`. Use trusted local storage.
 
-**Ask Codex** and **Ask Claude** choose who answers. Each keeps its own draft and
-conversation for as long as the application is open, and nothing is copied between
-them. The choice waits while a reply is pending.
+Each window starts fresh. The last four completed turns travel with the
+next question. A failed turn keeps the draft for manual retry.
+
+Open **F5** in idle chat. The chooser identifies the project, active
+assistant and number of completed turns. **F1** switches without copying
+anything. Remove attachments first. Wait for any pending work.
+
+Read an older answer with Ctrl+Page Up before opening F5 to choose its
+exchange. Otherwise the latest completed exchange is selected. **F3**
+from the chooser reuses the exact question in an empty draft. Finish
+recall first. No attachment or permission comes with the question.
+
+**F2** previews the selected question and answer for the other assistant.
+Check for secrets, including attachments quoted in a reply. **F3** in
+this preview copies the displayed text into the other assistant’s draft.
+Nothing is sent until you send the draft yourself. Escape cancels.
+The destination needs an empty draft and history. The preview converts
+CRLF to LF and tabs to four spaces. For text beyond printable ASCII
+and line breaks, over 8192 bytes or too long to display in full, use
+F1 and write a summary.
+
+**F9** lists what the current assistant will lose. **F6** confirms,
+Escape cancels. Reset leaves manual checkpoints and actual Git staging
+alone. On project change the new chat starts without the old history.
+**F5** then **F4** restores the oldest parked draft for that assistant.
+With two parked drafts, recover one before continuing. Review private
+details and shorten oversized messages before sending. Replacing a
+document cancels a pending reply, even with chat closed. The question
+may already have reached the provider.
+
+**Ask Codex** and **Ask Claude** switch between separate conversations
+for the same song. Shift+Enter inserts a new line. Changing documents starts new conversations.
 When the message field is empty, choose **Edit last question** to bring back
 that assistant’s latest answered question. Use **Older question** and
 **Newer question** to browse the last four questions.
 From the newest one, **Blank message** returns to an empty field.
 Editing ends browsing. Recall restores text only and leaves any current
-summary preview in place. **Reset chat** clears that assistant’s live history.
+summary preview in place. **Reset chat** asks before clearing that assistant’s live history.
 
 Choose **Preview song summary** to review a snapshot of the starting tempo,
 tempo change count, meter, ticks per quarter, track and pattern counts, and
 piano-roll track, mute state, sequence type and note counts. It omits names,
 paths, note contents and audio. Use **Send with summary** to confirm. Enter
-in the message field alone won't send it. **Remove summary**, switching
-assistants or closing chat discards an unsent preview. A failed send keeps it
+in the message field alone won't send it. **Remove summary** or closing chat discards an unsent preview. A failed send keeps it
 for retry while chat stays open. A reply can quote the summary in later turns.
 
 Codex runs in its read-only shell sandbox from the launch directory. It can read
@@ -324,7 +352,7 @@ Claude CLI login, or `ANTHROPIC_API_KEY` if that is set, so its chats count towa
 your plan or are billed to the key. It may see your account email.
 
 No song, audio or screen capture is automatically attached. The last four successful turns
-are kept in memory and sent with the next question. Reset before changing projects.
+are kept in memory and sent with the next question.
 This is a separate conversation from a terminal session. The feature is off by
 default and excluded from standard release and browser builds.
 

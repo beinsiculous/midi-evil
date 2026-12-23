@@ -16,12 +16,10 @@ impl Panel {
             ui.horizontal_wrapped(|ui| {
                 for (claude, label) in [(false, "Ask Codex"), (true, "Ask Claude")] {
                     if ui.radio(chosen == claude, label).clicked() && chosen != claude {
-                        self.chat.clear_items();
-                        self.copy_notice = None;
-                        self.chat.select_reply(None);
-                        std::mem::swap(&mut self.chat, &mut self.other);
-                        self.focus_message = true;
-                        return;
+                        self.switch_session();
+                        if self.chat.claude != chosen {
+                            return;
+                        }
                     }
                 }
                 if self.chat.pending {
