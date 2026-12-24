@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The browser build's compile gate: the application, its web entry, its render worker and the
-# shared crates beneath them must keep compiling, linting clean and linking for
+# The browser build's compile gate: the application, its web entry, its render worker, its live
+# sound's worklet and the shared crates beneath them must keep compiling, linting clean and linking for
 # wasm32-unknown-unknown, without the gate feature and with it, so a native change cannot silently
 # break either browser build. The shared
 # crates are checked and linted as libraries: on this target their forms that take a path do not
@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-packages=(-p midi-evil -p evil-web -p evil-render-worker)
+packages=(-p midi-evil -p evil-web -p evil-render-worker -p evil-live-worklet)
 shared_libraries=(-p evil-project -p evil-performance -p evil-synth -p evil-beats -p evil-imports
     -p evil-exports -p evil-render)
 target=(--target wasm32-unknown-unknown)
@@ -52,6 +52,17 @@ check() {
     echo "==> $name: cargo build -p evil-render-worker ${target[*]} ${worker_features[*]} ${directory[*]}"
     cargo build --locked -p evil-render-worker "${target[@]}" "${worker_features[@]}" \
         "${directory[@]}"
+    # Unoptimized and so not the bundle's module, but no import can hide in it: what the bundle's
+    # drops, this one still names.
+    echo "==> $name: cargo build -p evil-live-worklet ${target[*]} ${directory[*]}"
+    cargo build --locked -p evil-live-worklet "${target[@]}" "${directory[@]}"
+    local imported
+    imported=$(python3 -I scripts/lib/wasm-imports.py \
+        "${directory[1]:-target}/wasm32-unknown-unknown/debug/evil_live_worklet.wasm")
+    if [ -n "$imported" ]; then
+        echo "FAIL: the live sound's module must import nothing, and imports $imported." >&2
+        exit 1
+    fi
 }
 
 features=()

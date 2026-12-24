@@ -12,6 +12,7 @@ mod gate;
 mod held;
 mod held_files;
 mod keyboard;
+mod live;
 mod made_zips;
 mod midi;
 mod settle;
@@ -109,10 +110,13 @@ async fn start_on_canvas() -> Result<(), JsValue> {
     let bundle_base = document
         .query_selector(BUNDLE_META)?
         .and_then(|meta| meta.get_attribute("content"));
-    worker::set_script_address(midi_evil::worker_script_address(
-        bundle_base.as_deref(),
-        BUILD_IDENTITY,
-    )?);
+    let address =
+        |file: &str| midi_evil::bundle_file_address(bundle_base.as_deref(), file, BUILD_IDENTITY);
+    worker::set_script_address(address("worker.js")?);
+    live::set_addresses(
+        address("live-worklet.js")?,
+        address("evil_live_worklet.wasm")?,
+    );
     if start::given_up(&canvas) {
         return Ok(());
     }
@@ -158,6 +162,9 @@ async fn start_on_canvas() -> Result<(), JsValue> {
             #[cfg(feature = "gate")]
             let app =
                 gate::application(creation, &gate_canvas).map_err(|error| format!("{error:?}"))?;
+            let app = app.playing_live_through(Box::new(live::PageLiveOutput::new(
+                creation.egui_ctx.clone(),
+            )));
             Ok(Box::new(shell::Shell::new(app, bridge, shared)))
         }),
     );

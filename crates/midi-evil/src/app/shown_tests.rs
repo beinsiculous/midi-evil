@@ -9,13 +9,13 @@ use super::*;
 /// The names of what the browser leaves out, as the desktop draws them.
 const LEFT_OUT: [&str; 9] = [
     "SYNTH",
-    "KEYBOARD",
     "PADS",
     "Add a Maxwell drum-kit track",
     "Open Evil Synth",
     "Open Pads",
     "Samples",
     "Modulation",
+    "Edit / save synth patch",
     "Relink MIDI…",
 ];
 
@@ -35,7 +35,7 @@ fn drum_and_synth_project() -> Project {
     project
 }
 
-/// Every name in the tree, across the Song, Notes and Mixer views, the Project menu, the About window,
+/// Every name in the tree, across the Song, Notes, Mixer and Keyboard views, the Project menu, the About window,
 /// the Keyboard notes, the sound library and the export row, with a note under the cursor and a
 /// drum track and a synth track each selected in turn.
 fn every_name(harness: &mut Harness) -> Vec<String> {
@@ -55,7 +55,7 @@ fn every_name(harness: &mut Harness) -> Vec<String> {
     harness.app.show_automation = true;
     for track in [0, 1] {
         harness.app.select_sound_track(track);
-        for view in [View::Song, View::Notes, View::Mixer] {
+        for view in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
             harness.app.select_view(view);
             collect(harness);
         }
@@ -115,6 +115,8 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Next point",
         "Add point",
         "MIXER",
+        "KEYBOARD",
+        "Letter keys play notes",
         "Mixer & FX",
         "Drums gain",
         "Output levels: Nothing played yet.",
@@ -128,9 +130,9 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
 
 #[test]
 fn in_the_browser_a_request_for_a_view_it_leaves_out_stays_where_it_is_by_every_command() {
-    let hidden = [View::Synth, View::Keyboard, View::Pads];
+    let hidden = [View::Synth, View::Pads];
     let mut harness = browser(drum_and_synth_project());
-    for start in [View::Song, View::Notes, View::Mixer] {
+    for start in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
         assert!(harness.app.select_view(start));
         for view in hidden {
             assert!(!harness.app.select_view(view), "{view:?} from {start:?}");

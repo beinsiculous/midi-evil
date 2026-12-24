@@ -66,10 +66,9 @@ pub enum Shown {
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
 /// its line: the views that have no keyboard model yet, the controls that need a file, a device,
 /// a renderer or a measure a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 7] = [
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 6] = [
     Shown::LiveLevelMeters,
     Shown::View(View::Synth),
-    Shown::View(View::Keyboard),
     Shown::View(View::Pads),
     Shown::RelinkMidi,
     Shown::MovingWindows,
@@ -227,6 +226,13 @@ impl Platform {
     /// percent", and not as a bare number.
     pub fn says_values_in_words(self) -> bool {
         self == Self::Browser
+    }
+
+    /// Whether the apostrophe is one of the keyboard's letters, its eighteenth and highest. A
+    /// browser may keep the key for itself — Firefox opens Quick Find on it — and a page that
+    /// swallowed it would take that from a person who wants it.
+    pub fn plays_the_apostrophe(self) -> bool {
+        self == Self::Desktop
     }
 
     /// Whether a text field that an Enter or an Escape ended keeps its place. On the desktop

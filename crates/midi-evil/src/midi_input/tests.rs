@@ -19,6 +19,10 @@ fn granted_with(ports: Vec<MidiPort>) -> (MidiInput, ScriptedMidi) {
     (input, midi)
 }
 
+fn received(input: &MidiInput) -> Vec<MidiReceived> {
+    input.poll().into_iter().map(|(event, _)| event).collect()
+}
+
 fn note_on(pitch: u8) -> [u8; 3] {
     [0x90, pitch, 100]
 }
@@ -158,10 +162,10 @@ fn the_chosen_port_is_said_when_it_opens_and_its_messages_reach_the_take() {
             .into_iter()
             .map(|(event, _)| event)
             .collect::<Vec<_>>(),
-        [InputEvent::NoteOn {
+        [MidiReceived::Event(InputEvent::NoteOn {
             pitch: 60,
             velocity: 100
-        }]
+        })]
     );
 }
 
@@ -281,7 +285,7 @@ fn off_takes_the_listener_off_and_a_message_after_reaches_nothing() {
     input.choose(None);
     assert_eq!(midi.listeners("a"), 0);
     midi.send("a", &note_on(60));
-    assert!(input.poll().is_empty());
+    assert_eq!(received(&input), [MidiReceived::Gone]);
     assert_eq!(input.message, "No MIDI input connected");
     input.choose(Some(port("a", "Keys")));
     input.choose(Some(port("b", "Pads")));
@@ -368,4 +372,30 @@ fn parses_notes_controllers_pressure_and_signed_bend() {
         Some(InputEvent::PitchBend { value: -8192 })
     );
     assert_eq!(parse_message(&[0xf8]), None);
+}
+
+#[test]
+fn a_port_that_ends_says_so_after_its_own_messages_and_before_the_next_ports() {
+    let (mut input, midi) = granted_with(vec![port("a", "Keys"), port("b", "Pads")]);
+    let struck = |pitch| {
+        MidiReceived::Event(InputEvent::NoteOn {
+            pitch,
+            velocity: 100,
+        })
+    };
+    input.choose(Some(port("a", "Keys")));
+    midi.send("a", &note_on(60));
+    input.choose(Some(port("b", "Pads")));
+    midi.send("b", &note_on(64));
+    assert_eq!(
+        received(&input),
+        [struck(60), MidiReceived::Gone, struck(64)]
+    );
+    // The device pulled out.
+    midi.set_ports(vec![port("a", "Keys")]);
+    input.wake();
+    assert_eq!(received(&input), [MidiReceived::Gone]);
+    // With nothing chosen, nothing ends.
+    input.choose(None);
+    assert!(received(&input).is_empty());
 }

@@ -6,7 +6,7 @@ mod parameter;
 mod readout;
 mod rocker;
 
-pub use knob::{Fader, Knob};
+pub use knob::{Fader, Knob, Rail, Wheel, WheelPointer};
 pub use list::{ListItems, ShowList};
 pub use parameter::{PARAMETER_KEYS, ParameterKey, Unit, parameter_key};
 pub use rocker::switch;

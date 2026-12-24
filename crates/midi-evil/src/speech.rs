@@ -16,6 +16,7 @@ use crate::workspace::View;
 
 mod controls;
 pub(crate) mod files;
+pub(crate) mod keyboard;
 pub(crate) mod mixer;
 pub(crate) mod recovery;
 pub(crate) mod sounds;

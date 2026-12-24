@@ -3,6 +3,7 @@ members = [
     "crates/evil-beats",
     "crates/evil-exports",
     "crates/evil-imports",
+    "crates/evil-live-worklet",
     "crates/evil-synth",
     "crates/evil-performance",
     "crates/evil-project",

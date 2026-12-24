@@ -32,9 +32,10 @@ judged by Playwright's computation.
 The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
-Synth, Keyboard and Pads views come back each with a batch and a gate of its own (D12); the
-Automation panel came back with A-2 and the gate's lanes group, and the Mixer with the gate's
-mixer group, but for its live level meters, which the page's audio does not measure yet. The stops only a pointer can drag are not brought
+Synth and Pads views come back each with a batch and a gate of its own (D12); the
+Automation panel came back with A-2 and the gate's lanes group, the Mixer with the gate's
+mixer group, but for its live level meters, which the page's audio does not measure yet, and the
+Keyboard with the gate's keyboard group and a live sound of its own, an audio worklet. The stops only a pointer can drag are not brought
 back to the browser: a window there does not move and the side panel does not resize.
 
 ## Toolbar, first row
@@ -70,7 +71,7 @@ back to the browser: a window there does not move and the side panel does not re
 | PIANO ROLL | S | S | the same |
 | MIXER | H | S | every row of *web-app-mixer-rows.mjs* opens the view with it |
 | SYNTH | H | X (its own batch) | *absence-walk*, and its negative control reaches it with `?shows=desktop` |
-| KEYBOARD | H | X (its own batch) | *absence-walk* |
+| KEYBOARD | H | S | every row of *web-app-keyboard-rows.mjs* opens the view with it |
 | PADS | H | X (its own batch) | *absence-walk* |
 | Export | S | X (W4, W5b) | *absence-walk* |
 | Redo | A | B | "Redid the edit." when available; "Redo, button, unavailable. Nothing to redo.", and Enter says it — *r22-unavailable-controls* |
@@ -167,6 +168,26 @@ as the view names something of its own, has its channel's number in every name b
 | Send A return, and its typed value | S | *mixer-walk* |
 | Mixer and Mixer channels, scroll bars | S | *mixer-walk* |
 
+## The Keyboard view
+
+Not in W-A1's list, which left the view out. The letters, Z, X and Escape act wherever the focus is
+but in a text field, and are heard rather than said — *keyboard-letters-are-heard*,
+*keyboard-octave*, *keyboard-silence*. The apostrophe, a note on the desktop, is left to the
+browser — *keyboard-apostrophe-is-the-browsers*.
+
+| control | browser | evidence |
+|---|---|---|
+| Letter keys play notes | S | off, no letter plays — *keyboard-switch-off* |
+| Octave down / Octave up | B | "C4 to B6.", as Z and X say it; at an end still a stop, "Already the lowest octave." — *keyboard-octave* |
+| Velocity | S | *keyboard-walk* |
+| Sustain | S | in force once the sound is up when switched on before it, and off after the page was left — *keyboard-sustain-while-loading*, *keyboard-left-between-two-frames* |
+| All notes off | B | "All notes off." — *keyboard-silence* |
+| Pitch bend / Center pitch bend | B | "Pitch bend centered."; the pitch is heard to move and return — *keyboard-bend* |
+| Performance knob / Center performance knob | B | "Performance knob centered." — *keyboard-pads-and-knob* |
+| XY 1 and XY 2, an axis each, and their Center | B | the axis named by what it moves, "62 percent, plus 0.72 octaves" — *keyboard-pads-and-knob*, *keyboard-walk* |
+| Piano: … (the keys) | B | "Piano: C3 to B5. Holding C3, E3, G3. Sustain off.", read by Enter — *keyboard-letters-are-heard* |
+| Retry instrument | B | drawn when the sound did not start or a loaded file could not be read: "Keyboard sound is loading.", "Keyboard sound is ready." — *keyboard-worklet-refused*, *keyboard-script-refused*, *keyboard-no-answer* |
+
 ## The Song view
 
 | control | W-A1 | browser | evidence |
@@ -255,14 +276,14 @@ the browser at all (*no-window-moves*).
 ## Totals
 
 The lines of the control tables above, counted as `w-a1-inventory.md` counts them, the Recover
-rhythm window's eight among them.
+rhythm window's eight among them, and the Mixer's and the Keyboard's, which W-A1 did not count, not.
 
 | ending | lines |
 |---|---|
 | B — announced in the browser, with its row | 50 |
 | U — unavailable until a named batch | 0 |
-| X — absent from the browser | 39 |
-| S — a named standard control | 33 |
+| X — absent from the browser | 38 |
+| S — a named standard control | 34 |
 | F — failing | 0 |
 
 122 lines, as W-A1's 68, 9, 40 and 5 are; the About window's line for its absent title bar is

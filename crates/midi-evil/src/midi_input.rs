@@ -25,12 +25,21 @@ pub struct MidiInput {
     chosen: Option<MidiPort>,
     connection: Option<Box<dyn MidiConnection>>,
     said_open: bool,
-    sender: Sender<(InputEvent, Instant)>,
-    receiver: Receiver<(InputEvent, Instant)>,
+    sender: Sender<(MidiReceived, Instant)>,
+    receiver: Receiver<(MidiReceived, Instant)>,
     /// The small label beside the control.
     message: String,
     description: Option<String>,
     sentences: Vec<String>,
+}
+
+/// What arrives from the chosen port, in the order it came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidiReceived {
+    Event(InputEvent),
+    /// The port is no longer listened to — it went, it failed, or another choice was made — so
+    /// what it held will never be let go by a message.
+    Gone,
 }
 
 impl MidiInput {
@@ -134,7 +143,7 @@ impl MidiInput {
         std::mem::take(&mut self.sentences)
     }
 
-    pub fn poll(&self) -> Vec<(InputEvent, Instant)> {
+    pub fn poll(&self) -> Vec<(MidiReceived, Instant)> {
         let mut events = Vec::new();
         while let Ok(event) = self.receiver.try_recv() {
             events.push(event);
@@ -192,7 +201,7 @@ impl MidiInput {
         let sender = self.sender.clone();
         let forward = Box::new(move |bytes: &[u8], received_at| {
             if let Some(event) = parse_message(bytes) {
-                let _ = sender.send((event, received_at));
+                let _ = sender.send((MidiReceived::Event(event), received_at));
             }
         });
         self.connection = Some(self.access.connect(&port, forward));
@@ -205,7 +214,10 @@ impl MidiInput {
     fn end_choice(&mut self) {
         self.connection = None;
         self.chosen = None;
-        self.said_open = false;
+        if std::mem::take(&mut self.said_open) {
+            // Behind the port's own messages, and ahead of the next port's.
+            let _ = self.sender.send((MidiReceived::Gone, Instant::now()));
+        }
     }
 
     /// Says the chosen port is recording once it is open, and not before; a port whose opening

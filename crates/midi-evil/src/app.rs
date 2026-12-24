@@ -158,10 +158,18 @@ pub struct StudioApp {
     recording_commit_status: Option<String>,
     patch_lab: Option<PatchLab>,
     keyboard: crate::keyboard::KeyboardState,
-    keyboard_player: Option<crate::live_player::LivePlayer>,
+    live_output: Box<dyn crate::live_output::LiveOutput>,
+    keyboard_player: keyboard_page::KeyboardPlayer,
     keyboard_badge: TextureHandle,
     keyboard_binding: Option<(usize, String)>,
     keyboard_error: Option<String>,
+    keyboard_sound: crate::keyboard_sound::KeyboardSound,
+    keyboard_patch: keyboard_page::PatchInHand,
+    /// The view and the track last told that a drum track plays no keyboard.
+    no_synth_said_for: Option<(View, usize)>,
+    /// Whether a menu, a list or a window was up as this frame's keys came. One that an Escape
+    /// closes is gone by the time the editor is drawn, and that Escape was its own.
+    frame_began_behind_a_popup: bool,
     beats: crate::beats::BeatsPage,
     beats_binding: Option<(usize, String)>,
     recorder: Option<crate::recording::Recorder>,
@@ -173,7 +181,6 @@ pub struct StudioApp {
     recording_snapshot: Option<Snapshot<undo::EditorSelection>>,
     record_quantize: bool,
     midi_input: crate::midi_input::MidiInput,
-    pending_midi_notes: Vec<crate::keyboard::NoteEvent>,
     sounds: crate::instruments::SoundBrowser,
     recovery: crate::recovery::RecoveryWindow,
     drafts: drafts::SoundDrafts,
@@ -351,10 +358,15 @@ impl StudioApp {
             #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
             chat: Default::default(),
             keyboard: crate::keyboard::KeyboardState::default(),
+            live_output: keyboard_page::default_live_output(),
             keyboard_player: None,
             keyboard_badge: art::load_keyboard(context),
             keyboard_binding: None,
             keyboard_error: None,
+            keyboard_sound: crate::keyboard_sound::KeyboardSound::default(),
+            keyboard_patch: keyboard_page::PatchInHand::default(),
+            no_synth_said_for: None,
+            frame_began_behind_a_popup: false,
             beats: crate::beats::BeatsPage::new(context),
             beats_binding: None,
             recorder: None,
@@ -363,7 +375,6 @@ impl StudioApp {
             recording_snapshot: None,
             record_quantize: true,
             midi_input: crate::midi_input::MidiInput::new(midi_ports),
-            pending_midi_notes: Vec::new(),
             // Where a loaded sound's file lasts only for the visit, a sound restored would name a
             // file the page no longer holds.
             sounds: crate::instruments::SoundBrowser::restore_for(
@@ -483,7 +494,8 @@ impl StudioApp {
                 true
             }
             Err(error) => {
-                self.status = format!("Could not load synth patch: {error}");
+                let error = crate::speech::sounds::with_the_remedy(&error.to_string());
+                self.report(crate::speech::keyboard::patch_not_loaded(&error));
                 false
             }
         }
@@ -560,7 +572,7 @@ impl StudioApp {
             }
             return;
         };
-        let events = egui::Panel::bottom("synth-keyboard")
+        egui::Panel::bottom("synth-keyboard")
             .frame(
                 egui::Frame::new()
                     .fill(theme::BACKGROUND)
@@ -570,9 +582,8 @@ impl StudioApp {
                     }),
             )
             .show(ui, |ui| {
-                crate::keyboard::show_compact(ui, &mut self.keyboard)
-            })
-            .inner;
+                self.compact_keyboard(ui);
+            });
         let track_name = self
             .project
             .tracks
@@ -640,7 +651,7 @@ impl StudioApp {
             Some(PatchLabAction::SaveAs) => self.save_patch_lab(&mut lab),
             Some(PatchLabAction::New) | None => {}
         }
-        self.play_keyboard_events(ui, &lab.patch, events);
+        self.play_the_compact_keyboard(&lab.patch);
         self.patch_lab = Some(lab);
         if load_patch {
             self.load_patch_draft();
@@ -1592,8 +1603,8 @@ impl StudioApp {
 
     /// The sources the open document's references resolve against in the application: on the
     /// desktop the directory they are relative to, as always; in the browser, which has no
-    /// directory and never reads a loaded file into the application, none but what is compiled
-    /// in. A render there is given the loaded files instead, by `gather`.
+    /// directory, none but what is compiled in. A render there is given the loaded files instead,
+    /// by `gather`, and the Keyboard reads the one it plays through `PatchReading`.
     fn instrument_sources(&self) -> std::sync::Arc<dyn InstrumentSources + Send + Sync> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.platform() == crate::platform::Platform::Desktop {
@@ -1783,7 +1794,7 @@ impl eframe::App for StudioApp {
             self.beats.stop();
         }
         if !matches!(self.view(), View::Synth | View::Keyboard) || self.project.tracks.is_empty() {
-            self.stop_keyboard();
+            self.leave_the_keyboard();
         }
         if matches!(self.view(), View::Synth | View::Keyboard | View::Pads)
             || self.recorder.is_some()

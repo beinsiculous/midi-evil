@@ -20,8 +20,8 @@
 // said them all: what the row would go on to do under a broken application shows nothing more.
 //
 // The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the automation
-// lanes' in web-app-lane-rows.mjs, the Mixer's in web-app-mixer-rows.mjs, the sound's in
-// web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
+// lanes' in web-app-lane-rows.mjs, the Mixer's in web-app-mixer-rows.mjs, the Keyboard's in
+// web-app-keyboard-rows.mjs, the sound's in web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
 // WAV's in web-app-recover-rows.mjs, every one with the
 // audio tap of web-app-audio-tap.mjs installed before the page's own scripts, so whatever a row
 // plays is heard by the gate and by nobody else; a row of the midi group has the stand-in of
@@ -56,6 +56,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 import { installAudioTap } from "./web-app-audio-tap.mjs";
+import { KEYBOARD_ROWS } from "./web-app-keyboard-rows.mjs";
 import { LANE_ROWS } from "./web-app-lane-rows.mjs";
 import { MATRIX_ROWS } from "./web-app-matrix-rows.mjs";
 import { MIXER_ROWS } from "./web-app-mixer-rows.mjs";
@@ -80,6 +81,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(MATRIX_ROWS).map(([name, row]) => [name, { group: "matrix", bundle: "gate", ...row }]),
     ...Object.entries(LANE_ROWS).map(([name, row]) => [name, { group: "lanes", bundle: "gate", ...row }]),
     ...Object.entries(MIXER_ROWS).map(([name, row]) => [name, { group: "mixer", bundle: "gate", ...row }]),
+    ...Object.entries(KEYBOARD_ROWS).map(([name, row]) => [name, { group: "keyboard", bundle: "gate", ...row }]),
     ...Object.entries(PLAYING_ROWS).map(([name, row]) => [name, { group: "playing", bundle: "gate", ...row }]),
     ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
     ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
@@ -678,7 +680,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["page", "mixer", "playing", "midi", "worker", "files", "recover", "zip", "sounds", "site"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["page", "mixer", "keyboard", "playing", "midi", "worker", "files", "recover", "zip", "sounds", "site"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

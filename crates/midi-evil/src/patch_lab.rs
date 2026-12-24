@@ -2065,7 +2065,7 @@ mod tests {
         assert_eq!(oscillator.waveform, Waveform::Sample);
         let sample = oscillator.sample.unwrap();
         assert_eq!(sample.name, "oscillator");
-        assert_eq!(sample.samples, vec![0.125]);
+        assert_eq!(sample.samples, vec![0.125].into());
         assert_eq!(sample.loop_range(), 0..1);
 
         let mut unchanged = Oscillator::default();
@@ -2104,7 +2104,7 @@ mod tests {
         let message = import_sample(&mut oscillator, 0, &path).unwrap();
         assert!(message.contains("Loaded sample 'oscillator'"));
         assert_eq!(oscillator.waveform, Waveform::Sample);
-        assert_eq!(oscillator.sample.unwrap().samples, vec![0.5, -0.5]);
+        assert_eq!(oscillator.sample.unwrap().samples, vec![0.5, -0.5].into());
     }
 
     #[test]
@@ -2147,7 +2147,10 @@ mod tests {
         assert_eq!(oscillator.sample_zones[0].low_key, 60);
         assert_eq!(oscillator.sample_zones[0].high_key, 127);
         assert_eq!(oscillator.sample_zones[0].sample.name, "second");
-        assert_eq!(oscillator.sample_for_key(60).unwrap().samples, vec![0.5]);
+        assert_eq!(
+            oscillator.sample_for_key(60).unwrap().samples,
+            vec![0.5].into()
+        );
 
         let unchanged = oscillator.clone();
         assert!(

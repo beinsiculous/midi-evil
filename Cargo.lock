@@ -1170,6 +1170,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evil-live-worklet"
+version = "0.1.0"
+dependencies = [
+ "evil-synth",
+ "serde_json",
+]
+
+[[package]]
 name = "evil-performance"
 version = "0.1.0"
 dependencies = [
@@ -1233,9 +1241,11 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "evil-beats",
+ "evil-live-worklet",
  "evil-project",
  "evil-render",
  "evil-render-worker",
+ "evil-synth",
  "log",
  "midi-evil",
  "serde_json",

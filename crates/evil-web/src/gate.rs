@@ -25,6 +25,12 @@
 //!   `give=patch`: the application given a synth patch file, loaded as `missing.json`, which
 //!   satisfies `patches/missing.json`; each given file is held by the page and inspected on its
 //!   own thread, and is a loaded file from then on, as one picked through Load files… is;
+//! - the live sound's: `live-sample-limit-bytes` lowers the most bytes of samples the page sends
+//!   its worklet, and `live-control=sample-limit-unheld` is the control that ignores it.
+//!   `live-control=leaving-unsaid` keeps from the application that the page was left. The page
+//!   publishes the live sound's standing, how many nodes it made and how often the script was
+//!   asked for, and gives the row `midiEvilGateEditLivePatch(frames)`, which edits the patch in the
+//!   keyboard's hands, as only the Synth view does, by a silent sample of as many frames;
 //! - `route`: `equal-to-in-place` renders the fixture in a worker and in place and says whether
 //!   the two are equal sample for sample; `draft-pulse` and `draft-ten-minutes` post a recording,
 //!   as a `Blob`, to a worker for its recovery draft;
@@ -186,7 +192,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 27] = [
+const FIXTURES: [(&str, &str); 28] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -214,6 +220,10 @@ const FIXTURES: [(&str, &str); 27] = [
     (
         "clean",
         include_str!("../../../coordination/web/probes/fixtures/clean.evil"),
+    ),
+    (
+        "keyboard",
+        include_str!("../../../coordination/web/probes/fixtures/keyboard.evil"),
     ),
     (
         "lane-point",
@@ -370,6 +380,8 @@ thread_local! {
     static LAST_READ: Cell<Option<u64>> = const { Cell::new(None) };
     /// The references of the files the last made file's request gave its worker.
     static LAST_GIVEN: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The frames of the sample the keyboard's patch is to be edited by.
+    static LIVE_EDIT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 const PULSE: &[u8] = include_bytes!("../../../wasm-tests/fixtures/pulse.wav");
@@ -423,6 +435,15 @@ pub fn application(
         kept_voices_unbounded: query(&search, "kept-voices").as_deref() == Some("unbounded"),
         progress_unsaid: query(&search, "progress").as_deref() == Some("unsaid"),
     };
+    if query(&search, "live-control").as_deref() != Some("sample-limit-unheld")
+        && let Some(bytes) =
+            query(&search, "live-sample-limit-bytes").and_then(|value| value.parse().ok())
+    {
+        crate::live::limit_samples_for_the_gate(bytes);
+    }
+    if query(&search, "live-control").as_deref() == Some("leaving-unsaid") {
+        crate::live::leave_the_leaving_unsaid_for_the_gate();
+    }
     let render_elsewhere: Box<dyn midi_evil::RenderElsewhere> = if settings.render_in_place {
         Box::new(RendersInPlace)
     } else {
@@ -534,7 +555,7 @@ pub fn application(
 }
 
 /// The refusal of a query that gives the application a loaded file beside a road that renders on
-/// the page's own thread: a loaded file's bytes are never on the page, so the road could only
+/// the page's own thread: a render is given no file on the page, so the road could only
 /// fail as a sound it cannot find, which would hide what the row asked of it.
 fn given_where_nothing_reads_it(search: &str) -> Option<String> {
     let given = query(search, "give")?;
@@ -704,6 +725,17 @@ fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
         sweeps_ended.as_ref(),
     )?;
     sweeps_ended.forget();
+    let woken = context.clone();
+    let edit_live_patch = Closure::<dyn FnMut(f64)>::new(move |frames: f64| {
+        LIVE_EDIT.set(Some(frames as usize));
+        woken.request_repaint();
+    });
+    Reflect::set(
+        &window,
+        &"midiEvilGateEditLivePatch".into(),
+        edit_live_patch.as_ref(),
+    )?;
+    edit_live_patch.forget();
     // The page's own functions, for the page's life.
     word.forget();
     next_file.forget();
@@ -746,6 +778,13 @@ fn begin_route(
     })
 }
 
+/// Makes the edit of the keyboard's patch a row asked for, before the frame that plays it.
+pub fn before_each_frame(app: &mut midi_evil::StudioApp) {
+    if let Some(frames) = LIVE_EDIT.take() {
+        app.edit_the_live_patch_for_the_gate(frames);
+    }
+}
+
 /// What the gate's bundle publishes each frame, beside its other markers, and the route's
 /// finding once it has one.
 pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egui::Context) {
@@ -765,6 +804,10 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
         "data-loaded-files",
         app.loaded_files_for_the_gate().to_string(),
     );
+    let (live, scripts_asked) = crate::live::published_for_the_gate();
+    bridge.set_attribute("data-live-sound", live.standing.to_owned());
+    bridge.set_attribute("data-live-nodes-made", live.nodes_made.to_string());
+    bridge.set_attribute("data-live-scripts-asked", scripts_asked.to_string());
     let (kept_places, abandoned_writes) = crate::files::kept_and_abandoned();
     bridge.set_attribute("data-kept-places", kept_places.to_string());
     bridge.set_attribute("data-abandoned-writes", abandoned_writes.to_string());

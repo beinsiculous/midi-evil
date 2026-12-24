@@ -5,6 +5,7 @@
 use eframe::egui;
 
 use super::{ChordModifier, Surface};
+use crate::keyboard;
 use crate::piano_roll::edits::RollCommand;
 use crate::platform::Platform;
 
@@ -116,6 +117,14 @@ impl KeyTable {
             chords.extend(text_entry_chords(system));
         }
         Self { chords }
+    }
+
+    /// The same with the letters a keyboard plays, for as long as one is shown and they are its.
+    pub fn with_the_letters(mut self, platform: Platform) -> Self {
+        let plain = Held::of(ChordModifier::None);
+        self.chords
+            .extend(keyboard::playing_keys(platform).map(|key| (plain, key)));
+        self
     }
 
     /// The keys of the application's question, which are all it takes while one is open: Tab and
