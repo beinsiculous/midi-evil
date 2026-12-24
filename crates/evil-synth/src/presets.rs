@@ -80,6 +80,14 @@ pub const PRESET_NAMES: &[&str] = &[
     "unoffensive",
     "gremlins",
     "plucky-loop",
+    "wah-sync",
+    "restrain-order",
+    "random-cue",
+    "space-birdies",
+    "seventies-sci-fi",
+    "gasping",
+    "ringleader",
+    "droid-riser",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -1129,6 +1137,14 @@ mod tests {
         "unoffensive",
         "gremlins",
         "plucky-loop",
+        "wah-sync",
+        "restrain-order",
+        "random-cue",
+        "space-birdies",
+        "seventies-sci-fi",
+        "gasping",
+        "ringleader",
+        "droid-riser",
     ];
 
     #[test]
@@ -1304,6 +1320,47 @@ mod tests {
                 .iter()
                 .all(|oscillator| oscillator.sample.is_none())
         );
+
+        let sync_up = preset("sync-up").unwrap();
+        assert_eq!(sync_up.oscillator_mode, OscillatorMode::Sync);
+        assert_eq!(sync_up.oscillators.len(), 1);
+        assert!(sync_up.sync.as_ref().unwrap().ratio >= 8.0);
+
+        let wah_sync = preset("wah-sync").unwrap();
+        assert_eq!(wah_sync.oscillator_mode, OscillatorMode::Sync);
+        assert_eq!(wah_sync.oscillators.len(), 1);
+        assert_eq!(wah_sync.voice_mode, VoiceMode::Mono);
+
+        let restrain = preset("restrain-order").unwrap();
+        assert_eq!(restrain.oscillator_mode, OscillatorMode::Ring);
+
+        let random_cue = preset("random-cue").unwrap();
+        assert_eq!(random_cue.voice_mode, VoiceMode::Mono);
+        assert!(random_cue.glide_seconds > 0.2);
+        assert_eq!(
+            random_cue.lfo.as_ref().unwrap().waveform,
+            LfoWaveform::RandomStep
+        );
+
+        let birdies = preset("space-birdies").unwrap();
+        assert_eq!(birdies.oscillator_mode, OscillatorMode::Ring2);
+        assert!(birdies.aux_envelope.is_some());
+
+        let scifi_seventy = preset("seventies-sci-fi").unwrap();
+        assert_eq!(scifi_seventy.oscillator_mode, OscillatorMode::Ring2);
+        assert!(scifi_seventy.aux_envelope.is_some());
+
+        let gasping = preset("gasping").unwrap();
+        assert_eq!(gasping.filter.as_ref().unwrap().mode, FilterMode::BandPass);
+        assert_eq!(gasping.oscillators[0].waveform, Waveform::Noise);
+
+        let ringleader = preset("ringleader").unwrap();
+        assert_eq!(ringleader.oscillator_mode, OscillatorMode::Ring);
+        assert_eq!(ringleader.voice_mode, VoiceMode::Mono);
+
+        let riser = preset("droid-riser").unwrap();
+        assert_eq!(riser.oscillators[0].waveform, Waveform::Noise);
+        assert_eq!(riser.lfo.as_ref().unwrap().beats_per_cycle, Some(1.0));
     }
 
     #[test]
@@ -1358,7 +1415,21 @@ mod tests {
     fn new_factory_presets_render_at_44100_hz() {
         use crate::{SynthNote, render_notes};
 
-        for slug in ["congregation", "unoffensive", "gremlins", "plucky-loop"] {
+        for slug in [
+            "congregation",
+            "unoffensive",
+            "gremlins",
+            "plucky-loop",
+            "sync-up",
+            "wah-sync",
+            "restrain-order",
+            "random-cue",
+            "space-birdies",
+            "seventies-sci-fi",
+            "gasping",
+            "ringleader",
+            "droid-riser",
+        ] {
             let mut patch = preset(slug).unwrap();
             patch.sample_rate = 44_100;
             patch.validate().unwrap();
@@ -1383,6 +1454,59 @@ mod tests {
                 "{slug} rendered silence at 44.1 kHz"
             );
         }
+    }
+
+    #[test]
+    fn droid_riser_default_duration_completes_upward_filter_sweep() {
+        use crate::{SynthNote, render_notes};
+
+        let patch = preset("droid-riser").unwrap();
+        let filter_attack_seconds = patch.filter_envelope.as_ref().unwrap().attack_seconds;
+        assert!(
+            patch.duration_seconds >= filter_attack_seconds,
+            "droid-riser duration_seconds ({}) is shorter than filter attack ({filter_attack_seconds})",
+            patch.duration_seconds
+        );
+        let notes = [SynthNote {
+            start_seconds: 0.0,
+            duration_seconds: f64::from(patch.duration_seconds),
+            pitch: 60,
+            velocity: 100,
+        }];
+        let sound = render_notes(&patch, &notes).unwrap();
+        assert!(
+            sound
+                .samples
+                .iter()
+                .all(|sample| sample.is_finite() && sample.abs() <= 1.0),
+            "droid-riser produced non-finite or out-of-range samples at default duration"
+        );
+        let high_frequency_ratio = |start_frame: usize, end_frame: usize| {
+            let window = &sound.samples[start_frame..end_frame];
+            let difference_energy: f64 = window
+                .windows(2)
+                .map(|pair| {
+                    let delta = f64::from(pair[1]) - f64::from(pair[0]);
+                    delta * delta
+                })
+                .sum();
+            let total_energy: f64 = window
+                .iter()
+                .map(|sample| {
+                    let value = f64::from(*sample);
+                    value * value
+                })
+                .sum();
+            difference_energy / total_energy
+        };
+        let sample_rate = patch.sample_rate as usize;
+        // Compare two full 1-beat SawUp LFO cycles at default 120 BPM (0.5 s each).
+        let early_ratio = high_frequency_ratio(0, sample_rate / 2);
+        let late_ratio = high_frequency_ratio(sample_rate * 3 / 2, sample_rate * 2);
+        assert!(
+            late_ratio > early_ratio * 2.5,
+            "droid-riser filter sweep did not brighten substantially: early={early_ratio:.5}, late={late_ratio:.5}"
+        );
     }
 
     #[test]

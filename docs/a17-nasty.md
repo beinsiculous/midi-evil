@@ -207,7 +207,7 @@ python3 -I tools/calibrate_nasty.py \
 
 ### Phase 6 dry/all-modulation controls
 
-`target/nasty/phase6-controls.json` compares Phase 6 controls with `a17-strict-dry-nanostudio.wav` and `a17-all-nanostudio.wav`; patches and WAVs are under `target/nasty/phase6-controls/`. Delay wet mix is zero in both native controls, and strict-dry also removes all LFO lanes. See the modulation follow-up above for current controls.
+`target/nasty/phase6-controls.json` compares Phase 6 controls with `a17-strict-dry-nanostudio.wav` and `a17-all-nanostudio.wav`; patches and WAVs are under `target/nasty/phase6-controls/`. Delay wet mix is zero in both native controls, and strict-dry also removes all LFO lanes. Note (re-verified 2026-12-24): `a17-strict-dry-nanostudio.wav` zeroed Eden record field `136` (`0.2`, delay time) rather than field `137` (`0.35`, X-Delay dry/wet mix), so the capture still carries X-Delay repeats rather than a completely dry tail; its pre-echo window (`< 0.375 s`) remains valid for the `-53 dB` harmonics 5/10/15 square-sync null observation above. See the modulation follow-up above for current controls.
 
 | Control | Native RMS | Reference RMS | Native centroid | Reference centroid | 10 ms envelope correlation |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -258,7 +258,7 @@ Changes:
 
 ## Isolation fixtures
 
-`target/nasty/isolation-v2/` contains bank variants for dry, vibrato, LFO2, LFO3, LFO4, and all modulation. `MANIFEST.json` records the preset fields and enabled lanes, but its only accepted captures are the strict-dry and all-modulation/no-delay controls: `target/nasty/a17-strict-dry-nanostudio.wav` and `target/nasty/a17-all-nanostudio.wav`. Accepted isolated individual-LFO captures are absent. Delay wet mix is zero for these controls.
+`target/nasty/isolation-v2/` contains bank variants for dry, vibrato, LFO2, LFO3, LFO4, and all modulation. `MANIFEST.json` records the preset fields and enabled lanes, but its only accepted captures are the strict-dry and all-modulation/no-delay controls: `target/nasty/a17-strict-dry-nanostudio.wav` and `target/nasty/a17-all-nanostudio.wav`. Accepted isolated individual-LFO captures are absent. In the native controls delay wet mix is zero; in the source `a17-strict-dry-nanostudio.wav` capture, field `136` (delay time) was zeroed rather than field `137` (X-Delay dry/wet mix, `0.35`), so the capture still retains X-Delay repeats after the note-on pre-echo window.
 
 Earlier captures under `target/nasty/isolation/` left LFO4 active and must not be treated as fully isolated references. Maximum-cutoff and mode-zero experiments did not provide a true filter bypass, so raw-oscillator claims are intentionally avoided.
 
