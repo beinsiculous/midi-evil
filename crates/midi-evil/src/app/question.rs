@@ -56,7 +56,7 @@ pub(crate) fn question_layer() -> egui::LayerId {
 }
 
 fn window_id() -> egui::Id {
-    egui::Id::new("question")
+    egui::Id::unique("question")
 }
 
 impl StudioApp {

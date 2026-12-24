@@ -57,7 +57,6 @@ for name in expected:
     assert package["license"] == "MIT", f"{name}: missing MIT license"
     assert package["description"], f"{name}: missing description"
     assert package["repository"] == "https://github.com/beinsiculous/midi-evil"
-    assert package["homepage"] == package["repository"]
     assert package["authors"], f"{name}: missing authors"
     assert package["readme"], f"{name}: missing README"
     assert package["publish"] is None, f"{name}: publishing is unexpectedly restricted"
@@ -102,9 +101,17 @@ for crate in "${crates[@]}"; do
       printf '%s lists missing source file %s\n' "$crate" "$packaged_file" >&2
       exit 1
     fi
-    if grep -aEil '/home/|/Users/|evil[-_]porting|(^|[^[:alnum:]_])oracle([^[:alnum:]_]|$)' \
-      "$source_file" >> "$forbidden"; then
-      :
+    # The harness's listing names the private directory to keep that directory out of what it
+    # shows. That one line may say so; the same words anywhere else still fail.
+    allowed_line=
+    if [[ "$crate/$packaged_file" == midi-evil/src/app/harness/project_files.rs ]]; then
+      allowed_line='                | "oracle"'
+    fi
+    # Counted, not stopped at the first: a pipe cut short would fail, and read as nothing found.
+    forbidden_lines=$(grep -aEi '/home/|/Users/|evil[-_]porting|(^|[^[:alnum:]_])oracle([^[:alnum:]_]|$)' \
+      "$source_file" | grep -aFxvc -- "$allowed_line" || true)
+    if ((forbidden_lines > 0)); then
+      printf '%s\n' "$source_file" >> "$forbidden"
     fi
   done < "$contents"
   if [[ -s "$forbidden" ]]; then

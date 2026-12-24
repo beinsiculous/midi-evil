@@ -43,6 +43,8 @@ mod list_tests;
 mod load_files_elsewhere_tests;
 #[cfg(test)]
 mod midi_input_tests;
+#[cfg(test)]
+mod mixer_tests;
 mod notes_view;
 #[cfg(test)]
 mod one_action_tests;
@@ -181,6 +183,12 @@ pub struct StudioApp {
     frame_start: Option<undo::FrameStart>,
     held_gesture: Option<undo::HeldGesture>,
     parameter_gesture: Option<crate::history::Gesture>,
+    /// Input a frame did not reach, taken up at the start of the next frame's.
+    carried_input: Vec<egui::Event>,
+    /// How many events the last frame's input let through, and egui's count of passes then.
+    input_let_through: (u64, usize),
+    /// Whether the last frame held a Shift+Tab.
+    focus_was_moved_back: bool,
     gestures_started: u64,
     song: crate::arranger::SongState,
     track_name_before_edit: Option<(usize, String)>,
@@ -209,6 +217,8 @@ enum PendingRender {
         start_tick: u64,
         end_tick: Option<u64>,
         repeat: bool,
+        /// The tracks' arrangement when the render was asked for, whose levels it measures.
+        arrangement: u64,
     },
     Resample {
         track_index: usize,
@@ -367,6 +377,9 @@ impl StudioApp {
             frame_start: None,
             held_gesture: None,
             parameter_gesture: None,
+            carried_input: Vec::new(),
+            input_let_through: (u64::MAX, 0),
+            focus_was_moved_back: false,
             gestures_started: 0,
             song: crate::arranger::SongState::default(),
             track_name_before_edit: None,
@@ -717,6 +730,7 @@ impl StudioApp {
             start_tick,
             end_tick,
             repeat: self.transport.repeat,
+            arrangement: self.mixer.arrangement(),
         }
     }
 
@@ -1077,6 +1091,7 @@ impl StudioApp {
                     start_tick,
                     end_tick,
                     repeat,
+                    arrangement,
                 }),
                 Ok(rendered),
             ) => {
@@ -1090,6 +1105,11 @@ impl StudioApp {
                     rendered.unsupported_controller_events,
                     rendered.unsupported_mixer_automation_events,
                     rendered.skipped_drum_notes,
+                );
+                self.mixer.rendered(
+                    rendered.mix_analysis.clone(),
+                    rendered.channel_meters.clone(),
+                    arrangement,
                 );
                 self.play_render(rendered, status, repeat);
             }
@@ -1334,8 +1354,6 @@ impl StudioApp {
     }
 
     fn play_render(&mut self, rendered: RenderSuccess, status: String, repeat: bool) {
-        self.mixer.last_analysis = Some(rendered.mix_analysis.clone());
-        self.mixer.last_channel_meters = rendered.channel_meters.clone();
         let held = rendered.sound.held();
         let result = self
             .preview_output
@@ -1692,6 +1710,10 @@ impl StudioApp {
 }
 
 impl eframe::App for StudioApp {
+    fn raw_input_hook(&mut self, context: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.take_up_carried_input(context, raw_input);
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutdown_render_jobs();
     }
@@ -1788,7 +1810,7 @@ impl eframe::App for StudioApp {
         // the editor's controls are given, and the control that showed it would lose the focus.
         root.scope_builder(
             egui::UiBuilder::new()
-                .id(egui::Id::new("editor"))
+                .scope_id(egui::Id::unique("editor"))
                 .max_rect(above),
             |root| {
                 egui::CentralPanel::default()
@@ -1801,7 +1823,7 @@ impl eframe::App for StudioApp {
         if notes_shown {
             let mut under = root.new_child(
                 egui::UiBuilder::new()
-                    .id(egui::Id::new("under-the-notes"))
+                    .scope_id(egui::Id::unique("under-the-notes"))
                     .max_rect(whole),
             );
             self.note_inspector(&mut under);
@@ -1859,7 +1881,6 @@ impl StudioApp {
             View::Song => self.song_view(ui),
             View::Notes => self.notes_view(ui),
             View::Mixer => {
-                let mut selected = self.roll.selected_track;
                 let meter = self
                     .preview
                     .as_ref()
@@ -1870,17 +1891,16 @@ impl StudioApp {
                     .preview
                     .as_ref()
                     .map_or_else(Vec::new, |preview| preview.channel_meters());
-                mixer::mixer(
+                let outcome = mixer::mixer(
                     ui,
                     &mut self.project,
-                    &mut selected,
+                    self.roll.selected_track,
                     &mut self.mixer,
+                    &mut self.announcer,
                     meter,
                     &channel_meters,
                 );
-                if selected != self.roll.selected_track {
-                    self.select_sound_track(selected);
-                }
+                self.mixer_outcome(outcome);
             }
             View::Synth => self.patch_lab_panel(ui),
             View::Keyboard => self.keyboard_panel(ui),
@@ -1927,7 +1947,8 @@ mod tests {
     }
 
     fn press_space(context: &egui::Context, app: &mut StudioApp) {
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            context,
             egui::RawInput {
                 events: vec![
                     test_harness::press(egui::Key::Space, egui::Modifiers::NONE),
@@ -1957,16 +1978,19 @@ mod tests {
             shift: true,
             ..Default::default()
         };
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            &context,
             egui::RawInput {
-                modifiers,
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Z,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                }],
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key: egui::Key::Z,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
                 ..Default::default()
             },
             |ui| app.dispatch_keys(ui.ctx()),
@@ -2871,6 +2895,7 @@ mod tests {
                 start_tick: 0,
                 end_tick: None,
                 repeat: false,
+                arrangement: 0,
             });
             app.status = status.to_owned();
             app.poll_render();

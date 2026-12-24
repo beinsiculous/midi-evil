@@ -441,7 +441,7 @@ impl BeatsPage {
                                         }
                                     }
                                 });
-                            crate::controls::owner(ui, ("pad-effect", self.track_index, self.selected), |ui| effect_ui::effect_controls(ui, &mut self.sample_effect));
+                            crate::controls::owner(ui, ("pad-effect", self.track_index, self.selected), |ui| effect_ui::effect_controls(ui, &mut self.sample_effect, crate::speech::mixer::EffectPlace::Pad { pad: self.selected }));
                             if ui.add_enabled(self.kit.pads[self.selected].is_some(), egui::Button::new("Apply effect to sample")).clicked() {
                                 action = Some(Action::ApplyEffect);
                             }

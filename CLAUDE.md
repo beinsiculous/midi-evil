@@ -28,6 +28,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --manifest-path compat/Cargo.toml --workspace --all-targets -- -D warnings
 ```
 
+No default check builds the F8 harness. After a crate upgrade, or a change to what the harness uses, run its own:
+
+```bash
+cargo test -p midi-evil --features harness
+cargo clippy -p midi-evil --features harness --all-targets -- -D warnings
+```
+
 Format changes before committing:
 
 ```bash

@@ -62,6 +62,8 @@ pub struct SpokenFrame {
     pub last_stop: Option<egui::Id>,
     /// Whether the document holds anything not yet saved.
     pub unsaved: bool,
+    /// Whether input this frame was given waits for the next one: it may yet be an edit.
+    pub input_waiting: bool,
     /// The chords the application takes this frame; a page hands every other chord with Control,
     /// Alt or the logo key, and every function key, to the browser.
     pub keys: KeyTable,

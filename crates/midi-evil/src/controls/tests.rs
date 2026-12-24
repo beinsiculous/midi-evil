@@ -78,14 +78,18 @@ impl<Number: Numeric + std::fmt::Display> Harness<Number> {
             })
             .collect();
         events.extend(releases);
-        self.output = self.context.run_ui(
+        events.insert(
+            0,
+            Event::ModifiersChanged(Modifiers {
+                shift,
+                ..Modifiers::NONE
+            }),
+        );
+        self.output = crate::headless_frame::run(
+            &self.context,
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
                 events,
-                modifiers: Modifiers {
-                    shift,
-                    ..Modifiers::NONE
-                },
                 ..Default::default()
             },
             |ui| {
@@ -145,7 +149,7 @@ fn compact_send_dials_fit_one_channel_without_overlapping() {
     crate::theme::install(&context);
     let mut values = [0.37_f32, 0.83];
     let mut rectangles = Vec::new();
-    let _ = context.run_ui(RawInput::default(), |ui| {
+    let _ = crate::headless_frame::run(&context, RawInput::default(), |ui| {
         let channel = ui.allocate_ui_with_layout(
             vec2(112.0, 110.0),
             egui::Layout::top_down(egui::Align::Min),
@@ -198,7 +202,8 @@ fn rocker_pointer_keyboard_accesskit_and_disabled_state() {
     let mut value = false;
     let mut response = None;
     let mut run = |events: Vec<Event>, enabled| {
-        let output = context.run_ui(
+        let output = crate::headless_frame::run(
+            &context,
             RawInput {
                 events,
                 ..Default::default()
@@ -444,6 +449,7 @@ fn envelope_steps_and_fine_drag_preserve_millisecond_precision_and_wheel_is_igno
     harness.run(
         vec![Event::MouseWheel {
             phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             unit: egui::MouseWheelUnit::Point,
             delta: vec2(0.0, 100.0),
             modifiers: Modifiers::NONE,

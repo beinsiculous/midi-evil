@@ -48,6 +48,7 @@ impl StudioApp {
             last_stop,
             // A save not yet ended, its question included, is work the page must not let go; so
             // is a file being made, though the document is no less saved for it.
+            input_waiting: !self.carried_input.is_empty(),
             unsaved: self.dirty
                 || self.recorder.is_some()
                 || self.has_sound_drafts()

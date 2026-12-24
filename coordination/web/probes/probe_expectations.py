@@ -54,6 +54,22 @@ def quiet_window_holds(name_before, name_after, focused_changes, announcements):
 ALWAYS_NAMED_ROLES = ("scroll bar",)
 
 
+def description_meets(description, wanted):
+    """Whether a description is what was wanted, and that in words. `!TEXT` wants TEXT gone and
+    says nothing of the rest: an enabled button is still described, by its tooltip."""
+    if wanted.startswith("!"):
+        return wanted[1:] not in description, f"no longer contains {wanted[1:]!r}"
+    if wanted:
+        return wanted in description, f"contains {wanted!r}"
+    return description == "", "is empty"
+
+
+def value_matches(current, wanted_text):
+    """Whether a node's current value is the number wanted: a dial's or a fader's, which AT-SPI
+    gives as a number only, its unit's words reaching the browser alone."""
+    return current is not None and abs(current - float(wanted_text)) < 1e-6
+
+
 class Expectations:
     """Checks on what the previous step left: the focused node's name and the announcements."""
 
@@ -102,16 +118,25 @@ class Expectations:
         except GLib.Error as error:
             raise ProbeError(f"reading {name!r}'s description: {error.message}") from error
 
+    def focused_value(self):
+        node = deepest_focused(self.application)
+        if node is None:
+            return None
+        try:
+            value = node.get_value_iface()
+            return None if value is None else Atspi.Value.get_current_value(value)
+        except GLib.Error as error:
+            raise ProbeError(f"reading the focused node's value: {error.message}") from error
+
     def event_arrived(self, event_type):
         return event_type in self.recorder.last_step_types + self.recorder.types
 
     def node_description_holds(self, text):
         node_name, _, wanted_text = text.partition("|")
         try:
-            description = self.node_description(node_name)
+            return description_meets(self.node_description(node_name), wanted_text)[0]
         except ProbeError:
             return False
-        return wanted_text in description if wanted_text else description == ""
 
     def check(self, kind, text):
         if kind in ("expect", "expect_node"):
@@ -123,6 +148,8 @@ class Expectations:
             poll(SETTLE_SECONDS, lambda: self.event_arrived(text) or None)
         if kind == "expect_all_named":
             poll(SETTLE_SECONDS, lambda: not self.unnamed_nodes() or None)
+        if kind == "expect_value":
+            poll(SETTLE_SECONDS, lambda: value_matches(self.focused_value(), text) or None)
         if kind == "expect_node_description":
             # A panel or a reason can land a frame or two after the step that caused it.
             poll(SETTLE_SECONDS, lambda: self.node_description_holds(text) or None)
@@ -162,6 +189,10 @@ class Expectations:
                     from error
             passed = text in description
             wanted = f"the focused node's description contains {text!r}"
+        elif kind == "expect_value":
+            current = self.focused_value()
+            passed = value_matches(current, text)
+            wanted = f"the focused node's value is {text} (it is {current!r})"
         elif kind == "expect_hold_name_changes":
             passed = self.hold_name_changes is not None and len(self.hold_name_changes) == int(text)
             wanted = (f"{text} focused name change(s) while the key repeated "
@@ -195,9 +226,8 @@ class Expectations:
         elif kind == "expect_node_description":
             node_name, _, wanted_text = text.partition("|")
             description = self.node_description(node_name)
-            passed = wanted_text in description if wanted_text else description == ""
-            wanted = (f"{node_name!r}'s description " + (f"contains {wanted_text!r}"
-                      if wanted_text else "is empty") + f" (it is {description!r})")
+            passed, wanted_words = description_meets(description, wanted_text)
+            wanted = f"{node_name!r}'s description {wanted_words} (it is {description!r})"
         elif kind == "expect_announcement_count":
             announcement, _, count = text.rpartition(":")
             heard = [item for item in self.recorder.last_step_announcements if announcement in item]

@@ -51,10 +51,13 @@ export function transportOf(text) {
   return { playing, bar: Number(bar), beat: Number(beat), seconds: (beats * 60) / Number(tempo), text: plain(text) };
 }
 
-// I in the arranger: the one write it makes, read as the transport.
+// I in the arranger: the one write it makes, read as the transport. A render's own progress that
+// falls due in the same frame is written before it, in the same write.
 export async function readTransport(probe, label = "I, the transport") {
   const state = await probe.press("i", label);
-  const write = state.writes.map(plain).find((text) => text.startsWith("Transport, "));
+  const write = state.writes
+    .map((text) => plain(text).replace(/^Still rendering[^.]*\. (?=Transport, )/, ""))
+    .find((text) => text.startsWith("Transport, "));
   probe.check(Boolean(write), `${label}: I wrote no transport: ${JSON.stringify(state.writes)}`);
   return transportOf(write ?? "") ?? { playing: "unread", bar: 0, beat: 0, seconds: 0, text: write ?? "" };
 }

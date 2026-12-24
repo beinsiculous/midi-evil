@@ -1194,18 +1194,18 @@ impl Harness {
             width,
             ..
         } = self;
-        self.output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(*width, 900.0),
-                )),
-                time: Some(*time),
-                events,
-                ..Default::default()
-            },
-            |ui| app.ui(ui, frame),
-        );
+        let mut raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(*width, 900.0),
+            )),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        // As eframe does before every frame.
+        eframe::App::raw_input_hook(app, context, &mut raw_input);
+        self.output = crate::headless_frame::run(context, raw_input, |ui| app.ui(ui, frame));
     }
 
     /// A key, then the frame its name waits for.
@@ -1371,7 +1371,8 @@ impl Harness {
     }
 
     pub(super) fn toolbar_click_without_polling(&mut self, node: accesskit::NodeId) {
-        let _ = self.context.run_ui(
+        let _ = crate::headless_frame::run(
+            &self.context,
             egui::RawInput {
                 events: vec![egui::Event::AccessKitActionRequest(
                     accesskit::ActionRequest {

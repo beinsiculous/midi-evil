@@ -108,8 +108,8 @@ impl Panel {
             && ui.clip_rect().contains_rect(output.inner_rect)
         {
             chat.context.show_range(
-                output.state.offset.y,
-                output.state.offset.y + output.inner_rect.height(),
+                output.state.clamped_offset().y,
+                output.state.clamped_offset().y + output.inner_rect.height(),
                 output.content_size.y,
             );
         }

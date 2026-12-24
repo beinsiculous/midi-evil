@@ -624,7 +624,7 @@ fn xy_pad(
         if enabled { theme::IVORY } else { theme::MUTED },
     );
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, format!("{title} ({axes})"))
+        egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{title} ({axes})"))
     });
     response
         .on_hover_cursor(egui::CursorIcon::Crosshair)
@@ -763,7 +763,8 @@ mod tests {
         let mut state = KeyboardState::default();
         let mut frame = |events, focused| {
             let mut notes = Vec::new();
-            let _ = context.run_ui(
+            let _ = crate::headless_frame::run(
+                &context,
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 220.0))),
                     events,
@@ -871,7 +872,8 @@ mod tests {
                    show_text_edit: bool,
                    focus_text: bool| {
             let mut note_events = Vec::new();
-            let output = context.run_ui(
+            let output = crate::headless_frame::run(
+                context,
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1_000.0, 520.0))),
                     events,

@@ -478,6 +478,8 @@ def main():
                        help="fail unless the focused node is inside a node named NAME")
     steps.add_argument("--expect-description", action=StepAction, metavar="TEXT",
                        help="fail unless the focused node's description contains TEXT")
+    steps.add_argument("--expect-value", action=StepAction, metavar="NUMBER",
+                       help="fail unless the focused node's value is NUMBER")
     try:
         run(parser.parse_args())
     except ProbeError as error:

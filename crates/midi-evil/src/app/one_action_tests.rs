@@ -36,6 +36,8 @@ fn undo_that_leaves_nothing_to_undo_is_told_with_its_new_state_in_one_write() {
 fn a_button_whose_window_closes_is_told_with_where_focus_now_is_in_one_write() {
     let mut harness = browser(three_notes());
     harness.app.show_about = true;
+    // egui measures a new window for one frame before its buttons are there.
+    spoken(&mut harness, vec![]);
     spoken(&mut harness, vec![]);
     focus(&mut harness, "Start composing");
     let started = spoken(&mut harness, vec![plain(egui::Key::Enter)]);
@@ -165,6 +167,8 @@ fn start_composing_names_every_region_its_platform_has() {
         ),
     ] {
         harness.app.show_about = true;
+        // egui measures a new window for one frame before its buttons are there.
+        spoken(&mut harness, vec![]);
         spoken(&mut harness, vec![]);
         focus(&mut harness, "Start composing");
         let started = spoken(&mut harness, vec![plain(egui::Key::Enter)]);

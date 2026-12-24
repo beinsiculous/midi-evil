@@ -43,9 +43,9 @@ impl RecordingBuffer {
                 let frame_count = self.interleaved.len() / 2;
                 let mut left = Vec::with_capacity(frame_count);
                 let mut right = Vec::with_capacity(frame_count);
-                for frame in self.interleaved.chunks_exact(2) {
-                    left.push(frame[0]);
-                    right.push(frame[1]);
+                for &[left_sample, right_sample] in self.interleaved.as_chunks::<2>().0 {
+                    left.push(left_sample);
+                    right.push(right_sample);
                 }
                 SampleOscillator::new_stereo(left, right, self.sample_rate)
             }

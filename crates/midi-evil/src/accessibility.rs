@@ -38,6 +38,33 @@ impl Accessible for egui::Response {
     }
 }
 
+/// Draws a scroll area's contents, and scrolls the area so that a control in them that has just
+/// taken the focus can be seen. It is done at once, not eased: egui opens a field for typing only
+/// while the field is in sight, so a digit typed before it arrives would be lost.
+pub fn following_the_focus<Drawn>(
+    ui: &mut egui::Ui,
+    contents: impl FnOnce(&mut egui::Ui) -> Drawn,
+) -> Drawn {
+    let focused_and_drawn = |context: &egui::Context| {
+        let focused = context.memory(|memory| {
+            memory
+                .focused()
+                .filter(|focused| !memory.had_focus_last_frame(*focused))
+        })?;
+        context.viewport(|viewport| {
+            let widget = viewport.this_pass.widgets.get(focused)?;
+            Some(widget.rect)
+        })
+    };
+    let drawn_before = focused_and_drawn(ui.ctx()).is_some();
+    let drawn = contents(ui);
+    if !drawn_before && let Some(rect) = focused_and_drawn(ui.ctx()) {
+        ui.scroll_to_rect_animation(rect.expand(4.0), None, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+    drawn
+}
+
 /// A control added unavailable while `refused` holds a reason, with what its activation means.
 pub struct Refusable {
     pub response: egui::Response,
@@ -156,14 +183,19 @@ pub fn name_scroll_bars(context: &egui::Context, scroll_area: egui::Id, what: &s
 
 /// Names the resize handle egui draws on the edge of the panel with this id. It is a Tab stop
 /// that only a pointer can drag, so the name says what it is for.
-pub fn name_resize_handle(context: &egui::Context, panel: egui::Id, name: &str) {
-    let handle = panel.with("__resize");
-    if drawn_this_frame(context, handle) {
-        context.accesskit_node_builder(handle, |node| {
+pub fn name_resize_handle(parent: &egui::Ui, panel: &str, name: &str) {
+    let handle = panel_id(parent, panel).with("__resize");
+    if drawn_this_frame(parent.ctx(), handle) {
+        parent.ctx().accesskit_node_builder(handle, |node| {
             node.set_role(accesskit::Role::Splitter);
             node.set_label(name);
         });
     }
+}
+
+/// The id egui gives a panel: its name, within the `Ui` the panel is shown in.
+fn panel_id(parent: &egui::Ui, panel: &str) -> egui::Id {
+    parent.scope_id().with(panel)
 }
 
 /// Names the popup a menu button opened, which egui leaves an unnamed Tab stop: "Project menu".
@@ -250,7 +282,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let output = context.run_ui(input, |ui| {
+            let output = crate::headless_frame::run(&context, input, |ui| {
                 let undo = Refusable::add(
                     ui,
                     Some(Unavailable::NothingToUndo),
@@ -271,7 +303,7 @@ mod tests {
         context.enable_accesskit();
         for enabled in [false, true] {
             let mut button = egui::Id::NULL;
-            let output = context.run_ui(egui::RawInput::default(), |ui| {
+            let output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 button = ui
                     .add_enabled(enabled, egui::Button::new("Undo"))
                     .unavailable_because(Unavailable::NothingToUndo)
@@ -294,7 +326,7 @@ mod tests {
         let mut text = String::from("Song");
         let (mut value_box, mut field, mut scroll_area) =
             (egui::Id::NULL, egui::Id::NULL, egui::Id::NULL);
-        let output = context.run_ui(egui::RawInput::default(), |ui| {
+        let output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
             value_box = ui
                 .add(egui::DragValue::new(&mut value))
                 .named("Tempo in beats per minute")

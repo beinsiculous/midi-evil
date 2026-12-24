@@ -16,6 +16,7 @@ use crate::workspace::View;
 
 mod controls;
 pub(crate) mod files;
+pub(crate) mod mixer;
 pub(crate) mod recovery;
 pub(crate) mod sounds;
 pub use controls::*;
@@ -436,6 +437,9 @@ pub enum Unavailable {
     NoTrack,
     NoOtherSound,
     NoPartSelected,
+    AllInsertSlotsInUse,
+    AlreadyTheFirstInsert,
+    AlreadyTheLastInsert,
 }
 
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
@@ -449,6 +453,9 @@ pub fn unavailable_reason(reason: Unavailable) -> &'static str {
         Unavailable::NoTrack => "Add a track first.",
         Unavailable::NoOtherSound => "No other sound in this list.",
         Unavailable::NoPartSelected => "Select a part first.",
+        Unavailable::AllInsertSlotsInUse => "All four insert slots are in use.",
+        Unavailable::AlreadyTheFirstInsert => "Already the first insert.",
+        Unavailable::AlreadyTheLastInsert => "Already the last insert.",
     }
 }
 
@@ -631,6 +638,9 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
         Shown::Automation => "The Notes view's automation lanes",
+        Shown::LiveLevelMeters => {
+            "Level meters that move while the song plays; the Mixer reads the last render's levels"
+        }
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",

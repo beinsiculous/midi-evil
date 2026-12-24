@@ -28,7 +28,8 @@ fn sticky_keyboard_and_ruler_do_not_create_notes_but_the_grid_does() {
     let mut time = 0.0;
     let mut frame = |events| {
         time += 0.1;
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            &context,
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
                 time: Some(time),

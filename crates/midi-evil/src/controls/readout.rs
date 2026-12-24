@@ -1,29 +1,55 @@
 use crate::accessibility::Accessible;
-use eframe::egui::{self, Id, Response, Ui, Widget, emath::Numeric};
+use eframe::egui::{self, Id, Response, Ui, Widget};
 use std::ops::RangeInclusive;
 
-pub(super) struct Readout<'a, Number> {
-    pub value: &'a mut Number,
+/// The typed field beside a dial or a fader. It holds the value as it is shown — a percent from
+/// 0 to 100 where the control stores a fraction — and its caller writes it back.
+pub(super) struct Readout<'a> {
+    pub value: &'a mut f64,
+    pub integral: bool,
     pub range: RangeInclusive<f64>,
     pub id: Id,
     pub name: &'a str,
-    pub unit: &'a str,
+    pub suffix: &'a str,
     pub step: f64,
     pub width: f32,
 }
 
-impl<Number: Numeric + std::fmt::Display> Widget for Readout<'_, Number> {
+/// The digits a value of this step is shown with: two at least, and all of a fractional musical
+/// step such as an eighth beat.
+fn decimals(step: f64) -> usize {
+    let fewest = (-step.log10()).ceil().clamp(2.0, 6.0) as usize;
+    (fewest..=6)
+        .find(|precision| {
+            let scaled = step * 10_f64.powi(*precision as i32);
+            (scaled - scaled.round()).abs() < 1e-7
+        })
+        .unwrap_or(fewest)
+}
+
+/// "62", "0.25", "-3.5": a value as the field shows it while it is not being typed in, and as
+/// its control's value text says it.
+pub(super) fn number_text(value: f64, step: f64, integral: bool) -> String {
+    if integral {
+        return format!("{value:.0}");
+    }
+    let decimals = decimals(step);
+    let text = format!("{value:.decimals$}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    if text == "-0" { "0".to_owned() } else { text }
+}
+
+impl Widget for Readout<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let enabled = ui.is_enabled();
-        let original = self.value.to_f64();
-        let original_text_value = Number::from_f64(original)
-            .to_string()
-            .parse::<f64>()
-            .unwrap_or(original);
+        let original = *self.value;
         let minimum = *self.range.start();
         let maximum = *self.range.end();
+        let (integral, step) = (self.integral, self.step);
         let mut response = ui
-            .scope_builder(egui::UiBuilder::new().id(self.id), |ui| {
+            .scope_builder(egui::UiBuilder::new().scope_id(self.id), |ui| {
                 let field_id = ui.next_auto_id();
                 let last = ui.data_mut(|data| data.get_temp::<f64>(self.id.with("last-value")));
                 if last.is_some_and(|last| last != original) || !enabled {
@@ -33,15 +59,6 @@ impl<Number: Numeric + std::fmt::Display> Widget for Readout<'_, Number> {
                 ui.spacing_mut().interact_size.x = self.width - 4.0;
                 ui.spacing_mut().button_padding.x = 2.0;
                 let editing_context = ui.ctx().clone();
-                let mut decimals = (-self.step.log10()).ceil().clamp(2.0, 6.0) as usize;
-                // Fractional musical steps such as an eighth beat need all their digits.
-                for precision in decimals..=6 {
-                    let scaled = self.step * 10_f64.powi(precision as i32);
-                    if (scaled - scaled.round()).abs() < 1e-7 {
-                        decimals = precision;
-                        break;
-                    }
-                }
                 ui.add(
                     egui::DragValue::from_get_set(|new| {
                         if enabled
@@ -49,16 +66,12 @@ impl<Number: Numeric + std::fmt::Display> Widget for Readout<'_, Number> {
                             && value.is_finite()
                         {
                             let value = value.clamp(minimum, maximum);
-                            *self.value = Number::from_f64(if Number::INTEGRAL {
-                                value.round()
-                            } else {
-                                value
-                            });
+                            *self.value = if integral { value.round() } else { value };
                         }
-                        self.value.to_f64()
+                        *self.value
                     })
                     .range(self.range)
-                    .speed(self.step)
+                    .speed(step)
                     .clamp_existing_to_range(false)
                     .update_while_editing(false)
                     .custom_parser(move |text| {
@@ -68,52 +81,33 @@ impl<Number: Numeric + std::fmt::Display> Widget for Readout<'_, Number> {
                             .ok()
                             .filter(|value| {
                                 // Preserve untouched text, but let changed decimals reach clamp/round.
-                                value.is_finite() && *value != original_text_value
+                                value.is_finite() && *value != original
                             })
                     })
                     .custom_formatter(move |value, _| {
-                        if Number::INTEGRAL {
-                            format!("{value:.0}")
-                        } else if editing_context.memory(|memory| memory.has_focus(field_id)) {
-                            Number::from_f64(value).to_string()
+                        if !integral && editing_context.memory(|memory| memory.has_focus(field_id))
+                        {
+                            value.to_string()
                         } else {
-                            let text = format!("{value:.decimals$}")
-                                .trim_end_matches('0')
-                                .trim_end_matches('.')
-                                .to_owned();
-                            if text == "-0" { "0".to_owned() } else { text }
+                            number_text(value, step, integral)
                         }
                     })
-                    .suffix(if self.unit.is_empty() {
+                    .suffix(if self.suffix.is_empty() {
                         String::new()
                     } else {
-                        format!(" {}", self.unit)
+                        format!(" {}", self.suffix)
                     }),
                 )
-                .named(format!("{}, value", self.name))
+                .named(crate::speech::mixer::readout_name(self.name))
             })
             .inner;
-        ui.data_mut(|data| data.insert_temp(self.id.with("last-value"), self.value.to_f64()));
+        ui.data_mut(|data| data.insert_temp(self.id.with("last-value"), *self.value));
         if response.dragged() {
             super::dragging(ui, response.id, false);
         }
-        response.flags.set(
-            egui::response::Flags::CHANGED,
-            self.value.to_f64() != original,
-        );
+        response
+            .flags
+            .set(egui::response::Flags::CHANGED, *self.value != original);
         response
     }
-}
-
-/// An exact gain field sharing the dial's draft and ownership rules.
-pub fn gain_value(ui: &mut Ui, value: &mut f32, name: &str) -> Response {
-    ui.add(Readout {
-        value,
-        range: 0.0..=1.0,
-        id: super::parameter_id(ui, "gain-value"),
-        name,
-        unit: "",
-        step: 0.01,
-        width: 84.0,
-    })
 }

@@ -55,8 +55,9 @@ impl Roll {
         roll
     }
 
-    fn frame(&mut self, events: Vec<egui::Event>, modifiers: Modifiers) {
+    fn frame(&mut self, mut events: Vec<egui::Event>, modifiers: Modifiers) {
         self.time += 0.1;
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let Self {
             context,
             project,
@@ -64,11 +65,11 @@ impl Roll {
             announcer,
             time,
         } = self;
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            context,
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
                 time: Some(*time),
-                modifiers,
                 events,
                 ..Default::default()
             },

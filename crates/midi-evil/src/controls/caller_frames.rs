@@ -19,7 +19,8 @@ impl Frames {
         }
     }
     pub fn run(&mut self, events: Vec<Event>, mut body: impl FnMut(&mut Ui)) {
-        self.output = self.context.run_ui(
+        self.output = crate::headless_frame::run(
+            &self.context,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,

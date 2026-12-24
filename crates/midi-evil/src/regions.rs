@@ -41,7 +41,7 @@ impl Region {
     }
 
     fn group_id(self) -> egui::Id {
-        egui::Id::new("region").with(self.position())
+        egui::Id::unique("region").with(self.position())
     }
 }
 
@@ -79,7 +79,7 @@ impl Regions {
 // The map lives in egui's memory, beside the widgets it records, so a panel can be grouped
 // from inside the application's own methods without a second borrow of the application.
 fn with_regions<R>(context: &egui::Context, reader: impl FnOnce(&mut Regions) -> R) -> R {
-    context.data_mut(|data| reader(data.get_temp_mut_or_default(egui::Id::new("regions"))))
+    context.data_mut(|data| reader(data.get_temp_mut_or_default(egui::Id::unique("regions"))))
 }
 
 /// Runs a panel's contents inside its region's group and records the widgets they build.
@@ -261,7 +261,7 @@ mod tests {
 
     fn frame(context: &egui::Context, editor_has_roll: bool) -> Vec<egui::Id> {
         let mut ids = Vec::new();
-        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+        let _ = crate::headless_frame::run(context, egui::RawInput::default(), |ui| {
             group(ui, Region::Toolbar, |ui| {
                 ids.push(ui.button("Project").id);
             });

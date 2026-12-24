@@ -248,7 +248,7 @@ impl Announcer {
             self.announcements_made += 1;
             // A fresh node per announcement: adding a live node is what raises the event, and
             // an identical text on a node that stayed would raise nothing.
-            let node_id = egui::Id::new("announcement").with(self.announcements_made);
+            let node_id = egui::Id::unique("announcement").with(self.announcements_made);
             context.accesskit_node_builder(node_id, |node| {
                 node.set_role(accesskit::Role::Label);
                 node.set_value(text);
@@ -291,7 +291,7 @@ mod tests {
     use super::*;
 
     fn widget() -> egui::Id {
-        egui::Id::new("roll")
+        egui::Id::unique("roll")
     }
 
     #[test]
@@ -332,7 +332,7 @@ mod tests {
         let mut announcer = Announcer::default();
         let mut frame = |dragging: bool, name: &str| {
             let mut published = String::new();
-            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 ui.memory_mut(|memory| memory.request_focus(widget()));
                 if dragging {
                     announcer.drag_in_progress();
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn a_read_of_a_readout_that_is_not_the_focus_is_announced() {
         let mut announcer = Announcer::default();
-        let readout = egui::Id::new("readout");
+        let readout = egui::Id::unique("readout");
         announcer.on_demand_name(readout, false, "at 1".to_owned(), false);
         let name = announcer.on_demand_name(readout, false, "at 2".to_owned(), true);
         assert_eq!(name, "at 2");
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn a_readout_follows_its_state_unfocused_rests_focused_and_is_brought_up_to_date_on_a_read() {
         let mut announcer = Announcer::default();
-        let readout = egui::Id::new("readout");
+        let readout = egui::Id::unique("readout");
         let name = |announcer: &mut Announcer, focused, current: &str, read| {
             announcer.on_demand_name(readout, focused, current.to_owned(), read)
         };
@@ -469,11 +469,11 @@ mod tests {
     fn a_widget_arriving_at_focus_is_named_afresh_and_the_outcome_waits_for_that_name() {
         let context = egui::Context::default();
         let mut announcer = Announcer::default();
-        let roll = egui::Id::new("roll");
-        let song = egui::Id::new("song");
+        let roll = egui::Id::unique("roll");
+        let song = egui::Id::unique("song");
         let frame = |announcer: &mut Announcer, focus: egui::Id, names: &[(egui::Id, &str)]| {
             let mut heard = Vec::new();
-            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 ui.memory_mut(|memory| memory.request_focus(focus));
                 for (widget, name) in names {
                     heard.push(announcer.focused_name(*widget, (*name).to_owned()));
@@ -510,7 +510,7 @@ mod tests {
         announcer.focused_name(widget(), "before".into());
         announcer.announce("Added.");
         announcer.focused_name(widget(), "after".into());
-        let output = context.run_ui(egui::RawInput::default(), |ui| {
+        let output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
             announcer.end_frame(ui.ctx());
         });
         assert!(

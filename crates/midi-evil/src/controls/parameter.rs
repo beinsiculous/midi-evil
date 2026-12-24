@@ -1,0 +1,410 @@
+//! One parameter control, drawn with two faces: a dial and a fader. What a person does to it —
+//! its keys, its accessibility actions, its typed field, a pointer drag and a held key as one
+//! edit — and what it says of itself are written here once; `Knob` and `Fader` only choose the
+//! face.
+
+use super::readout::{Readout, number_text};
+use crate::key_help::ChordModifier;
+use crate::speech::mixer as speech;
+use eframe::egui::{
+    self, EventFilter, Id, Key, Modifiers, Rect, Response, Sense, Ui, WidgetInfo,
+    accesskit::{Action, ActionData},
+    emath::Numeric,
+    vec2,
+};
+use std::ops::RangeInclusive;
+
+/// What a parameter's number counts, which its value text says in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    None,
+    /// Stored as a fraction from 0 to 1; shown, typed and read from 0 to 100.
+    Percent,
+    Decibels,
+    Seconds,
+    Hertz,
+    Cents,
+    Octaves,
+    Beats,
+}
+
+impl Unit {
+    /// How many shown units one stored unit is.
+    fn scale(self) -> f64 {
+        if self == Self::Percent { 100.0 } else { 1.0 }
+    }
+}
+
+/// What a key does to a focused dial or fader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterKey {
+    StepUp,
+    StepDown,
+    TenStepsUp,
+    TenStepsDown,
+    Lowest,
+    Highest,
+}
+
+/// The keys a focused dial or fader takes, in the order the key help lists them: the one table
+/// the controls, the key dispatch and the help all read. An arrow held with Shift steps as the
+/// plain arrow does; every other modified key is not the control's.
+pub const PARAMETER_KEYS: [(ChordModifier, Key, ParameterKey); 12] = [
+    (ChordModifier::None, Key::ArrowUp, ParameterKey::StepUp),
+    (ChordModifier::None, Key::ArrowRight, ParameterKey::StepUp),
+    (ChordModifier::None, Key::ArrowDown, ParameterKey::StepDown),
+    (ChordModifier::None, Key::ArrowLeft, ParameterKey::StepDown),
+    (ChordModifier::Shift, Key::ArrowUp, ParameterKey::StepUp),
+    (ChordModifier::Shift, Key::ArrowRight, ParameterKey::StepUp),
+    (ChordModifier::Shift, Key::ArrowDown, ParameterKey::StepDown),
+    (ChordModifier::Shift, Key::ArrowLeft, ParameterKey::StepDown),
+    (ChordModifier::None, Key::PageUp, ParameterKey::TenStepsUp),
+    (
+        ChordModifier::None,
+        Key::PageDown,
+        ParameterKey::TenStepsDown,
+    ),
+    (ChordModifier::None, Key::Home, ParameterKey::Lowest),
+    (ChordModifier::None, Key::End, ParameterKey::Highest),
+];
+
+/// The parameter command a key pressed with these modifiers is, if any.
+pub fn parameter_key(key: Key, modifiers: Modifiers) -> Option<ParameterKey> {
+    let modifier = ChordModifier::of_editor_press(modifiers)?;
+    PARAMETER_KEYS
+        .iter()
+        .find(|(bound_modifier, bound_key, _)| *bound_modifier == modifier && *bound_key == key)
+        .map(|(_, _, command)| *command)
+}
+
+/// Which face a parameter is drawn with.
+#[derive(Clone, Copy)]
+pub(super) enum Face<'a> {
+    /// Turned by a drag up or to the right; `width` is the column it sits in.
+    Dial { caption: &'a str, width: f32 },
+    /// Moved by a vertical drag along its slot.
+    Fader,
+}
+
+const FADER_WIDTH: f32 = 56.0;
+const FADER_HEIGHT: f32 = 132.0;
+
+pub(super) struct Parameter<'a, Number> {
+    pub value: &'a mut Number,
+    pub range: RangeInclusive<Number>,
+    pub parameter: Id,
+    pub name: &'a str,
+    pub unit: Unit,
+    pub step: f64,
+    pub logarithmic: bool,
+}
+
+impl<'a, Number: Numeric> Parameter<'a, Number> {
+    pub fn new(
+        value: &'a mut Number,
+        range: RangeInclusive<Number>,
+        parameter: impl std::hash::Hash + std::fmt::Debug,
+        name: &'a str,
+    ) -> Self {
+        Self {
+            value,
+            range,
+            parameter: Id::unique(parameter),
+            name,
+            unit: Unit::None,
+            step: if Number::INTEGRAL { 1.0 } else { 0.01 },
+            logarithmic: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    value: f64,
+    delta: egui::Vec2,
+}
+
+/// A stored value as it is shown, read through its own shortest text so a single-precision
+/// fraction such as 0.62 shows as 62, not 62.0000004.
+fn shown<Number: Numeric + std::fmt::Display>(value: &Number, scale: f64) -> f64 {
+    let exact = value.to_string().parse::<f64>().unwrap_or(value.to_f64());
+    let scaled = exact * scale;
+    format!("{scaled:.9}").parse::<f64>().unwrap_or(scaled)
+}
+
+impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
+    pub(super) fn show(self, ui: &mut Ui, face: Face<'_>) -> Response {
+        let id = super::parameter_id(ui, self.parameter);
+        let scale = self.unit.scale();
+        let minimum = self.range.start().to_f64();
+        let maximum = self.range.end().to_f64();
+        let original = self.value.to_f64();
+        let logarithmic = self.logarithmic && minimum > 0.0;
+        let fraction = |value: f64| {
+            let value = value.clamp(minimum, maximum);
+            if logarithmic {
+                (value / minimum).ln() / (maximum / minimum).ln()
+            } else {
+                (value - minimum) / (maximum - minimum)
+            }
+        };
+        let (width, height, control) = match face {
+            Face::Dial { width, .. } if width < 60.0 => (width, 85.0, vec2(width, 54.0)),
+            Face::Dial { width, .. } => (width, 107.0, vec2(width, 76.0)),
+            Face::Fader => (FADER_WIDTH, FADER_HEIGHT + 26.0, vec2(28.0, FADER_HEIGHT)),
+        };
+        let enabled = ui.is_enabled();
+        // Steps start from the value as it reads, so a hundred of them end where counting by
+        // hand would and not a rounding away from it.
+        let as_read = shown(&*self.value, 1.0);
+        let mut candidate = as_read;
+        let inner = ui.allocate_ui_with_layout(
+            vec2(width, height),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let (_, space) = ui.allocate_space(vec2(width, control.y));
+                let rect = Rect::from_center_size(space.center(), control);
+                let mut response = ui.interact(rect, id, Sense::click_and_drag());
+                crate::custom_editors::register_parameter(ui.ctx(), id);
+                // A fader's rail answers the press itself, before it is known for a click or a drag.
+                let rail_pressed = matches!(face, Face::Fader)
+                    && response.is_pointer_button_down_on()
+                    && ui.input(|input| input.pointer.primary_pressed());
+                if response.clicked() || response.drag_started() || rail_pressed {
+                    response.request_focus();
+                }
+                if enabled {
+                    if response.has_focus() {
+                        ui.memory_mut(|memory| {
+                            memory.set_focus_lock_filter(
+                                id,
+                                EventFilter {
+                                    horizontal_arrows: true,
+                                    vertical_arrows: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
+                        candidate = keyed(ui, candidate, minimum, maximum, self.step);
+                        hold_if_a_key_is_down(ui, id, |key| parameter_key(key, Modifiers::NONE));
+                    }
+                    ui.input(|input| {
+                        candidate += (input.num_accesskit_action_requests(id, Action::Increment)
+                            as f64
+                            - input.num_accesskit_action_requests(id, Action::Decrement) as f64)
+                            * self.step;
+                        for request in input.accesskit_action_requests(id, Action::SetValue) {
+                            if let Some(ActionData::NumericValue(value)) = request.data
+                                && value.is_finite()
+                            {
+                                candidate = value / scale;
+                            }
+                        }
+                    });
+                    if matches!(face, Face::Fader)
+                        && (response.is_pointer_button_down_on()
+                            || response.clicked()
+                            || response.drag_stopped())
+                    {
+                        // From the press to the release is one edit, a pause before the first
+                        // move included. The focus the press asks for arrives a frame later.
+                        super::dragging(ui, id, !rail_pressed);
+                    }
+                    if matches!(face, Face::Fader)
+                        && (rail_pressed
+                            || response.clicked()
+                            || response.dragged()
+                            || response.drag_stopped())
+                        && let Some(pointer) = response.interact_pointer_pos()
+                    {
+                        // A fader sets the level where its rail is pressed, and follows the
+                        // pointer along the rail while dragged, as the slider it replaced did:
+                        // the frame that lets go may hold the pointer's last move.
+                        let along = super::paint::fader_fraction_at(response.rect, pointer.y);
+                        candidate = if logarithmic {
+                            minimum * (maximum / minimum).powf(along)
+                        } else {
+                            minimum + along * (maximum - minimum)
+                        };
+                    } else if response.dragged() {
+                        super::dragging(ui, id, true);
+                        let mut drag =
+                            ui.data_mut(|data| data.get_temp::<Drag>(id))
+                                .unwrap_or(Drag {
+                                    value: original,
+                                    delta: egui::Vec2::ZERO,
+                                });
+                        let total = response.total_drag_delta().unwrap_or_default();
+                        let movement = total - drag.delta;
+                        let fine = ui.input(|input| input.modifiers.shift);
+                        // A dial turns by a drag up or to the right, two hundred points end to
+                        // end.
+                        let distance = f64::from(movement.x - movement.y);
+                        if distance != 0.0 {
+                            if fine {
+                                drag.value += distance * self.step * 0.1;
+                            } else if logarithmic {
+                                drag.value = (drag.value.max(minimum).ln()
+                                    + distance / 200.0 * (maximum / minimum).ln())
+                                .exp();
+                            } else {
+                                drag.value += distance * (maximum - minimum) / 200.0;
+                            }
+                            drag.value = drag.value.clamp(minimum, maximum);
+                            candidate = drag.value;
+                        }
+                        drag.delta = total;
+                        ui.data_mut(|data| data.insert_temp(id, drag));
+                    } else {
+                        ui.data_mut(|data| data.remove::<Drag>(id));
+                    }
+                }
+                if candidate != as_read && candidate.is_finite() && enabled {
+                    candidate = candidate.clamp(minimum, maximum);
+                    if Number::INTEGRAL {
+                        candidate = candidate.round();
+                    }
+                    *self.value = Number::from_f64(candidate);
+                }
+                if self.value.to_f64() != original {
+                    response.mark_changed();
+                }
+                match face {
+                    Face::Dial { caption, .. } => {
+                        super::paint::dial(ui, &response, fraction(self.value.to_f64()), caption)
+                    }
+                    Face::Fader => {
+                        super::paint::fader(ui, &response, fraction(self.value.to_f64()))
+                    }
+                }
+                let mut typed = shown(self.value, scale);
+                let before_typing = typed;
+                let readout = ui.add(Readout {
+                    value: &mut typed,
+                    integral: Number::INTEGRAL,
+                    range: minimum * scale..=maximum * scale,
+                    id: id.with("readout"),
+                    name: self.name,
+                    suffix: speech::unit_symbol(self.unit),
+                    step: self.step * scale,
+                    width,
+                });
+                crate::custom_editors::register_parameter(ui.ctx(), readout.id);
+                if readout.has_focus() {
+                    // The field's own arrows step it; held, they are one edit as the control's are.
+                    hold_if_a_key_is_down(ui, readout.id, |key| {
+                        matches!(key, Key::ArrowUp | Key::ArrowDown).then_some(ParameterKey::StepUp)
+                    });
+                }
+                if typed != before_typing {
+                    *self.value = Number::from_f64(typed / scale);
+                }
+                self.describe(ui, id, &response, enabled, scale);
+                // Given here, or egui would describe both with the hover text: the name again,
+                // and how a pointer moves them, at every step. The browser says the unit with
+                // the value.
+                let description = if crate::platform::of(ui.ctx()).says_values_in_words() {
+                    String::new()
+                } else {
+                    speech::counted_in(self.unit)
+                };
+                for control in [id, readout.id] {
+                    ui.ctx().accesskit_node_builder(control, |node| {
+                        node.set_description(description.as_str());
+                    });
+                }
+                let mut response = if readout.has_focus() || readout.lost_focus() {
+                    readout.union(response)
+                } else {
+                    response.union(readout)
+                };
+                // Text changes in an uncommitted native draft are not model edits.
+                response.flags.set(
+                    egui::response::Flags::CHANGED,
+                    self.value.to_f64() != original,
+                );
+                response
+            },
+        );
+        inner.inner.on_hover_text(match face {
+            Face::Dial { .. } => speech::dial_hint(self.name),
+            Face::Fader => speech::fader_hint(self.name),
+        })
+    }
+
+    /// The control as assistive technology is given it: a slider in its shown units, whose
+    /// value text says the unit — "62 percent" — and whose name never does.
+    fn describe(&self, ui: &Ui, id: Id, response: &Response, enabled: bool, scale: f64) {
+        let minimum = self.range.start().to_f64();
+        let maximum = self.range.end().to_f64();
+        let value = self.value.to_f64();
+        let number = shown(&*self.value, scale);
+        response.widget_info(|| WidgetInfo::slider(enabled, number, self.name));
+        let words = speech::parameter_value(
+            &number_text(number, self.step * scale, Number::INTEGRAL),
+            self.unit,
+        );
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_numeric_value(number);
+            node.set_min_numeric_value(minimum * scale);
+            node.set_max_numeric_value(maximum * scale);
+            node.set_numeric_value_step(self.step * scale);
+            node.set_value(words);
+            if enabled {
+                node.add_action(Action::SetValue);
+                if value < maximum {
+                    node.add_action(Action::Increment);
+                }
+                if value > minimum {
+                    node.add_action(Action::Decrement);
+                }
+            }
+        });
+    }
+}
+
+/// The value after this frame's parameter keys, pressed or repeated, in the order they came.
+fn keyed(ui: &Ui, mut value: f64, minimum: f64, maximum: f64, step: f64) -> f64 {
+    ui.input(|input| {
+        for event in &input.events {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            match parameter_key(*key, *modifiers) {
+                Some(ParameterKey::StepUp) => value += step,
+                Some(ParameterKey::StepDown) => value -= step,
+                Some(ParameterKey::TenStepsUp) => value += step * 10.0,
+                Some(ParameterKey::TenStepsDown) => value -= step * 10.0,
+                Some(ParameterKey::Lowest) => value = minimum,
+                Some(ParameterKey::Highest) => value = maximum,
+                // A saved value may lie outside what the control edits: only its own keys move it.
+                None => continue,
+            }
+            // Each key ends in range, so several in one frame end where they would one at a time.
+            value = value.clamp(minimum, maximum);
+        }
+    });
+    value
+}
+
+/// Marks the focused control as held while one of its keys is down: what that key does, from
+/// its press to its release, is one edit.
+fn hold_if_a_key_is_down(ui: &Ui, id: Id, command: impl Fn(Key) -> Option<ParameterKey>) {
+    let held = ui.input(|input| {
+        PARAMETER_KEYS
+            .iter()
+            .map(|(_, key, _)| *key)
+            .find(|key| input.key_down(*key) && command(*key).is_some())
+    });
+    if let Some(key) = held {
+        super::holding(ui, id, key);
+    }
+}

@@ -20,9 +20,9 @@ judged by Playwright's computation.
   that says the reason again when activated; with the row that hears the reason.
 - **X** — absent from the browser: not drawn, so neither a Tab stop nor in the frame's tree, with
   its absence row and the batch that brings it back by removing its line from the platform's
-  list. Its absence rows are *absence-walk* (no stop of the Song and Notes views, a menu or a
+  list. Its absence rows are *absence-walk* (no stop of the Song, Notes and Mixer views, a menu or a
   window is a removed thing; its negative control, the gate's bundle with `?shows=desktop`, must
-  reach the Mixer's tab and fail), *absence-no-way-in* and *no-window-moves*, and the crate's
+  reach the Synth view's tab and fail), *absence-no-way-in* and *no-window-moves*, and the crate's
   `the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all`.
 - **S** — a named standard control; activating it changes nothing a listener must be told beyond
   the control's own name, role, state and value, which the bridge writes (*states*,
@@ -32,8 +32,9 @@ judged by Playwright's computation.
 The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
-Mixer, Synth, Keyboard and Pads views come back each with a batch and a gate of its own, none of
-them planned yet (D12); the Automation panel came back with A-2 and the gate's lanes group. The stops only a pointer can drag are not brought
+Synth, Keyboard and Pads views come back each with a batch and a gate of its own (D12); the
+Automation panel came back with A-2 and the gate's lanes group, and the Mixer with the gate's
+mixer group, but for its live level meters, which the page's audio does not measure yet. The stops only a pointer can drag are not brought
 back to the browser: a window there does not move and the side panel does not resize.
 
 ## Toolbar, first row
@@ -67,8 +68,8 @@ back to the browser: a window there does not move and the side panel does not re
 |---|---|---|---|
 | SONG | S | S | its selected state — *r12-every-stop-named* |
 | PIANO ROLL | S | S | the same |
-| MIXER | H | X (its own batch) | *absence-walk*, and its negative control reaches it with `?shows=desktop` |
-| SYNTH | H | X (its own batch) | *absence-walk* |
+| MIXER | H | S | every row of *web-app-mixer-rows.mjs* opens the view with it |
+| SYNTH | H | X (its own batch) | *absence-walk*, and its negative control reaches it with `?shows=desktop` |
 | KEYBOARD | H | X (its own batch) | *absence-walk* |
 | PADS | H | X (its own batch) | *absence-walk* |
 | Export | S | X (W4, W5b) | *absence-walk* |
@@ -133,7 +134,7 @@ back to the browser: a window there does not move and the side panel does not re
 | Browse sounds… | A | B | the same command as the sound bar's Sound button — *track-panel* |
 | Open Evil Synth / Open Pads | H | X (their own batches) | *absence-walk* |
 | Samples, Modulation | H | X (with Synth) | *absence-walk* |
-| Mixer & FX | H | X (with the Mixer) | *absence-walk* |
+| Mixer & FX | H | S | *absence-walk* reaches it; `the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all` |
 | Automation | H | B | "The Automation panel is shown, below the piano roll.", the focus staying on the button — every row of *web-app-lane-rows.mjs* and *r4-roll-beside-a-lane* press it |
 | Gain, Pan | S | S | *r12-every-stop-named* |
 | Mute track | A | B | "Clean muted." and "unmuted." — *track-panel* |
@@ -141,6 +142,30 @@ back to the browser: a window there does not move and the side panel does not re
 | Bend range in semitones | S | S | |
 | Selected track settings, vertical scroll bar | S | S | |
 | Side panel width, dragged with a pointer | **F** | X (not in the browser) | the panel does not resize, so the handle is no stop — *no-window-moves*, `in_the_browser_no_window_moves_and_the_side_panel_does_not_resize` |
+
+## The Mixer view
+
+Not in W-A1's list, which left the view out. A track that shares its name with another, or is named
+as the view names something of its own, has its channel's number in every name below.
+
+| control | browser | evidence |
+|---|---|---|
+| Lead, channel 1, show inserts | B | "Lead, channel 1 of 3. 3 inserts."; F6's and the region chord's stop in the view — *mixer-fader-keys*, *mixer-mute-and-channels* |
+| Lead pan, Lead send A, Lead send B, and each one's typed value | S | the shared dial — *mixer-walk*, *mixer-fader-keys* |
+| Lead gain, and its typed value | S | "62 percent", each key's value written once, a held key once at rest — *mixer-fader-keys*, *mixer-held-fader-is-one-edit*, *mixer-typed-percent* |
+| Lead mute | B | "Lead muted." — *mixer-mute-and-channels* |
+| Lead levels, Output levels | B | "Nothing played yet.", then the last render's peak and clipping, read again by Enter — *mixer-levels* |
+| Sample rate | B | "Sample rate 96000 hertz." — *mixer-lists* |
+| Master gain, and its typed value | S | *mixer-walk* |
+| Insert 1, Delay, shown | S | its name says whether it is shown or hidden — *mixer-walk* |
+| Move insert 1, Delay, earlier / later | B | "Delay is now insert 3 of 3."; at an end unavailable, "Already the first insert.", still a stop — *mixer-inserts* |
+| Remove insert 1, Delay | B | "Removed insert 1, Delay. No inserts left." — *mixer-inserts* |
+| Insert 1, Delay, wet mix and an effect's other controls | S | each named by its insert or its send — *mixer-walk*, *mixer-lists* |
+| Add insert | B | "Added Reverb as insert 4 of 4."; with four, unavailable, "All four insert slots are in use." — *mixer-inserts* |
+| Send A, no effect, shown | S | as an insert's — *mixer-walk* |
+| Send A effect | B | "Send A effect: Reverb." — *mixer-lists* |
+| Send A return, and its typed value | S | *mixer-walk* |
+| Mixer and Mixer channels, scroll bars | S | *mixer-walk* |
 
 ## The Song view
 

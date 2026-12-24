@@ -31,15 +31,15 @@ async function pressTheButton(probe, chord, name, said) {
 }
 
 // A list the lane's controls open, reached by Shift+Tab from the lane and opened with Enter: the
-// first Tab into it is the list itself, by its name; then the item, chosen with Enter, which
+// first Tab into it is one of its items; then the item wanted, chosen with Enter, which
 // closes the list and gives the focus back to its combo box.
-async function chooseFromTheList(probe, list, menu, item) {
+async function chooseFromTheList(probe, list, item) {
   await probe.pressUntil("Shift+Tab", `${list}, combo box`, 12);
   const opened = await probe.press("Enter", `Enter on ${list}`);
   probe.check(plain(opened.current).includes("menu open"), `${list} does not say it is open: ${opened.current}`);
   const entered = await probe.press("Tab", `Tab into the open ${list}`);
-  probe.check(plain(entered.current).startsWith(`${menu}, menu`), `the first stop in the open ${list} is ${JSON.stringify(entered.current)}, not the ${menu} menu`);
-  await probe.pressUntil("Tab", `${item}, toggle button`, 20);
+  probe.check(plain(entered.current).includes(", toggle button"), `the first stop in the open ${list} is ${JSON.stringify(entered.current)}, not one of its items`);
+  if (!plain(entered.current).startsWith(`${item}, toggle button`)) await probe.pressUntil("Tab", `${item}, toggle button`, 20);
   const chosen = await probe.press("Enter", `Enter on ${item}`);
   probe.check(plain(chosen.current).startsWith(`${list}, combo box, ${item}`), `after choosing ${item} the current element says ${chosen.current}, not the closed ${list}`);
   await probe.expectFocus(`${list}, combo box, ${item}`);
@@ -109,7 +109,7 @@ export const LANE_ROWS = {
     fixture: "lanes",
     async run(probe) {
       await intoTheLane(probe, "Lanes", "3 points");
-      await chooseFromTheList(probe, "Automation lane kind", "Lane kinds", "Mixer (native)");
+      await chooseFromTheList(probe, "Automation lane kind", "Mixer (native)");
       await probe.pressUntil("Alt+PageDown", `${CHANNEL_GAIN}, 1 point`);
       await step(probe, "ArrowRight", `${CHANNEL_GAIN}, point 1 of 1, bar 1 beat 1, value 0.5`);
       await step(probe, "ArrowUp", `${CHANNEL_GAIN}, point 1 of 1, bar 1 beat 1, value 0.51`, ["value 0.51"]);

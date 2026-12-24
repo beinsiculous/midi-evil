@@ -315,7 +315,7 @@ impl Panel {
     ) -> Option<String> {
         let mut announcement = None;
         let size = context.content_rect().size();
-        let modal = egui::Modal::new(egui::Id::new("development-chat")).show(context, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("development-chat")).show(context, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 540.0));
             ui.heading("Harness");
             let now = ui.input(|input| input.time);

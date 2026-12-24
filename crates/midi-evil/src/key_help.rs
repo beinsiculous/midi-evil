@@ -281,10 +281,18 @@ pub enum Surface {
     Song,
     Roll,
     Lane,
+    /// Every dial and fader: one table, the same in every view.
+    Parameters,
 }
 
 impl Surface {
-    pub const ALL: [Self; 4] = [Self::Application, Self::Song, Self::Roll, Self::Lane];
+    pub const ALL: [Self; 5] = [
+        Self::Application,
+        Self::Song,
+        Self::Roll,
+        Self::Lane,
+        Self::Parameters,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -292,6 +300,7 @@ impl Surface {
             Self::Song => "Song (the arranger)",
             Self::Roll => "Piano roll",
             Self::Lane => "Automation lane",
+            Self::Parameters => "Dials and faders",
         }
     }
 
@@ -358,6 +367,14 @@ impl Surface {
                     }
                 })
                 .collect(),
+            Self::Parameters => crate::controls::PARAMETER_KEYS
+                .into_iter()
+                .map(|(modifier, key, command)| KeyNote {
+                    modifier,
+                    key,
+                    action: speech::mixer::parameter_key_action(command),
+                })
+                .collect(),
         }
     }
 }
@@ -381,7 +398,7 @@ pub fn editor_description(surface: Surface, command_key: &str, platform: Platfor
         match surface {
             Surface::Song => "arranger",
             Surface::Lane => "lane",
-            Surface::Roll | Surface::Application => "roll",
+            Surface::Roll | Surface::Application | Surface::Parameters => "roll",
         }
     )
 }
