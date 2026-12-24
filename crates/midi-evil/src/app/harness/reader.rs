@@ -22,7 +22,7 @@ fn render_answer(ui: &mut Ui, parts: Vec<Block<'_>>) {
             }
             Block::Code { language, text } => {
                 egui::Frame::group(ui.style())
-                    .fill(ui.visuals().code_bg_color)
+                    .fill(ui.visuals().code.bg_color)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         let title = if language.is_empty() {
