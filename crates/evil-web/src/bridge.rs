@@ -157,20 +157,21 @@ impl Bridge {
         self.text_entry_name = name.map(str::to_owned);
     }
 
-    /// Takes over eframe's text entry, a nameless `<input>` it appends to the end of `<body>`
-    /// with `autofocus`. Left as eframe made it, the page opens with focus in the editor, Tab
-    /// past the end of the page lands back in it, and while a field is edited the page's focus
-    /// sits on an element with no name. Adopted, it is out of the Tab order, described by the
-    /// current element, hidden from the tree until a field is edited, and it refuses any focus
-    /// that arrives while it is hidden — the load-time autofocus, which removing the attribute
-    /// does not withdraw, among them.
-    pub fn adopt_text_entry(&mut self, document: &web_sys::Document) -> Result<(), JsValue> {
-        let entry = document
-            .query_selector("body > input[autocapitalize=off]")?
+    /// Takes over eframe's text entry, a nameless `<input>` it puts after the canvas. Left as
+    /// eframe made it, Tab past the canvas lands in it, and while a field is edited the page's
+    /// focus sits on an element with no name. Adopted, it is out of the Tab order, described by
+    /// the current element, hidden from the tree until a field is edited, and it refuses any
+    /// focus that arrives while it is hidden. The focus eframe gives it as it makes it is
+    /// refused before this, by `keeping_the_pages_focus`.
+    pub fn adopt_text_entry(&mut self) -> Result<(), JsValue> {
+        let entry = self
+            .canvas
+            .parent_element()
+            .ok_or("the canvas is not in the page")?
+            .query_selector(":scope > input[autocapitalize=off]")?
             .ok_or("eframe's text entry is not in the page")?
             .dyn_into::<web_sys::HtmlElement>()?;
         entry.set_id(TEXT_ENTRY_ID);
-        entry.remove_attribute("autofocus")?;
         entry.set_attribute("tabindex", "-1")?;
         entry.set_attribute("aria-describedby", CURRENT_ID)?;
         entry.set_attribute("aria-hidden", "true")?;

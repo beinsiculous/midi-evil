@@ -480,19 +480,20 @@ run_with tempo "R-21: with the readout focused, change the tempo and read; a new
     --key ctrl+s --key ctrl+n --expect-same-name \
     --key Enter --expect "Transport, stopped, tempo 120 beats per minute" --expect-region Toolbar
 
-run "R-22: a disabled button says why, and says nothing once enabled (toolbar, side panel, Notes view)" \
+run "R-22: a disabled button says why, and no longer says it once enabled (toolbar, side panel, Notes view)" \
     --expect-node-description "Undo|Nothing to undo." \
     --expect-node-description "Redo|Nothing to redo." \
     --press "PIANO ROLL" --expect-node-description "Earlier|Select a note first." \
     --expect-node-description "Delete|Select a note first." \
     "${reach_roll[@]}" --key Right --expect "Piano roll, C 5" \
-    --expect-node-description "Earlier|" --expect-node-description "Delete|" \
-    --key ctrl+Right --expect-node-description "Undo|" \
+    --expect-node-description "Earlier|!Select a note first." \
+    --expect-node-description "Delete|!Select a note first." \
+    --key ctrl+Right --expect-node-description "Undo|!Nothing to undo." \
     --press "Record" --expect-node-description "Add a synth track|Not while recording." \
     --expect-node-description "Track actions|Not while recording." \
     --expect-node-description "Next sound|Not while recording." \
-    --press "Stop take" --expect-node-description "Add a synth track|" \
-    --expect-node-description "Next sound|"
+    --press "Stop take" --expect-node-description "Add a synth track|!Not while recording." \
+    --expect-node-description "Next sound|!Not while recording."
 
 run "R-22 on the Song view: a selected part's buttons while recording and after" \
     --press "+ Pattern part" --expect-node-description "Delete part|" \

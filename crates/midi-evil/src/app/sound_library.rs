@@ -44,7 +44,7 @@ impl StudioApp {
         let behind_the_question = self.question_holds_the_application();
         egui::Window::new(format!("Sound library / {}", current.kind.label()))
             .enabled(!behind_the_question)
-            .id(egui::Id::new("sound-library"))
+            .id(egui::Id::unique("sound-library"))
             .movable(crate::platform::shows(context, crate::platform::Shown::MovingWindows))
             .open(&mut open)
             .default_width(540.0)
@@ -119,7 +119,7 @@ impl StudioApp {
             });
         crate::accessibility::name_window_title_bar(
             context,
-            egui::Id::new("sound-library"),
+            egui::Id::unique("sound-library"),
             "Sound library",
         );
         self.sounds.open = open;

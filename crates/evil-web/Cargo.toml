@@ -29,7 +29,7 @@ evil-beats = { path = "../evil-beats" }
 evil-project = { path = "../evil-project" }
 evil-render = { path = "../evil-render" }
 evil-render-worker = { path = "../evil-render-worker", default-features = false }
-eframe = { version = "0.35.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "x11", "wayland"] }
 log = "0.4.34"
 # The gate's alone: its draft route compares a draft with the desktop's, value for value. The
 # workstation already builds it in, so the gate's bundle carries nothing more for it.

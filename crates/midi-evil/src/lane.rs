@@ -235,7 +235,7 @@ pub fn show(
         .auto_shrink([false, false])
         .max_height(LANE_HEIGHT + 16.0)
         .show(ui, |ui| {
-            let id = egui::Id::new(scroll_salt).with("canvas");
+            let id = egui::Id::unique(scroll_salt).with("canvas");
             canvas(
                 ui,
                 id,

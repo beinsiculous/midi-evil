@@ -192,7 +192,7 @@ fn canvas(
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let response = ui.interact(
         rect,
-        egui::Id::new("arranger"),
+        egui::Id::unique("arranger"),
         egui::Sense::click_and_drag(),
     );
     let painter = ui.painter_at(rect);

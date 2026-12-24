@@ -15,7 +15,7 @@ use crate::speech::recovery as said;
 const WINDOW_TITLE: &str = "Recover rhythm from WAV";
 
 fn window_id() -> egui::Id {
-    egui::Id::new("recover-rhythm")
+    egui::Id::unique("recover-rhythm")
 }
 
 /// What the window shows where files are kept elsewhere: the recording's name, whether its draft

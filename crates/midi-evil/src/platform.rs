@@ -684,11 +684,11 @@ fn last_sounding_tick(facts: &SongFacts, track: &Track, end_tick: u64) -> Option
 }
 
 fn memory_id() -> egui::Id {
-    egui::Id::new("platform")
+    egui::Id::unique("platform")
 }
 
 fn shown_memory_id() -> egui::Id {
-    egui::Id::new("platform-shown")
+    egui::Id::unique("platform-shown")
 }
 
 /// Records which build this is, for every later frame of this context.

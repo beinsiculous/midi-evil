@@ -226,7 +226,7 @@ fn insert_editor(
         let inserts = &mut project.instruments[instrument_index].inserts;
         let mut remove = None;
         let mut swap = None;
-        let last_slot_filled_id = egui::Id::new("last-insert-slot-filled");
+        let last_slot_filled_id = egui::Id::unique("last-insert-slot-filled");
         let last_slot_filled = ui
             .data_mut(|data| data.remove_temp::<bool>(last_slot_filled_id))
             .unwrap_or(false);

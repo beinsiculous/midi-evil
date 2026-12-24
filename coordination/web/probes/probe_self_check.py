@@ -19,6 +19,7 @@ from probe_support import (
 
 from probe_expectations import (
     FOCUSED_CHANGE_TYPES,
+    description_meets,
     is_focused_change,
     is_listened,
     quiet_window_holds,
@@ -35,6 +36,16 @@ def main():
         failures.append("a focused description change is not counted")
     if is_focused_change(description, focused=False):
         failures.append("a description change without focus is counted")
+    for described, wanted, holds in (
+        ("Not while recording.", "Not while recording.", True),
+        ("Add synth track", "Not while recording.", False),
+        ("Not while recording.", "!Not while recording.", False),
+        ("Add synth track", "!Not while recording.", True),
+        ("Add synth track", "", False),
+        ("", "", True),
+    ):
+        if description_meets(described, wanted)[0] != holds:
+            failures.append(f"a description {described!r} answers {wanted!r} wrongly")
     name = "Transport, playing"
     if quiet_window_holds(name, name, [f"{description} 'help'"], []):
         failures.append("a focused description change passes a quiet window")

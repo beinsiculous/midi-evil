@@ -2310,7 +2310,8 @@ mod tests {
             };
 
         // Opening the Performance tab keeps legacy `performance: None`.
-        let mut output = context.run_ui(
+        let mut output = crate::headless_frame::run(
+            &context,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -2328,7 +2329,8 @@ mod tests {
         while lab.patch.effective_performance_routes().len() < PERFORMANCE_ROUTE_LIMIT {
             let mut events = Vec::new();
             click_button(&mut events, &output, "Add route");
-            output = context.run_ui(
+            output = crate::headless_frame::run(
+                &context,
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,

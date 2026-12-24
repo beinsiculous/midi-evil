@@ -312,6 +312,8 @@ fn the_arranger_describes_every_chord_of_its_table_and_the_help_window_lists_eac
         assert!(description.contains(chord), "{chord:?} in {description:?}");
     }
     harness.app.show_key_help = true;
+    // egui measures a new window for one frame before its contents are there.
+    harness.run(vec![]);
     harness.run(vec![]);
     let (_, notes) = harness.node("Keyboard notes, one chord a line");
     let text = notes.value().unwrap_or_default().to_owned();

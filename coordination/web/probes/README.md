@@ -129,6 +129,8 @@ Steps, run in command-line order:
   scroll bar has no name, and lists them. `--expect-node-description "NAME|TEXT"` fails unless
   the one node named NAME has a description containing TEXT, or, with TEXT empty, has none —
   which is how a disabled button's reason is checked, since its disabled state is not exposed.
+  `"NAME|!TEXT"` fails while the description contains TEXT, which is how the reason is checked
+  once the button is enabled: it then has its tooltip for a description, not none.
   Like `--expect`, it waits up to three seconds for what it expects to arrive.
   `--expect-event TYPE` fails unless an event of exactly TYPE arrived during the last step or
   since. `--pause` and `--expect-quiet` set aside, printed apart, whatever arrived before they

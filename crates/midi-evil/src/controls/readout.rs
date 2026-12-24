@@ -23,7 +23,7 @@ impl<Number: Numeric + std::fmt::Display> Widget for Readout<'_, Number> {
         let minimum = *self.range.start();
         let maximum = *self.range.end();
         let mut response = ui
-            .scope_builder(egui::UiBuilder::new().id(self.id), |ui| {
+            .scope_builder(egui::UiBuilder::new().scope_id(self.id), |ui| {
                 let field_id = ui.next_auto_id();
                 let last = ui.data_mut(|data| data.get_temp::<f64>(self.id.with("last-value")));
                 if last.is_some_and(|last| last != original) || !enabled {

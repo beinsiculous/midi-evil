@@ -27,7 +27,7 @@ struct PointerDrag {
 }
 
 fn state_id() -> Id {
-    Id::new("hardware-control-state")
+    Id::unique("hardware-control-state")
 }
 
 /// Starts a pass with document-scoped owners and no inherited edit notification.
@@ -51,7 +51,7 @@ pub fn owner<R>(
         let previous = state.owner;
         state.owner = Some(
             previous
-                .unwrap_or(Id::new(("hardware", state.document)))
+                .unwrap_or(Id::unique(("hardware", state.document)))
                 .with(owner),
         );
         previous
@@ -67,7 +67,7 @@ fn parameter_id(ui: &Ui, parameter: impl std::hash::Hash + std::fmt::Debug) -> I
         let state = data.get_temp_mut_or_default::<FrameState>(state_id());
         state
             .owner
-            .unwrap_or(Id::new(("hardware", state.document)))
+            .unwrap_or(Id::unique(("hardware", state.document)))
             .with(parameter)
     })
 }

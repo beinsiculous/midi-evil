@@ -832,7 +832,7 @@ mod tests {
         let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         window.minimized = Some(true);
         window.occluded = Some(false);
-        let _ = harness.context.run_ui(input, |_| {});
+        let _ = crate::headless_frame::run(&harness.context, input, |_| {});
         let refused = ask(&mut harness, r#"{"command":"play"}"#);
         assert_eq!(refused["outcome"], "refused");
         assert!(refused["reason"].as_str().unwrap().contains("hidden"));

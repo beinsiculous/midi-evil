@@ -41,15 +41,16 @@ impl ListHarness {
             ..Default::default()
         };
         let context = self.context.clone();
-        self.output = context.run_ui(input, |ui| match self.window_open.take() {
-            Some(mut open) => {
-                egui::Window::new("Window")
-                    .open(&mut open)
-                    .show(ui.ctx(), |ui| self.draw(ui));
-                self.window_open = Some(open);
-            }
-            None => self.draw(ui),
-        });
+        self.output =
+            crate::headless_frame::run(&context, input, |ui| match self.window_open.take() {
+                Some(mut open) => {
+                    egui::Window::new("Window")
+                        .open(&mut open)
+                        .show(ui.ctx(), |ui| self.draw(ui));
+                    self.window_open = Some(open);
+                }
+                None => self.draw(ui),
+            });
     }
 
     fn draw(&mut self, ui: &mut Ui) {
@@ -169,6 +170,8 @@ fn an_item_chosen_by_an_assistive_technologys_press_closes_the_list_and_focuses_
     let mut harness = ListHarness::new(true, None);
     harness.press(harness.combo.accesskit_id(), accesskit::Action::Click);
     assert!(harness.open(), "the press opens the list");
+    // egui measures a new list for one frame before its items are there to be pressed.
+    harness.run(vec![]);
     harness.press(harness.node("Second").0, accesskit::Action::Click);
     assert_eq!(harness.chosen, 1);
     assert!(!harness.open(), "the list stayed open after the choice");
@@ -229,6 +232,8 @@ fn a_choice_in_a_list_inside_a_window_closes_the_list_and_not_the_window() {
     let mut harness = ListHarness::new(true, Some(true));
     harness.press(harness.combo.accesskit_id(), accesskit::Action::Click);
     assert!(harness.open());
+    // egui measures a new list for one frame before its items are there to be pressed.
+    harness.run(vec![]);
     harness.press(harness.node("Third").0, accesskit::Action::Click);
     assert_eq!(harness.chosen, 2);
     assert!(!harness.open(), "the list stayed open after the choice");

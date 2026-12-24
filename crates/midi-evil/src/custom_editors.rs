@@ -17,7 +17,8 @@ struct Editors {
 fn with_editors<R>(context: &egui::Context, reader: impl FnOnce(&mut Editors) -> R) -> R {
     let pass = context.cumulative_pass_nr();
     context.data_mut(|data| {
-        let editors: &mut Editors = data.get_temp_mut_or_default(egui::Id::new("custom-editors"));
+        let editors: &mut Editors =
+            data.get_temp_mut_or_default(egui::Id::unique("custom-editors"));
         if editors.pass != pass {
             let recorded = std::mem::take(&mut editors.this_pass);
             // Only the pass just before this one counts: an editor not drawn since is gone.
@@ -49,14 +50,16 @@ mod tests {
     #[test]
     fn an_editor_registered_while_drawn_is_known_to_the_next_frame() {
         let context = egui::Context::default();
-        let editor = egui::Id::new("lane");
-        let _ = context.run_ui(egui::RawInput::default(), |ui| register(ui.ctx(), editor));
-        let _ = context.run_ui(egui::RawInput::default(), |ui| {
-            assert!(was_registered(ui.ctx(), editor));
-            assert!(!was_registered(ui.ctx(), egui::Id::new("a button")));
+        let editor = egui::Id::unique("lane");
+        let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
+            register(ui.ctx(), editor)
         });
-        let _ = context.run_ui(egui::RawInput::default(), |_| {});
-        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+        let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
+            assert!(was_registered(ui.ctx(), editor));
+            assert!(!was_registered(ui.ctx(), egui::Id::unique("a button")));
+        });
+        let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |_| {});
+        let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
             assert!(
                 !was_registered(ui.ctx(), editor),
                 "it was not drawn last frame"

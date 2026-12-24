@@ -234,6 +234,8 @@ fn undoing_a_duplicated_track_never_leaves_the_cursor_on_another_tracks_note() {
         &[note_at(64, 0, 480)],
     ]));
     harness.click("Track actions");
+    // A new window or list is measured for one frame before it is there to be pressed.
+    harness.run(vec![]);
     harness.click("Duplicate track");
     assert_eq!(harness.app.roll.selected_track, 1);
     harness.focus_roll();

@@ -45,7 +45,8 @@ pub(super) fn spoken_holding(harness: &mut Harness, events: Vec<egui::Event>) ->
         width,
         ..
     } = harness;
-    harness.output = context.run_ui(
+    harness.output = crate::headless_frame::run(
+        context,
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,

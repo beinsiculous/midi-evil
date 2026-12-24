@@ -1194,7 +1194,8 @@ impl Harness {
             width,
             ..
         } = self;
-        self.output = context.run_ui(
+        self.output = crate::headless_frame::run(
+            context,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1371,7 +1372,8 @@ impl Harness {
     }
 
     pub(super) fn toolbar_click_without_polling(&mut self, node: accesskit::NodeId) {
-        let _ = self.context.run_ui(
+        let _ = crate::headless_frame::run(
+            &self.context,
             egui::RawInput {
                 events: vec![egui::Event::AccessKitActionRequest(
                     accesskit::ActionRequest {

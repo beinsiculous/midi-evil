@@ -1788,7 +1788,7 @@ impl eframe::App for StudioApp {
         // the editor's controls are given, and the control that showed it would lose the focus.
         root.scope_builder(
             egui::UiBuilder::new()
-                .id(egui::Id::new("editor"))
+                .scope_id(egui::Id::unique("editor"))
                 .max_rect(above),
             |root| {
                 egui::CentralPanel::default()
@@ -1801,7 +1801,7 @@ impl eframe::App for StudioApp {
         if notes_shown {
             let mut under = root.new_child(
                 egui::UiBuilder::new()
-                    .id(egui::Id::new("under-the-notes"))
+                    .scope_id(egui::Id::unique("under-the-notes"))
                     .max_rect(whole),
             );
             self.note_inspector(&mut under);
@@ -1927,7 +1927,8 @@ mod tests {
     }
 
     fn press_space(context: &egui::Context, app: &mut StudioApp) {
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            context,
             egui::RawInput {
                 events: vec![
                     test_harness::press(egui::Key::Space, egui::Modifiers::NONE),
@@ -1957,16 +1958,19 @@ mod tests {
             shift: true,
             ..Default::default()
         };
-        let _ = context.run_ui(
+        let _ = crate::headless_frame::run(
+            &context,
             egui::RawInput {
-                modifiers,
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Z,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                }],
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key: egui::Key::Z,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
                 ..Default::default()
             },
             |ui| app.dispatch_keys(ui.ctx()),

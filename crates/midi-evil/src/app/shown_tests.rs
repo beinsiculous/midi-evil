@@ -163,31 +163,40 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
     // widgets. egui makes a title bar's widget only for a window that moves or collapses, and a
     // panel's handle only while it resizes.
     let title_bars = [
-        egui::Id::new("keyboard-notes").with("__title_click"),
-        egui::Id::new("sound-library").with("__title_click"),
-    ];
-    let handle = egui::Id::new("tracks").with("__resize");
-    let automation_handle = egui::Id::new("automation").with("__resize");
-    let stops = |harness: &mut Harness| {
+        egui::Id::unique("keyboard-notes").with("__title_click"),
+        egui::Id::unique("sound-library").with("__title_click"),
+    ]
+    .map(|title_bar| title_bar.accesskit_id());
+    let show_them = |harness: &mut Harness| {
         harness.app.show_key_help = true;
         harness.app.sounds.open = true;
         harness.app.show_automation = true;
         harness.app.select_view(View::Notes);
         harness.run(vec![]);
         harness.run(vec![]);
-        let focusable = |stop: &egui::Id| {
-            harness.context.viewport(|viewport| {
-                viewport
-                    .this_pass
-                    .widgets
-                    .get(*stop)
-                    .is_some_and(|rect| rect.sense.is_focusable())
-            })
-        };
-        let in_order: Vec<egui::Id> = title_bars
+    };
+    let mut desktop = Harness::new(three_notes());
+    show_them(&mut desktop);
+    // The desktop's handles, found by name there. The browser draws the same panels in the same
+    // place, so a handle it kept would have the same id, named or not.
+    let handle = desktop.node("Side panel width, dragged with a pointer").0;
+    let automation_handle = desktop
+        .node("Automation panel height, dragged with a pointer")
+        .0;
+    let stops = |harness: &Harness| {
+        let focusable: Vec<egui::accesskit::NodeId> = harness.context.viewport(|viewport| {
+            let widgets = &viewport.this_pass.widgets;
+            widgets
+                .layers()
+                .flat_map(|(_, layer)| layer)
+                .filter(|widget| widget.sense.is_focusable())
+                .map(|widget| widget.id.accesskit_id())
+                .collect()
+        });
+        let in_order: Vec<egui::accesskit::NodeId> = title_bars
             .into_iter()
             .chain([handle, automation_handle])
-            .filter(focusable)
+            .filter(|stop| focusable.contains(stop))
             .collect();
         let named: Vec<String> = harness
             .nodes()
@@ -201,8 +210,7 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
             .collect();
         (in_order, named)
     };
-    let mut desktop = Harness::new(three_notes());
-    let (in_order, named) = stops(&mut desktop);
+    let (in_order, named) = stops(&desktop);
     for (stop, what) in title_bars
         .into_iter()
         .zip([
@@ -235,5 +243,6 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
             .any(|name| name.starts_with("Automation panel height"))
     );
     let mut harness = browser(three_notes());
-    assert_eq!(stops(&mut harness), (Vec::new(), Vec::new()));
+    show_them(&mut harness);
+    assert_eq!(stops(&harness), (Vec::new(), Vec::new()));
 }

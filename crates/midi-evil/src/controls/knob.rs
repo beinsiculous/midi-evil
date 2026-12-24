@@ -35,7 +35,7 @@ impl<'a, Number: Numeric> Knob<'a, Number> {
         Self {
             value,
             range,
-            parameter: Id::new(parameter),
+            parameter: Id::unique(parameter),
             caption,
             name,
             unit: "",

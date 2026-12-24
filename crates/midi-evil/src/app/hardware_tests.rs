@@ -210,7 +210,8 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
         let context = harness.context.clone();
         let run = |harness: &mut Harness, events| {
             harness.time += 0.1;
-            harness.output = context.run_ui(
+            harness.output = crate::headless_frame::run(
+                &context,
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
                     time: Some(harness.time),
@@ -233,6 +234,7 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
                 Event::PointerMoved(egui::pos2(size.x - 100.0, size.y - 250.0)),
                 Event::MouseWheel {
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -1000.0),
                     modifiers: Modifiers::NONE,
@@ -254,6 +256,8 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
             harness.app.patch_lab.as_mut().unwrap().patch.gain = original_gain * 0.5;
             let menu = harness.node("Patch").0;
             run(&mut harness, vec![event(menu, Action::Click, None)]);
+            // egui measures a new menu for one frame before its items are there to be pressed.
+            run(&mut harness, vec![]);
             let reset = harness.node("Reset").0;
             run(&mut harness, vec![event(reset, Action::Click, None)]);
             assert_eq!(

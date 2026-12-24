@@ -20,6 +20,8 @@ mod dialogs;
 mod effect_ui;
 mod file_names;
 mod files_elsewhere;
+#[cfg(test)]
+mod headless_frame;
 mod history;
 mod instance;
 mod instruments;

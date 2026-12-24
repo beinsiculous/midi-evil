@@ -156,14 +156,19 @@ pub fn name_scroll_bars(context: &egui::Context, scroll_area: egui::Id, what: &s
 
 /// Names the resize handle egui draws on the edge of the panel with this id. It is a Tab stop
 /// that only a pointer can drag, so the name says what it is for.
-pub fn name_resize_handle(context: &egui::Context, panel: egui::Id, name: &str) {
-    let handle = panel.with("__resize");
-    if drawn_this_frame(context, handle) {
-        context.accesskit_node_builder(handle, |node| {
+pub fn name_resize_handle(parent: &egui::Ui, panel: &str, name: &str) {
+    let handle = panel_id(parent, panel).with("__resize");
+    if drawn_this_frame(parent.ctx(), handle) {
+        parent.ctx().accesskit_node_builder(handle, |node| {
             node.set_role(accesskit::Role::Splitter);
             node.set_label(name);
         });
     }
+}
+
+/// The id egui gives a panel: its name, within the `Ui` the panel is shown in.
+fn panel_id(parent: &egui::Ui, panel: &str) -> egui::Id {
+    parent.scope_id().with(panel)
 }
 
 /// Names the popup a menu button opened, which egui leaves an unnamed Tab stop: "Project menu".
@@ -250,7 +255,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let output = context.run_ui(input, |ui| {
+            let output = crate::headless_frame::run(&context, input, |ui| {
                 let undo = Refusable::add(
                     ui,
                     Some(Unavailable::NothingToUndo),
@@ -271,7 +276,7 @@ mod tests {
         context.enable_accesskit();
         for enabled in [false, true] {
             let mut button = egui::Id::NULL;
-            let output = context.run_ui(egui::RawInput::default(), |ui| {
+            let output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 button = ui
                     .add_enabled(enabled, egui::Button::new("Undo"))
                     .unavailable_because(Unavailable::NothingToUndo)
@@ -294,7 +299,7 @@ mod tests {
         let mut text = String::from("Song");
         let (mut value_box, mut field, mut scroll_area) =
             (egui::Id::NULL, egui::Id::NULL, egui::Id::NULL);
-        let output = context.run_ui(egui::RawInput::default(), |ui| {
+        let output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
             value_box = ui
                 .add(egui::DragValue::new(&mut value))
                 .named("Tempo in beats per minute")

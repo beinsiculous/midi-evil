@@ -419,3 +419,16 @@ fn the_key_help_names_every_chord_of_the_model_with_the_platform_command_key() {
     }
     assert!(!roll_key_help("Command").contains("Control"));
 }
+
+/// egui gives the header of a part that opens and closes a role of its own; said as nothing, it
+/// would be a stop that names no control.
+#[test]
+fn a_header_that_opens_a_part_is_a_button_that_says_which_way_it_stands() {
+    use eframe::egui::accesskit::{Node, Role};
+    for (expanded, state) in [(false, "collapsed"), (true, "expanded")] {
+        let mut header = Node::new(Role::DisclosureTriangle);
+        header.set_expanded(expanded);
+        assert_eq!(role_word(&header), "button");
+        assert_eq!(state_words(&header, false), [state]);
+    }
+}

@@ -134,6 +134,8 @@ fn open_and_close(harness: &mut Harness, list: &List, closing: Closing) -> Spoke
         Closing::ChoiceByPress => {
             spoken_click(harness, list.control);
             assert!(list_open(harness), "the press opens the list");
+            // egui measures a new list for one frame before its items are there to be pressed.
+            spoken(harness, vec![]);
             spoken_click(harness, list.item);
         }
     }

@@ -18,11 +18,7 @@ impl StudioApp {
             .show(ui, |ui| {
                 regions::group(ui, Region::SidePanel, |ui| self.track_rack(ui));
             });
-        accessibility::name_resize_handle(
-            ui.ctx(),
-            egui::Id::new("tracks"),
-            "Side panel width, dragged with a pointer",
-        );
+        accessibility::name_resize_handle(ui, "tracks", "Side panel width, dragged with a pointer");
     }
 
     fn track_rack(&mut self, ui: &mut egui::Ui) {

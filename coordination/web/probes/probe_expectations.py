@@ -54,6 +54,16 @@ def quiet_window_holds(name_before, name_after, focused_changes, announcements):
 ALWAYS_NAMED_ROLES = ("scroll bar",)
 
 
+def description_meets(description, wanted):
+    """Whether a description is what was wanted, and that in words. `!TEXT` wants TEXT gone and
+    says nothing of the rest: an enabled button is still described, by its tooltip."""
+    if wanted.startswith("!"):
+        return wanted[1:] not in description, f"no longer contains {wanted[1:]!r}"
+    if wanted:
+        return wanted in description, f"contains {wanted!r}"
+    return description == "", "is empty"
+
+
 class Expectations:
     """Checks on what the previous step left: the focused node's name and the announcements."""
 
@@ -108,10 +118,9 @@ class Expectations:
     def node_description_holds(self, text):
         node_name, _, wanted_text = text.partition("|")
         try:
-            description = self.node_description(node_name)
+            return description_meets(self.node_description(node_name), wanted_text)[0]
         except ProbeError:
             return False
-        return wanted_text in description if wanted_text else description == ""
 
     def check(self, kind, text):
         if kind in ("expect", "expect_node"):
@@ -195,9 +204,8 @@ class Expectations:
         elif kind == "expect_node_description":
             node_name, _, wanted_text = text.partition("|")
             description = self.node_description(node_name)
-            passed = wanted_text in description if wanted_text else description == ""
-            wanted = (f"{node_name!r}'s description " + (f"contains {wanted_text!r}"
-                      if wanted_text else "is empty") + f" (it is {description!r})")
+            passed, wanted_words = description_meets(description, wanted_text)
+            wanted = f"{node_name!r}'s description {wanted_words} (it is {description!r})"
         elif kind == "expect_announcement_count":
             announcement, _, count = text.rpartition(":")
             heard = [item for item in self.recorder.last_step_announcements if announcement in item]
