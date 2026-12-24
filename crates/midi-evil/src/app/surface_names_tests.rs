@@ -311,7 +311,7 @@ fn every_combo_box_of_the_mixer_and_its_effects_is_named() {
             "Add insert",
             "Send A effect",
             "Send B effect",
-            "Delay mode",
+            "Send A, Delay, mode",
         ],
     );
     harness.click("Add insert");

@@ -465,6 +465,13 @@ def check_step_arguments(steps):
                 raise ProbeError(f"--set-value {value!r}: give NAME:NUMBER") from None
             if not name:
                 raise ProbeError(f"--set-value {value!r}: give NAME:NUMBER")
+        elif kind == "expect_value":
+            try:
+                number = float(value)
+            except ValueError:
+                number = math.nan
+            if not math.isfinite(number):
+                raise ProbeError(f"--expect-value {value!r}: give a finite number")
         elif kind in ("pause", "expect_quiet"):
             try:
                 seconds = float(value)

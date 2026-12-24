@@ -9,28 +9,32 @@ fn delay_sync_creates_and_removes_timing_and_disabled_time_rejects_actions() {
         beats_per_cycle: None,
         ..Delay::default()
     };
-    frames.run(vec![], |ui| delay_controls(ui, &mut delay));
+    frames.run(vec![], |ui| {
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    });
     let time = delay.time_seconds;
     frames.run(vec![frames.click("Beat sync")], |ui| {
-        delay_controls(ui, &mut delay)
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
     });
     assert_eq!(delay.beats_per_cycle, Some(1.0));
     let events = vec![
         frames.action(
-            "Delay time (s)",
+            "Delay time",
             Action::SetValue,
             Some(ActionData::NumericValue(1.5)),
         ),
         frames.action(
-            "Delay time (s), value",
+            "Delay time, value",
             Action::SetValue,
             Some(ActionData::NumericValue(1.5)),
         ),
     ];
-    frames.run(events, |ui| delay_controls(ui, &mut delay));
+    frames.run(events, |ui| {
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    });
     assert_eq!(delay.time_seconds, time);
     frames.run(vec![frames.click("Beat sync")], |ui| {
-        delay_controls(ui, &mut delay)
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
     });
     assert_eq!(delay.beats_per_cycle, None);
 }
@@ -39,13 +43,17 @@ fn delay_sync_creates_and_removes_timing_and_disabled_time_rejects_actions() {
 fn effect_steps_adjust_decibels_and_eighth_beats_without_rounding_the_readout() {
     let mut frames = Frames::new();
     let mut effect = InsertEffect::Compressor(Compressor::default());
-    frames.run(vec![], |ui| effect_controls(ui, &mut effect));
+    frames.run(vec![], |ui| {
+        effect_controls(ui, &mut effect, EffectPlace::Patch)
+    });
     let InsertEffect::Compressor(before) = &effect else {
         unreachable!()
     };
     let original = before.threshold_db;
-    let increment = frames.action("Threshold (dB)", Action::Increment, None);
-    frames.run(vec![increment], |ui| effect_controls(ui, &mut effect));
+    let increment = frames.action("Threshold", Action::Increment, None);
+    frames.run(vec![increment], |ui| {
+        effect_controls(ui, &mut effect, EffectPlace::Patch)
+    });
     let InsertEffect::Compressor(after) = &effect else {
         unreachable!()
     };
@@ -54,9 +62,13 @@ fn effect_steps_adjust_decibels_and_eighth_beats_without_rounding_the_readout() 
         beats_per_cycle: Some(1.0),
         ..Delay::default()
     };
-    frames.run(vec![], |ui| delay_controls(ui, &mut delay));
-    let increment = frames.action("Delay cycle (beats)", Action::Increment, None);
-    frames.run(vec![increment], |ui| delay_controls(ui, &mut delay));
+    frames.run(vec![], |ui| {
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    });
+    let increment = frames.action("Delay cycle", Action::Increment, None);
+    frames.run(vec![increment], |ui| {
+        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    });
     assert_eq!(delay.beats_per_cycle, Some(1.125));
     let readout = frames
         .output
@@ -66,7 +78,7 @@ fn effect_steps_adjust_decibels_and_eighth_beats_without_rounding_the_readout() 
         .unwrap()
         .nodes
         .iter()
-        .find(|(_, node)| node.label() == Some("Delay cycle (beats), value"))
+        .find(|(_, node)| node.label() == Some("Delay cycle, value"))
         .unwrap()
         .1
         .value()

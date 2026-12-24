@@ -1,0 +1,11 @@
+{"format":"midi-evil-project","version":2,"name":"Mixer","tempo_bpm":120,"beats_per_bar":4,
+ "beat_unit":4,"ticks_per_quarter":480,"sample_rate":44100,
+ "instruments":[{"name":"Lead","source":{"type":"synth","patch":"lead"},"gain":0.5,
+  "inserts":[{"type":"delay"},{"type":"delay"},{"type":"bitcrush","bits":8,"downsample":1,"mix":1.0}]},
+  {"name":"Lead","source":{"type":"synth","patch":"lead"}},
+  {"name":"Master","source":{"type":"synth","patch":"lead"}}],
+ "tracks":[{"name":"Lead","instrument":0,
+  "notes":[{"pitch":60,"velocity":100,"start_tick":0,"duration_ticks":480}],
+  "mixer_automation":[{"tick":0,"parameter":{"insert":{"slot":2,"parameter":"bitcrush_bits"}},"value":8.0}]},
+  {"name":"Lead","instrument":1,"notes":[{"pitch":64,"velocity":100,"start_tick":0,"duration_ticks":480}]},
+  {"name":"Master","instrument":2,"notes":[{"pitch":67,"velocity":100,"start_tick":0,"duration_ticks":480}]}]}

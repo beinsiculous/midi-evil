@@ -15,10 +15,14 @@ struct Editors {
 }
 
 fn with_editors<R>(context: &egui::Context, reader: impl FnOnce(&mut Editors) -> R) -> R {
+    with_kind(context, "custom-editors", reader)
+}
+
+/// The list of one kind of widget, kept apart from every other kind.
+fn with_kind<R>(context: &egui::Context, kind: &str, reader: impl FnOnce(&mut Editors) -> R) -> R {
     let pass = context.cumulative_pass_nr();
     context.data_mut(|data| {
-        let editors: &mut Editors =
-            data.get_temp_mut_or_default(egui::Id::unique("custom-editors"));
+        let editors: &mut Editors = data.get_temp_mut_or_default(egui::Id::unique(kind));
         if editors.pass != pass {
             let recorded = std::mem::take(&mut editors.this_pass);
             // Only the pass just before this one counts: an editor not drawn since is gone.
@@ -41,6 +45,21 @@ pub fn register(context: &egui::Context, widget: egui::Id) {
 /// Whether the widget was drawn as one of the application's own editors last frame.
 pub fn was_registered(context: &egui::Context, widget: egui::Id) -> bool {
     with_editors(context, |editors| editors.previous_pass.contains(&widget))
+}
+
+/// Records, for this frame, that the widget is a dial, a fader or the typed field beside one:
+/// its keys step its value, and a held key is one edit.
+pub fn register_parameter(context: &egui::Context, widget: egui::Id) {
+    with_kind(context, "parameters", |parameters| {
+        parameters.this_pass.push(widget);
+    });
+}
+
+/// Whether the widget was drawn as a parameter last frame.
+pub fn was_parameter(context: &egui::Context, widget: egui::Id) -> bool {
+    with_kind(context, "parameters", |parameters| {
+        parameters.previous_pass.contains(&widget)
+    })
 }
 
 #[cfg(test)]

@@ -352,6 +352,7 @@ impl StudioApp {
             start_tick,
             end_tick,
             repeat: false,
+            arrangement: self.mixer.arrangement(),
         })
     }
 
@@ -608,6 +609,7 @@ mod tests {
                 start_tick: 480,
                 end_tick: Some(720),
                 repeat: false,
+                ..
             })
         ));
         for _ in 0..500 {
@@ -634,6 +636,7 @@ mod tests {
                     start_tick: 0,
                     end_tick,
                     repeat: true,
+                    ..
                 }) if end_tick == Some(windows_own.end_tick)
             ),
             "the next play that names no range is the window's again"

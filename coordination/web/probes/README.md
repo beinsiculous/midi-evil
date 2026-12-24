@@ -59,7 +59,9 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   an empty track a take records into, and eight minutes of a note a beat beside it;
   `quiet-for-a-section` — `three-notes` at 48 kHz, whose section to bar 851, all but its first
   bar silent, is the longest section a WAV admits; `native-only-automation` — `three-notes` with
-  three send-gain automation events a MIDI file cannot carry, beside one of gain.
+  three send-gain automation events a MIDI file cannot carry, beside one of gain; `mixer` — two
+  tracks named Lead and one named Master, the first Lead's instrument holding two Delays and a
+  Bitcrush whose slot its track automates, for the Mixer's rows.
 
 Steps, run in command-line order:
 
@@ -112,7 +114,9 @@ Steps, run in command-line order:
   during that step contains TEXT, and `--expect-announcement-count TEXT:COUNT` unless exactly
   COUNT of them do. `--expect-region NAME` fails unless the focused node is inside a node named
   NAME (the regions are named groups: Toolbar, Side panel, Editor); `--expect-description TEXT`
-  unless its description contains TEXT. `--expect-enabled NAME` and `--expect-disabled NAME` read
+  unless its description contains TEXT; `--expect-value NUMBER` unless the focused node's value,
+  the number AT-SPI gives of a dial or a fader, is NUMBER — its unit's words reach the browser
+  alone. `--expect-enabled NAME` and `--expect-disabled NAME` read
   the enabled and sensitive states of the one node named NAME. AccessKit's AT-SPI adapter reports
   a disabled state only for roles that can be read-only — text inputs, checkboxes, sliders, combo
   boxes and the like — so a disabled *button* always reads enabled, and these steps cannot show it. After a `--hold`, `--expect-hold-name-changes COUNT` and
@@ -404,9 +408,11 @@ visitor's, the gate's and the tree's are one, so neither bundle can be left from
 
 `web-app-gate.sh` serves copies of both on `127.0.0.1` and runs every row through
 `web-app-probe.mjs` in headless Chromium and then headless Firefox — each row in a fresh page — in
-fourteen groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
+fifteen groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
 default 300; `WEB_APP_MATRIX_TIMEOUT_SECONDS`, default 420, for the matrix group;
 `WEB_APP_LANES_TIMEOUT_SECONDS`, default 600, for the lanes group;
+`WEB_APP_MIXER_TIMEOUT_SECONDS`, default 600, for the mixer group;
+`WEB_APP_ABSENCE_TIMEOUT_SECONDS`, default 600, for the absence group;
 `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 900, for the playing group;
 `WEB_APP_MIDI_TIMEOUT_SECONDS`, default 1200, for the midi group;
 `WEB_APP_WORKER_TIMEOUT_SECONDS`, default 2400, for the worker group; and
@@ -424,7 +430,11 @@ lane of twenty thousand points that the gate's bundle makes from `?generate=lane
 its frames from the press to the release printed and judged twice: the frame the slowest twentieth
 starts at against the playing rows' frame bound, and the longest against twice it — the longest
 alone is not held to the bound, since one late frame in a headless Firefox that draws at thirty
-a second is its scheduler's, not the lane's — on the gate's bundle), **surfaces** (the
+a second is its scheduler's, not the lane's — on the gate's bundle), **mixer**
+(`web-app-mixer-rows.mjs`: the native gate's Mixer rows on their fixture, every stop of the view
+walked both ways with none unnamed and no two alike, each kind of list closed by Escape and by a
+choice, and the last render's levels read after the song is heard, on the gate's bundle),
+**surfaces** (the
 same file's sequences for the instrument list, the Song view, the roll's toolbar, the track panel
 and the windows, the same way, and the sound bar's track list closed by Escape and by a choice),
 **absence** and **page** (`web-app-page-rows.mjs`, on the visitor's bundle), **playing**
@@ -446,23 +456,23 @@ chooser, each inspected in a worker of its own and held by the page for the visi
 `insiculous_web` beside the main checkout — served at the root of an origin of its own; each row
 enters by focusing the page's heading, reads the bundle's address from the page's
 `midi-evil-bundle` meta and the ids from the `shell.json` the page carries; the group refuses to
-start on a site whose bundle is not of this tree or not what the site recorded). Then one hundred and five
-negative controls in each browser, each run on the row that
+start on a site whose bundle is not of this tree or not what the site recorded). Then one hundred and
+fourteen negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
-(`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed` and the lanes'
-seven copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
+(`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed`, the lanes'
+seven and the Mixer's five copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
 bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
 the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
 files' each by `files-control=` and its name, and the drafts' by `draft-control=`), and the
 site's three the site's page with a change `web-app-site-rows.mjs` makes before its scripts run
 (`--site-control`). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but one hundred and five in each browser. How the page saves — by writing where the browser has a save picker,
+controls but one hundred and fourteen in each browser. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and five controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and fourteen controls
 in each failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names

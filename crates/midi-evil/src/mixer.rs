@@ -1,10 +1,22 @@
+//! The Mixer view: a strip a channel and one for the output, then the selected channel's inserts
+//! and the project's sends. Where focus goes after each of its commands is decided here, from
+//! what the command did; nothing a slot held carries focus or a fold's state once its insert has
+//! moved.
+
 use crate::{
-    accessibility::Accessible,
-    controls::{self, Knob, ListItems, ShowList},
+    accessibility::{Accessible, Refusable},
+    announcer::Announcer,
+    controls::{self, Fader, Knob, ListItems, ShowList, Unit},
+    regions::{self, Region},
+    speech::{
+        Unavailable,
+        mixer::{self as speech, EffectPlace, Reading, StripControl},
+    },
 };
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
-use evil_project::{InstrumentSource, Project};
+use eframe::egui::{self, Color32, Pos2, Rect, Response, RichText, Stroke, vec2};
+use evil_project::{Instrument, InstrumentSource, MixerParameter, Project, Track};
 use evil_synth::{ChannelMeter, INSERT_LIMIT, MixAnalysis, SEND_COUNT};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::{
     effect_ui::{self, EffectType},
@@ -12,35 +24,213 @@ use crate::{
     theme,
 };
 
+/// Whether `after` is not the same tracks as `before` in the same places: a track added or
+/// taken away, or the same tracks, each compared whole, in another order. A track's own edit is
+/// neither; two tracks equal in everything trading places need not be, since their readings are
+/// the same.
+pub fn tracks_rearranged(before: &[Track], after: &[Track]) -> bool {
+    if before.len() != after.len() {
+        return true;
+    }
+    if before == after {
+        return false;
+    }
+    let mut unmatched: Vec<&Track> = before.iter().collect();
+    after.iter().all(|track| {
+        unmatched
+            .iter()
+            .position(|candidate| *candidate == track)
+            .map(|found| unmatched.swap_remove(found))
+            .is_some()
+    })
+}
+
 #[derive(Default)]
 pub struct MixerState {
     pub last_analysis: Option<MixAnalysis>,
-    pub last_channel_meters: Vec<(usize, ChannelMeter)>,
+    last_channel_meters: Vec<(usize, ChannelMeter)>,
+    /// How many times the tracks' arrangement has changed; see `tracks_rearranged`.
+    arrangement: u64,
+    /// The arrangement the last render was asked for in: its channel readings are shown and said
+    /// only while the arrangement is still that one.
+    rendered_arrangement: u64,
+    /// An undo or a redo ran while the view was shown: if it changed the shown inserts, focus
+    /// goes to the one control sure to be there.
+    pub history_moved: bool,
+    /// The selected track and its inserts as last drawn.
+    shown_inserts: Option<(usize, Vec<ShownInsert>)>,
+    /// Which of each instrument's inserts are folded away, by the insert's id, so a fold stays
+    /// with its insert through a move and through the undo of one.
+    hidden_inserts: HashMap<usize, BTreeSet<u8>>,
+    hidden_sends: [bool; SEND_COUNT],
+    /// Where focus goes the next time the view is drawn.
+    focus: Option<FocusTarget>,
+}
+
+impl MixerState {
+    /// A render's readings, which belong to the arrangement it was asked for in.
+    pub fn rendered(
+        &mut self,
+        analysis: MixAnalysis,
+        channels: Vec<(usize, ChannelMeter)>,
+        arrangement: u64,
+    ) {
+        self.last_analysis = Some(analysis);
+        self.last_channel_meters = channels;
+        self.rendered_arrangement = arrangement;
+    }
+
+    /// The tracks' arrangement now, which a render asked for now belongs to.
+    pub fn arrangement(&self) -> u64 {
+        self.arrangement
+    }
+
+    /// Counts a change of the tracks from `before` to `after` that rearranges them.
+    pub fn tracks_changed(&mut self, before: &[Track], after: &[Track]) {
+        if tracks_rearranged(before, after) {
+            self.arrangement += 1;
+        }
+    }
+
+    /// Starts again for a new document: it has played nothing, nothing in it is folded, and no
+    /// render asked for in the last one measures its tracks.
+    pub fn start_a_document(&mut self) {
+        *self = Self {
+            arrangement: self.arrangement + 1,
+            rendered_arrangement: self.arrangement + 1,
+            ..Self::default()
+        };
+    }
+
+    /// The last render's reading of a channel, while the tracks are the ones it measured.
+    fn channel_meter(&self, index: usize) -> Option<&ChannelMeter> {
+        (self.last_analysis.is_some() && self.rendered_arrangement == self.arrangement)
+            .then(|| {
+                self.last_channel_meters
+                    .iter()
+                    .find(|(track, _)| *track == index)
+                    .map(|(_, meter)| meter)
+            })
+            .flatten()
+    }
+
+    /// What a channel sounds like now, from what is playing: it names each channel by its track's
+    /// place in the render, so once the tracks are rearranged it says nothing of any.
+    pub(crate) fn live_meter(
+        &self,
+        playing: &[(usize, MeterSnapshot)],
+        index: usize,
+    ) -> Option<MeterSnapshot> {
+        playing
+            .iter()
+            .filter(|_| self.rendered_arrangement == self.arrangement)
+            .find(|(track, _)| *track == index)
+            .map(|(_, meter)| *meter)
+    }
+
+    /// What a channel's levels button reads.
+    fn channel_reading(&self, index: usize) -> Reading {
+        if self.last_analysis.is_none() {
+            return Reading::NothingPlayed;
+        }
+        if self.rendered_arrangement != self.arrangement {
+            return Reading::TracksChanged;
+        }
+        self.channel_meter(index).map_or(
+            Reading::Peaks {
+                peaks: [0.0; 2],
+                clipped_frames: 0,
+            },
+            |meter| Reading::Peaks {
+                peaks: meter.pre_sum_peak,
+                clipped_frames: meter.clipped_frames,
+            },
+        )
+    }
+
+    /// What the output's levels button reads.
+    fn output_reading(&self) -> Reading {
+        self.last_analysis
+            .as_ref()
+            .map_or(Reading::NothingPlayed, |analysis| Reading::Peaks {
+                peaks: analysis.pre_saturator_peak,
+                clipped_frames: analysis.clipped_frames,
+            })
+    }
+}
+
+/// An insert as the view knows it: its id, and its effect.
+type ShownInsert = (u8, EffectType);
+
+fn shown_inserts(instrument: &Instrument) -> Vec<ShownInsert> {
+    instrument
+        .inserts
+        .iter()
+        .enumerate()
+        .map(|(slot, effect)| (instrument.insert_id(slot), EffectType::of(effect)))
+        .collect()
+}
+
+/// A control focus is sent to once the view's command has changed what is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusTarget {
+    Move { slot: usize, later: bool },
+    Remove { slot: usize },
+    AddInsert,
+    Fold { slot: usize },
+}
+
+/// What the view's commands ask of the application, which owns the selection, the track mute's
+/// sentence and the status line.
+#[derive(Debug, Default, PartialEq)]
+pub struct MixerOutcome {
+    pub chosen_channel: Option<usize>,
+    pub mute_toggled: Option<usize>,
+    pub said: Option<String>,
+    pub refusal: Option<&'static str>,
 }
 
 pub fn mixer(
     ui: &mut egui::Ui,
     project: &mut Project,
-    selected: &mut usize,
+    selected: usize,
     state: &mut MixerState,
+    announcer: &mut Announcer,
     meter: MeterSnapshot,
     channel_meters: &[(usize, MeterSnapshot)],
-) {
-    egui::ScrollArea::vertical()
+) -> MixerOutcome {
+    let mut outcome = MixerOutcome::default();
+    let scroll = egui::ScrollArea::vertical()
         .id_salt("mixer-editor")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            mixer_content(ui, project, selected, state, meter, channel_meters);
+            crate::accessibility::following_the_focus(ui, |ui| {
+                mixer_content(
+                    ui,
+                    project,
+                    selected,
+                    state,
+                    announcer,
+                    meter,
+                    channel_meters,
+                    &mut outcome,
+                );
+            });
         });
+    crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, speech::MIXER);
+    outcome
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mixer_content(
     ui: &mut egui::Ui,
     project: &mut Project,
-    selected: &mut usize,
+    selected: usize,
     state: &mut MixerState,
+    announcer: &mut Announcer,
     meter: MeterSnapshot,
     channel_meters: &[(usize, MeterSnapshot)],
+    outcome: &mut MixerOutcome,
 ) {
     ui.heading("Mixing desk");
     ui.label(
@@ -48,134 +238,37 @@ fn mixer_content(
             .color(theme::MUTED),
     );
     ui.add_space(12.0);
-    egui::ScrollArea::horizontal()
+    let channels_scroll = egui::ScrollArea::horizontal()
         .id_salt("mixer-channels")
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                for index in 0..project.tracks.len() {
-                    let instrument_index = project.tracks[index].instrument;
-                    let track = &mut project.tracks[index];
-                    let instrument = &mut project.instruments[instrument_index];
-                    ui.push_id(index, |ui| {
-                        channel(ui, theme::track_color(index), |ui| {
-                            theme::label(ui, format!("CHANNEL {:02}", index + 1));
-                            if ui
-                                .add_sized(
-                                    [112.0, 30.0],
-                                    egui::Button::new(&track.name).selected(*selected == index),
-                                )
-                                .clicked()
-                            {
-                                *selected = index;
-                            }
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(instrument_source(&instrument.source))
-                                        .small()
-                                        .color(theme::MUTED),
-                                )
-                                .truncate(),
-                            );
-                            ui.separator();
-                            controls::owner(
-                                ui,
-                                ("mixer-instrument", index, instrument_index),
-                                |ui| {
-                                    ui.add(Knob::new(
-                                        &mut instrument.pan,
-                                        -1.0..=1.0,
-                                        "pan",
-                                        "PAN",
-                                        &format!("{} pan", track.name),
-                                    ));
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        for (bus, send_gain) in instrument
-                                            .send_gains
-                                            .iter_mut()
-                                            .enumerate()
-                                            .take(SEND_COUNT)
-                                        {
-                                            let caption =
-                                                if bus == 0 { "SEND A" } else { "SEND B" };
-                                            ui.add(
-                                                Knob::new(
-                                                    send_gain,
-                                                    0.0..=1.0,
-                                                    ("send", bus),
-                                                    caption,
-                                                    &format!("{} {caption}", track.name),
-                                                )
-                                                .compact(),
-                                            );
-                                        }
-                                    });
-                                },
-                            );
-                            ui.separator();
-                            controls::owner(ui, ("mixer-fader", index, instrument_index), |ui| {
-                                fader(ui, &mut instrument.gain, &format!("{} gain", track.name));
-                            });
-                            let live = channel_meters
-                                .iter()
-                                .find(|(track, _)| *track == index)
-                                .map(|(_, meter)| *meter);
-                            let last = state
-                                .last_channel_meters
-                                .iter()
-                                .find(|(track, _)| *track == index)
-                                .map(|(_, meter)| meter);
-                            channel_level_meters(ui, live, last);
-                            controls::switch(
-                                ui,
-                                ("mixer-mute", index),
-                                &mut track.muted,
-                                "MUTE",
-                                &format!("{} mute", track.name),
-                            );
-                            if ui
-                                .add_sized([112.0, 28.0], egui::Button::new("EDIT INSERTS"))
-                                .clicked()
-                            {
-                                *selected = index;
-                            }
-                        });
-                    });
-                }
-                channel(ui, theme::IVORY, |ui| {
-                    theme::label(ui, "OUTPUT");
-                    ui.add_sized(
-                        [112.0, 30.0],
-                        egui::Label::new(RichText::new("MASTER").strong().color(theme::IVORY)),
-                    );
-                    ui.label(RichText::new("Stereo mix").small().color(theme::MUTED));
-                    ui.separator();
-                    theme::label(ui, "SAMPLE RATE");
-                    egui::ComboBox::from_id_salt("mix-sample-rate")
-                        .width(105.0)
-                        .selected_text(format!("{} Hz", project.sample_rate))
-                        .show_list(ui, "Sample rate", "Sample rates", |ui| {
-                            for rate in [22_050, 44_100, 48_000, 96_000] {
-                                ui.list_value(&mut project.sample_rate, rate, format!("{rate} Hz"));
-                            }
-                        });
-                    ui.separator();
-                    controls::owner(ui, "master-fader", |ui| {
-                        fader(ui, &mut project.master_gain, "Master gain");
-                    });
-                    theme::label(ui, "MASTER GAIN");
-                    master_meters(ui, meter, state.last_analysis.as_ref());
-                });
+                strips(
+                    ui,
+                    project,
+                    selected,
+                    state,
+                    announcer,
+                    channel_meters,
+                    outcome,
+                );
+                output_strip(ui, project, state, announcer, meter, outcome);
             });
         });
+    crate::accessibility::name_scroll_bars(ui.ctx(), channels_scroll.id, speech::MIXER_CHANNELS);
 
     if project.tracks.is_empty() {
         return;
     }
-    *selected = (*selected).min(project.tracks.len() - 1);
-    let track_index = *selected;
+    let track_index = selected.min(project.tracks.len() - 1);
     let instrument_index = project.tracks[track_index].instrument;
+    let shown = (
+        track_index,
+        shown_inserts(&project.instruments[instrument_index]),
+    );
+    if std::mem::take(&mut state.history_moved) && state.shown_inserts.as_ref() != Some(&shown) {
+        state.focus = Some(the_one_sure_to_be_there(ui.ctx(), shown.1.len()));
+    }
     let shared_tracks = project
         .tracks
         .iter()
@@ -183,9 +276,9 @@ fn mixer_content(
         .count();
     ui.add_space(14.0);
     if ui.available_width() < 760.0 {
-        insert_editor(ui, project, track_index, instrument_index, shared_tracks);
+        insert_editor(ui, project, track_index, shared_tracks, state, outcome);
         ui.add_space(14.0);
-        send_editor(ui, project);
+        send_editor(ui, project, state, outcome);
     } else {
         ui.columns(2, |columns| {
             columns[0].set_min_width(360.0);
@@ -194,21 +287,283 @@ fn mixer_content(
                 &mut columns[0],
                 project,
                 track_index,
-                instrument_index,
                 shared_tracks,
+                state,
+                outcome,
             );
-            send_editor(&mut columns[1], project);
+            send_editor(&mut columns[1], project, state, outcome);
         });
     }
+    state.shown_inserts = Some((
+        track_index,
+        shown_inserts(&project.instruments[instrument_index]),
+    ));
+}
+
+fn strips(
+    ui: &mut egui::Ui,
+    project: &mut Project,
+    selected: usize,
+    state: &MixerState,
+    announcer: &mut Announcer,
+    channel_meters: &[(usize, MeterSnapshot)],
+    outcome: &mut MixerOutcome,
+) {
+    let names: Vec<String> = project
+        .tracks
+        .iter()
+        .map(|track| track.name.clone())
+        .collect();
+    let name_references: Vec<&str> = names.iter().map(String::as_str).collect();
+    for (index, channel) in speech::channels(&name_references).into_iter().enumerate() {
+        let instrument_index = project.tracks[index].instrument;
+        let track = &mut project.tracks[index];
+        let instrument = &mut project.instruments[instrument_index];
+        ui.push_id(index, |ui| {
+            let frame = strip(ui, theme::track_color(index), |ui| {
+                let mut controls = Vec::new();
+                theme::label(ui, format!("CHANNEL {:02}", index + 1));
+                let name_button = ui
+                    .add_sized(
+                        [112.0, 30.0],
+                        egui::Button::new(&track.name).selected(selected == index),
+                    )
+                    .named(speech::channel_button_name(channel));
+                if selected == index {
+                    regions::prefer_stop(ui.ctx(), Region::Editor, name_button.id);
+                }
+                if name_button.clicked() {
+                    outcome.chosen_channel = Some(index);
+                }
+                controls.push(name_button);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(instrument_source(&instrument.source))
+                            .small()
+                            .color(theme::MUTED),
+                    )
+                    .truncate(),
+                );
+                ui.separator();
+                controls::owner(ui, ("mixer-instrument", index, instrument_index), |ui| {
+                    controls.push(ui.add(Knob::new(
+                        &mut instrument.pan,
+                        -1.0..=1.0,
+                        "pan",
+                        "PAN",
+                        &speech::strip_control_name(channel, StripControl::Pan),
+                    )));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for (bus, send_gain) in instrument
+                            .send_gains
+                            .iter_mut()
+                            .enumerate()
+                            .take(SEND_COUNT)
+                        {
+                            let caption = format!("SEND {}", speech::send_letter(bus));
+                            controls.push(
+                                ui.add(
+                                    Knob::new(
+                                        send_gain,
+                                        0.0..=1.0,
+                                        ("send", bus),
+                                        &caption,
+                                        &speech::strip_control_name(
+                                            channel,
+                                            StripControl::Send(bus),
+                                        ),
+                                    )
+                                    .unit(Unit::Percent)
+                                    .compact(),
+                                ),
+                            );
+                        }
+                    });
+                });
+                ui.separator();
+                theme::label(ui, "LEVEL");
+                controls::owner(ui, ("mixer-fader", index, instrument_index), |ui| {
+                    controls.push(
+                        ui.add(
+                            Fader::new(
+                                &mut instrument.gain,
+                                0.0..=1.0,
+                                "gain",
+                                &speech::strip_control_name(channel, StripControl::Gain),
+                            )
+                            .unit(Unit::Percent),
+                        ),
+                    );
+                });
+                let live = state.live_meter(channel_meters, index);
+                let last = state.channel_meter(index);
+                channel_level_meters(ui, live, last);
+                let mute = controls::switch(
+                    ui,
+                    ("mixer-mute", index),
+                    &mut track.muted,
+                    "MUTE",
+                    &speech::strip_control_name(channel, StripControl::Mute),
+                );
+                if mute.changed() {
+                    outcome.mute_toggled = Some(index);
+                }
+                controls.push(mute);
+                controls.push(levels_button(
+                    ui,
+                    egui::Id::unique(("mixer-levels", index)),
+                    announcer,
+                    speech::strip_control_name(channel, StripControl::Levels),
+                    state.channel_reading(index),
+                ));
+                controls
+            });
+            if frame.inner.iter().any(Response::gained_focus) {
+                // Tab walks the strips one control at a time; the strip it reaches is shown.
+                frame
+                    .response
+                    .scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+            }
+        });
+    }
+}
+
+fn output_strip(
+    ui: &mut egui::Ui,
+    project: &mut Project,
+    state: &MixerState,
+    announcer: &mut Announcer,
+    meter: MeterSnapshot,
+    outcome: &mut MixerOutcome,
+) {
+    let frame = strip(ui, theme::IVORY, |ui| {
+        let mut controls = Vec::new();
+        theme::label(ui, "OUTPUT");
+        ui.add_sized(
+            [112.0, 30.0],
+            egui::Label::new(RichText::new("MASTER").strong().color(theme::IVORY)),
+        );
+        ui.label(RichText::new("Stereo mix").small().color(theme::MUTED));
+        ui.separator();
+        theme::label(ui, "SAMPLE RATE");
+        let rate_before = project.sample_rate;
+        let rates = egui::ComboBox::from_id_salt("mix-sample-rate")
+            .width(105.0)
+            .selected_text(speech::sample_rate_item(project.sample_rate))
+            .show_list(ui, speech::SAMPLE_RATE, speech::SAMPLE_RATES, |ui| {
+                for rate in [22_050, 44_100, 48_000, 96_000] {
+                    ui.list_value(
+                        &mut project.sample_rate,
+                        rate,
+                        speech::sample_rate_item(rate),
+                    );
+                }
+            });
+        if project.sample_rate != rate_before {
+            outcome.said = Some(speech::sample_rate_chosen(project.sample_rate));
+        }
+        controls.push(rates.response);
+        ui.separator();
+        theme::label(ui, "MASTER GAIN");
+        controls::owner(ui, "master-fader", |ui| {
+            controls.push(
+                ui.add(
+                    Fader::new(
+                        &mut project.master_gain,
+                        0.0..=1.0,
+                        "gain",
+                        speech::MASTER_GAIN,
+                    )
+                    .unit(Unit::Percent),
+                ),
+            );
+        });
+        master_meters(ui, meter, state.last_analysis.as_ref());
+        controls.push(levels_button(
+            ui,
+            egui::Id::unique("mixer-output-levels"),
+            announcer,
+            speech::OUTPUT_LEVELS.to_owned(),
+            state.output_reading(),
+        ));
+        controls
+    });
+    if frame.inner.iter().any(Response::gained_focus) {
+        frame
+            .response
+            .scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+    }
+}
+
+/// A levels button: its name carries the reading, brought up to date when it is pressed, so a
+/// screen reader hears the levels on demand and never while they change.
+fn levels_button(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    announcer: &mut Announcer,
+    button: String,
+    reading: Reading,
+) -> Response {
+    // The meters above gain and lose lines with a render. An id counted from them would change
+    // then, and the focus would be lost as the reading arrives.
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+            ui.add_sized([112.0, 24.0], egui::Button::new("LEVELS"))
+        })
+        .inner;
+    let name = announcer.on_demand_name(
+        response.id,
+        response.has_focus(),
+        speech::levels_name(&button, reading),
+        response.clicked(),
+    );
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(name);
+        node.set_description(speech::LEVELS_HELP);
+    });
+    response.on_hover_text(speech::LEVELS_HELP)
+}
+
+/// Whether automation that a track playing through this instrument carries — on its own timeline
+/// or in a pattern it plays — addresses the insert with this id.
+fn insert_automated(project: &Project, instrument: usize, id: u8) -> bool {
+    let addresses = |events: &[evil_project::MixerAutomationEvent]| {
+        events.iter().any(
+            |event| matches!(event.parameter, MixerParameter::Insert { slot, .. } if slot == id),
+        )
+    };
+    project
+        .tracks
+        .iter()
+        .filter(|track| track.instrument == instrument)
+        .any(|track| {
+            addresses(&track.mixer_automation)
+                || track.parts.iter().any(|part| {
+                    project
+                        .patterns
+                        .get(part.pattern)
+                        .is_some_and(|pattern| addresses(&pattern.mixer_automation))
+                })
+        })
+}
+
+/// A command on one insert, carried out once every insert has been drawn.
+enum InsertCommand {
+    Move { slot: usize, later: bool },
+    Remove { slot: usize },
 }
 
 fn insert_editor(
     ui: &mut egui::Ui,
     project: &mut Project,
     track_index: usize,
-    instrument_index: usize,
     shared_tracks: usize,
+    state: &mut MixerState,
+    outcome: &mut MixerOutcome,
 ) {
+    let instrument_index = project.tracks[track_index].instrument;
+    let focus = state.focus.take();
     theme::section(ui, "CHANNEL INSERTS", theme::PURPLE, |ui| {
         ui.label(
             RichText::new(format!(
@@ -223,111 +578,286 @@ fn insert_editor(
             ))
             .color(theme::MUTED),
         );
-        let inserts = &mut project.instruments[instrument_index].inserts;
-        let mut remove = None;
-        let mut swap = None;
-        let last_slot_filled_id = egui::Id::unique("last-insert-slot-filled");
-        let last_slot_filled = ui
-            .data_mut(|data| data.remove_temp::<bool>(last_slot_filled_id))
-            .unwrap_or(false);
-        for slot in 0..inserts.len() {
+        let instrument = &mut project.instruments[instrument_index];
+        let hidden = state.hidden_inserts.entry(instrument_index).or_default();
+        let mut command = None;
+        let count = instrument.inserts.len();
+        for slot in 0..count {
+            let id = instrument.insert_id(slot);
+            let effect = EffectType::of(&instrument.inserts[slot]);
             controls::owner(ui, ("channel-insert", instrument_index, slot), |ui| {
                 ui.push_id(("channel-insert", instrument_index, slot), |ui| {
-                    let title =
-                        format!("{} · {}", slot + 1, EffectType::of(&inserts[slot]).label());
-                    let header =
-                        egui::CollapsingHeader::new(title)
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add_enabled(slot > 0, egui::Button::new("↑ Move earlier"))
-                                        .clicked()
-                                    {
-                                        swap = Some((slot, slot - 1));
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            slot + 1 < inserts.len(),
-                                            egui::Button::new("↓ Move later"),
-                                        )
-                                        .clicked()
-                                    {
-                                        swap = Some((slot, slot + 1));
-                                    }
-                                    if ui.button("Remove").clicked() {
-                                        remove = Some(slot);
-                                    }
-                                });
-                                effect_ui::effect_controls(ui, &mut inserts[slot]);
-                            });
-                    if last_slot_filled && slot + 1 == INSERT_LIMIT {
-                        header.header_response.request_focus();
+                    let shown = !hidden.contains(&id);
+                    let fold = ui
+                        .add(egui::Button::new(format!(
+                            "{} Insert {} · {}",
+                            if shown { "▾" } else { "▸" },
+                            slot + 1,
+                            effect.label()
+                        )))
+                        .named(speech::insert_fold(slot, effect, shown));
+                    ui.ctx()
+                        .accesskit_node_builder(fold.id, |node| node.set_expanded(shown));
+                    if focus == Some(FocusTarget::Fold { slot }) {
+                        fold.request_focus();
                     }
+                    if fold.clicked() {
+                        if shown {
+                            hidden.insert(id);
+                        } else {
+                            hidden.remove(&id);
+                        }
+                    }
+                    if !shown {
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        for later in [false, true] {
+                            let refused = match later {
+                                false if slot == 0 => Some(Unavailable::AlreadyTheFirstInsert),
+                                true if slot + 1 == count => {
+                                    Some(Unavailable::AlreadyTheLastInsert)
+                                }
+                                _ => None,
+                            };
+                            let button = Refusable::add(
+                                ui,
+                                refused,
+                                egui::Button::new(if later {
+                                    "↓ Move later"
+                                } else {
+                                    "↑ Move earlier"
+                                }),
+                            )
+                            .named(speech::move_insert(slot, effect, later));
+                            if focus == Some(FocusTarget::Move { slot, later }) {
+                                button.response.request_focus();
+                            }
+                            if button.clicked() {
+                                command = Some(InsertCommand::Move { slot, later });
+                            }
+                            if let Some(reason) = button.refusal() {
+                                outcome.refusal = Some(reason);
+                            }
+                        }
+                        let remove = ui
+                            .button("Remove")
+                            .named(speech::remove_insert(slot, effect));
+                        if focus == Some(FocusTarget::Remove { slot }) {
+                            remove.request_focus();
+                        }
+                        if remove.clicked() {
+                            command = Some(InsertCommand::Remove { slot });
+                        }
+                    });
+                    effect_ui::effect_controls(
+                        ui,
+                        &mut instrument.inserts[slot],
+                        EffectPlace::Insert { slot, effect },
+                    );
                 });
             });
         }
-        if let Some(slot) = remove {
-            project.remove_insert(instrument_index, slot);
+        let mut added = None;
+        let add_list = add_insert_list(ui, count, |kind| added = Some(kind));
+        if focus == Some(FocusTarget::AddInsert) {
+            add_list.response.request_focus();
         }
-        if let Some((from, to)) = swap {
-            project.instruments[instrument_index].move_insert(from, to);
+        if let Some(reason) = add_list.refusal() {
+            outcome.refusal = Some(reason);
         }
-        let filled = project.instruments[instrument_index].inserts.len();
-        if filled < INSERT_LIMIT {
-            let mut added = None;
-            egui::ComboBox::from_id_salt("add-channel-insert")
-                .selected_text(format!("+ Add insert ({filled}/{INSERT_LIMIT})"))
-                .show_list(ui, "Add insert", "Insert effects", |ui| {
-                    for kind in EffectType::ALL {
-                        if ui.list_label(false, kind.label()).clicked() {
-                            added = Some(kind.default_effect());
-                        }
-                    }
-                });
-            let fills_the_last_slot = added.is_some() && filled + 1 == INSERT_LIMIT;
-            if let Some(effect) = added {
-                project.add_insert(instrument_index, effect);
-            }
-            // The choice that fills the last slot takes this combo box away, and the focus its
-            // list gave back would go with it: the insert just added takes the focus instead,
-            // once it is drawn. A pointer's choice moves no focus, as in every list.
-            if fills_the_last_slot && !ui.input(|input| input.pointer.any_click()) {
-                ui.data_mut(|data| data.insert_temp(last_slot_filled_id, true));
+        if let Some(kind) = added {
+            project.add_insert(instrument_index, kind.default_effect());
+            // An insert removed earlier may have left its id, and its fold with it.
+            hidden.remove(&project.instruments[instrument_index].insert_id(count));
+            outcome.said = Some(speech::insert_added(kind, count, count + 1));
+            // The list gives the focus back to its own button, which the desktop disables once
+            // every slot is in use: the insert just added takes the focus instead. A pointer's
+            // choice moves no focus, as in every list.
+            if add_list_is_disabled(ui.ctx(), count + 1)
+                && !ui.input(|input| input.pointer.any_click())
+            {
+                state.focus = Some(FocusTarget::Fold { slot: count });
                 ui.ctx().request_repaint();
             }
-        } else {
-            ui.label(RichText::new("All four insert slots are in use").color(theme::MUTED));
+        }
+        match command {
+            Some(InsertCommand::Move { slot, later }) => {
+                let to = if later { slot + 1 } else { slot - 1 };
+                let instrument = &mut project.instruments[instrument_index];
+                let effect = EffectType::of(&instrument.inserts[slot]);
+                instrument.move_insert(slot, to);
+                // At an end its own button in that direction is refused; the other one moves it
+                // back.
+                let at_the_end = if later { to + 1 == count } else { to == 0 };
+                state.focus = Some(FocusTarget::Move {
+                    slot: to,
+                    later: later != at_the_end,
+                });
+                outcome.said = Some(speech::insert_moved(effect, to, count));
+            }
+            Some(InsertCommand::Remove { slot }) => {
+                let id = project.instruments[instrument_index].insert_id(slot);
+                let automated = insert_automated(project, instrument_index, id);
+                let effect = EffectType::of(&project.remove_insert(instrument_index, slot));
+                hidden.remove(&id);
+                let instrument = &project.instruments[instrument_index];
+                let left = instrument.inserts.len();
+                // The insert that takes the slot, else the one before; shown, so focus is never
+                // sent into a folded insert.
+                let target = if slot < left {
+                    Some(slot)
+                } else {
+                    slot.checked_sub(1)
+                };
+                state.focus = Some(match target {
+                    Some(slot) => {
+                        hidden.remove(&instrument.insert_id(slot));
+                        FocusTarget::Remove { slot }
+                    }
+                    None => the_one_sure_to_be_there(ui.ctx(), left),
+                });
+                outcome.said = Some(speech::insert_removed(slot, effect, left, automated));
+            }
+            None => {}
         }
     });
 }
 
-fn send_editor(ui: &mut egui::Ui, project: &mut Project) {
+/// Where focus goes when the control that had it may be gone: the Add insert list, there
+/// whatever the count — or, with `count` inserts filling every slot where a refused control is
+/// disabled and keeps no focus, the first insert's fold button.
+fn the_one_sure_to_be_there(context: &egui::Context, count: usize) -> FocusTarget {
+    if add_list_is_disabled(context, count) {
+        FocusTarget::Fold { slot: 0 }
+    } else {
+        FocusTarget::AddInsert
+    }
+}
+
+/// Whether the Add insert list takes no focus with `count` inserts: refused, on a platform that
+/// disables a refused control.
+fn add_list_is_disabled(context: &egui::Context, count: usize) -> bool {
+    count >= INSERT_LIMIT && !crate::platform::of(context).keeps_unavailable_controls_reachable()
+}
+
+/// The Add insert list, there whatever the count, so focus has somewhere to go. With every slot
+/// in use it is refused, and says why when pressed. `chosen` is told the effect chosen.
+fn add_insert_list(
+    ui: &mut egui::Ui,
+    count: usize,
+    mut chosen: impl FnMut(EffectType),
+) -> Refusable {
+    let shown = speech::add_insert_shown(count, INSERT_LIMIT);
+    let refused = (count >= INSERT_LIMIT).then_some(Unavailable::AllInsertSlotsInUse);
+    // A combo box makes its salt into an `IdSalt` before salting its id with it; the refused
+    // list's id is made the same way, so the two are one control and keep one focus.
+    let salt = "add-channel-insert";
+    let list_id = ui.make_persistent_id(egui::IdSalt::new(salt));
+    Refusable::add(ui, refused, |ui: &mut egui::Ui| {
+        if refused.is_some() {
+            return refused_list(ui, list_id, &shown);
+        }
+        egui::ComboBox::from_id_salt(salt)
+            .selected_text(shown.as_str())
+            .show_list(ui, speech::ADD_INSERT, speech::INSERT_EFFECTS, |ui| {
+                for kind in EffectType::ALL {
+                    if ui.list_label(false, kind.label()).clicked() {
+                        chosen(kind);
+                    }
+                }
+            })
+            .response
+    })
+    .named(speech::ADD_INSERT)
+}
+
+/// A list's button drawn with no list behind it, under the list's own id, so a control that had
+/// focus as a list keeps it once refused.
+fn refused_list(ui: &mut egui::Ui, id: egui::Id, shown: &str) -> Response {
+    let size = vec2(ui.spacing().combo_width, ui.spacing().interact_size.y);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect(
+        rect,
+        visuals.corner_radius,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.left_center() + vec2(ui.spacing().button_padding.x, 0.0),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        egui::TextStyle::Button.resolve(ui.style()),
+        visuals.text_color(),
+    );
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), shown));
+    response
+}
+
+fn send_editor(
+    ui: &mut egui::Ui,
+    project: &mut Project,
+    state: &mut MixerState,
+    outcome: &mut MixerOutcome,
+) {
     theme::section(ui, "PROJECT SENDS", theme::GREEN, |ui| {
         ui.label(
             RichText::new("Post-channel audio feeds each effect bus; bus gain sets its return.")
                 .color(theme::MUTED),
         );
-        for (index, bus) in project.send_buses.iter_mut().enumerate() {
-            controls::owner(ui, ("project-send", index), |ui| {
-                ui.push_id(("project-send", index), |ui| {
+        for (bus, send) in project.send_buses.iter_mut().enumerate().take(SEND_COUNT) {
+            controls::owner(ui, ("project-send", bus), |ui| {
+                ui.push_id(("project-send", bus), |ui| {
                     ui.separator();
-                    theme::label(ui, if index == 0 { "SEND A" } else { "SEND B" });
-                    effect_ui::optional_effect_selector(
+                    let effect = send.effect.as_ref().map(EffectType::of);
+                    let shown = !state.hidden_sends[bus];
+                    let fold = ui
+                        .add(egui::Button::new(format!(
+                            "{} SEND {}",
+                            if shown { "▾" } else { "▸" },
+                            speech::send_letter(bus)
+                        )))
+                        .named(speech::send_fold(bus, effect, shown));
+                    ui.ctx()
+                        .accesskit_node_builder(fold.id, |node| node.set_expanded(shown));
+                    if fold.clicked() {
+                        state.hidden_sends[bus] = shown;
+                    }
+                    if !shown {
+                        return;
+                    }
+                    if effect_ui::optional_effect_selector(
                         ui,
                         "send-effect",
-                        &format!("Send {} effect", if index == 0 { "A" } else { "B" }),
-                        &mut bus.effect,
+                        &mut send.effect,
+                        &speech::send_effect_list(bus),
+                        &speech::send_effects_menu(bus),
+                    ) {
+                        outcome.said = Some(speech::send_effect_chosen(
+                            bus,
+                            send.effect.as_ref().map(EffectType::of),
+                        ));
+                    }
+                    ui.add(
+                        Knob::new(
+                            &mut send.gain,
+                            0.0..=1.0,
+                            "return",
+                            "RETURN",
+                            &speech::send_return(bus),
+                        )
+                        .unit(Unit::Percent),
                     );
-                    ui.add(Knob::new(
-                        &mut bus.gain,
-                        0.0..=1.0,
-                        "return",
-                        "RETURN",
-                        &format!("Send {} return gain", index + 1),
-                    ));
-                    if let Some(effect) = &mut bus.effect {
-                        effect_ui::effect_controls(ui, effect);
+                    if let Some(effect) = &mut send.effect {
+                        let place = EffectPlace::Send {
+                            bus,
+                            effect: EffectType::of(effect),
+                        };
+                        effect_ui::effect_controls(ui, effect, place);
                     }
                 });
             });
@@ -345,26 +875,37 @@ fn channel_level_meters(
         || last.map_or([0.0; 2], |meter| meter.pre_sum_peak),
         |meter| meter.peak,
     );
-    for (channel, level) in levels.into_iter().enumerate() {
-        meter_bar(ui, level, peaks[channel]);
+    if shows_live_meters(ui) {
+        for (channel, level) in levels.into_iter().enumerate() {
+            meter_bar(ui, level, peaks[channel]);
+        }
     }
     let peak = peaks[0].max(peaks[1]);
     ui.monospace(db_text(peak));
-    if last.is_some_and(|meter| meter.clipped_frames > 0) {
-        ui.label(RichText::new("CLIP").small().strong().color(theme::RED));
+    if let Some(meter) = last {
+        clip_label(ui, meter.clipped_frames > 0);
     }
 }
 
+/// "OK" or "CLIP" in words, so the meter's colour is never all that says the render clipped.
+fn clip_label(ui: &mut egui::Ui, clipped: bool) {
+    let word = speech::clip_word(clipped);
+    let colour = if clipped { theme::RED } else { theme::GREEN };
+    ui.label(RichText::new(word).small().strong().color(colour));
+}
+
 fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixAnalysis>) {
-    ui.separator();
-    theme::label(ui, "OUTPUT METERS");
-    for channel in 0..2 {
-        meter_bar(ui, meter.level[channel], meter.peak[channel]);
-        ui.monospace(format!(
-            "{} {}",
-            if channel == 0 { "L" } else { "R" },
-            db_text(meter.peak[channel])
-        ));
+    if shows_live_meters(ui) {
+        ui.separator();
+        theme::label(ui, "OUTPUT METERS");
+        for channel in 0..2 {
+            meter_bar(ui, meter.level[channel], meter.peak[channel]);
+            ui.monospace(format!(
+                "{} {}",
+                if channel == 0 { "L" } else { "R" },
+                db_text(meter.peak[channel])
+            ));
+        }
     }
     if let Some(analysis) = analysis {
         ui.separator();
@@ -390,6 +931,11 @@ fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixA
                 .color(theme::MUTED),
         );
     }
+}
+
+/// Whether the playing sound is measured here, so a bar that never moved is not drawn.
+fn shows_live_meters(ui: &egui::Ui) -> bool {
+    crate::platform::of(ui.ctx()).shows(crate::platform::Shown::LiveLevelMeters)
 }
 
 fn meter_bar(ui: &mut egui::Ui, level: f32, peak: f32) {
@@ -432,7 +978,12 @@ fn instrument_source(source: &InstrumentSource) -> &str {
     }
 }
 
-fn channel(ui: &mut egui::Ui, accent: Color32, body: impl FnOnce(&mut egui::Ui)) {
+/// One strip's frame; `body` returns the strip's focusable controls.
+fn strip<R>(
+    ui: &mut egui::Ui,
+    accent: Color32,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     egui::Frame::new()
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -443,70 +994,10 @@ fn channel(ui: &mut egui::Ui, accent: Color32, body: impl FnOnce(&mut egui::Ui))
                 ui.set_width(112.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(112.0, 3.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, accent);
-                ui.vertical_centered(body);
-            });
-        });
-}
-
-fn fader(ui: &mut egui::Ui, gain: &mut f32, name: &str) {
-    theme::label(ui, "LEVEL");
-    let (area, _) = ui.allocate_exact_size(vec2(112.0, 160.0), egui::Sense::hover());
-    let slider_rect = Rect::from_min_size(
-        Pos2::new(area.center().x - 14.0, area.top()),
-        vec2(28.0, 160.0),
-    );
-    ui.painter()
-        .rect_filled(slider_rect.expand(2.0), 3.0, theme::BACKGROUND);
-    for step in 0..=4 {
-        let y = area.bottom() - 14.0 - step as f32 / 4.0 * (area.height() - 28.0);
-        ui.painter().line_segment(
-            [
-                Pos2::new(area.center().x + 19.0, y),
-                Pos2::new(area.center().x + 25.0, y),
-            ],
-            Stroke::new(1.0, theme::BORDER),
-        );
-        ui.painter().text(
-            Pos2::new(area.center().x + 29.0, y),
-            Align2::LEFT_CENTER,
-            format!("{}", step * 25),
-            FontId::monospace(9.0),
-            theme::MUTED,
-        );
-    }
-    ui.scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
-        ui.spacing_mut().slider_width = 160.0;
-        ui.spacing_mut().slider_rail_height = 3.0;
-        ui.visuals_mut().slider_trailing_fill = false;
-        let widgets = &mut ui.visuals_mut().widgets;
-        for visual in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
-            visual.bg_fill = theme::IVORY;
-            visual.fg_stroke = Stroke::new(1.0, theme::IVORY);
-            visual.corner_radius = 0.into();
-        }
-        widgets.inactive.bg_fill = theme::RAISED;
-        widgets.inactive.fg_stroke = Stroke::new(2.0, theme::IVORY);
-        ui.add(
-            egui::Slider::new(gain, 0.0..=1.0)
-                .vertical()
-                .clamping(egui::SliderClamping::Edits)
-                .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.4 })
-                .show_value(false),
-        )
-        .named(name)
-        .on_hover_text(name);
-    });
-    controls::gain_value(ui, gain, name);
-    ui.label(
-        RichText::new(format!("{:03.0}%", *gain * 100.0))
-            .monospace()
-            .size(20.0)
-            .color(theme::IVORY),
-    );
+                ui.vertical_centered(body).inner
+            })
+            .inner
+        })
 }
 
 #[cfg(test)]

@@ -77,7 +77,8 @@ fn browser_knob_and_named_readout_actions_update_once_and_follow_focus() {
     for (action, data, expected) in [
         (Action::Increment, None, 0.51),
         (Action::Decrement, None, 0.5),
-        (Action::SetValue, Some(ActionData::NumericValue(0.72)), 0.72),
+        // A gain is a percent: its slider's number is the readout's, 72 for 0.72.
+        (Action::SetValue, Some(ActionData::NumericValue(72.0)), 0.72),
     ] {
         harness.app.report("Control action.");
         let said = spoken(&mut harness, vec![event(dial, action, data)]);
@@ -103,7 +104,7 @@ fn browser_knob_and_named_readout_actions_update_once_and_follow_focus() {
         vec![event(
             field,
             Action::SetValue,
-            Some(ActionData::NumericValue(0.31)),
+            Some(ActionData::NumericValue(31.0)),
         )],
     );
     assert!((harness.app.project.instruments[0].gain - 0.31).abs() < 1e-6);
@@ -157,11 +158,12 @@ fn mixer_readouts_discard_drafts_after_external_actions_and_document_replacement
         let field = harness.node(&field_name).0;
         let fader = harness.node(name).0;
         harness.run(vec![event(field, Action::Focus, None)]);
-        harness.run(vec![Event::Text("0.9".into())]);
+        // A gain is a percent: typed and set as 90 and 60, stored as 0.9 and 0.6.
+        harness.run(vec![Event::Text("90".into())]);
         harness.run(vec![event(
             fader,
             Action::SetValue,
-            Some(ActionData::NumericValue(0.6)),
+            Some(ActionData::NumericValue(60.0)),
         )]);
         harness.run(vec![plain(Key::Enter)]);
         let gain = |harness: &Harness| {
@@ -173,7 +175,7 @@ fn mixer_readouts_discard_drafts_after_external_actions_and_document_replacement
         };
         assert_eq!(gain(&harness), 0.6);
         harness.run(vec![event(field, Action::Focus, None)]);
-        harness.run(vec![Event::Text("0.8".into())]);
+        harness.run(vec![Event::Text("80".into())]);
         harness.app.reset_history();
         harness.run(vec![plain(Key::Enter)]);
         assert_ne!(harness.node(&field_name).0, field);

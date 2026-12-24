@@ -603,7 +603,7 @@ export const SITE_ROWS = {
       for (let count = 0; count < 12; count += 1) {
         const state = await probe.press("Tab");
         const text = plain(state.current);
-        if (/^(MIXER|SYNTH|KEYBOARD|PADS)\b/.test(text)) probe.fail(`?shows=desktop drew ${text.split(",")[0]} in the site's bundle`);
+        if (/^(SYNTH|KEYBOARD|PADS)\b/.test(text)) probe.fail(`?shows=desktop drew ${text.split(",")[0]} in the site's bundle`);
       }
       const named = await probe.pressUntil("Tab", "Project name");
       probe.check(plain(named.current).endsWith("text field, Untitled"), `?fixture=twins opened a project in the site's bundle: ${named.current}`);
