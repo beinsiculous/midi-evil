@@ -19,6 +19,17 @@ pub enum InputEvent {
     Controller { controller: u8, value: u8 },
 }
 
+/// The controller of the sustain pedal, which is down from this value up.
+pub const SUSTAIN_PEDAL: u8 = 64;
+pub const PEDAL_DOWN: u8 = 64;
+
+/// What a device can leave away from its rest, so that all the rest of a take is played under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftMoved {
+    Pedal,
+    Bend,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ActiveNote {
     pitch: u8,
@@ -117,6 +128,30 @@ impl Recorder {
                     });
                 }
             }
+        }
+    }
+
+    /// What is heard of this came to rest: where the take's last word on it left it moved, it is
+    /// given the reset.
+    pub fn came_to_rest(&mut self, what: LeftMoved, timeline_tick: u64, project: &Project) {
+        let (left_moved, reset) = match what {
+            LeftMoved::Pedal => (
+                self.controllers
+                    .iter()
+                    .rfind(|event| event.controller == SUSTAIN_PEDAL)
+                    .is_some_and(|event| event.value >= PEDAL_DOWN),
+                InputEvent::Controller {
+                    controller: SUSTAIN_PEDAL,
+                    value: 0,
+                },
+            ),
+            LeftMoved::Bend => (
+                self.pitch_bends.last().is_some_and(|bend| bend.value != 0),
+                InputEvent::PitchBend { value: 0 },
+            ),
+        };
+        if left_moved {
+            self.input(reset, timeline_tick, project);
         }
     }
 

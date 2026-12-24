@@ -2298,12 +2298,12 @@ mod tests {
         let base = sample_test_patch(true);
         let low = SampleOscillator {
             name: "low".to_owned(),
-            samples: vec![-0.75; 32],
+            samples: vec![-0.75; 32].into(),
             ..base.oscillators[0].sample.clone().unwrap()
         };
         let high = SampleOscillator {
             name: "high".to_owned(),
-            samples: vec![0.5; 32],
+            samples: vec![0.5; 32].into(),
             loop_start_frame: 3,
             loop_end_frame: Some(11),
             ..base.oscillators[0].sample.clone().unwrap()

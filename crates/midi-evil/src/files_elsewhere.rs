@@ -63,6 +63,19 @@ pub const RECOVER_LIMIT_FRAMES: u64 = 30 * 60 * 48_000;
 /// 128 MiB a patch's render is over its estimate.
 pub const LOADED_LIMIT_BYTES: u64 = 64 * 1_048_576;
 
+/// The most bytes of samples a sound may have to be played live in the browser, each distinct
+/// sample counted once: twice that, one sound sounding and another being taken up beside it, fits
+/// in what the worklet that plays it may take.
+pub const LIVE_SAMPLE_LIMIT_BYTES: usize = 96 * 1_048_576;
+
+/// The most bytes of a loaded patch the browser reads to play it live, refused by its picked size
+/// before it is read, since its text is parsed within one frame, which may take half a second.
+/// Measured in both browsers to the longest frame. What takes longest to parse is a stereo sample
+/// written with one digit a value, the most values a byte gives: at 8 MiB 417 ms in Firefox, the
+/// slower browser, and 110 ms in Chromium, and at 16 MiB 828 and 211. A patch as the workstation
+/// writes it takes 91 and 30 ms at 8 MiB.
+pub const LIVE_PATCH_LIMIT_BYTES: u64 = 8 * 1_048_576;
+
 /// The most files one Load files… takes; a pick of more is refused whole.
 pub const LOADED_PICK_LIMIT: usize = 64;
 

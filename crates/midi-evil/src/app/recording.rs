@@ -2,9 +2,14 @@ use super::*;
 use crate::preview_output::PreviewStart;
 use crate::{
     beats::PadHit,
-    keyboard::NoteEvent,
-    recording::{InputEvent, Recorder, RecordingTarget},
+    keyboard::Made,
+    midi_input::MidiReceived,
+    note_sources::NoteEvent,
+    recording::{InputEvent, PEDAL_DOWN, Recorder, RecordingTarget, SUSTAIN_PEDAL},
 };
+
+const ALL_SOUND_OFF: u8 = 120;
+const ALL_NOTES_OFF: u8 = 123;
 
 impl StudioApp {
     pub(super) fn toggle_recording(&mut self, platform: crate::platform::Platform) {
@@ -109,10 +114,45 @@ impl StudioApp {
             .filter_map(|event| match *event {
                 NoteEvent::On(pitch, velocity) => Some(InputEvent::NoteOn { pitch, velocity }),
                 NoteEvent::Off(pitch) => Some(InputEvent::NoteOff { pitch }),
-                NoteEvent::Panic => None,
+                NoteEvent::Panic | NoteEvent::ReleaseSustained(_) => None,
             })
             .collect();
         self.record_input(&events);
+    }
+
+    /// Gives a take these, each at the time its input came. One that came before the take began is
+    /// not its own. Where nothing `heard` them, a take is given no attack, but all that ends a
+    /// note: one struck before still ends when it was let go.
+    pub(super) fn record_made(&mut self, made: &[(Made, web_time::Instant)], heard: bool) {
+        let Some(started_at) = self.recording_started_at else {
+            return;
+        };
+        for &(made, at) in made {
+            let Some(elapsed) = at.checked_duration_since(started_at) else {
+                continue;
+            };
+            let tick = self.tick_at_elapsed(elapsed.as_secs_f64());
+            let Some(recorder) = &mut self.recorder else {
+                return;
+            };
+            let event = match made {
+                Made::ForTheTake(event) => event,
+                Made::CameToRest(what) => {
+                    recorder.came_to_rest(what, tick, &self.project);
+                    continue;
+                }
+                Made::Note(NoteEvent::On(pitch, velocity)) if heard => {
+                    InputEvent::NoteOn { pitch, velocity }
+                }
+                Made::Note(NoteEvent::Off(pitch)) => InputEvent::NoteOff { pitch },
+                Made::Note(NoteEvent::Panic) => {
+                    recorder.panic(tick);
+                    continue;
+                }
+                Made::Note(NoteEvent::On(..) | NoteEvent::ReleaseSustained(_)) => continue,
+            };
+            recorder.input(event, tick, &self.project);
+        }
     }
 
     pub(super) fn record_pad_hits(&mut self, hits: &[PadHit]) {
@@ -156,53 +196,45 @@ impl StudioApp {
         }
     }
 
+    /// Hears what the device sent since the last frame, and of a leaving of the page that no
+    /// frame may have seen, in the order they came.
     pub(super) fn poll_midi_input(&mut self) {
         self.midi_input.wake();
         self.report_midi_input();
-        let events = self.midi_input.poll();
-        if events.is_empty() {
+        let received = self.midi_input.poll();
+        // Asked for whatever is shown: one that comes while no keyboard is has nothing to end.
+        let mut left_at = self.live_output.take_leaving();
+        if self.a_keyboard_is_shown() {
+            for (received, at) in received {
+                if let Some(left_at) = left_at.take_if(|left_at| *left_at <= at) {
+                    self.keyboard.page_was_left(left_at);
+                }
+                self.midi_to_the_keyboard(received, at);
+            }
+            if let Some(left_at) = left_at {
+                self.keyboard.page_was_left(left_at);
+            }
             return;
         }
-        if let Some(started_at) = self.recording_started_at {
-            for &(event, received_at) in &events {
-                if let Some(elapsed) = received_at.checked_duration_since(started_at) {
-                    let tick = self.tick_at_elapsed(elapsed.as_secs_f64());
-                    if let Some(recorder) = &mut self.recorder {
-                        recorder.input(event, tick, &self.project);
-                    }
-                }
-            }
+        if received.is_empty() {
+            return;
         }
+        let events: Vec<_> = received
+            .into_iter()
+            .filter_map(|(received, at)| match received {
+                MidiReceived::Event(event) => Some((event, at)),
+                MidiReceived::Gone => None,
+            })
+            .collect();
+        let made: Vec<_> = events
+            .iter()
+            .map(|&(event, at)| (Made::ForTheTake(event), at))
+            .collect();
+        self.record_made(&made, true);
         let Ok(instrument) = self.project.instrument_for_track(self.roll.selected_track) else {
             return;
         };
         match &instrument.source {
-            InstrumentSource::Synth { .. }
-                if matches!(self.view(), View::Synth | View::Keyboard) =>
-            {
-                for (event, _) in events {
-                    match event {
-                        InputEvent::NoteOn { pitch, velocity } if velocity > 0 => {
-                            self.pending_midi_notes.push(NoteEvent::On(pitch, velocity))
-                        }
-                        InputEvent::NoteOn { pitch, .. } | InputEvent::NoteOff { pitch } => {
-                            self.pending_midi_notes.push(NoteEvent::Off(pitch));
-                        }
-                        InputEvent::PitchBend { value } => {
-                            self.keyboard.bend = if value < 0 {
-                                f32::from(value) / 8192.0
-                            } else {
-                                f32::from(value) / 8191.0
-                            };
-                        }
-                        InputEvent::Controller {
-                            controller: 64,
-                            value,
-                        } => self.keyboard.sustain = value >= 64,
-                        _ => {}
-                    }
-                }
-            }
             InstrumentSource::DrumKit { base_note, .. } if self.view() == View::Pads => {
                 for (event, _) in events {
                     match event {
@@ -228,7 +260,60 @@ impl StudioApp {
         }
     }
 
+    /// Whether the selected track is a synth's and its view has a keyboard, which MIDI then
+    /// plays.
+    pub(super) fn a_keyboard_is_shown(&self) -> bool {
+        matches!(self.view(), View::Synth | View::Keyboard)
+            && self
+                .project
+                .instrument_for_track(self.roll.selected_track)
+                .is_ok_and(|instrument| matches!(instrument.source, InstrumentSource::Synth { .. }))
+    }
+
+    /// One message from the device while a keyboard is shown, all of it the keyboard's: a take is
+    /// given what the keyboard made, in one order.
+    fn midi_to_the_keyboard(&mut self, received: MidiReceived, at: web_time::Instant) {
+        let event = match received {
+            MidiReceived::Event(event) => event,
+            MidiReceived::Gone => {
+                self.keyboard.midi_emptied(at);
+                return;
+            }
+        };
+        if !matches!(
+            event,
+            InputEvent::NoteOn { .. } | InputEvent::NoteOff { .. }
+        ) {
+            // Whether or not anything here can play: a wheel or a pedal left moved would bend or
+            // sustain all the rest of the take. Before the keyboard hears it, since the take's
+            // last word is then the device's own where it is the device that puts one back.
+            self.keyboard.midi_for_the_take(event, at);
+        }
+        match event {
+            InputEvent::NoteOn { pitch, velocity } if velocity > 0 => {
+                self.keyboard.midi_pressed(pitch, velocity, at);
+            }
+            InputEvent::NoteOn { pitch, .. } | InputEvent::NoteOff { pitch } => {
+                self.keyboard.midi_released(pitch, at);
+            }
+            InputEvent::PitchBend { value } => {
+                let whole = if value < 0 { 8192.0 } else { 8191.0 };
+                self.keyboard.midi_bent(f32::from(value) / whole, at);
+            }
+            InputEvent::Controller {
+                controller: SUSTAIN_PEDAL,
+                value,
+            } => self.keyboard.midi_sustained(value >= PEDAL_DOWN, at),
+            InputEvent::Controller {
+                controller: ALL_SOUND_OFF | ALL_NOTES_OFF,
+                ..
+            } => self.keyboard.midi_emptied(at),
+            InputEvent::Controller { .. } | InputEvent::Aftertouch { .. } => {}
+        }
+    }
+
     pub(super) fn finish_recording(&mut self) {
+        self.give_the_take_what_waits();
         let Some(recorder) = self.recorder.take() else {
             return;
         };

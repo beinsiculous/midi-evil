@@ -18,11 +18,7 @@ impl StudioApp {
         if !self.structural_edit_allowed() {
             return false;
         }
-        let synth_dirty = self
-            .patch_lab
-            .as_ref()
-            .is_some_and(PatchLab::has_unsaved_changes);
-        self.confirm_sound_discard(synth_dirty)
+        self.confirm_sound_discard(self.has_a_synth_draft())
     }
 
     pub(super) fn confirm_sound_discard(&mut self, synth_dirty: bool) -> bool {
@@ -75,6 +71,7 @@ impl StudioApp {
     pub(super) fn discard_sound_drafts(&mut self) {
         self.stop_keyboard();
         self.patch_lab = None;
+        self.keyboard_patch.let_go();
         self.beats.discard_draft();
         self.invalidate_beats_link();
     }

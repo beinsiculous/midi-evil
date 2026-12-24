@@ -134,6 +134,14 @@ impl Patch {
         Ok(patch)
     }
 
+    /// The same, refusing a patch whose samples come to more than `sample_limit_bytes`, each
+    /// distinct sample counted once and shared by all that repeat it. They are counted as they
+    /// are read, so no more than twice that is ever held.
+    pub fn from_json_within(json: &str, sample_limit_bytes: usize) -> Result<Self, Error> {
+        crate::sample::reading_within(sample_limit_bytes, || Self::from_json(json))
+            .unwrap_or(Err(Error::SamplesTooLarge))
+    }
+
     pub fn to_json_pretty(&self) -> Result<String, Error> {
         self.validate()?;
         Ok(serde_json::to_string_pretty(self)?)
@@ -590,6 +598,46 @@ mod tests {
     use crate::Waveform;
 
     #[test]
+    fn a_patch_read_within_a_limit_counts_each_distinct_sample_once_and_shares_it() {
+        let zone = |low_key, first: f32| {
+            let audio = (0..100).map(|frame| first + frame as f32 / 1000.0);
+            crate::SampleZone::new(
+                low_key,
+                low_key,
+                crate::SampleOscillator::new(audio.collect(), 48_000),
+            )
+        };
+        let mut patch = Patch::default();
+        patch.oscillators[0].waveform = Waveform::Sample;
+        patch.oscillators[0].sample_zones = vec![zone(60, 0.0), zone(61, 0.0), zone(62, 0.5)];
+        let json = patch.to_json_pretty().unwrap();
+        let read = Patch::from_json_within(&json, 800).unwrap();
+        assert_eq!(read, patch);
+        let audio = |index: usize| {
+            read.oscillators[0].sample_zones[index]
+                .sample
+                .samples
+                .as_ptr()
+        };
+        assert_eq!(audio(0), audio(1));
+        assert_ne!(audio(0), audio(2));
+        for limit in [799, 400, 396, 0] {
+            assert!(
+                matches!(
+                    Patch::from_json_within(&json, limit),
+                    Err(Error::SamplesTooLarge)
+                ),
+                "{limit}"
+            );
+        }
+        assert_eq!(Patch::from_json(&json).unwrap(), patch, "no limit is left");
+        assert!(matches!(
+            Patch::from_json_within("{", 800),
+            Err(Error::Json(_))
+        ));
+    }
+
+    #[test]
     fn removing_lfo_keeps_routes_on_their_original_lane_or_disconnects_them() {
         let mut patch = Patch::default();
         for _ in 0..3 {
@@ -729,7 +777,7 @@ mod tests {
         patch.oscillators[0].waveform = Waveform::Sample;
         patch.oscillators[0].sample = Some(crate::SampleOscillator {
             name: "Embedded source".to_owned(),
-            samples: vec![0.0, 0.5, -0.5, 0.0],
+            samples: vec![0.0, 0.5, -0.5, 0.0].into(),
             right_samples: None,
             sample_rate: 48_000,
             root_frequency_hz: 220.0,
@@ -959,7 +1007,7 @@ mod tests {
         ambiguous.oscillators[0].sample = Some(sample());
         invalid.push(ambiguous);
         let mut empty = valid;
-        empty.oscillators[0].sample_zones[0].sample.samples.clear();
+        empty.oscillators[0].sample_zones[0].sample.samples = Vec::new().into();
         invalid.push(empty);
 
         for patch in invalid {
@@ -1107,11 +1155,11 @@ mod tests {
                 ..valid.clone()
             },
             crate::SampleOscillator {
-                right_samples: Some(vec![0.0, 0.5]),
+                right_samples: Some(vec![0.0, 0.5].into()),
                 ..valid.clone()
             },
             crate::SampleOscillator {
-                right_samples: Some(vec![0.0, f32::NAN, 0.0]),
+                right_samples: Some(vec![0.0, f32::NAN, 0.0].into()),
                 ..valid.clone()
             },
         ];

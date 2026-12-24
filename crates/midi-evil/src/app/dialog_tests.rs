@@ -57,21 +57,16 @@ impl Harness {
     fn hold_a_note_and_a_beat(&mut self) {
         let app = &mut self.app;
         app.keyboard_binding = Some((0, "lead".to_owned()));
-        app.pending_midi_notes
-            .push(crate::keyboard::NoteEvent::On(60, 100));
-        app.keyboard.sustain = true;
-        app.keyboard.bend = 0.5;
+        app.keyboard.midi_pressed(60, 100, web_time::Instant::now());
+        app.keyboard.midi_sustained(true, web_time::Instant::now());
+        app.keyboard.midi_bent(0.5, web_time::Instant::now());
         app.beats.midi_input(0, true, 100);
         assert!(app.beats.is_sounding());
     }
 
     fn keyboard_and_beats_are_silent(&self) -> bool {
         let app = &self.app;
-        app.keyboard_binding.is_none()
-            && app.pending_midi_notes.is_empty()
-            && !app.keyboard.sustain
-            && app.keyboard.bend == 0.0
-            && !app.beats.is_sounding()
+        app.keyboard_binding.is_none() && app.keyboard.is_still() && !app.beats.is_sounding()
     }
 }
 

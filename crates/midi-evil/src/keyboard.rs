@@ -1,13 +1,29 @@
-//! Performance-page input and drawing. Audio lives in `live_player`.
+//! The Keyboard view, and the smaller keyboard under the Synth view: the letters, the pointer and
+//! the controls a person plays with, and how they are drawn. Which pitches are held is
+//! `note_sources`' to know, what is said is `speech::keyboard`'s, and the sound is made elsewhere:
+//! the application takes the notes made here with the time each came.
 use std::collections::BTreeSet;
 
 use eframe::egui::{
-    self, Align2, Color32, EventFilter, FontId, Key, Pos2, Rect, RichText, Stroke, TextureHandle,
-    Vec2, pos2, vec2,
+    self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Vec2,
+    pos2, vec2,
 };
 use evil_synth::{Patch, PerformanceRoute, PerformanceSource};
+use web_time::Instant;
 
-use crate::{controls::Knob, theme};
+use crate::{
+    accessibility::Accessible,
+    announcer::Announcer,
+    controls::{self, Knob, Rail, Unit, Wheel, WheelPointer},
+    keyboard_sound::StruckBy,
+    note_sources::{NoteEvent, NoteSources},
+    platform::{Platform, Shown},
+    recording::{InputEvent, LeftMoved},
+    regions::{self, Region},
+    speech::keyboard::{self as speech, Moves},
+    theme,
+    workspace::View,
+};
 
 const KEY_MAP: [(Key, &str); 18] = [
     (Key::A, "A"),
@@ -30,20 +46,107 @@ const KEY_MAP: [(Key, &str); 18] = [
     (Key::Quote, "'"),
 ];
 
+/// The keys that play here, from the lowest pitch up.
+fn letters(platform: Platform) -> &'static [(Key, &'static str)] {
+    if platform.plays_the_apostrophe() {
+        &KEY_MAP
+    } else {
+        &KEY_MAP[..KEY_MAP.len() - 1]
+    }
+}
+
+/// What the keys beside the letters do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoteEvent {
-    On(u8, u8),
-    Off(u8),
-    Panic,
+pub enum KeyboardCommand {
+    OctaveDown,
+    OctaveUp,
+    Silence,
+}
+
+impl KeyboardCommand {
+    pub const ALL: [Self; 3] = [Self::OctaveDown, Self::OctaveUp, Self::Silence];
+
+    pub fn key(self) -> Key {
+        match self {
+            Self::OctaveDown => Key::Z,
+            Self::OctaveUp => Key::X,
+            Self::Silence => Key::Escape,
+        }
+    }
+}
+
+/// The keys that play here, for the keyboard notes.
+pub fn playing_keys(platform: Platform) -> impl Iterator<Item = Key> {
+    letters(platform).iter().map(|&(key, _)| key)
+}
+
+/// The least a MIDI device bends by. The wheel's keys come back to within less of the center than
+/// that, by the rounding of their steps, which is the center.
+const LEAST_BEND: f32 = 1.0 / 8192.0;
+const LOWEST_BASE: u8 = 0;
+const HIGHEST_BASE: u8 = 84;
+/// A step of a pad's axis or of the knob.
+const POSITION_STEP: f64 = 0.02;
+/// The room a pad's two rails and its Center take under it.
+const AXIS_CONTROLS_HEIGHT: f32 = 100.0;
+
+/// What last moved a control that both a person here and a MIDI device move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MovedBy {
+    #[default]
+    View,
+    Midi,
+}
+
+/// One thing the application is given to play or to record, in the order they came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// Played, and in a take once it is.
+    Note(NoteEvent),
+    /// What a device sent that plays nothing here, which a take is given all the same: a
+    /// controller, or the release of a note it began in another view.
+    ForTheTake(InputEvent),
+    /// The sustain or the bend that is heard went back to rest, whatever put it back, or the
+    /// device that moved it is done: a take in which a device left it moved is given its reset,
+    /// and any other nothing.
+    CameToRest(LeftMoved),
+}
+
+/// What the pointer has of the wheel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PointerOnTheWheel {
+    #[default]
+    Away,
+    /// It holds the wheel, or let it go in a frame not yet drawn: the bend is its own, and goes
+    /// back to the center with it.
+    Bends,
+    /// The bend was put back under it, and moves by it no more until it has let go.
+    Silenced,
 }
 
 pub struct KeyboardState {
-    pub velocity: u8,
-    pub sustain: bool,
-    pub bend: f32,
+    velocity: u8,
+    /// Written by `sustain_to` alone, so that no way of lifting it is kept from a take.
+    sustain: bool,
+    sustain_moved_by: MovedBy,
+    /// Written by `bend_to` alone, for the same reason.
+    bend: f32,
+    pointer_on_the_wheel: PointerOnTheWheel,
     base: u8,
-    held: BTreeSet<u8>,
-    suppressed: BTreeSet<u8>,
+    /// Whether the letters, Z, X and Escape are the keyboard's. Kept for the visit, whatever
+    /// else is reset.
+    letters_play: bool,
+    sources: NoteSources,
+    /// What was made since the application last took it, each with the time its input came.
+    made: Vec<(Made, Instant)>,
+    /// The latest of those times yet.
+    made_last_at: Option<Instant>,
+    window_was_focused: bool,
+    /// What had the focus when this was last drawn, and whether it was a field being typed in:
+    /// egui drops the focus on an Escape before anything here is asked.
+    focus_before: Option<(egui::Id, bool)>,
+    /// The piano button takes the focus the next time it is drawn.
+    focus_piano: bool,
 }
 
 impl Default for KeyboardState {
@@ -51,269 +154,636 @@ impl Default for KeyboardState {
         Self {
             velocity: 100,
             sustain: false,
+            sustain_moved_by: MovedBy::View,
             bend: 0.0,
+            pointer_on_the_wheel: PointerOnTheWheel::Away,
             base: 48,
-            held: BTreeSet::new(),
-            suppressed: BTreeSet::new(),
+            letters_play: true,
+            sources: NoteSources::default(),
+            made: Vec::new(),
+            made_last_at: None,
+            window_was_focused: true,
+            focus_before: None,
+            focus_piano: false,
         }
     }
 }
 
 impl KeyboardState {
-    pub fn reset(&mut self) {
-        self.held.clear();
-        self.suppressed.clear();
-        self.sustain = false;
-        self.bend = 0.0;
+    /// Whether the letters, Z, X and Escape are the keyboard's.
+    pub fn letters_play(&self) -> bool {
+        self.letters_play
     }
 
-    fn silence(&mut self, desired: BTreeSet<u8>) -> Vec<NoteEvent> {
-        self.suppressed.extend(&self.held);
-        self.suppressed.extend(desired);
-        self.held.clear();
-        self.sustain = false;
-        self.bend = 0.0;
-        vec![NoteEvent::Panic]
+    pub fn sustain(&self) -> bool {
+        self.sustain
     }
 
-    fn reconcile(&mut self, mut desired: BTreeSet<u8>) -> Vec<NoteEvent> {
-        self.suppressed.retain(|pitch| desired.contains(pitch));
-        desired.retain(|pitch| !self.suppressed.contains(pitch));
-        let mut events: Vec<_> = self
-            .held
-            .difference(&desired)
-            .copied()
-            .map(NoteEvent::Off)
-            .collect();
-        events.extend(
-            desired
-                .difference(&self.held)
-                .map(|&pitch| NoteEvent::On(pitch, self.velocity)),
-        );
-        self.held = desired;
-        events
+    pub fn bend(&self) -> f32 {
+        self.bend
+    }
+
+    /// Whether some source holds this pitch and it has not been silenced.
+    pub fn holds(&self, pitch: u8) -> bool {
+        self.sources.sounding().contains(&pitch)
+    }
+
+    /// Whether nothing is held, sustained, bent or waiting to be played.
+    #[cfg(test)]
+    pub fn is_still(&self) -> bool {
+        self.made.is_empty() && !self.is_heard()
+    }
+
+    fn is_heard(&self) -> bool {
+        !self.sources.sounding().is_empty() || self.sustain || self.bend != 0.0
+    }
+
+    /// Forgets everything held and made, for another instrument or another view, and gives what
+    /// came to rest by it.
+    #[must_use = "a take is given what came to rest while a keyboard is shown"]
+    pub fn reset(&mut self) -> Vec<(Made, Instant)> {
+        self.sources = NoteSources::default();
+        self.made.clear();
+        self.pointer_on_the_wheel = PointerOnTheWheel::Away;
+        let now = Instant::now();
+        self.lift_the_sustain(now);
+        self.bend_to(0.0, now);
+        self.take_made()
+    }
+
+    fn sustain_to(&mut self, sustain: bool, moved_by: MovedBy, at: Instant) {
+        let came_to_rest = self.sustain && !sustain;
+        self.sustain = sustain;
+        self.sustain_moved_by = moved_by;
+        if came_to_rest {
+            self.keep(Made::CameToRest(LeftMoved::Pedal), at);
+        }
+    }
+
+    fn bend_to(&mut self, bend: f32, at: Instant) {
+        let bend = if bend.abs() < LEAST_BEND { 0.0 } else { bend };
+        let came_to_rest = self.bend != 0.0 && bend == 0.0;
+        self.bend = bend;
+        if came_to_rest {
+            self.keep(Made::CameToRest(LeftMoved::Bend), at);
+        }
+    }
+
+    fn lift_the_sustain(&mut self, at: Instant) {
+        self.sustain_to(false, MovedBy::View, at);
+    }
+
+    /// Puts the bend back, and keeps it from a pointer that still holds the wheel.
+    fn center_the_bend(&mut self, at: Instant) {
+        self.bend_to(0.0, at);
+        if self.pointer_on_the_wheel == PointerOnTheWheel::Bends {
+            self.pointer_on_the_wheel = PointerOnTheWheel::Silenced;
+        }
+    }
+
+    /// What was made and not yet taken.
+    pub fn made(&self) -> &[(Made, Instant)] {
+        &self.made
+    }
+
+    /// What was made since the last call, in order.
+    pub fn take_made(&mut self) -> Vec<(Made, Instant)> {
+        std::mem::take(&mut self.made)
+    }
+
+    /// Who struck the notes among these: the device, only when nothing on this page struck one.
+    pub fn struck_by(&self, made: &[(Made, Instant)]) -> Option<StruckBy> {
+        let mut struck = made.iter().filter_map(|(made, _)| match *made {
+            Made::Note(NoteEvent::On(pitch, _)) => Some(pitch),
+            Made::Note(_) | Made::ForTheTake(_) | Made::CameToRest(_) => None,
+        });
+        let first = struck.next()?;
+        let all_the_devices = std::iter::once(first)
+            .chain(struck)
+            .all(|pitch| self.sources.is_the_devices(pitch));
+        Some(if all_the_devices {
+            StruckBy::MidiDevice
+        } else {
+            StruckBy::ThisPage
+        })
+    }
+
+    /// Nothing played these: what was struck among them, and is still held, does not sound.
+    pub fn were_not_heard(&mut self, made: &[(Made, Instant)]) {
+        for (made, _) in made {
+            if let Made::Note(NoteEvent::On(pitch, _)) = *made {
+                self.sources.was_not_heard(pitch);
+            }
+        }
+    }
+
+    /// Stops everything: what is held stays silent until its own source lets it go, and the
+    /// sustain and the bend go back. Says whether there was anything to stop.
+    pub fn silence(&mut self) -> bool {
+        self.silence_at(Instant::now())
+    }
+
+    fn silence_at(&mut self, at: Instant) -> bool {
+        let was_heard = self.is_heard();
+        self.sources.silence();
+        self.lift_the_sustain(at);
+        self.center_the_bend(at);
+        self.make(vec![NoteEvent::Panic], at);
+        was_heard
+    }
+
+    /// The page was left at this time, which no frame may have seen: what a frame that finds the
+    /// focus gone does is done, and is not done again by one that finds it gone for the same
+    /// leaving.
+    pub fn page_was_left(&mut self, at: Instant) {
+        self.silence_at(at);
+        self.window_was_focused = false;
+    }
+
+    fn make(&mut self, notes: Vec<NoteEvent>, at: Instant) {
+        for note in notes {
+            self.keep(Made::Note(note), at);
+        }
+    }
+
+    /// A device's message may have come while the last frame was drawn, before what that frame
+    /// made and heard of after it: it is given the later time, since a take would read a note
+    /// that ends before it begins as one that goes on to the take's end.
+    fn keep(&mut self, made: Made, at: Instant) {
+        let at = self.made_last_at.map_or(at, |last| last.max(at));
+        self.made_last_at = Some(at);
+        self.made.push((made, at));
+    }
+
+    /// What a device sent that is a take's alone, in its place among the notes.
+    pub fn midi_for_the_take(&mut self, event: InputEvent, at: Instant) {
+        self.keep(Made::ForTheTake(event), at);
+    }
+
+    pub fn midi_pressed(&mut self, pitch: u8, velocity: u8, at: Instant) {
+        let notes = self.sources.midi_pressed(pitch, velocity);
+        self.make(notes, at);
+    }
+
+    pub fn midi_released(&mut self, pitch: u8, at: Instant) {
+        let notes = self.sources.midi_released(pitch);
+        if notes.is_empty() && !self.holds(pitch) {
+            // Not a note of this view's; it may end one a take was given in another.
+            self.midi_for_the_take(InputEvent::NoteOff { pitch }, at);
+        }
+        self.make(notes, at);
+    }
+
+    /// The device said all its notes are off, or it is gone: what it holds is let go, and what it
+    /// left sounding under a sustain ends, its keys let go before or not. A pedal of its own that
+    /// is down is lifted.
+    pub fn midi_emptied(&mut self, at: Instant) {
+        let notes = self.sources.midi_emptied();
+        self.make(notes, at);
+        // The pedal in a take is the device's alone, so it comes up there even where a sustain of
+        // the view's own stays on here: what the device played ends in both.
+        self.keep(Made::CameToRest(LeftMoved::Pedal), at);
+        if self.sustain_moved_by == MovedBy::Midi {
+            self.lift_the_sustain(at);
+        }
+    }
+
+    pub fn midi_bent(&mut self, bend: f32, at: Instant) {
+        self.bend_to(bend, at);
+        if self.pointer_on_the_wheel == PointerOnTheWheel::Bends {
+            self.pointer_on_the_wheel = PointerOnTheWheel::Away;
+        }
+    }
+
+    /// The device's pedal. A pedal that finds the sustain as it would set it has not moved it.
+    pub fn midi_sustained(&mut self, sustain: bool, at: Instant) {
+        if sustain != self.sustain {
+            self.sustain_to(sustain, MovedBy::Midi, at);
+        }
+    }
+
+    /// Sends the focus to the piano button once it is drawn, from a control that has gone.
+    pub fn focus_the_piano(&mut self) {
+        self.focus_piano = true;
+    }
+
+    /// Moves the keyboard an octave, and says where it is.
+    fn octave(&mut self, up: bool) -> String {
+        let end = if up { HIGHEST_BASE } else { LOWEST_BASE };
+        if self.base == end {
+            return if up {
+                speech::HIGHEST_OCTAVE
+            } else {
+                speech::LOWEST_OCTAVE
+            }
+            .to_owned();
+        }
+        self.base = if up { self.base + 12 } else { self.base - 12 };
+        speech::octave_changed(self.base)
     }
 }
 
+/// What one drawing of the keyboard is given besides its state.
+pub struct Surroundings<'a> {
+    pub announcer: &'a mut Announcer,
+    /// A menu, a list or a window is up, and Escape is its own.
+    pub behind_a_popup: bool,
+}
+
+/// What this frame's keys and buttons did, gathered as the controls are drawn.
+#[derive(Default)]
+struct Heard {
+    letters: BTreeSet<u8>,
+    escape: bool,
+    all_notes_off: bool,
+    said: Vec<String>,
+}
+
+/// Draws the view under its first control, `letters_switch`, and returns what its commands say.
 pub fn show(
     ui: &mut egui::Ui,
     patch: &mut Patch,
     state: &mut KeyboardState,
     badge: &TextureHandle,
     bend_range: f32,
-) -> Vec<NoteEvent> {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new("EVIL KEYS")
-                .size(23.0)
-                .strong()
-                .color(theme::IVORY),
-        );
-        ui.label(RichText::new(&patch.name).monospace().color(theme::PURPLE));
-        theme::label(ui, "DR. MAXWELL'S PERFORMANCE LAB");
+    surroundings: Surroundings<'_>,
+) -> Option<String> {
+    let mut heard = hear_the_keys(ui, state, surroundings.behind_a_popup);
+    let height = ui.available_height();
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt("keyboard-view")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            crate::accessibility::following_the_focus(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("EVIL KEYS")
+                            .size(23.0)
+                            .strong()
+                            .color(theme::IVORY),
+                    );
+                    ui.label(RichText::new(&patch.name).monospace().color(theme::PURPLE));
+                    theme::label(ui, "DR. MAXWELL'S PERFORMANCE LAB");
+                });
+                ui.horizontal_wrapped(|ui| performance_controls(ui, state, &mut heard));
+                ui.add_space(8.0);
+                deck(ui, patch, state, badge, bend_range, height, &mut heard);
+                if !crate::platform::shows(ui.ctx(), Shown::View(View::Synth)) {
+                    ui.label(
+                        RichText::new(speech::NOT_SAVED_WITH_THE_PROJECT)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    let button = piano_button(ui, state, surroundings.announcer);
+                    regions::prefer_stop(ui.ctx(), Region::Editor, button.id);
+                    key_hint(ui, state);
+                });
+                piano(ui, state, (height * 0.32).clamp(100.0, 340.0), &mut heard);
+            });
+        });
+    crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, speech::KEYBOARD);
+    remember_the_focus(ui, state);
+    finish(heard)
+}
+
+/// The same performance input as the full keyboard page, without its XY deck.
+pub fn show_compact(
+    ui: &mut egui::Ui,
+    state: &mut KeyboardState,
+    surroundings: Surroundings<'_>,
+) -> Option<String> {
+    let mut heard = hear_the_keys(ui, state, surroundings.behind_a_popup);
+    let narrow = ui.available_width() < 700.0;
+    ui.scope(|ui| {
+        if narrow {
+            ui.spacing_mut().item_spacing.x = 6.0;
+        }
+        ui.horizontal_wrapped(|ui| {
+            letters_switch(ui, state);
+            performance_controls(ui, state, &mut heard);
+            piano_button(ui, state, surroundings.announcer);
+        });
     });
-    let panic = performance_controls(ui, state);
-    ui.add_space(8.0);
-    let deck_height = (ui.available_height() * 0.43).clamp(164.0, 310.0);
-    let plate_width = if ui.available_width() < 800.0 {
-        104.0
+    if !narrow {
+        ui.horizontal_wrapped(|ui| key_hint(ui, state));
+    }
+    piano(ui, state, if narrow { 84.0 } else { 100.0 }, &mut heard);
+    remember_the_focus(ui, state);
+    finish(heard)
+}
+
+fn finish(heard: Heard) -> Option<String> {
+    (!heard.said.is_empty()).then(|| heard.said.join(" "))
+}
+
+fn remember_the_focus(ui: &egui::Ui, state: &mut KeyboardState) {
+    state.focus_before = ui
+        .memory(|memory| memory.focused())
+        .map(|focused| (focused, ui.ctx().text_edit_focused()));
+}
+
+/// Whether the letters, Z, X and Escape are the keyboard's: the first control of either
+/// keyboard, since what follows it is played from anywhere.
+pub fn letters_switch(ui: &mut egui::Ui, state: &mut KeyboardState) {
+    controls::switch(
+        ui,
+        "keyboard-letters",
+        &mut state.letters_play,
+        "LETTER KEYS",
+        speech::LETTER_KEYS_PLAY,
+    );
+}
+
+/// What the letters, Z, X and Escape do this frame. They act wherever the focus is while the
+/// switch is on, but in a field being typed in or with a modifier held.
+fn hear_the_keys(ui: &egui::Ui, state: &mut KeyboardState, behind_a_popup: bool) -> Heard {
+    let mut heard = Heard::default();
+    let accepted = state.letters_play
+        && !ui.ctx().text_edit_focused()
+        && ui.input(|input| input.focused && !input.modifiers.any());
+    if !accepted {
+        return heard;
+    }
+    let (downs, ups, escape) = ui.input(|input| {
+        (
+            input.num_presses(KeyboardCommand::OctaveDown.key()),
+            input.num_presses(KeyboardCommand::OctaveUp.key()),
+            input.key_pressed(KeyboardCommand::Silence.key()),
+        )
+    });
+    for (presses, up) in [(downs, false), (ups, true)] {
+        if let Some(said) = (0..presses).map(|_| state.octave(up)).last() {
+            heard.said.push(said);
+        }
+    }
+    let was_typing = state.focus_before.is_some_and(|(_, typing)| typing);
+    if escape && !behind_a_popup && !was_typing {
+        heard.escape = true;
+        if let Some((focused, _)) = state.focus_before {
+            ui.memory_mut(|memory| {
+                if memory.focused().is_none() {
+                    memory.request_focus(focused);
+                }
+            });
+        }
+    }
+    let letters = letters(crate::platform::of(ui.ctx()));
+    ui.input(|input| {
+        for (offset, (key, _)) in letters.iter().enumerate() {
+            if input.key_down(*key) {
+                heard.letters.insert(state.base + offset as u8);
+            }
+        }
+    });
+    heard
+}
+
+/// The octave, the velocity, the sustain and All notes off, in the row the caller has begun.
+fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mut Heard) {
+    theme::label(ui, "OCTAVE");
+    // At an end the button stays enabled, since a disabled one is no stop, and says so.
+    if ui.button("−").named(speech::OCTAVE_DOWN).clicked() {
+        heard.said.push(state.octave(false));
+    }
+    ui.monospace(format!(
+        "C{} – B{}",
+        i16::from(state.base) / 12 - 1,
+        i16::from(state.base) / 12 + 1
+    ));
+    if ui.button("+").named(speech::OCTAVE_UP).clicked() {
+        heard.said.push(state.octave(true));
+    }
+    ui.add(Rail::new(
+        &mut state.velocity,
+        1..=127,
+        "keyboard-velocity",
+        "VELOCITY",
+        speech::VELOCITY,
+        190.0,
+    ));
+    let mut sustain = state.sustain;
+    if controls::switch(
+        ui,
+        "keyboard-sustain",
+        &mut sustain,
+        "SUSTAIN",
+        speech::SUSTAIN,
+    )
+    .on_hover_text("Hold released notes until sustain is turned off")
+    .changed()
+    {
+        state.sustain_to(sustain, MovedBy::View, Instant::now());
+    }
+    heard.all_notes_off |= ui
+        .button("All notes off")
+        .named(speech::ALL_NOTES_OFF)
+        .on_hover_text("Escape · clear held notes and delay tails")
+        .clicked();
+}
+
+fn key_hint(ui: &mut egui::Ui, state: &KeyboardState) {
+    theme::label(ui, "PLAY / THREE OCTAVES");
+    ui.label(
+        RichText::new(if state.letters_play {
+            "A W S E D F T G Y H U J K…  ·  Z / X octave  ·  Esc silence"
+        } else {
+            speech::LETTERS_ARE_OFF
+        })
+        .size(11.0)
+        .color(theme::MUTED),
+    );
+}
+
+/// The piano as a button: what a screen reader is told of the keys beneath it, read when it is
+/// reached and again when it is pressed, and never while notes are played.
+fn piano_button(
+    ui: &mut egui::Ui,
+    state: &mut KeyboardState,
+    announcer: &mut Announcer,
+) -> egui::Response {
+    let response = ui
+        .scope_builder(
+            egui::UiBuilder::new().scope_id(egui::Id::unique("keyboard-piano")),
+            |ui| ui.button("PIANO"),
+        )
+        .inner;
+    if std::mem::take(&mut state.focus_piano) {
+        response.request_focus();
+    }
+    let name = announcer.on_demand_name(
+        response.id,
+        response.has_focus(),
+        speech::piano(state.base, state.sources.sounding(), state.sustain),
+        response.clicked(),
+    );
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(name);
+        node.set_description(speech::PIANO_HELP);
+    });
+    response.on_hover_text(speech::PIANO_HELP)
+}
+
+/// What a pointer plays on and no key reaches, so it is no stop: the controls beside it are.
+const POINTER_ONLY: Sense = Sense::CLICK.union(Sense::DRAG);
+
+/// The piano's keys, and the notes this frame's keys, pointer and commands make.
+fn piano(ui: &mut egui::Ui, state: &mut KeyboardState, height: f32, heard: &mut Heard) {
+    let (response, painter) = ui.allocate_painter(vec2(ui.available_width(), height), POINTER_ONLY);
+    let geometry = key_geometry(response.rect.shrink(2.0), state.base);
+    let mut pointer = BTreeSet::new();
+    let window_focused = ui.input(|input| input.focused);
+    if window_focused
+        && response.is_pointer_button_down_on()
+        && ui.input(|input| input.pointer.primary_down())
+        && let Some(position) = ui.input(|input| input.pointer.interact_pos())
+        && let Some(pitch) = key_at(&geometry, position)
+    {
+        pointer.insert(pitch);
+    }
+    let notes = state.sources.hold(&heard.letters, &pointer, state.velocity);
+    // A window that loses the focus hears no key let go.
+    let focus_lost =
+        std::mem::replace(&mut state.window_was_focused, window_focused) && !window_focused;
+    if heard.escape || heard.all_notes_off || focus_lost {
+        // What was pressed in the frame that silences is held, and never struck.
+        let was_heard = state.silence();
+        if heard.all_notes_off || (heard.escape && was_heard) {
+            heard.said.push(speech::SILENCED.to_owned());
+        }
+        ui.ctx().request_repaint();
     } else {
-        136.0
-    };
-    let knob_width = if ui.available_width() < 800.0 {
-        108.0
-    } else {
-        132.0
-    };
-    let pad_width = ((ui.available_width() - plate_width - knob_width - 28.0) / 2.0).max(120.0);
+        state.make(notes, Instant::now());
+    }
+    let sounding = state.sources.sounding();
+    let letters = letters(crate::platform::of(ui.ctx()));
+    for key in &geometry {
+        draw_key(
+            &painter,
+            key,
+            sounding.contains(&key.pitch),
+            state.base,
+            letters,
+        );
+    }
+}
+
+/// The wheel, the two pads and the knob, each with its keyboard controls.
+fn deck(
+    ui: &mut egui::Ui,
+    patch: &mut Patch,
+    state: &mut KeyboardState,
+    badge: &TextureHandle,
+    bend_range: f32,
+    view_height: f32,
+    heard: &mut Heard,
+) {
+    let pad_height = (view_height * 0.43 - AXIS_CONTROLS_HEIGHT).clamp(150.0, 250.0);
+    let deck_height = pad_height + AXIS_CONTROLS_HEIGHT;
+    let narrow = ui.available_width() < 800.0;
+    let plate_width = if narrow { 104.0 } else { 136.0 };
+    let knob_width = if narrow { 108.0 } else { 132.0 };
+    let pad_width = ((ui.available_width() - plate_width - knob_width - 28.0) / 2.0).max(150.0);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
             vec2(plate_width, deck_height),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
-                let width = (plate_width - 12.0).min(deck_height * 0.47);
+                let width = (plate_width - 12.0).min(pad_height * 0.47);
                 ui.image((badge.id(), vec2(width, width * 0.6)));
                 theme::label(ui, "PITCH");
-                let height = (deck_height - width * 0.6 - 55.0).max(48.0);
-                pitch_wheel(ui, &mut state.bend, height);
-                ui.label(
-                    RichText::new(format!("{:+.2} st", state.bend * bend_range))
-                        .monospace()
-                        .color(theme::IVORY),
-                );
+                let height = (deck_height - width * 0.6 - 132.0).max(48.0);
+                pitch_wheel(ui, state, bend_range, height, heard);
             },
         );
-        performance_xy_pad(
-            ui,
-            patch,
-            "01 / XY 1",
-            PerformanceSource::Xy1X,
-            PerformanceSource::Xy1Y,
-            vec2(pad_width, deck_height),
-            theme::RED,
-        );
-        performance_xy_pad(
-            ui,
-            patch,
-            "02 / XY 2",
-            PerformanceSource::Xy2X,
-            PerformanceSource::Xy2Y,
-            vec2(pad_width, deck_height),
-            theme::PURPLE,
-        );
-        performance_knob_panel(ui, patch, vec2(knob_width, deck_height));
-    });
-    ui.add_space(10.0);
-    key_hint(ui);
-    let height = (ui.available_height() - 3.0).clamp(100.0, 340.0);
-    piano(ui, state, height, panic)
-}
-
-/// The same performance input as the full keyboard page, without its XY deck.
-pub fn show_compact(ui: &mut egui::Ui, state: &mut KeyboardState) -> Vec<NoteEvent> {
-    let narrow = ui.available_width() < 700.0;
-    let panic = ui
-        .scope(|ui| {
-            if narrow {
-                ui.spacing_mut().slider_width = 80.0;
-                ui.spacing_mut().item_spacing.x = 6.0;
-            }
-            performance_controls(ui, state)
-        })
-        .inner;
-    if !narrow {
-        key_hint(ui);
-    }
-    piano(ui, state, if narrow { 84.0 } else { 100.0 }, panic)
-}
-
-fn accepts_keys(ui: &egui::Ui) -> bool {
-    !ui.ctx().text_edit_focused() && ui.input(|i| i.focused && !i.modifiers.any())
-}
-
-fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState) -> bool {
-    let accepts_keys = accepts_keys(ui);
-    let mut panic = ui.input(|i| !i.focused || (accepts_keys && i.key_pressed(Key::Escape)));
-    ui.horizontal_wrapped(|ui| {
-        theme::label(ui, "OCTAVE");
-        if ui
-            .add_enabled(state.base >= 12, egui::Button::new("−"))
-            .clicked()
-            || (accepts_keys && ui.input(|i| i.key_pressed(Key::Z)))
-        {
-            state.base = state.base.saturating_sub(12);
+        for (pad, x_source, y_source, color) in [
+            (
+                1,
+                PerformanceSource::Xy1X,
+                PerformanceSource::Xy1Y,
+                theme::RED,
+            ),
+            (
+                2,
+                PerformanceSource::Xy2X,
+                PerformanceSource::Xy2Y,
+                theme::PURPLE,
+            ),
+        ] {
+            ui.allocate_ui_with_layout(
+                vec2(pad_width, deck_height),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    performance_xy_pad(
+                        ui,
+                        patch,
+                        &format!("0{pad} / XY {pad}"),
+                        x_source,
+                        y_source,
+                        vec2(pad_width, pad_height),
+                        color,
+                    );
+                    axis_controls(ui, patch, &format!("XY {pad}"), [x_source, y_source], heard);
+                },
+            );
         }
-        ui.monospace(format!(
-            "C{} – B{}",
-            i16::from(state.base) / 12 - 1,
-            i16::from(state.base) / 12 + 1
-        ));
-        if ui
-            .add_enabled(state.base < 84, egui::Button::new("+"))
-            .clicked()
-            || (accepts_keys && ui.input(|i| i.key_pressed(Key::X)))
-        {
-            state.base = (state.base + 12).min(84);
-        }
-        ui.separator();
-        ui.add(egui::Slider::new(&mut state.velocity, 1..=127).text("Velocity"));
-        crate::controls::switch(
-            ui,
-            "keyboard-sustain",
-            &mut state.sustain,
-            "SUSTAIN",
-            "Sustain",
-        )
-        .on_hover_text("Hold released notes until sustain is turned off");
-        panic |= ui
-            .button("All notes off")
-            .on_hover_text("Escape · clear held notes and delay tails")
-            .clicked();
-    });
-    panic
-}
-
-fn key_hint(ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        theme::label(ui, "PLAY / THREE OCTAVES");
-        ui.label(
-            RichText::new("A W S E D F T G Y H U J K…  ·  Z / X octave  ·  Esc silence")
-                .size(11.0)
-                .color(theme::MUTED),
-        );
+        performance_knob_panel(ui, patch, vec2(knob_width, deck_height), heard);
     });
 }
 
-fn piano(ui: &mut egui::Ui, state: &mut KeyboardState, height: f32, panic: bool) -> Vec<NoteEvent> {
-    let (response, painter) = ui.allocate_painter(
-        vec2(ui.available_width(), height),
-        egui::Sense::click_and_drag(),
-    );
-    let geometry = key_geometry(response.rect.shrink(2.0), state.base);
-    let mut desired = BTreeSet::new();
-    if accepts_keys(ui) {
-        ui.input(|input| {
-            for (offset, (key, _)) in KEY_MAP.iter().enumerate() {
-                if input.key_down(*key) {
-                    desired.insert(state.base + offset as u8);
-                }
-            }
-        });
-    }
-    if ui.input(|i| {
-        i.focused
-            && i.pointer.primary_down()
-            && i.pointer
-                .press_origin()
-                .is_some_and(|origin| response.rect.contains(origin))
-    }) && let Some(position) = ui.input(|i| i.pointer.interact_pos())
-        && let Some(pitch) = key_at(&geometry, position)
-    {
-        desired.insert(pitch);
-    }
-    let events = if panic {
-        state.silence(desired)
-    } else {
-        state.reconcile(desired)
+fn pitch_wheel(
+    ui: &mut egui::Ui,
+    state: &mut KeyboardState,
+    bend_range: f32,
+    height: f32,
+    heard: &mut Heard,
+) {
+    let now = Instant::now();
+    let mut bend = state.bend;
+    let pointer = Wheel::new(
+        &mut bend,
+        -1.0..=1.0,
+        "keyboard-bend",
+        speech::PITCH_BEND,
+        height,
+    )
+    .words(&|bend| speech::bend_value(bend, bend_range))
+    .help(&speech::bend_help(bend_range))
+    .pointer_moves_it(state.pointer_on_the_wheel != PointerOnTheWheel::Silenced)
+    .show(ui);
+    state.bend_to(bend, now);
+    // A button let go while another window has the focus is never heard of.
+    let pointer = match pointer {
+        WheelPointer::Down if !ui.input(|input| input.focused) => WheelPointer::LetGo,
+        pointer => pointer,
     };
-    for key in &geometry {
-        draw_key(&painter, key, state.held.contains(&key.pitch), state.base);
+    // A press and a release in one frame are the pointer's too.
+    if pointer != WheelPointer::Away && state.pointer_on_the_wheel == PointerOnTheWheel::Away {
+        state.pointer_on_the_wheel = PointerOnTheWheel::Bends;
     }
-    events
-}
-
-fn pitch_wheel(ui: &mut egui::Ui, bend: &mut f32, height: f32) {
-    let (response, painter) =
-        ui.allocate_painter(vec2(46.0, height), egui::Sense::click_and_drag());
-    let rect = response.rect;
-    painter.rect_filled(rect, 5.0, theme::BACKGROUND);
-    painter.rect_stroke(
-        rect,
-        5.0,
-        Stroke::new(1.0, theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
-    if response.is_pointer_button_down_on()
-        && let Some(position) = response.interact_pointer_pos()
+    // However the pointer let go: a click, a release outside the window, a lost focus. A bend set
+    // from the keys, or by a device, stays.
+    if pointer != WheelPointer::Down
+        && std::mem::take(&mut state.pointer_on_the_wheel) == PointerOnTheWheel::Bends
     {
-        *bend = (1.0 - 2.0 * (position.y - rect.top()) / rect.height()).clamp(-1.0, 1.0);
-    } else {
-        *bend = 0.0;
+        state.bend_to(0.0, now);
     }
-    for i in 1..12 {
-        let y = rect.top() + rect.height() * i as f32 / 12.0;
-        painter.line_segment(
-            [pos2(rect.left() + 7.0, y), pos2(rect.right() - 7.0, y)],
-            Stroke::new(1.0, theme::BORDER),
-        );
-    }
-    let y = rect.center().y - *bend * (height / 2.0 - 6.0);
-    painter.rect_filled(
-        Rect::from_center_size(pos2(rect.center().x, y), vec2(32.0, 8.0)),
-        2.0,
-        theme::RED,
+    ui.label(
+        RichText::new(format!("{:+.2} st", state.bend * bend_range))
+            .monospace()
+            .color(theme::IVORY),
     );
-    response.on_hover_text("Hold and drag to bend pitch · release to return to center");
+    if ui
+        .button("Center")
+        .named(speech::CENTER_PITCH_BEND)
+        .on_hover_text("Return the pitch bend to its center")
+        .clicked()
+    {
+        state.center_the_bend(now);
+        heard.said.push(speech::PITCH_BEND_CENTERED.to_owned());
+    }
 }
 
 fn source_routes(routes: &[PerformanceRoute], source: PerformanceSource) -> Vec<&PerformanceRoute> {
@@ -422,7 +892,83 @@ fn performance_xy_pad(
     }
 }
 
-fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
+/// What this axis or the knob moves in this patch.
+fn moves(patch: &Patch, source: PerformanceSource) -> Moves {
+    let routes = patch.effective_performance_routes();
+    let assigned = source_routes(&routes, source);
+    let Some(first) = assigned.first() else {
+        return Moves::Nothing;
+    };
+    let active: Vec<_> = assigned
+        .iter()
+        .filter(|route| route.destination.is_active_for(patch))
+        .collect();
+    match active.first() {
+        Some(route) => Moves::Active {
+            destination: route.destination,
+            depth: route.depth,
+            others: active.len() - 1,
+        },
+        None => Moves::Inactive {
+            destination: first.destination,
+            reason: first
+                .destination
+                .inactive_reason(patch)
+                .unwrap_or("Not in use"),
+        },
+    }
+}
+
+/// Takes up a new position of one axis or the knob, writing the patch only when it moved.
+fn set_position(patch: &mut Patch, source: PerformanceSource, position: f32) {
+    if patch.effective_performance_values()[source.index()] != position {
+        patch.performance_mut_or_insert_legacy().values[source.index()] = position;
+    }
+}
+
+/// Under a pad, each of its axes as a control of its own, since one stop cannot say two values,
+/// and a Center that does what a double click on the pad does.
+fn axis_controls(
+    ui: &mut egui::Ui,
+    patch: &mut Patch,
+    pad: &str,
+    axes: [PerformanceSource; 2],
+    heard: &mut Heard,
+) {
+    ui.spacing_mut().item_spacing.y = 3.0;
+    for axis in axes {
+        let moves = moves(patch, axis);
+        let mut position = patch.effective_performance_values()[axis.index()];
+        ui.add(
+            Rail::new(
+                &mut position,
+                0.0..=1.0,
+                ("keyboard-axis", axis),
+                axis.short_label(),
+                &speech::axis_name(axis.label(), &moves),
+                ui.available_width(),
+            )
+            .unit(Unit::Percent)
+            .step(POSITION_STEP)
+            .words(&|position| speech::position_value(position, &moves))
+            .help(&speech::axis_help(&moves)),
+        );
+        set_position(patch, axis, position);
+    }
+    if ui
+        .button("Center")
+        .named(speech::center_pad(pad))
+        .on_hover_text("Return both axes to the center")
+        .clicked()
+    {
+        for axis in axes {
+            set_position(patch, axis, 0.5);
+        }
+        heard.said.push(speech::pad_centered(pad));
+    }
+}
+
+fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2, heard: &mut Heard) {
     let values = patch.effective_performance_values();
     let mut knob_value = values[PerformanceSource::Knob.index()];
     let (destination, readout, active) = {
@@ -437,7 +983,7 @@ fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
             axis_offset_readout(patch, &routes, PerformanceSource::Knob, knob_value);
         (destination, readout, active)
     };
-    let mut center_clicked = false;
+    let moves = moves(patch, PerformanceSource::Knob);
     let outer = ui.allocate_rect(
         Rect::from_min_size(ui.cursor().min, size),
         egui::Sense::hover(),
@@ -465,9 +1011,12 @@ fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
                     0.0..=1.0,
                     "performance-knob",
                     "KNOB",
-                    "Performance knob",
+                    speech::PERFORMANCE_KNOB,
                 )
-                .step(0.02),
+                .unit(Unit::Percent)
+                .step(POSITION_STEP)
+                .words(&|position| speech::position_value(position, &moves))
+                .help(&speech::knob_help(&moves)),
             );
             ui.label(RichText::new(destination).size(10.0).color(theme::MUTED));
             ui.label(
@@ -477,19 +1026,19 @@ fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2) {
                     .color(if active { theme::IVORY } else { theme::MUTED }),
             );
             if ui
-                .small_button("Center")
-                .on_hover_text("Return the performance knob to neutral center (0.5)")
+                .button("Center")
+                .named(speech::CENTER_PERFORMANCE_KNOB)
+                .on_hover_text("Return the performance knob to its center")
                 .clicked()
             {
                 knob_value = 0.5;
-                center_clicked = true;
+                heard
+                    .said
+                    .push(speech::PERFORMANCE_KNOB_CENTERED.to_owned());
             }
         });
     });
-    if center_clicked || (knob_value - values[PerformanceSource::Knob.index()]).abs() > 1e-6 {
-        patch.performance_mut_or_insert_legacy().values[PerformanceSource::Knob.index()] =
-            knob_value.clamp(0.0, 1.0);
-    }
+    set_position(patch, PerformanceSource::Knob, knob_value);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -511,10 +1060,7 @@ fn xy_pad(
         .rect;
     let pad = Rect::from_min_max(outer.min + vec2(12.0, 34.0), outer.max - vec2(12.0, 48.0));
     let id = ui.make_persistent_id(("performance-xy-pad", title));
-    let response = ui.interact(pad, id, egui::Sense::click_and_drag());
-    if response.clicked() || response.drag_started() {
-        response.request_focus();
-    }
+    let response = ui.interact(pad, id, POINTER_ONLY);
     let painter = ui.painter();
     painter.rect_filled(outer, 4.0, theme::PANEL);
     painter.rect_stroke(
@@ -557,36 +1103,6 @@ fn xy_pad(
         );
         changed = true;
     }
-    if response.has_focus() {
-        ui.memory_mut(|memory| {
-            memory.set_focus_lock_filter(
-                id,
-                EventFilter {
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            );
-        });
-        ui.input(|input| {
-            let step = if input.modifiers.shift { 0.005 } else { 0.02 };
-            let dx = input.num_presses(Key::ArrowRight) as f32
-                - input.num_presses(Key::ArrowLeft) as f32;
-            let dy =
-                input.num_presses(Key::ArrowUp) as f32 - input.num_presses(Key::ArrowDown) as f32;
-            if dx != 0.0 || dy != 0.0 {
-                point.x = (point.x + dx * step).clamp(0.0, 1.0);
-                point.y = (point.y + dy * step).clamp(0.0, 1.0);
-                changed = true;
-            }
-            if input.key_pressed(Key::Home) {
-                *point = vec2(0.5, 0.5);
-                changed = true;
-            }
-        });
-        ui.painter()
-            .rect_stroke(pad, 2.0, Stroke::new(1.5, color), egui::StrokeKind::Outside);
-    }
     let painter = ui.painter();
     let cursor = pos2(
         pad.left() + point.x.clamp(0.0, 1.0) * pad.width(),
@@ -623,12 +1139,9 @@ fn xy_pad(
         FontId::monospace(11.0),
         if enabled { theme::IVORY } else { theme::MUTED },
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{title} ({axes})"))
-    });
     response
         .on_hover_cursor(egui::CursorIcon::Crosshair)
-        .on_hover_text("Drag or use arrow keys to modulate · Double-click or Home centers");
+        .on_hover_text(speech::PAD_HINT);
     changed
 }
 
@@ -678,7 +1191,13 @@ fn key_at(keys: &[PianoKey], position: Pos2) -> Option<u8> {
         .map(|key| key.pitch)
 }
 
-fn draw_key(painter: &egui::Painter, key: &PianoKey, down: bool, base: u8) {
+fn draw_key(
+    painter: &egui::Painter,
+    key: &PianoKey,
+    down: bool,
+    base: u8,
+    letters: &[(Key, &str)],
+) {
     let rect = key.rect.shrink2(vec2(0.8, 1.0));
     let fill = if down {
         theme::RED
@@ -732,7 +1251,7 @@ fn draw_key(painter: &egui::Painter, key: &PianoKey, down: bool, base: u8) {
             text_color,
         );
     }
-    if let Some((_, label)) = KEY_MAP.get(usize::from(key.pitch - base)) {
+    if let Some((_, label)) = letters.get(usize::from(key.pitch - base)) {
         painter.text(
             rect.center_bottom()
                 - vec2(
@@ -752,283 +1271,4 @@ fn draw_key(painter: &egui::Painter, key: &PianoKey, down: bool, base: u8) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_keyboard_plays_chords_and_silences_on_focus_loss() {
-        let context = egui::Context::default();
-        context.enable_accesskit();
-        theme::install(&context);
-        let mut state = KeyboardState::default();
-        let mut frame = |events, focused| {
-            let mut notes = Vec::new();
-            let _ = crate::headless_frame::run(
-                &context,
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 220.0))),
-                    events,
-                    focused,
-                    ..Default::default()
-                },
-                |ui| {
-                    notes = show_compact(ui, &mut state);
-                },
-            );
-            notes
-        };
-        frame(vec![], true);
-        let key = |key, pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        assert_eq!(
-            frame(vec![key(Key::A, true), key(Key::D, true)], true),
-            vec![NoteEvent::On(48, 100), NoteEvent::On(52, 100)]
-        );
-        assert!(frame(vec![], true).is_empty());
-        assert_eq!(
-            frame(vec![key(Key::A, false)], true),
-            vec![NoteEvent::Off(48)]
-        );
-        assert_eq!(frame(vec![], false), vec![NoteEvent::Panic]);
-    }
-
-    #[test]
-    fn black_keys_win_overlap_and_all_keys_are_reachable() {
-        let keys = key_geometry(Rect::from_min_size(Pos2::ZERO, vec2(840.0, 240.0)), 48);
-        for key in &keys {
-            let point = if key.black {
-                key.rect.center()
-            } else {
-                key.rect.center_bottom() - vec2(0.0, 12.0)
-            };
-            assert_eq!(key_at(&keys, point), Some(key.pitch));
-        }
-        assert_eq!(key_at(&keys, pos2(-1.0, 100.0)), None);
-    }
-
-    #[test]
-    fn held_keys_emit_edges_not_repeated_triggers_and_glissando_releases_first() {
-        let mut state = KeyboardState::default();
-        assert_eq!(
-            state.reconcile(BTreeSet::from([60, 64])),
-            vec![NoteEvent::On(60, 100), NoteEvent::On(64, 100)]
-        );
-        assert!(state.reconcile(BTreeSet::from([60, 64])).is_empty());
-        assert_eq!(
-            state.reconcile(BTreeSet::from([62, 64])),
-            vec![NoteEvent::Off(60), NoteEvent::On(62, 100)]
-        );
-        assert_eq!(
-            state.reconcile(BTreeSet::new()),
-            vec![NoteEvent::Off(62), NoteEvent::Off(64)]
-        );
-    }
-
-    #[test]
-    fn panic_requires_held_keys_to_be_released_before_retriggering() {
-        let mut state = KeyboardState::default();
-        state.reconcile(BTreeSet::from([60, 64]));
-        state.sustain = true;
-        assert_eq!(
-            state.silence(BTreeSet::from([60, 64])),
-            vec![NoteEvent::Panic]
-        );
-        assert!(!state.sustain);
-        assert!(state.reconcile(BTreeSet::from([60, 64])).is_empty());
-        assert!(state.reconcile(BTreeSet::from([64])).is_empty());
-        assert_eq!(
-            state.reconcile(BTreeSet::from([60, 64])),
-            vec![NoteEvent::On(60, 100)]
-        );
-    }
-
-    #[test]
-    fn xy_pads_and_knob_materialize_lazily_preserve_base_patch_and_keep_held_chords() {
-        let context = egui::Context::default();
-        context.enable_accesskit();
-        theme::install(&context);
-        let badge = context.load_texture(
-            "badge",
-            egui::ColorImage::filled([4, 4], Color32::BLACK),
-            Default::default(),
-        );
-        let mut state = KeyboardState::default();
-        let mut patch = evil_synth::preset("lead").unwrap();
-        let original_filter = patch.filter.clone();
-        let original_delay = patch.delay.clone();
-        assert!(patch.performance.is_none());
-
-        let mut text = String::new();
-        let run = |context: &egui::Context,
-                   patch: &mut Patch,
-                   state: &mut KeyboardState,
-                   text: &mut String,
-                   events: Vec<egui::Event>,
-                   show_text_edit: bool,
-                   focus_text: bool| {
-            let mut note_events = Vec::new();
-            let output = crate::headless_frame::run(
-                context,
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1_000.0, 520.0))),
-                    events,
-                    focused: true,
-                    ..Default::default()
-                },
-                |ui| {
-                    if show_text_edit {
-                        let response = ui.text_edit_singleline(text);
-                        if focus_text {
-                            response.request_focus();
-                        }
-                    }
-                    note_events = show(ui, patch, state, &badge, 2.0);
-                },
-            );
-            (note_events, output)
-        };
-
-        // Merely opening Keyboard does not materialize `patch.performance`.
-        let (events, _) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![],
-            false,
-            false,
-        );
-        assert!(events.is_empty());
-        assert!(patch.performance.is_none());
-
-        // Hold a chord (A = C3 / 48, D = E3 / 52).
-        let key_event = |key, pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let (chord_on, output) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![key_event(Key::A, true), key_event(Key::D, true)],
-            false,
-            false,
-        );
-        assert_eq!(
-            chord_on,
-            vec![NoteEvent::On(48, 100), NoteEvent::On(52, 100)]
-        );
-
-        // Locate XY1 pad via AccessKit label, focus/click near top-right, and nudge via arrow key
-        // while still holding the chord.
-        let xy1_id = output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .find_map(|(id, node)| {
-                node.label()
-                    .is_some_and(|label| label.starts_with("01 / XY 1"))
-                    .then_some(*id)
-            })
-            .expect("XY1 accesskit node");
-        let xy1_bounds = output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .find(|(id, _)| *id == xy1_id)
-            .and_then(|(_, node)| node.bounds())
-            .expect("XY1 bounds");
-        let click_pos = pos2(
-            (xy1_bounds.x0 + (xy1_bounds.x1 - xy1_bounds.x0) * 0.8) as f32,
-            (xy1_bounds.y0 + (xy1_bounds.y1 - xy1_bounds.y0) * 0.2) as f32,
-        );
-        let (during_drag, _) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![
-                egui::Event::PointerMoved(click_pos),
-                egui::Event::PointerButton {
-                    pos: click_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos: click_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                key_event(Key::A, true),
-                key_event(Key::D, true),
-            ],
-            false,
-            false,
-        );
-        // Held chord stayed active with no spurious Off or Panic events!
-        assert!(during_drag.is_empty());
-        assert!(patch.performance.is_some());
-        let values = patch.effective_performance_values();
-        assert!(values[0] > 0.7 && values[1] > 0.7);
-        assert_eq!(patch.filter, original_filter);
-        assert_eq!(patch.delay, original_delay);
-
-        // Arrow key steps the focused XY pad without dropping the held chord.
-        let prev_x = values[0];
-        let (during_arrow, _) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![
-                key_event(Key::ArrowRight, true),
-                key_event(Key::ArrowRight, false),
-                key_event(Key::A, true),
-                key_event(Key::D, true),
-            ],
-            false,
-            false,
-        );
-        assert!(during_arrow.is_empty());
-        assert!(patch.effective_performance_values()[0] > prev_x);
-
-        // Real text entry DOES suppress the computer-keyboard piano.
-        let (first_text, _) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![],
-            true,
-            true,
-        );
-        let (second_text, _) = run(
-            &context,
-            &mut patch,
-            &mut state,
-            &mut text,
-            vec![],
-            true,
-            false,
-        );
-        let suppressed: Vec<_> = first_text.into_iter().chain(second_text).collect();
-        assert_eq!(suppressed, vec![NoteEvent::Off(48), NoteEvent::Off(52)]);
-    }
-}
+mod tests;

@@ -1,5 +1,5 @@
 //! The keyboard notes: one table of chords per surface — the application's own, the arranger's,
-//! the piano roll's and the automation lane's. The key dispatch reads them, and every place a chord is written for a
+//! the piano roll's, the automation lane's and the keyboard's. The key dispatch reads them, and every place a chord is written for a
 //! person — an editor's accessible description, the help window, a menu item, a button's hover
 //! text, a notice — is written from them, so the browser's build, which leaves out every chord a
 //! browser gives a meaning to, cannot show or say one it does not bind.
@@ -7,10 +7,12 @@
 use eframe::egui;
 
 use crate::arranger::edits::SongCommand;
+use crate::keyboard::{self, KeyboardCommand};
 use crate::lane::edits::LaneCommand;
 use crate::piano_roll::edits::RollCommand;
 use crate::platform::{Platform, Shown};
 use crate::speech;
+use crate::workspace::View;
 
 mod page_keys;
 #[cfg(test)]
@@ -95,6 +97,7 @@ pub fn key_name(key: egui::Key) -> &'static str {
     match key {
         egui::Key::PageDown => "Page Down",
         egui::Key::PageUp => "Page Up",
+        egui::Key::Quote => "Apostrophe",
         other => other.name(),
     }
 }
@@ -281,16 +284,19 @@ pub enum Surface {
     Song,
     Roll,
     Lane,
+    /// The Keyboard view and the keyboard under the Synth view.
+    Keyboard,
     /// Every dial and fader: one table, the same in every view.
     Parameters,
 }
 
 impl Surface {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Application,
         Self::Song,
         Self::Roll,
         Self::Lane,
+        Self::Keyboard,
         Self::Parameters,
     ];
 
@@ -300,6 +306,7 @@ impl Surface {
             Self::Song => "Song (the arranger)",
             Self::Roll => "Piano roll",
             Self::Lane => "Automation lane",
+            Self::Keyboard => "Keyboard and Synth (the piano)",
             Self::Parameters => "Dials and faders",
         }
     }
@@ -309,6 +316,10 @@ impl Surface {
     pub fn shown_on(platform: Platform) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(move |surface| match surface {
             Self::Lane => platform.shows(Shown::Automation),
+            Self::Keyboard => {
+                platform.shows(Shown::View(View::Keyboard))
+                    || platform.shows(Shown::View(View::Synth))
+            }
             _ => true,
         })
     }
@@ -367,6 +378,14 @@ impl Surface {
                     }
                 })
                 .collect(),
+            Self::Keyboard => KeyboardCommand::ALL
+                .into_iter()
+                .map(|command| KeyNote {
+                    modifier: ChordModifier::None,
+                    key: command.key(),
+                    action: speech::keyboard::command_action(command),
+                })
+                .collect(),
             Self::Parameters => crate::controls::PARAMETER_KEYS
                 .into_iter()
                 .map(|(modifier, key, command)| KeyNote {
@@ -376,6 +395,29 @@ impl Surface {
                 })
                 .collect(),
         }
+    }
+
+    /// The surface's notes as a person reads them, one line a chord. The keyboard's letters all
+    /// do one thing, so they are one line, and the switch that turns its keys off is named last.
+    fn lines(
+        self,
+        command_key: &str,
+        platform: Platform,
+        keep: impl Fn(&KeyNote) -> bool,
+    ) -> Vec<String> {
+        let chords = self
+            .notes_on(platform)
+            .into_iter()
+            .filter(keep)
+            .map(|note| format!("{}: {}", note.chord(command_key), note.action));
+        if self != Self::Keyboard {
+            return chords.collect();
+        }
+        let letters: Vec<_> = keyboard::playing_keys(platform).map(key_name).collect();
+        std::iter::once(speech::keyboard::letters_play(&letters))
+            .chain(chords)
+            .chain(std::iter::once(speech::keyboard::switch_of_the_letters()))
+            .collect()
     }
 }
 
@@ -398,7 +440,8 @@ pub fn editor_description(surface: Surface, command_key: &str, platform: Platfor
         match surface {
             Surface::Song => "arranger",
             Surface::Lane => "lane",
-            Surface::Roll | Surface::Application | Surface::Parameters => "roll",
+            Surface::Roll | Surface::Application | Surface::Keyboard | Surface::Parameters =>
+                "roll",
         }
     )
 }
@@ -438,12 +481,7 @@ pub fn keyboard_notes(
     Surface::shown_on(platform)
         .map(|surface| NotesSection {
             title: surface.title(),
-            lines: surface
-                .notes_on(platform)
-                .iter()
-                .filter(|note| keep(note))
-                .map(|note| format!("{}: {}", note.chord(command_key), note.action))
-                .collect(),
+            lines: surface.lines(command_key, platform, &keep),
         })
         .chain((!desktop_only.lines.is_empty()).then_some(desktop_only))
         .collect()
@@ -549,6 +587,40 @@ mod tests {
                 platform.shows(Shown::Automation),
                 "{platform:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_keyboards_notes_name_every_key_that_plays_and_the_switch_that_turns_them_off() {
+        let help = help_text("Control", |_| true);
+        let section = help
+            .split(Surface::Keyboard.title())
+            .nth(1)
+            .and_then(|after| after.split("\n\n").next())
+            .expect("no section for the keyboard");
+        assert_eq!(
+            section.lines().skip(1).collect::<Vec<_>>(),
+            [
+                "A, W, S, E, D, F, T, G, Y, H, U, J, K, O, L, P, Semicolon, Apostrophe: play a \
+                 note each while held, black keys included, up from the lowest C shown",
+                "Z: an octave down",
+                "X: an octave up",
+                "Escape: stops every note, as All notes off does",
+                "Letter keys play notes: the switch, among the first controls, that turns these \
+                 keys off",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_keyboards_notes_are_written_only_where_the_platform_shows_one() {
+        for platform in PLATFORMS {
+            let shown = platform.shows(Shown::View(View::Keyboard))
+                || platform.shows(Shown::View(View::Synth));
+            let notes = help_text_on("Control", platform, |_| true);
+            for part in [Surface::Keyboard.title(), "an octave down", "Letter keys"] {
+                assert_eq!(notes.contains(part), shown, "{platform:?}: {part}");
+            }
         }
     }
 

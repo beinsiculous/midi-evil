@@ -39,6 +39,7 @@ use crate::speech::files::{self as said, Reading, SaveEnding};
 mod loaded;
 mod loading;
 mod making;
+mod patch_reading;
 mod recovering;
 
 use loaded::Matching;
@@ -46,6 +47,7 @@ pub(super) use loaded::{LoadedFile, LoadedFiles, last_component};
 use loading::Loading;
 pub(super) use making::FileToMake;
 use making::MakingFile;
+pub(super) use patch_reading::PatchReading;
 use recovering::{Drafting, Recovery};
 
 /// Each way a negative control of the gate breaks the file commands, to see its row fail.

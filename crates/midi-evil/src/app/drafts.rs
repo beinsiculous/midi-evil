@@ -9,6 +9,13 @@ pub(super) struct SoundDrafts {
     kit_owner: Option<usize>,
 }
 
+impl SoundDrafts {
+    #[cfg(test)]
+    pub(super) fn keeps_no_synth(&self) -> bool {
+        self.synths.is_empty()
+    }
+}
+
 impl StudioApp {
     /// Instruments keep their indices when tracks move; drafts follow the instrument.
     pub(super) fn sync_sound_drafts(&mut self) {
@@ -35,9 +42,13 @@ impl StudioApp {
             if let Some(lab) = self.patch_lab.take()
                 && let Some(owner) = self.drafts.synth_owner
                 && lab.has_unsaved_changes()
+                // Its samples are the page's to hold for one sound at a time.
+                && !self.keyboard_patch.is_from_a_loaded_file()
             {
                 self.drafts.synths.insert(owner, lab);
             }
+            // Its file is no sign that the patch taken up next is another than its track plays.
+            self.keyboard_patch.let_go();
             self.patch_lab = synth.and_then(|owner| self.drafts.synths.remove(&owner));
             self.drafts.synth_owner = synth;
         }
@@ -69,12 +80,25 @@ impl StudioApp {
         }
     }
 
+    /// Whether the patch in hand is work that can be lost. Where the view that saves a patch is
+    /// not shown, all that moves one is the Keyboard's pads and knob, which that view says are
+    /// not saved, so nothing asks about them.
+    pub(super) fn has_a_synth_draft(&self) -> bool {
+        self.saves_patches()
+            && self
+                .patch_lab
+                .as_ref()
+                .is_some_and(PatchLab::has_unsaved_changes)
+    }
+
+    fn saves_patches(&self) -> bool {
+        crate::platform::shows(self.context(), crate::platform::Shown::View(View::Synth))
+    }
+
     pub(super) fn has_sound_drafts(&self) -> bool {
-        self.patch_lab
-            .as_ref()
-            .is_some_and(PatchLab::has_unsaved_changes)
+        self.has_a_synth_draft()
             || self.beats.has_unsaved_changes()
-            || !self.drafts.synths.is_empty()
+            || (self.saves_patches() && !self.drafts.synths.is_empty())
             || !self.drafts.kits.is_empty()
     }
 

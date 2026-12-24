@@ -162,8 +162,8 @@ mod tests {
         buffer.push_interleaved(&[0.5, 0.25, -0.5, 0.25]);
         let sample = buffer.finish().unwrap();
         assert_eq!(sample.name, "Microphone");
-        assert_eq!(sample.samples, vec![0.5, -0.5]);
-        assert_eq!(sample.right_samples, Some(vec![0.25, 0.25]));
+        assert_eq!(sample.samples, vec![0.5, -0.5].into());
+        assert_eq!(sample.right_samples, Some(vec![0.25, 0.25].into()));
         assert!(sample.is_stereo());
         assert_eq!(sample.sample_rate, 8_000);
 

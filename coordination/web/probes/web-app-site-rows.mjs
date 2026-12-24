@@ -6,10 +6,12 @@
 // carries, as the page's own loader does. web-app-probe.mjs runs them, each in a fresh page of a
 // fresh context, against the site's built dist/ that web-app-gate.sh serves.
 //
-// Three negative controls live here too, each a change to the page made before its scripts run,
-// named by the probe's --site-control: the workstation's worker started from beside the page,
+// Four negative controls live here too, each a change to the page made before its scripts run,
+// named by the probe's --site-control: the workstation's worker, and its live sound, started from
+// beside the page,
 // the failed state left showing the editor, and the gate's bundle served where the visitor's is.
 
+import { expectALetterHeardWithinReason, showTheKeyboard } from "./web-app-keyboard-rows.mjs";
 import { newProjectFromTheMenu, plain, ROWS as EARLIER_ROWS } from "./web-app-rows.mjs";
 import { playAndHear } from "./web-app-playing-rows.mjs";
 
@@ -46,6 +48,26 @@ function recordEveryLiveWrite() {
   }).observe(document, { childList: true, characterData: true, subtree: true });
 }
 
+// Installed before the page's own scripts: the address of each file of the live sound the page asks
+// for, whichever call asks.
+function recordWhatTheLiveSoundAsksFor() {
+  window.midiEvilLiveSoundAsked = [];
+  const note = (address) => {
+    const whole = new URL(String(address?.url ?? address), document.baseURI);
+    if (/\/(live-worklet\.js|evil_live_worklet\.wasm)$/.test(whole.pathname)) window.midiEvilLiveSoundAsked.push(whole.href);
+  };
+  const addModule = AudioWorklet.prototype.addModule;
+  AudioWorklet.prototype.addModule = function (address, ...rest) {
+    note(address);
+    return addModule.call(this, address, ...rest);
+  };
+  const fetchIt = window.fetch;
+  window.fetch = function (address, ...rest) {
+    note(address);
+    return fetchIt.call(this, address, ...rest);
+  };
+}
+
 // What the page says of itself: the shell's description the page carries, the bundle's address
 // its meta names, the start's state, the current element and the live region's writes so far.
 function readTheSite() {
@@ -64,18 +86,22 @@ function readTheSite() {
 
 // The negative controls, by the name the gate gives the probe, each applied to a fresh page
 // before it loads.
+const withoutTheBundlesAddress = (page) =>
+  page.addInitScript(() => {
+    const find = Document.prototype.querySelector;
+    let asked = 0;
+    document.querySelector = function (selector) {
+      if (selector.includes("midi-evil-bundle") && asked++ > 0) return null;
+      return find.call(this, selector);
+    };
+  });
+
 export const SITE_CONTROLS = {
-  // The workstation reads no bundle address, as if the page named none, so its worker is started
-  // beside the page; the page's loader reads it first and still finds the application.
-  "worker-from-the-page": (page) =>
-    page.addInitScript(() => {
-      const find = Document.prototype.querySelector;
-      let asked = 0;
-      document.querySelector = function (selector) {
-        if (selector.includes("midi-evil-bundle") && asked++ > 0) return null;
-        return find.call(this, selector);
-      };
-    }),
+  // The workstation reads no bundle address, as if the page named none, so its worker, and its
+  // live sound, are started beside the page; the page's loader reads it first and still finds
+  // the application.
+  "worker-from-the-page": withoutTheBundlesAddress,
+  "live-worklet-from-the-page": withoutTheBundlesAddress,
   // A canvas whose hidden state is never set: the failed start leaves the editor showing.
   "failed-state-shown": (page) =>
     page.addInitScript(() => {
@@ -91,7 +117,7 @@ export const SITE_CONTROLS = {
     }),
   // The gate's bundle answered for every file of the visitor's.
   "gate-bundle-served": (page, settings) =>
-    page.route(/\/midi-evil\/v\d+\/(evil_web\.js|evil_web_bg\.wasm|worker\.js|evil_render_worker\.js|evil_render_worker_bg\.wasm)(\?.*)?$/, async (route) => {
+    page.route(/\/midi-evil\/v\d+\/(evil_web\.js|evil_web_bg\.wasm|worker\.js|evil_render_worker\.js|evil_render_worker_bg\.wasm|live-worklet\.js|evil_live_worklet\.wasm)(\?.*)?$/, async (route) => {
       const name = new URL(route.request().url()).pathname.split("/").at(-1);
       route.fulfill({ response: await route.fetch({ url: new URL(name, settings.gateUrl).href }) });
     }),
@@ -551,6 +577,29 @@ export const SITE_ROWS = {
         await probe.settle();
         await expectItFits(probe, `${PHONE.width} by ${PHONE.height}, text at ${textSize}`);
       }
+    },
+  },
+
+  "keyboard-from-the-sites-page": {
+    title: "a letter heard in the Keyboard view on the site's page, the live sound's script and module asked for from the bundle's directory, as this release's, beside which another release is served",
+    opens: false,
+    async run(probe) {
+      await openTheSite(probe, { before: (page) => page.addInitScript(recordWhatTheLiveSoundAsksFor) });
+      const { base } = await probe.page.evaluate(readTheSite);
+      const bundle = new URL(base, probe.page.url()).href;
+      await fromTheHeading(probe);
+      await newProjectFromTheMenu(probe);
+      await showTheKeyboard(probe);
+      await probe.page.waitForFunction(() => window.midiEvilLiveSoundAsked.length === 2, null, { timeout: 10000 }).catch(() => {});
+      const asked = await probe.page.evaluate(() => window.midiEvilLiveSoundAsked);
+      const files = asked.map((address) => new URL(address).pathname.split("/").at(-1));
+      probe.check(["live-worklet.js", "evil_live_worklet.wasm"].every((file) => files.includes(file)), `the live sound asked for ${JSON.stringify(asked)}, not for its two files`);
+      for (const [index, address] of asked.entries()) {
+        const file = files[index];
+        probe.check(address.startsWith(bundle), `the live sound's ${file} was asked for from ${address}, not from the bundle's ${bundle}`);
+        probe.check(new URL(address).search.startsWith("?midi-evil-build-"), `the live sound's ${file} was asked for as ${address}, without its release`);
+      }
+      await expectALetterHeardWithinReason(probe);
     },
   },
 

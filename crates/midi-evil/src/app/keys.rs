@@ -19,6 +19,7 @@ use crate::speech;
 
 impl StudioApp {
     pub(super) fn dispatch_keys(&mut self, context: &egui::Context) {
+        self.frame_began_behind_a_popup = self.popup_or_window_open(context);
         let events = context.input(|input| input.events.clone());
         if !self.carried_input.is_empty() {
             // The input this frame's input was cut short of waits for the next frame.
