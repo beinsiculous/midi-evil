@@ -110,6 +110,105 @@ pub(super) fn fader(ui: &Ui, response: &Response, fraction: f64) {
     focus_ring(ui, response);
 }
 
+/// A caption painted in the row it names, which a screen reader is told as part of the control.
+pub(super) fn caption(ui: &mut Ui, text: &str) {
+    let text = ui
+        .painter()
+        .layout_no_wrap(text.into(), FontId::proportional(11.0), theme::TEXT);
+    let (_, rect) = ui.allocate_space(text.size());
+    ui.painter().galley(rect.min, text, theme::TEXT);
+}
+
+/// A rail's slot and its cap, `fraction` of the way along from the left.
+pub(super) fn rail(ui: &Ui, response: &Response, fraction: f64) {
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter();
+    let slot = rail_slot(rect);
+    painter.rect_filled(slot, 2, theme::BACKGROUND);
+    painter.rect_stroke(
+        slot,
+        2,
+        Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let cap = Rect::from_center_size(
+        Pos2::new(
+            slot.left() + fraction as f32 * slot.width(),
+            slot.center().y,
+        ),
+        vec2(RAIL_CAP_WIDTH, rect.height() - 6.0),
+    );
+    painter.rect_filled(cap, 2, theme::RAISED);
+    painter.rect_stroke(
+        cap,
+        2,
+        Stroke::new(1.0, theme::MUTED),
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            cap.center_top() + vec2(0.0, 3.0),
+            cap.center_bottom() - vec2(0.0, 3.0),
+        ],
+        Stroke::new(2.0, theme::IVORY),
+    );
+    focus_ring(ui, response);
+}
+
+const RAIL_CAP_WIDTH: f32 = 10.0;
+
+/// The slot a rail's cap travels, half a cap short of the rail's rect at either end.
+fn rail_slot(rect: Rect) -> Rect {
+    Rect::from_center_size(rect.center(), vec2(rect.width() - RAIL_CAP_WIDTH, 6.0))
+}
+
+/// How far along a rail's slot a place on screen is, from 0 at its left to 1 at its right.
+pub(super) fn rail_fraction_at(rect: Rect, x: f32) -> f64 {
+    let slot = rail_slot(rect);
+    f64::from(((x - slot.left()) / slot.width()).clamp(0.0, 1.0))
+}
+
+/// A pitch wheel, its mark `fraction` of the way up it.
+pub(super) fn wheel(ui: &Ui, response: &Response, fraction: f64) {
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5.0, theme::BACKGROUND);
+    painter.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    for ridge in 1..12 {
+        let height = rect.top() + rect.height() * ridge as f32 / 12.0;
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + 7.0, height),
+                Pos2::new(rect.right() - 7.0, height),
+            ],
+            Stroke::new(1.0, theme::BORDER),
+        );
+    }
+    let mark = rect.center().y - (fraction as f32 * 2.0 - 1.0) * (rect.height() / 2.0 - 6.0);
+    painter.rect_filled(
+        Rect::from_center_size(Pos2::new(rect.center().x, mark), vec2(32.0, 8.0)),
+        2.0,
+        theme::RED,
+    );
+    focus_ring(ui, response);
+}
+
+/// How far up a wheel a height on screen is, from 0 at its bottom to 1 at its top.
+pub(super) fn wheel_fraction_at(rect: Rect, y: f32) -> f64 {
+    f64::from(((rect.bottom() - y) / rect.height()).clamp(0.0, 1.0))
+}
+
 /// The slot a fader's cap travels, half a cap short of the fader's rect at either end.
 fn fader_slot(rect: Rect) -> Rect {
     Rect::from_center_size(rect.center(), vec2(6.0, rect.height() - FADER_CAP_HEIGHT))

@@ -84,6 +84,8 @@ impl eframe::App for Shell {
         if let Some(target) = target {
             context.memory_mut(|memory| memory.request_focus(target));
         }
+        #[cfg(feature = "gate")]
+        crate::gate::before_each_frame(&mut self.app);
         eframe::App::ui(&mut self.app, root, frame);
         // A pass the workstation discards is run again at once with no new input; the page is
         // told the pass that stands, and the entry it was making waits for it.

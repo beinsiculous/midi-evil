@@ -40,27 +40,33 @@ thread_local! {
 /// gesture the browser counts, or suspended since, starts only when resumed in one. A refused
 /// resume is not an error worth a line in the console: the next press tries again.
 pub fn wake() {
-    CONTEXT.with(|context| {
-        let mut context = context.borrow_mut();
-        if context.is_none() {
-            match AudioContext::new() {
-                Ok(made) => {
-                    *context = Some(made);
-                    REFUSAL.with(|refusal| refusal.borrow_mut().take());
-                }
-                Err(error) => REFUSAL.with(|refusal| {
-                    *refusal.borrow_mut() = Some(describe(&error));
-                }),
-            }
+    if let Ok(context) = context()
+        && let Ok(resumed) = context.resume()
+    {
+        IGNORE_A_REFUSAL.with(|ignore| {
+            let _ = resumed.catch(ignore);
+        });
+    }
+}
+
+/// The page's one context, made if there is none yet, or why the browser makes none. One made
+/// outside a press may be suspended until the next.
+pub fn context() -> Result<AudioContext, String> {
+    if let Some(context) = CONTEXT.with(|context| context.borrow().clone()) {
+        return Ok(context);
+    }
+    match AudioContext::new() {
+        Ok(made) => {
+            CONTEXT.with(|context| *context.borrow_mut() = Some(made.clone()));
+            REFUSAL.with(|refusal| refusal.borrow_mut().take());
+            Ok(made)
         }
-        if let Some(context) = context.as_ref()
-            && let Ok(resumed) = context.resume()
-        {
-            IGNORE_A_REFUSAL.with(|ignore| {
-                let _ = resumed.catch(ignore);
-            });
+        Err(error) => {
+            let reason = describe(&error);
+            REFUSAL.with(|refusal| *refusal.borrow_mut() = Some(reason.clone()));
+            Err(reason)
         }
-    });
+    }
 }
 
 /// Plays previews on the page's context, waking the application's context when a long sound's

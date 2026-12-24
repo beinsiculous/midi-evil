@@ -9,7 +9,8 @@
 //! - **A chord the application does not take is the browser's.** One with Control, Alt or the
 //!   logo key, or a function key, that this frame's table does not hold is kept from eframe and
 //!   not cancelled, so the browser does what it does with it. Plain keys and Shift are left alone,
-//!   so typing is.
+//!   so typing is — but for the apostrophe outside a text field, which Firefox opens Quick Find on
+//!   and eframe would take from it as typed text.
 //! - **A key the application takes is not the browser's too.** Outside a text field, its default
 //!   is cancelled, so Home, End, Enter, Delete and the region chord, which eframe lets through,
 //!   scroll nothing.
@@ -208,7 +209,12 @@ fn install_keys(
                 if !shared.editing_text.get() {
                     event.prevent_default();
                 }
-            } else if control || alt || logo || is_function_key(egui_key) {
+            } else if control
+                || alt
+                || logo
+                || is_function_key(egui_key)
+                || (egui_key == egui::Key::Quote && !editing)
+            {
                 event.stop_immediate_propagation();
             } else {
                 shared.input_since_frame.set(true);

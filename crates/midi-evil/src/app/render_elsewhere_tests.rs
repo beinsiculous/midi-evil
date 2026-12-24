@@ -797,7 +797,7 @@ fn a_desktop_take_uses_the_previews_playback_clock() {
     assert!(harness.app.recording_started_at.is_none());
     harness
         .app
-        .record_note_events(&[crate::keyboard::NoteEvent::On(60, 100)]);
+        .record_note_events(&[crate::note_sources::NoteEvent::On(60, 100)]);
     assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 0);
 
     harness
@@ -820,7 +820,7 @@ fn a_desktop_take_uses_the_previews_playback_clock() {
     assert!((before..=after).contains(&(recording_start + position)));
     harness
         .app
-        .record_note_events(&[crate::keyboard::NoteEvent::On(64, 100)]);
+        .record_note_events(&[crate::note_sources::NoteEvent::On(64, 100)]);
     assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/sync_web_bundle.sh against a site of its own: a temporary repository holding a
 # bundle-versions.json and public/, whose origin is a temporary bare repository with a reservation
-# branch, and a bundle made here, without a build, from the tracked page and worker script: its
+# branch, and a bundle made here, without a build, from the tracked page and the two scripts: its
 # wasm files are a few bytes that carry, or do not carry, the identity and the markers each case
 # needs. Each case runs the sync and checks what it left in the site.
 #
@@ -37,7 +37,11 @@ make_bundle() {
     printf 'export default async function init() {}\n' > "$directory/evil_render_worker.js"
     printf '\0asm%s%s\0' "$stamp" "$extra" > "$directory/evil_web_bg.wasm"
     printf '\0asm%s%s\0' "$stamp" "$worker_extra" > "$directory/evil_render_worker_bg.wasm"
-    sed "s/midi-evil-build-unstamped/$stamp/" "$repository/crates/evil-web/worker.js" > "$directory/worker.js"
+    printf '\0asm%s\0' "$stamp" > "$directory/evil_live_worklet.wasm"
+    local script
+    for script in worker.js live-worklet.js; do
+        sed "s/midi-evil-build-unstamped/$stamp/" "$repository/crates/evil-web/$script" > "$directory/$script"
+    done
 }
 
 # A checkout of the site with nothing synced, whose origin's reservation branch holds `reserved`.
@@ -123,10 +127,11 @@ echo "==> a sync"
 run_sync v1 "$work/site"
 [ "$status" -eq 0 ] || fail "the sync exited $status: $output"
 destination=$work/site/public/midi-evil/v1
-expected_files="evil_render_worker.js evil_render_worker_bg.wasm evil_web.js evil_web_bg.wasm shell.html shell.json worker.js"
+expected_files="evil_live_worklet.wasm evil_render_worker.js evil_render_worker_bg.wasm evil_web.js evil_web_bg.wasm live-worklet.js shell.html shell.json worker.js"
 [ "$(cd "$destination" && ls -A | xargs)" = "$expected_files" ] ||
     fail "the candidate holds $(cd "$destination" && ls -A | xargs), not $expected_files"
-for file in evil_web.js evil_web_bg.wasm worker.js evil_render_worker.js evil_render_worker_bg.wasm; do
+for file in evil_web.js evil_web_bg.wasm worker.js evil_render_worker.js evil_render_worker_bg.wasm \
+    live-worklet.js evil_live_worklet.wasm; do
     cmp -s "$work/bundle/$file" "$destination/$file" || fail "$file is not the bundle's"
 done
 expected_shell | cmp -s - "$destination/shell.html" || fail "shell.html is not the page's cut"
@@ -170,6 +175,17 @@ make_bundle "$work/bundle" "$identity"
 printf '\0asm%s\0' "$other_identity" > "$work/bundle/evil_render_worker_bg.wasm"
 run_sync v2 "$work/site"
 expect_refused "a mixed bundle" "do not all carry one build identity"
+make_bundle "$work/bundle" "$identity"
+printf '\0asm%s\0' "$other_identity" > "$work/bundle/evil_live_worklet.wasm"
+run_sync v2 "$work/site"
+expect_refused "a live sound's module of another build" "one build identity: evil_live_worklet.wasm is not"
+for stamp in "$other_identity" midi-evil-build-unstamped; do
+    make_bundle "$work/bundle" "$identity"
+    sed "s/$identity/$stamp/" "$work/bundle/live-worklet.js" > "$work/live-worklet.js"
+    mv -- "$work/live-worklet.js" "$work/bundle/live-worklet.js"
+    run_sync v2 "$work/site"
+    expect_refused "a live sound's script of another build, or unstamped" "one build identity: live-worklet.js is not"
+done
 make_bundle "$work/bundle" "$other_identity"
 run_sync v2 "$work/site"
 expect_refused "a stale bundle" "built from another tree"
@@ -179,10 +195,20 @@ expect_refused "the gate's application" "is the gate's"
 make_bundle "$work/bundle" "$identity" "" "$worker_gate_marker"
 run_sync v2 "$work/site"
 expect_refused "the gate's worker" "is the gate's"
-make_bundle "$work/bundle" "$identity"
-rm "$work/bundle/evil_render_worker.js"
-run_sync v2 "$work/site"
-expect_refused "a bundle without its worker's glue" "has no evil_render_worker.js"
+for file in live-worklet.js evil_live_worklet.wasm; do
+    for marker in "$gate_marker" "$worker_gate_marker"; do
+        make_bundle "$work/bundle" "$identity"
+        printf '%s' "$marker" >> "$work/bundle/$file"
+        run_sync v2 "$work/site"
+        expect_refused "$file with a marker of the gate's" "is the gate's"
+    done
+done
+for file in evil_render_worker.js live-worklet.js evil_live_worklet.wasm; do
+    make_bundle "$work/bundle" "$identity"
+    rm "$work/bundle/$file"
+    run_sync v2 "$work/site"
+    expect_refused "a bundle without $file" "has no $file"
+done
 make_bundle "$work/bundle" "$identity"
 touch "$work/bundle/stray.txt"
 run_sync v2 "$work/site"

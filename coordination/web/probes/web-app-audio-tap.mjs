@@ -1,12 +1,15 @@
 // What the web gate hears. `installAudioTap` is installed before the page's own scripts in every
 // row: it counts the audio contexts the page constructs, hears everything connected into a
-// context's destination — an AudioWorklet records each sample against the context's own clock —
+// context's destination — an AudioWorklet records each sample against the context's own clock, and
+// counts the live sound's processors the browser still runs, which nothing on the page can see —
 // and passes it on at no volume, since headless Firefox plays through the machine's real audio
 // server and a gate is not to be heard. `onsets` finds the notes in what it recorded.
 //
 // The probe steers the tap through `window.midiEvilAudio`: `constructorThrows` makes the
 // constructor throw, as a browser with no audio does; `holdSuspended()` suspends every context
-// and keeps each suspended, the page's resume() answered and ignored, until `release()`. A row
+// and keeps each suspended, the page's resume() answered and ignored, until `release()`;
+// `stopTheLiveSound()` has every processor of the live sound throw in the next block, which the
+// browser alone tells the page of. A row
 // about a page nobody has touched reads none of this until its own input is past —
 // page.evaluate is itself a gesture to both browsers — so with `reportThroughConsole` the tap and
 // the bridge's two elements also report through the console, which is no gesture.
@@ -22,6 +25,7 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
     inputs: [],
     constructorThrows: false,
     suspended: false,
+    liveProcessors: 0,
     errors: [],
   });
   const report = (line) => {
@@ -31,9 +35,25 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
   const KEPT_SECONDS = 40;
   const HEARD = 0.01;
   const QUIET_SECONDS = 0.3;
+  // Loaded before the live sound's script, whose processor it wraps: one that ended is no longer
+  // run, and one never ended would be, silent, for the page's life.
   const workletSource = `
+    const running = new Set();
+    // "next" once asked, then the frame of the one block they throw in.
+    let stopsIn = null;
+    const register = registerProcessor;
+    globalThis.registerProcessor = (name, Processor) =>
+      register(name, name !== "midi-evil-live" ? Processor : class extends Processor {
+        process(...block) {
+          if (stopsIn === "next") stopsIn = currentFrame;
+          if (stopsIn === currentFrame) throw new Error("the gate stops the live sound");
+          const goesOn = super.process(...block);
+          if (goesOn) running.add(this);
+          return goesOn;
+        }
+      });
     class MidiEvilTap extends AudioWorkletProcessor {
-      constructor() { super(); this.chunk = new Float32Array(4096); this.filled = 0; this.frame = 0; }
+      constructor() { super(); this.chunk = new Float32Array(4096); this.filled = 0; this.frame = 0; this.port.onmessage = () => { stopsIn = "next"; }; }
       process(inputs) {
         const input = inputs[0];
         if (this.filled === 0) this.frame = currentFrame;
@@ -44,14 +64,15 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
         }
         this.filled += 128;
         if (this.filled === this.chunk.length) {
-          this.port.postMessage({ frame: this.frame, samples: this.chunk }, [this.chunk.buffer]);
+          this.port.postMessage({ frame: this.frame, samples: this.chunk, liveProcessors: running.size }, [this.chunk.buffer]);
+          running.clear();
           this.chunk = new Float32Array(4096);
           this.filled = 0;
         }
         return true;
       }
     }
-    registerProcessor("midi-evil-tap", MidiEvilTap);`;
+    register("midi-evil-tap", MidiEvilTap);`;
   const workletUrl = URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" }));
   const nativeConnect = AudioNode.prototype.connect;
   const nativeResume = NativeContext.prototype.resume;
@@ -61,7 +82,8 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
 
   // Each chunk the worklet sends: its first frame on its context's clock, when it reached the
   // page, and its loudest sample. Whether the tap hears anything now changes on the chunks.
-  function received(record, { frame, samples }) {
+  function received(record, { frame, samples, liveProcessors }) {
+    audio.liveProcessors = liveProcessors;
     let peak = 0;
     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
     const arrivedAt = performance.now();
@@ -106,6 +128,7 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
           listener.port.onmessage = (message) => received(record, message.data);
           nativeConnect.call(collector, listener);
           nativeConnect.call(listener, sink);
+          audio.stopTheLiveSound = () => listener.port.postMessage("stop");
           record.workletReady = true;
         })
         .catch((error) => audio.errors.push(`the tap's worklet: ${error}`));

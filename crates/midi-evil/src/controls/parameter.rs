@@ -1,7 +1,7 @@
-//! One parameter control, drawn with two faces: a dial and a fader. What a person does to it —
-//! its keys, its accessibility actions, its typed field, a pointer drag and a held key as one
-//! edit — and what it says of itself are written here once; `Knob` and `Fader` only choose the
-//! face.
+//! One parameter control, drawn with four faces: a dial, a fader, a rail and a wheel. What a
+//! person does to it — its keys, its accessibility actions, its typed field, a pointer drag and a
+//! held key as one edit — and what it says of itself are written here once; `Knob`, `Fader`,
+//! `Rail` and `Wheel` only choose the face.
 
 use super::readout::{Readout, number_text};
 use crate::key_help::ChordModifier;
@@ -84,8 +84,29 @@ pub(super) enum Face<'a> {
     Dial { caption: &'a str, width: f32 },
     /// Moved by a vertical drag along its slot.
     Fader,
+    /// Moved by a horizontal drag along its slot, its caption and its field beside it.
+    Rail { caption: &'a str, width: f32 },
+    /// Moved by a vertical drag along the whole of it.
+    Wheel { height: f32 },
 }
 
+impl Face<'_> {
+    /// How far along its range a pointer pressed here sets this face; a dial is turned, and set
+    /// nowhere.
+    fn fraction_at(self, rect: Rect, pointer: egui::Pos2) -> Option<f64> {
+        match self {
+            Self::Dial { .. } => None,
+            Self::Fader => Some(super::paint::fader_fraction_at(rect, pointer.y)),
+            Self::Rail { .. } => Some(super::paint::rail_fraction_at(rect, pointer.x)),
+            Self::Wheel { .. } => Some(super::paint::wheel_fraction_at(rect, pointer.y)),
+        }
+    }
+}
+
+/// A rail's typed field, and the height of the row it stands in.
+const RAIL_FIELD_WIDTH: f32 = 52.0;
+const RAIL_HEIGHT: f32 = 24.0;
+const WHEEL_WIDTH: f32 = 46.0;
 const FADER_WIDTH: f32 = 56.0;
 const FADER_HEIGHT: f32 = 132.0;
 
@@ -97,6 +118,13 @@ pub(super) struct Parameter<'a, Number> {
     pub unit: Unit,
     pub step: f64,
     pub logarithmic: bool,
+    /// The value's words, given the stored value, where the unit's own do not say it.
+    pub words: Option<&'a dyn Fn(f64) -> String>,
+    /// What the control's description says on the desktop, where a screen reader is given the
+    /// value as a bare number, in place of the unit.
+    pub help: Option<&'a str>,
+    /// Whether a pointer on a slot sets the value; its keys do either way.
+    pub pointer_moves_it: bool,
 }
 
 impl<'a, Number: Numeric> Parameter<'a, Number> {
@@ -114,6 +142,9 @@ impl<'a, Number: Numeric> Parameter<'a, Number> {
             unit: Unit::None,
             step: if Number::INTEGRAL { 1.0 } else { 0.01 },
             logarithmic: false,
+            words: None,
+            help: None,
+            pointer_moves_it: true,
         }
     }
 }
@@ -148,10 +179,15 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 (value - minimum) / (maximum - minimum)
             }
         };
+        let in_a_row = matches!(face, Face::Rail { .. });
+        let sets_where_pressed = !matches!(face, Face::Dial { .. });
         let (width, height, control) = match face {
             Face::Dial { width, .. } if width < 60.0 => (width, 85.0, vec2(width, 54.0)),
             Face::Dial { width, .. } => (width, 107.0, vec2(width, 76.0)),
             Face::Fader => (FADER_WIDTH, FADER_HEIGHT + 26.0, vec2(28.0, FADER_HEIGHT)),
+            // Its slot takes what its caption leaves.
+            Face::Rail { width, .. } => (width, RAIL_HEIGHT, vec2(0.0, RAIL_HEIGHT)),
+            Face::Wheel { height } => (56.0, height + 26.0, vec2(WHEEL_WIDTH, height)),
         };
         let enabled = ui.is_enabled();
         // Steps start from the value as it reads, so a hundred of them end where counting by
@@ -160,19 +196,31 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         let mut candidate = as_read;
         let inner = ui.allocate_ui_with_layout(
             vec2(width, height),
-            egui::Layout::top_down(egui::Align::Center),
+            if in_a_row {
+                egui::Layout::left_to_right(egui::Align::Center)
+            } else {
+                egui::Layout::top_down(egui::Align::Center)
+            },
             |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 3.0;
-                let (_, space) = ui.allocate_space(vec2(width, control.y));
-                let rect = Rect::from_center_size(space.center(), control);
+                let rect = if let Face::Rail { caption, .. } = face {
+                    super::paint::caption(ui, caption);
+                    let gap = ui.spacing().item_spacing.x;
+                    let length = ui.available_width() - gap - RAIL_FIELD_WIDTH;
+                    ui.allocate_space(vec2(length.max(RAIL_HEIGHT), control.y))
+                        .1
+                } else {
+                    let (_, space) = ui.allocate_space(vec2(width, control.y));
+                    Rect::from_center_size(space.center(), control)
+                };
                 let mut response = ui.interact(rect, id, Sense::click_and_drag());
                 crate::custom_editors::register_parameter(ui.ctx(), id);
-                // A fader's rail answers the press itself, before it is known for a click or a drag.
-                let rail_pressed = matches!(face, Face::Fader)
+                // A slot answers the press itself, before it is known for a click or a drag.
+                let slot_pressed = sets_where_pressed
                     && response.is_pointer_button_down_on()
                     && ui.input(|input| input.pointer.primary_pressed());
-                if response.clicked() || response.drag_started() || rail_pressed {
+                if response.clicked() || response.drag_started() || slot_pressed {
                     response.request_focus();
                 }
                 if enabled {
@@ -203,32 +251,32 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                             }
                         }
                     });
-                    if matches!(face, Face::Fader)
+                    if sets_where_pressed
                         && (response.is_pointer_button_down_on()
                             || response.clicked()
                             || response.drag_stopped())
                     {
                         // From the press to the release is one edit, a pause before the first
                         // move included. The focus the press asks for arrives a frame later.
-                        super::dragging(ui, id, !rail_pressed);
+                        super::dragging(ui, id, !slot_pressed);
                     }
-                    if matches!(face, Face::Fader)
-                        && (rail_pressed
+                    if self.pointer_moves_it
+                        && (slot_pressed
                             || response.clicked()
                             || response.dragged()
                             || response.drag_stopped())
                         && let Some(pointer) = response.interact_pointer_pos()
+                        && let Some(along) = face.fraction_at(response.rect, pointer)
                     {
-                        // A fader sets the level where its rail is pressed, and follows the
-                        // pointer along the rail while dragged, as the slider it replaced did:
-                        // the frame that lets go may hold the pointer's last move.
-                        let along = super::paint::fader_fraction_at(response.rect, pointer.y);
+                        // The value is set where the slot is pressed, and follows the pointer
+                        // along it while dragged, as the slider it replaced did: the frame that
+                        // lets go may hold the pointer's last move.
                         candidate = if logarithmic {
                             minimum * (maximum / minimum).powf(along)
                         } else {
                             minimum + along * (maximum - minimum)
                         };
-                    } else if response.dragged() {
+                    } else if response.dragged() && !sets_where_pressed {
                         super::dragging(ui, id, true);
                         let mut drag =
                             ui.data_mut(|data| data.get_temp::<Drag>(id))
@@ -278,6 +326,12 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                     Face::Fader => {
                         super::paint::fader(ui, &response, fraction(self.value.to_f64()))
                     }
+                    Face::Rail { .. } => {
+                        super::paint::rail(ui, &response, fraction(self.value.to_f64()))
+                    }
+                    Face::Wheel { .. } => {
+                        super::paint::wheel(ui, &response, fraction(self.value.to_f64()))
+                    }
                 }
                 let mut typed = shown(self.value, scale);
                 let before_typing = typed;
@@ -289,7 +343,7 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                     name: self.name,
                     suffix: speech::unit_symbol(self.unit),
                     step: self.step * scale,
-                    width,
+                    width: if in_a_row { RAIL_FIELD_WIDTH } else { width },
                 });
                 crate::custom_editors::register_parameter(ui.ctx(), readout.id);
                 if readout.has_focus() {
@@ -308,7 +362,8 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 let description = if crate::platform::of(ui.ctx()).says_values_in_words() {
                     String::new()
                 } else {
-                    speech::counted_in(self.unit)
+                    self.help
+                        .map_or_else(|| speech::counted_in(self.unit), str::to_owned)
                 };
                 for control in [id, readout.id] {
                     ui.ctx().accesskit_node_builder(control, |node| {
@@ -330,7 +385,8 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         );
         inner.inner.on_hover_text(match face {
             Face::Dial { .. } => speech::dial_hint(self.name),
-            Face::Fader => speech::fader_hint(self.name),
+            Face::Fader | Face::Rail { .. } => speech::fader_hint(self.name),
+            Face::Wheel { .. } => crate::speech::keyboard::WHEEL_HINT.to_owned(),
         })
     }
 
@@ -342,9 +398,14 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         let value = self.value.to_f64();
         let number = shown(&*self.value, scale);
         response.widget_info(|| WidgetInfo::slider(enabled, number, self.name));
-        let words = speech::parameter_value(
-            &number_text(number, self.step * scale, Number::INTEGRAL),
-            self.unit,
+        let words = self.words.map_or_else(
+            || {
+                speech::parameter_value(
+                    &number_text(number, self.step * scale, Number::INTEGRAL),
+                    self.unit,
+                )
+            },
+            |words| words(value),
         );
         ui.ctx().accesskit_node_builder(id, |node| {
             node.set_numeric_value(number);

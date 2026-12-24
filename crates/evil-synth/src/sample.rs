@@ -1,6 +1,16 @@
-use std::{ops::Range, path::Path};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fmt::{self, Formatter},
+    ops::{Deref, Range},
+    path::Path,
+    sync::Arc,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{Error as _, SeqAccess, Visitor},
+};
 
 use crate::{DecodedAudio, Error, StereoSound, decode_audio};
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,14 +82,179 @@ impl SampleDirection {
     }
 }
 
+/// One channel of a sample's audio, shared by every copy of the patch that holds it: a voice
+/// copies its patch as a note is struck, and thirty seconds copied there would be heard as a gap.
+/// It is written and read as the plain list of numbers it holds.
+#[derive(Debug, Clone, Default)]
+pub struct SampleData(Arc<Vec<f32>>);
+
+impl From<Vec<f32>> for SampleData {
+    fn from(samples: Vec<f32>) -> Self {
+        Self(Arc::new(samples))
+    }
+}
+
+impl FromIterator<f32> for SampleData {
+    fn from_iter<Samples: IntoIterator<Item = f32>>(samples: Samples) -> Self {
+        Self::from(Vec::from_iter(samples))
+    }
+}
+
+impl Deref for SampleData {
+    type Target = [f32];
+
+    fn deref(&self) -> &[f32] {
+        &self.0
+    }
+}
+
+impl PartialEq for SampleData {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Serialize for SampleData {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SampleData {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if READING_WITHIN.with(|reading| reading.borrow().is_some()) {
+            return deserializer.deserialize_seq(WithinTheLimit);
+        }
+        Vec::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// Samples, each distinct one held once. One is compared only with those of its own hash: a
+/// patch may hold hundreds that differ in their last value alone, and comparing each with every
+/// other would hold a page while it is read.
+#[derive(Debug, Default)]
+pub struct DistinctSamples {
+    held: Vec<SampleData>,
+    places_by_hash: HashMap<u64, Vec<usize>>,
+    bytes: usize,
+}
+
+impl DistinctSamples {
+    /// Where these samples are held, now or already; `None` where they are new and would take
+    /// what is held over `limit_bytes`.
+    pub fn place_within(&mut self, samples: SampleData, limit_bytes: usize) -> Option<usize> {
+        let places = self.places_by_hash.entry(hash_of(&samples)).or_default();
+        if let Some(place) = places.iter().find(|place| self.held[**place] == samples) {
+            return Some(*place);
+        }
+        let bytes = self.bytes + size_of_val(&*samples);
+        if bytes > limit_bytes {
+            return None;
+        }
+        self.bytes = bytes;
+        self.held.push(samples);
+        places.push(self.held.len() - 1);
+        places.last().copied()
+    }
+
+    pub fn into_held(self) -> Vec<SampleData> {
+        self.held
+    }
+}
+
+/// The same for samples that are equal, a zero of either sign included.
+fn hash_of(samples: &[f32]) -> u64 {
+    const SPREAD: u64 = 0x517c_c1b7_2722_0a95;
+    samples.iter().fold(samples.len() as u64, |hash, sample| {
+        let bits = u64::from((sample + 0.0).to_bits());
+        (hash.rotate_left(5) ^ bits).wrapping_mul(SPREAD)
+    })
+}
+
+/// What has been read of a patch whose samples are read under a limit.
+struct ReadingWithin {
+    limit_bytes: usize,
+    read: DistinctSamples,
+    passed: bool,
+}
+
+thread_local! {
+    /// Set while a patch is read under a limit: serde hands a field's reader nothing of its
+    /// caller's.
+    static READING_WITHIN: RefCell<Option<ReadingWithin>> = const { RefCell::new(None) };
+}
+
+/// Reads with every sample counted as it is read, one that repeats an earlier sample shared with
+/// it and counted once. `None` when they came to more than `limit_bytes`, of which no more than
+/// that again was ever held.
+pub(crate) fn reading_within<Read>(
+    limit_bytes: usize,
+    read: impl FnOnce() -> Read,
+) -> Option<Read> {
+    READING_WITHIN.set(Some(ReadingWithin {
+        limit_bytes,
+        read: DistinctSamples::default(),
+        passed: false,
+    }));
+    let read = read();
+    let passed = READING_WITHIN.take().is_some_and(|reading| reading.passed);
+    (!passed).then_some(read)
+}
+
+struct WithinTheLimit;
+
+impl<'de> Visitor<'de> for WithinTheLimit {
+    type Value = SampleData;
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a list of samples")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<SampleData, A::Error> {
+        let too_many = || {
+            READING_WITHIN.with(|reading| {
+                if let Some(reading) = reading.borrow_mut().as_mut() {
+                    reading.passed = true;
+                }
+            });
+            A::Error::custom("the samples are over the limit")
+        };
+        let limit_bytes = READING_WITHIN.with(|reading| {
+            reading
+                .borrow()
+                .as_ref()
+                .map_or(usize::MAX, |reading| reading.limit_bytes)
+        });
+        let mut samples: Vec<f32> = Vec::new();
+        while let Some(sample) = list.next_element()? {
+            if size_of_val(&*samples) >= limit_bytes {
+                return Err(too_many());
+            }
+            samples.push(sample);
+        }
+        samples.shrink_to_fit();
+        let samples = SampleData::from(samples);
+        READING_WITHIN
+            .with(|reading| {
+                let mut reading = reading.borrow_mut();
+                let Some(reading) = reading.as_mut() else {
+                    return Some(samples);
+                };
+                let place = reading.read.place_within(samples, limit_bytes)?;
+                Some(reading.read.held[place].clone())
+            })
+            .ok_or_else(too_many)
+    }
+}
+
 /// Embedded mono or stereo audio for one sample oscillator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SampleOscillator {
     pub name: String,
-    pub samples: Vec<f32>,
+    pub samples: SampleData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub right_samples: Option<Vec<f32>>,
+    pub right_samples: Option<SampleData>,
     pub sample_rate: u32,
     /// Source fundamental corresponding to the oscillator's base frequency.
     pub root_frequency_hz: f32,
@@ -101,7 +276,7 @@ impl Default for SampleOscillator {
     fn default() -> Self {
         Self {
             name: "Sample".to_owned(),
-            samples: Vec::new(),
+            samples: SampleData::default(),
             right_samples: None,
             sample_rate: 48_000,
             root_frequency_hz: 440.0,
@@ -118,7 +293,7 @@ impl Default for SampleOscillator {
 impl SampleOscillator {
     pub fn new(samples: Vec<f32>, sample_rate: u32) -> Self {
         Self {
-            samples,
+            samples: samples.into(),
             sample_rate,
             ..Self::default()
         }
@@ -126,8 +301,8 @@ impl SampleOscillator {
 
     pub fn new_stereo(left: Vec<f32>, right: Vec<f32>, sample_rate: u32) -> Self {
         Self {
-            samples: left,
-            right_samples: Some(right),
+            samples: left.into(),
+            right_samples: Some(right.into()),
             sample_rate,
             ..Self::default()
         }
@@ -202,8 +377,8 @@ impl SampleOscillator {
     pub fn from_decoded(name: impl Into<String>, audio: DecodedAudio) -> Result<Self, Error> {
         let sample = Self {
             name: name.into(),
-            samples: audio.samples,
-            right_samples: audio.right_samples,
+            samples: audio.samples.into(),
+            right_samples: audio.right_samples.map(SampleData::from),
             sample_rate: audio.sample_rate,
             ..Self::default()
         };
@@ -456,6 +631,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distinct_samples_are_held_once_and_told_apart_by_hash() {
+        let ending_in = |last: f32| SampleData::from_iter([0.25; 40].into_iter().chain([last]));
+        let hashes: std::collections::HashSet<_> = (0..1024_u16)
+            .map(|last| hash_of(&ending_in(f32::from(last))))
+            .collect();
+        assert_eq!(hashes.len(), 1024, "each is compared with no other");
+        assert_eq!(hash_of(&[0.0, 1.0]), hash_of(&[-0.0, 1.0]));
+
+        let bytes = 41 * size_of::<f32>();
+        let mut held = DistinctSamples::default();
+        assert_eq!(held.place_within(ending_in(1.0), 2 * bytes), Some(0));
+        assert_eq!(held.place_within(ending_in(0.0), 2 * bytes), Some(1));
+        assert_eq!(held.place_within(ending_in(-0.0), 2 * bytes), Some(1));
+        assert_eq!(held.place_within(ending_in(2.0), 2 * bytes), None);
+        assert_eq!(held.place_within(ending_in(1.0), 2 * bytes), Some(0));
+        assert_eq!(held.into_held(), [ending_in(1.0), ending_in(0.0)]);
+    }
+
+    #[test]
+    fn equal_hashes_do_not_make_samples_equal() {
+        let samples = SampleData::from(vec![0.5]);
+        let mut held = DistinctSamples::default();
+        held.held.push(SampleData::from(vec![0.75]));
+        held.places_by_hash.insert(hash_of(&samples), vec![0]);
+        assert_eq!(held.place_within(samples.clone(), usize::MAX), Some(1));
+        assert_eq!(held.place_within(samples, usize::MAX), Some(1));
+    }
+
+    #[test]
     fn audio_bytes_import_as_the_file_does_named_by_their_stem() {
         let directory = tempfile::tempdir().unwrap();
         let wav = StereoSound {
@@ -524,8 +728,8 @@ mod tests {
         let sample = SampleOscillator::read_wav(&path).unwrap();
         assert_eq!(sample.name, "source");
         assert_eq!(sample.sample_rate, 48_000);
-        assert_eq!(sample.samples, vec![0.5, -0.5]);
-        assert_eq!(sample.right_samples, Some(vec![-0.25, 0.25]));
+        assert_eq!(sample.samples, vec![0.5, -0.5].into());
+        assert_eq!(sample.right_samples, Some(vec![-0.25, 0.25].into()));
         assert!(sample.is_stereo());
         assert!(!sample.loop_enabled);
         assert_eq!(sample.loop_range(), 0..2);
@@ -552,8 +756,8 @@ mod tests {
         };
         let sample = SampleOscillator::from_stereo("Section", &sound).unwrap();
         assert_eq!(sample.name, "Section");
-        assert_eq!(sample.samples, vec![0.5, -0.25]);
-        assert_eq!(sample.right_samples, Some(vec![0.25, 0.75]));
+        assert_eq!(sample.samples, vec![0.5, -0.25].into());
+        assert_eq!(sample.right_samples, Some(vec![0.25, 0.75].into()));
         assert_eq!(sample.sample_rate, 48_000);
         assert!(sample.is_stereo());
         let mismatched = crate::StereoSound {
@@ -593,8 +797,18 @@ mod tests {
             assert!(zone.sample.is_stereo());
             assert_eq!(zone.sample.right_samples, sample.right_samples);
         }
-        sample.right_samples = Some(vec![0.0]);
+        sample.right_samples = Some(vec![0.0].into());
         assert!(sample.validate().is_err());
+    }
+
+    #[test]
+    fn a_sample_is_written_and_read_as_the_plain_list_it_was() {
+        let sample = SampleOscillator::new_stereo(vec![0.0, 0.5], vec![0.25, -1.0], 48_000);
+        let written = serde_json::to_value(&sample).unwrap();
+        assert_eq!(written["samples"], serde_json::json!([0.0, 0.5]));
+        assert_eq!(written["right_samples"], serde_json::json!([0.25, -1.0]));
+        let read: SampleOscillator = serde_json::from_value(written).unwrap();
+        assert_eq!(read, sample);
     }
 
     #[test]
@@ -724,7 +938,7 @@ mod tests {
         assert!((sample.at(4.5) - 0.35).abs() < 0.000_001);
         assert!((sample.at(5.5) - 0.35).abs() < 0.000_001);
         assert_eq!(sample.advance(4.5, 1.25), 3.75);
-        assert_eq!(sample.samples, source);
+        assert_eq!(sample.samples, source.into());
     }
 
     #[test]

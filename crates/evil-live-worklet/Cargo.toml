@@ -1,0 +1,26 @@
+[package]
+name = "evil-live-worklet"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MIDI Evil's live sound in the browser: the wire a page and its audio worklet speak, and the worklet's entry"
+# The browser's private wire, a sibling of evil-web: it describes what two builds of this one
+# repository say to each other and nothing outside it links it.
+publish = false
+
+# The library — the wire, the page's side and the engine — is every target's, and evil-web links
+# it for the first two. The entry is the worklet's own module: built alone for wasm32 it is an
+# artifact scripts/build_wasm.sh copies as it is. evil-web asks for this crate without its default
+# features, since an entry linked into the application's module would be exported from it.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["entry"]
+entry = []
+
+[dependencies]
+evil-synth = { path = "../evil-synth" }
+serde_json = "1"

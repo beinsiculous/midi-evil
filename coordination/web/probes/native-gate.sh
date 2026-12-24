@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22, the lanes' L-1 to L-6 and the Mixer's, then the record's nine
-# steps, the per-surface sequences and a row for each announced command that needs no dialog,
+# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's and the Keyboard's, then
+# the record's nine steps, the per-surface sequences and a row for each announced command that needs no dialog,
 # every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
 # what the row says. What keys cannot show from outside — which of two identical notes a Delete
@@ -598,6 +598,106 @@ run_with mixer "Mixer 9: each list's name and its open list's; nothing unnamed" 
     --expect "Insert 1, Delay, mode" \
     --press "Send B effect" --expect-node "Send B effects" --key Escape --expect "Send B effect" \
     --expect-all-named
+
+################ the Keyboard
+# On fixtures/three-notes.evil, one synth track. No row presses a letter: it would open the audio
+# device, and a machine without one would fail the row for that. What a held letter sounds, what a
+# MIDI device adds to it, and the wheel under a pointer are held by the crate's note_sources.rs,
+# keyboard/tests.rs and app/keyboard_page/tests.rs. As the Mixer's, a value is a bare number here;
+# its words ("plus 0.20 semitones") are those tests' too.
+to_keyboard=(--press "KEYBOARD")
+piano="Piano: C3 to B5. Holding nothing. Sustain off."
+
+run_with three-notes "Keyboard 1: F6 lands on the piano, which reads what is held and reads it again when pressed" \
+    "${to_keyboard[@]}" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "$piano" --expect-region Editor \
+    --expect-description "Enter reads what is held again" \
+    --key Enter --expect-announcement "$piano" --expect-same-name
+
+run_with three-notes "Keyboard 2: the octave by its buttons and by Z and X, said each time, and each end" \
+    "${to_keyboard[@]}" --focus "Octave up" \
+    --key Enter --expect-announcement "C4 to B6." --expect "Octave up" \
+    --key x --expect-announcement "C5 to B7." \
+    --key x --expect-announcement "C6 to B8." \
+    --key Enter --expect-announcement "Already the highest octave." --expect-enabled "Octave up" \
+    --key z --expect-announcement "C5 to B7." \
+    --press "Octave down" --expect-announcement "C4 to B6." \
+    --press "Octave down" --expect-announcement "C3 to B5." \
+    --press "Octave down" --expect-announcement "C2 to B4." \
+    --press "Octave down" --expect-announcement "C1 to B3." \
+    --press "Octave down" --expect-announcement "C0 to B2." \
+    --press "Octave down" --expect-announcement "C minus 1 to B1." \
+    --press "Octave down" --expect-announcement "Already the lowest octave."
+
+run_with three-notes "Keyboard 3: with the switch off no key of the piano's does anything, Escape included" \
+    "${to_keyboard[@]}" --press "Sustain" --press "Letter keys play notes" --focus "Velocity" \
+    --key x --expect-announcement-count "C4 to B6.:0" \
+    --key a --expect-announcement-count "keyboard audio:0" \
+    --key Escape --expect-announcement-count "All notes off.:0" \
+    --press "Letter keys play notes" --focus "Velocity" \
+    --key x --expect-announcement "C4 to B6." \
+    --key Escape --expect-announcement "All notes off."
+
+run_with three-notes "Keyboard 4: velocity and the bend by the parameter's keys; a bend set from keys stays until Center" \
+    "${to_keyboard[@]}" --focus "Velocity" --expect-value 100 \
+    --key Up --expect-value 101 --key Page_Down --expect-value 91 \
+    --key Home --expect-value 1 --key End --expect-value 127 \
+    --set-value "Velocity:64" --expect-value 64 \
+    --focus "Pitch bend" --expect-value 0 \
+    --expect-description "In percent. 100 is plus 2.00 semitones." \
+    --key Page_Up --expect-value 10 --pause 0.5 --expect-value 10 \
+    --key Home --expect-value -100 \
+    --press "Center pitch bend" --expect-announcement "Pitch bend centered." \
+    --focus "Pitch bend" --expect-value 0
+
+run_with three-notes "Keyboard 5: each pad axis and the knob, a control of its own, with what it moves; the Centers" \
+    "${to_keyboard[@]}" --focus "XY 1 X, Filter cutoff" --expect-value 50 \
+    --expect-description "In percent. 100 is plus 3.00 octaves." \
+    --key Right --expect-value 52 --key Page_Up --expect-value 72 \
+    --focus "XY 1 Y, Filter resonance" --expect-value 50 --key End --expect-value 100 \
+    --press "Center XY 1" --expect-announcement "XY 1 centered." \
+    --focus "XY 1 X, Filter cutoff" --expect-value 50 \
+    --focus "XY 2 X, Delay time (seconds)" --expect-description "Inactive: enable delay." \
+    --key Down --expect-value 48 \
+    --focus "XY 2 Y, Delay mix" --key Home --expect-value 0 \
+    --press "Center XY 2" --expect-announcement "XY 2 centered." \
+    --focus "Performance knob" --key End --expect-value 100 \
+    --press "Center performance knob" --expect-announcement "Performance knob centered." \
+    --focus "Performance knob" --expect-value 50
+
+run_with three-notes "Keyboard 6: Escape and All notes off are one act; Escape says it only when there was something to stop, and keeps the focus" \
+    "${to_keyboard[@]}" --press "Sustain" --focus "Performance knob" \
+    --key Escape --expect-announcement "All notes off." --expect "Performance knob" \
+    --key Escape --expect-announcement-count "All notes off.:0" --expect "Performance knob" \
+    --press "All notes off" --expect-announcement "All notes off." \
+    --expect-node "$piano"
+
+run_with large-kit "Keyboard 7: a drum track says why the view cannot play, and again when asked" \
+    "${to_keyboard[@]}" \
+    --expect-announcement "Select a synth instrument to edit and play it." \
+    --focus "Select a synth instrument to edit and play it." --key Enter \
+    --expect-announcement "Select a synth instrument to edit and play it."
+
+run_with missing-patch "Keyboard 8: a patch that will not load is said, and Retry says what came of it" \
+    "${to_keyboard[@]}" --expect-announcement "Could not load synth patch: " \
+    --focus "Retry instrument" \
+    --key Enter --expect-announcement "Could not load synth patch: " --expect "Retry instrument"
+
+run_with three-notes "Keyboard 9: Tab from the switch, the view's first control; nothing unnamed" \
+    "${to_keyboard[@]}" --expect-all-named --focus "Letter keys play notes" \
+    --key Tab --expect "Edit / save synth patch" --key Tab --expect "Octave down" \
+    --key Tab --expect "Octave up" --key Tab --expect "Velocity" --key Tab --expect "Velocity, value" \
+    --key Tab --expect "Sustain" --key Tab --expect "All notes off" --key Tab --expect "Pitch bend" \
+    --key Tab --expect "Pitch bend, value" --key Tab --expect "Center pitch bend" \
+    --key Tab --expect "XY 1 X, Filter cutoff"
+
+run_with three-notes "Keyboard 10: the keyboard under the Synth view has the same switch and controls" \
+    --press "SYNTH" --focus "Letter keys play notes" --key Tab --expect "Octave down" \
+    --key x --expect-announcement "C4 to B6." \
+    --focus "Velocity" --expect-value 100 --key Up --expect-value 101 \
+    --press "Letter keys play notes" "${to_keyboard[@]}" --focus "Velocity" --expect-value 101 \
+    --key x --expect-announcement-count "C5 to B7.:0"
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the

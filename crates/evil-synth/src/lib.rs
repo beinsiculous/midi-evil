@@ -85,7 +85,7 @@ pub use render::{
     render_notes_with_tempo,
 };
 pub use reverb::Reverb;
-pub use sample::{SampleDirection, SampleOscillator, SampleZone};
+pub use sample::{DistinctSamples, SampleData, SampleDirection, SampleOscillator, SampleZone};
 pub use sync::OscillatorSync;
 use thiserror::Error;
 pub use unison::Unison;
@@ -186,6 +186,8 @@ pub enum Error {
     ControllerIndexAllocation(#[source] std::collections::TryReserveError),
     #[error("invalid stereo mix: {0}")]
     InvalidMix(String),
+    #[error("the patch's samples are too large")]
+    SamplesTooLarge,
     #[error("unknown synth preset: {0}")]
     UnknownPreset(String),
     #[error("could not read synth patch JSON: {0}")]
