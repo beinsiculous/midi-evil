@@ -20,7 +20,7 @@ evil-render = { path = "../crates/evil-render" }
 evil-render-worker = { path = "../crates/evil-render-worker" }
 evil-synth = { path = "../crates/evil-synth" }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 
 # The release that goes with the wasm-bindgen the root lock resolves, so one runner serves both.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

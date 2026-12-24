@@ -718,7 +718,10 @@ mod tests {
         }
         let render_path = root.join(render_name);
         sound.write_wav(&render_path).unwrap();
-        let render_hash = format!("{:x}", Sha256::digest(std::fs::read(&render_path).unwrap()));
+        let render_hash: String = Sha256::digest(std::fs::read(&render_path).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let report = serde_json::json!({
             "schema": "midi-evil-chiptune-dense-native-v2",
             "variant": variant,
