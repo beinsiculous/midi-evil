@@ -70,9 +70,64 @@ pub(super) fn dial(ui: &Ui, response: &Response, fraction: f64, caption: &str) {
         FontId::proportional(if small { 9.0 } else { 11.0 }),
         theme::TEXT,
     );
+    focus_ring(ui, response);
+}
+
+/// A fader's slot and its cap, the cap's top edge at `fraction` of the way up the slot.
+pub(super) fn fader(ui: &Ui, response: &Response, fraction: f64) {
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter();
+    let slot = fader_slot(rect);
+    painter.rect_filled(slot, 2, theme::BACKGROUND);
+    painter.rect_stroke(
+        slot,
+        2,
+        Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let cap_center = Pos2::new(
+        rect.center().x,
+        slot.bottom() - fraction as f32 * slot.height(),
+    );
+    let cap = Rect::from_center_size(cap_center, vec2(rect.width() - 6.0, FADER_CAP_HEIGHT));
+    painter.rect_filled(cap, 2, theme::RAISED);
+    painter.rect_stroke(
+        cap,
+        2,
+        Stroke::new(1.0, theme::MUTED),
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            cap.left_center() + vec2(3.0, 0.0),
+            cap.right_center() - vec2(3.0, 0.0),
+        ],
+        Stroke::new(2.0, theme::IVORY),
+    );
+    focus_ring(ui, response);
+}
+
+/// The slot a fader's cap travels, half a cap short of the fader's rect at either end.
+fn fader_slot(rect: Rect) -> Rect {
+    Rect::from_center_size(rect.center(), vec2(6.0, rect.height() - FADER_CAP_HEIGHT))
+}
+
+/// How far up a fader's slot a height on screen is, from 0 at its bottom to 1 at its top.
+pub(super) fn fader_fraction_at(rect: Rect, y: f32) -> f64 {
+    let slot = fader_slot(rect);
+    f64::from(((slot.bottom() - y) / slot.height()).clamp(0.0, 1.0))
+}
+
+/// The fader cap's height, which the slot leaves room for at either end.
+pub(super) const FADER_CAP_HEIGHT: f32 = 14.0;
+
+fn focus_ring(ui: &Ui, response: &Response) {
     if response.has_focus() || response.hovered() {
-        painter.rect_stroke(
-            rect,
+        ui.painter().rect_stroke(
+            response.rect,
             2,
             Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, theme::IVORY),
             egui::StrokeKind::Inside,

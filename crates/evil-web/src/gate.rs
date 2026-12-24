@@ -186,7 +186,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 26] = [
+const FIXTURES: [(&str, &str); 27] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -238,6 +238,10 @@ const FIXTURES: [(&str, &str); 26] = [
     (
         "missing-patch-muted",
         include_str!("../../../coordination/web/probes/fixtures/missing-patch-muted.evil"),
+    ),
+    (
+        "mixer",
+        include_str!("../../../coordination/web/probes/fixtures/mixer.evil"),
     ),
     (
         "native-only-automation",

@@ -208,7 +208,7 @@ fn the_insert_that_fills_the_last_slot_takes_the_focus_its_combo_box_can_no_long
             let expected = if added < evil_synth::INSERT_LIMIT {
                 "Add insert"
             } else {
-                "4 · Delay"
+                "Insert 4, Delay, shown"
             };
             assert_eq!(
                 focused_name(&harness).as_deref(),
@@ -219,7 +219,10 @@ fn the_insert_that_fills_the_last_slot_takes_the_focus_its_combo_box_can_no_long
         // Said once: the focus is the person's to move after that.
         harness.run(vec![plain(egui::Key::Tab)]);
         harness.run(vec![]);
-        assert_ne!(focused_name(&harness).as_deref(), Some("4 · Delay"));
+        assert_ne!(
+            focused_name(&harness).as_deref(),
+            Some("Insert 4, Delay, shown")
+        );
     }
 }
 
@@ -242,14 +245,14 @@ fn moving_or_removing_an_insert_in_the_mixer_keeps_each_lane_on_its_effect() {
     let before = titles(&harness);
     assert!(before[0].1.starts_with("Insert 1 · Delay"), "{before:?}");
 
-    harness.click_in_reading_order("↓ Move later", 0);
+    harness.click("Move insert 1, Delay, later");
     let moved = titles(&harness);
     assert_eq!(moved[1].0, before[0].0);
     assert!(moved[1].1.starts_with("Insert 2 · Delay"), "{moved:?}");
     assert_eq!(moved[0].0, before[1].0);
 
     harness.run(vec![]);
-    harness.click_in_reading_order("Remove", 0);
+    harness.click("Remove insert 1, Reverb");
     let left = titles(&harness);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].0, before[0].0);

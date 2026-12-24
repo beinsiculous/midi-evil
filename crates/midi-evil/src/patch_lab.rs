@@ -1,4 +1,5 @@
-use crate::controls::{self, Knob, ListItems, ShowList};
+use crate::controls::{self, Knob, ListItems, ShowList, Unit};
+use crate::speech::mixer::EffectPlace;
 use std::path::Path;
 
 use crate::dialogs::Dialogs;
@@ -508,7 +509,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                                 "START",
                                 &format!("Oscillator {} start frequency", index + 1),
                             )
-                            .unit("Hz")
+                            .unit(Unit::Hertz)
                             .step(1.0)
                             .logarithmic(),
                         );
@@ -520,7 +521,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                                 "END",
                                 &format!("Oscillator {} end frequency", index + 1),
                             )
-                            .unit("Hz")
+                            .unit(Unit::Hertz)
                             .step(1.0)
                             .logarithmic(),
                         );
@@ -532,7 +533,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                                 "DETUNE",
                                 &format!("Oscillator {} detune", index + 1),
                             )
-                            .unit("ct")
+                            .unit(Unit::Cents)
                             .step(1.0),
                         );
                         if matches!(
@@ -613,7 +614,7 @@ fn show_voice(ui: &mut Ui, patch: &mut Patch) {
                     "DETUNE",
                     "Unison detune",
                 )
-                .unit("ct")
+                .unit(Unit::Cents)
                 .step(1.0),
             );
         });
@@ -1252,7 +1253,7 @@ fn show_shape(ui: &mut Ui, patch: &mut Patch) {
                     "CUTOFF",
                     "Filter cutoff",
                 )
-                .unit("Hz")
+                .unit(Unit::Hertz)
                 .step(1.0)
                 .logarithmic(),
             );
@@ -1264,7 +1265,7 @@ fn show_shape(ui: &mut Ui, patch: &mut Patch) {
                     "ENV",
                     "Filter envelope amount",
                 )
-                .unit("oct")
+                .unit(Unit::Octaves)
                 .step(1.0 / 12.0),
             );
             ui.add(Knob::new(
@@ -1339,7 +1340,7 @@ fn show_envelope_controls(ui: &mut Ui, envelope: &mut Envelope, owner: &str) {
                     "ATTACK",
                     &format!("{owner} envelope attack"),
                 )
-                .unit("s")
+                .unit(Unit::Seconds)
                 .step(0.001),
             );
             ui.add(
@@ -1350,7 +1351,7 @@ fn show_envelope_controls(ui: &mut Ui, envelope: &mut Envelope, owner: &str) {
                     "DECAY",
                     &format!("{owner} envelope decay"),
                 )
-                .unit("s")
+                .unit(Unit::Seconds)
                 .step(0.001),
             );
             ui.add(Knob::new(
@@ -1368,7 +1369,7 @@ fn show_envelope_controls(ui: &mut Ui, envelope: &mut Envelope, owner: &str) {
                     "RELEASE",
                     &format!("{owner} envelope release"),
                 )
-                .unit("s")
+                .unit(Unit::Seconds)
                 .step(0.001),
             );
         });
@@ -1489,7 +1490,7 @@ fn show_effects(ui: &mut Ui, patch: &mut Patch) {
     }
     if let Some(waveshaper) = &mut patch.waveshaper {
         controls::owner(ui, "waveshaper", |ui| {
-            effect_ui::waveshaper_controls(ui, waveshaper)
+            effect_ui::waveshaper_controls(ui, waveshaper, EffectPlace::Patch)
         });
     }
 
@@ -1512,7 +1513,9 @@ fn show_effects(ui: &mut Ui, patch: &mut Patch) {
         patch.delay = delay_enabled.then_some(Delay::default());
     }
     if let Some(delay) = &mut patch.delay {
-        controls::owner(ui, "delay", |ui| effect_ui::delay_controls(ui, delay));
+        controls::owner(ui, "delay", |ui| {
+            effect_ui::delay_controls(ui, delay, EffectPlace::Patch)
+        });
         ui.label(
             egui::RichText::new(
                 "Timeline CC: 23 time (overrides beat sync) · 24 feedback · 25 wet mix",

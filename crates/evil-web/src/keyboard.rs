@@ -47,7 +47,7 @@ pub struct Shared {
     pub at_last_stop: Cell<bool>,
     pub editing_text: Cell<bool>,
     pub unsaved: Cell<bool>,
-    /// Set by any input that reaches the editor, cleared when a frame has taken it in.
+    /// Set by any input that reaches the editor, cleared when a frame has taken it all in.
     pub input_since_frame: Cell<bool>,
     pub entering: Cell<Option<Entry>>,
 }
@@ -65,7 +65,7 @@ impl Shared {
                 .is_some_and(|control| control.is_text_entry),
         );
         self.unsaved.set(frame.unsaved);
-        self.input_since_frame.set(false);
+        self.input_since_frame.set(frame.input_waiting);
     }
 
     fn unsaved_now(&self) -> bool {

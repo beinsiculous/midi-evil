@@ -154,113 +154,120 @@ impl StudioApp {
             .id_salt("track-settings")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if let Some(track) = self.project.tracks.get_mut(self.roll.selected_track) {
-                    let instrument = &mut self.project.instruments[track.instrument];
-                    theme::label(ui, "SELECTED TRACK");
-                    name_field = Some(
-                        ui.add(
-                            egui::TextEdit::singleline(&mut track.name)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .named("Track name"),
-                    );
-                    ui.add_space(4.0);
-                    ui.add_space(8.0);
-                    theme::label(ui, "CHANNEL");
-                    crate::controls::owner(ui, ("rack-instrument", track.instrument), |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add(crate::controls::Knob::new(
-                                &mut instrument.gain,
-                                0.0..=1.0,
-                                "gain",
-                                "GAIN",
-                                "Gain",
-                            ));
-                            ui.add(crate::controls::Knob::new(
-                                &mut instrument.pan,
-                                -1.0..=1.0,
-                                "pan",
-                                "PAN",
-                                "Pan",
-                            ));
+                accessibility::following_the_focus(ui, |ui| {
+                    if let Some(track) = self.project.tracks.get_mut(self.roll.selected_track) {
+                        let instrument = &mut self.project.instruments[track.instrument];
+                        theme::label(ui, "SELECTED TRACK");
+                        name_field = Some(
+                            ui.add(
+                                egui::TextEdit::singleline(&mut track.name)
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .named("Track name"),
+                        );
+                        ui.add_space(4.0);
+                        ui.add_space(8.0);
+                        theme::label(ui, "CHANNEL");
+                        crate::controls::owner(ui, ("rack-instrument", track.instrument), |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    crate::controls::Knob::new(
+                                        &mut instrument.gain,
+                                        0.0..=1.0,
+                                        "gain",
+                                        "GAIN",
+                                        "Gain",
+                                    )
+                                    .unit(crate::controls::Unit::Percent),
+                                );
+                                ui.add(crate::controls::Knob::new(
+                                    &mut instrument.pan,
+                                    -1.0..=1.0,
+                                    "pan",
+                                    "PAN",
+                                    "Pan",
+                                ));
+                            });
                         });
-                    });
-                    mute_toggled = crate::controls::switch(
-                        ui,
-                        ("rack-mute", self.roll.selected_track),
-                        &mut track.muted,
-                        "MUTE",
-                        "Mute track",
-                    )
-                    .changed();
-                    ui.add_space(8.0);
-                    theme::label(ui, "INSTRUMENT");
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 32.0],
-                            egui::Button::new("Browse sounds…"),
+                        mute_toggled = crate::controls::switch(
+                            ui,
+                            ("rack-mute", self.roll.selected_track),
+                            &mut track.muted,
+                            "MUTE",
+                            "Mute track",
                         )
-                        .clicked()
-                    {
-                        browse = true;
-                    }
-                    open_pads = matches!(instrument.source, InstrumentSource::DrumKit { .. });
-                    open_patch = (if open_pads { shows_pads } else { shows_synth })
-                        && ui
+                        .changed();
+                        ui.add_space(8.0);
+                        theme::label(ui, "INSTRUMENT");
+                        if ui
                             .add_sized(
                                 [ui.available_width(), 32.0],
-                                egui::Button::image_and_text(
-                                    art::control(&self.controls, 3),
-                                    if open_pads {
-                                        "Open Pads"
-                                    } else {
-                                        "Open Evil Synth"
-                                    },
-                                ),
+                                egui::Button::new("Browse sounds…"),
                             )
-                            .clicked();
-                    ui.add_space(6.0);
-                    if !open_pads && shows_synth {
-                        ui.horizontal_wrapped(|ui| {
-                            for (title, page) in [
-                                ("Samples", patch_lab::PatchPage::Samples),
-                                ("Modulation", patch_lab::PatchPage::Modulation),
-                                ("Performance", patch_lab::PatchPage::Performance),
-                            ] {
-                                if ui.button(title).clicked() {
-                                    synth_page = Some(page);
+                            .clicked()
+                        {
+                            browse = true;
+                        }
+                        open_pads = matches!(instrument.source, InstrumentSource::DrumKit { .. });
+                        open_patch = (if open_pads { shows_pads } else { shows_synth })
+                            && ui
+                                .add_sized(
+                                    [ui.available_width(), 32.0],
+                                    egui::Button::image_and_text(
+                                        art::control(&self.controls, 3),
+                                        if open_pads {
+                                            "Open Pads"
+                                        } else {
+                                            "Open Evil Synth"
+                                        },
+                                    ),
+                                )
+                                .clicked();
+                        ui.add_space(6.0);
+                        if !open_pads && shows_synth {
+                            ui.horizontal_wrapped(|ui| {
+                                for (title, page) in [
+                                    ("Samples", patch_lab::PatchPage::Samples),
+                                    ("Modulation", patch_lab::PatchPage::Modulation),
+                                    ("Performance", patch_lab::PatchPage::Performance),
+                                ] {
+                                    if ui.button(title).clicked() {
+                                        synth_page = Some(page);
+                                    }
                                 }
-                            }
+                            });
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            to_mixer = shows_mixer && ui.button("Mixer & FX").clicked();
+                            to_lanes = shows_lanes && ui.button("Automation").clicked();
                         });
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        to_mixer = shows_mixer && ui.button("Mixer & FX").clicked();
-                        to_lanes = shows_lanes && ui.button("Automation").clicked();
-                    });
-                    ui.add_space(6.0);
-                    ui.collapsing("Performance", |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Bend range");
-                            ui.add(
-                                egui::DragValue::new(&mut instrument.pitch_bend_range_semitones)
+                        ui.add_space(6.0);
+                        ui.collapsing("Performance", |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Bend range");
+                                ui.add(
+                                    egui::DragValue::new(
+                                        &mut instrument.pitch_bend_range_semitones,
+                                    )
                                     .range(0.01..=24.0)
                                     .suffix(" st"),
-                            )
-                            .named("Bend range in semitones");
+                                )
+                                .named("Bend range in semitones");
+                            });
+                            ui.label(format!(
+                                "{} bends · {} pressure events",
+                                track.pitch_bends.len(),
+                                track.aftertouch.len()
+                            ));
+                            ui.label(format!("{} controller events", track.controllers.len()));
                         });
-                        ui.label(format!(
-                            "{} bends · {} pressure events",
-                            track.pitch_bends.len(),
-                            track.aftertouch.len()
-                        ));
-                        ui.label(format!("{} controller events", track.controllers.len()));
-                    });
-                } else {
-                    ui.label(
-                        RichText::new("Add a track to start your next experiment.")
-                            .color(theme::MUTED),
-                    );
-                }
+                    } else {
+                        ui.label(
+                            RichText::new("Add a track to start your next experiment.")
+                                .color(theme::MUTED),
+                        );
+                    }
+                })
             });
         accessibility::name_scroll_bars(ui.ctx(), settings.id, "Selected track settings");
         let selected = self.roll.selected_track;

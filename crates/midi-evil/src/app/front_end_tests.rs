@@ -45,22 +45,21 @@ pub(super) fn spoken_holding(harness: &mut Harness, events: Vec<egui::Event>) ->
         width,
         ..
     } = harness;
-    harness.output = crate::headless_frame::run(
-        context,
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(*width, 900.0),
-            )),
-            time: Some(*time),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            eframe::App::ui(app, ui, frame);
-            spoken = Some(app.spoken_frame(ui.ctx()));
-        },
-    );
+    let mut raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(*width, 900.0),
+        )),
+        time: Some(*time),
+        events,
+        ..Default::default()
+    };
+    // As eframe does before every frame.
+    eframe::App::raw_input_hook(app, context, &mut raw_input);
+    harness.output = crate::headless_frame::run(context, raw_input, |ui| {
+        eframe::App::ui(app, ui, frame);
+        spoken = Some(app.spoken_frame(ui.ctx()));
+    });
     spoken.expect("the frame ran")
 }
 

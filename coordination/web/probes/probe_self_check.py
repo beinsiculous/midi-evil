@@ -23,6 +23,7 @@ from probe_expectations import (
     is_focused_change,
     is_listened,
     quiet_window_holds,
+    value_matches,
 )
 
 
@@ -55,6 +56,13 @@ def main():
         failures.append("a changed name passes a quiet window")
     if not quiet_window_holds(name, name, [], []):
         failures.append("a quiet window with nothing in it fails")
+    if not value_matches(62.0, "62") or value_matches(61.0, "62") or value_matches(None, "62"):
+        failures.append("a value expectation passes a value that is not the one wanted")
+    try:
+        check_step_arguments([("expect_value", "62 percent")])
+        failures.append("a value expectation that is not a number passes the pre-flight")
+    except ProbeError:
+        pass
     saved = {name: os.environ.pop(name, None) for name in ("MIDI_EVIL_BINARY", "XDG_RUNTIME_DIR")}
     try:
         check_step_arguments([("open_in_running", __file__)])
@@ -81,7 +89,8 @@ def main():
         print(f"probe self-check: {failure}", file=sys.stderr)
     if not failures:
         print("probe self-check: a focused description or value change fails a quiet window, "
-              "every counted change is listened for, and a second launch is refused without "
+              "every counted change is listened for, a value is expected only as a number, "
+              "and a second launch is refused without "
               "its environment and given no display; a window manager's frame with the "
               "application's title is not its window")
     return 1 if failures else 0

@@ -191,6 +191,8 @@ impl StudioApp {
             rebase_project_sources(&mut start.project, base, self.patch_base());
         }
         if start.project != self.project {
+            self.mixer
+                .tracks_changed(&start.project.tracks, &self.project.tracks);
             let selection = start.selection.unwrap_or_else(|| self.editor_selection());
             self.history.record(start.project, selection, None);
             self.dirty = true;
@@ -204,8 +206,7 @@ impl StudioApp {
         self.beats.discard_draft();
         self.parameter_gesture = None;
         self.history.clear();
-        self.mixer.last_analysis = None;
-        self.mixer.last_channel_meters.clear();
+        self.mixer.start_a_document();
         self.resetting_document = true;
         self.saved_this_frame = None;
         self.document += 1;
@@ -272,7 +273,10 @@ impl StudioApp {
         } else {
             self.clear_all_sound_drafts();
         }
-        self.project = snapshot.project;
+        let before = std::mem::replace(&mut self.project, snapshot.project);
+        self.mixer
+            .tracks_changed(&before.tracks, &self.project.tracks);
+        self.mixer.history_moved = self.view() == crate::app::View::Mixer;
         // A rename in progress starts again from the name the restored project has.
         self.track_name_before_edit = self
             .track_name_before_edit
@@ -339,6 +343,8 @@ impl StudioApp {
             rebase_project_sources(&mut previous_project, base, self.patch_base());
         }
         if previous_project != self.project {
+            self.mixer
+                .tracks_changed(&previous_project.tracks, &self.project.tracks);
             let selection = previous
                 .selection
                 .unwrap_or_else(|| self.editor_selection());

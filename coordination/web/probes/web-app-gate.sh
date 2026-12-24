@@ -2,11 +2,13 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in fourteen groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in fifteen groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the lanes group, two of whose rows hold keys on a
-# lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the playing group,
+# lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the mixer group, one
+# of whose rows walks every stop of the view, WEB_APP_MIXER_TIMEOUT_SECONDS, default 600; the absence
+# group, one of whose rows walks every stop of three, WEB_APP_ABSENCE_TIMEOUT_SECONDS, default 600; the playing group,
 # which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
@@ -28,6 +30,10 @@
 #                    lane's controls open closed by Escape and by a choice, undo, and keys
 #                    held on a lane of twenty thousand points with its frames timed, on the
 #                    gate's bundle;
+#   mixer            the Mixer view: the native gate's Mixer rows, every stop of the view named and
+#                    no two alike, each kind of list closed by Escape and by a choice, and the last
+#                    render's levels after the song is heard, on the gate's bundle. It plays
+#                    through the tap, so a browser with no audio server refuses it;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
 #                    toolbar, the track panel and the windows, the same way, and the sound bar's
 #                    track list closed by Escape and by a choice;
@@ -98,7 +104,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and five negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and fourteen negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -108,7 +114,7 @@
 #   body-scrolled       the page's body, and not its document, scrolls by twelve pixels under a key,
 #                       so the row that says the page never scrolls fails;
 #   shows-desktop       the gate's bundle drawing what the desktop draws, on which the absence
-#                       walk must find the Mixer's tab;
+#                       walk must find the Synth view's tab;
 #   play-never-pressed  the page keeps Space from the application, so Play is never pressed and
 #                       the row that expects sound hears nothing;
 #   midi-sends-nothing  the MIDI stand-in's inputs send nothing, so the take row's take is
@@ -276,11 +282,25 @@
 #                       the page holds its thread for 120 ms on each repeat of a held Up, so the
 #                       held nudge's slowest twentieth fails the frame bound and its longest
 #                       frame twice it;
-#   undo-unheard        the live region ignores a write that says an edit was undone.
+#   undo-unheard        the live region ignores a write that says an edit was undone;
+#   fader-page-keys-swallowed
+#                       the page keeps Page Up and Page Down from a focused fader, so it does not
+#                       move ten steps;
+#   typed-value-swallowed
+#                       the page keeps the digits typed from the fader's field, so its value
+#                       stays;
+#   mixer-sentences-unwritten
+#                       the live region ignores what the Mixer's mute, channel and insert commands
+#                       say;
+#   channels-named-alike
+#                       the current element without the channel's number, so the two tracks of one
+#                       name give the walk two stops named alike;
+#   escape-swallowed-in-a-list
+#                       the page keeps Escape from an open list, which then stays open.
 # The first three and body-scrolled are copies of the visitor's bundle with one line put into the
 # page,
-# play-never-pressed and the lanes' seven copies of the gate's bundle with one line put into the
-# page,
+# play-never-pressed, the lanes' seven and the Mixer's five copies of the gate's bundle with one
+# line put into the page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
 # and the rest the gate's bundle with a setting of its query, the files' controls each by
@@ -299,7 +319,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all two hundred and ten controls (one hundred and five in each browser) failed as they must.
+# and all two hundred and twenty-eight controls (one hundred and fourteen in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -467,6 +487,11 @@ control lane-names-unwritten '<script>(() => { const live = document.getElementB
 control held-name-written '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowRight" && event.repeat) document.getElementById("midi-evil-live").textContent = document.getElementById("midi-evil-current").textContent; }, true);</script>' gate
 control frames-held-by-the-nudge '<script>window.addEventListener("keydown", (event) => { if (event.key === "ArrowUp" && event.repeat) { const until = performance.now() + 120; while (performance.now() < until) {} } }, true);</script>' gate
 control undo-unheard '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Undid the last edit.")) descriptor.set.call(live, text); } }); })();</script>' gate
+control fader-page-keys-swallowed '<script>window.addEventListener("keydown", (event) => { if (/^Page(Up|Down)$/.test(event.key) && !event.altKey && /, slider/.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
+control typed-value-swallowed '<script>window.addEventListener("keydown", (event) => { if (event.key === "6" || event.key === "2") { event.preventDefault(); event.stopImmediatePropagation(); } }, true);</script>' gate
+control mixer-sentences-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/(muted|channel \d+ of \d+|is now insert|Added|Removed insert)/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
+control channels-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/, channel \d+(?=, (gain|pan|mute|levels|send))/, "")); } }); })();</script>' gate
+control escape-swallowed-in-a-list '<script>window.addEventListener("keydown", (event) => { if (event.key === "Escape" && /, toggle button/.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
 # The gate's bundle with the line that says a trap happened taken out of its worker script.
 cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
 python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
@@ -578,6 +603,8 @@ base="http://127.0.0.1:$(cat "$port_file")"
 group_timeout=${WEB_APP_GROUP_TIMEOUT_SECONDS:-300}
 matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
 lanes_timeout=${WEB_APP_LANES_TIMEOUT_SECONDS:-600}
+mixer_timeout=${WEB_APP_MIXER_TIMEOUT_SECONDS:-600}
+absence_timeout=${WEB_APP_ABSENCE_TIMEOUT_SECONDS:-600}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
@@ -591,6 +618,8 @@ seconds_for() {
     case $1 in
         matrix) echo "$matrix_timeout" ;;
         lanes) echo "$lanes_timeout" ;;
+        mixer) echo "$mixer_timeout" ;;
+        absence) echo "$absence_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
         worker) echo "$worker_timeout" ;;
@@ -629,7 +658,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix lanes surfaces absence page playing midi worker files recover zip sounds site"
+every_group="keys-and-bridge matrix lanes mixer surfaces absence page playing midi worker files recover zip sounds site"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -969,6 +998,11 @@ declare -A gate_page_control=(
     [held-name-written]=yes
     [frames-held-by-the-nudge]=yes
     [undo-unheard]=yes
+    [fader-page-keys-swallowed]=yes
+    [typed-value-swallowed]=yes
+    [mixer-sentences-unwritten]=yes
+    [channels-named-alike]=yes
+    [escape-swallowed-in-a-list]=yes
 )
 
 # The controls that are the site's page with a change web-app-site-rows.mjs makes before its
@@ -981,7 +1015,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=105
+controls_in_each_browser=114
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1012,7 +1046,7 @@ for browser in $browsers; do
     must_fail page "$browser" body-scrolled page-order \
         "FAILED: the document or the body scrolled to 0,0,0,0,0,12"
     must_fail absence "$browser" shows-desktop absence-walk \
-        "FAILED: the walk reached MIXER, which the browser leaves out"
+        "FAILED: the walk reached SYNTH, which the browser leaves out"
     must_fail lanes "$browser" lane-passed-by-tab lane-reach-by-tab \
         "FAILED: Tab never reached a control beginning \"Automation lane, Pitch bend, 3 points\""
     must_fail lanes "$browser" buttons-heard-as-nothing lane-buttons-without-chords \
@@ -1030,6 +1064,22 @@ for browser in $browsers; do
         "FAILED: a frame of the held nudge on 20,000 points took"
     must_fail lanes "$browser" undo-unheard lane-undo \
         "FAILED: Control+z: 0 writes, not 1"
+    must_fail mixer "$browser" fader-page-keys-swallowed mixer-fader-keys \
+        "FAILED: PageUp: 0 writes, not 1"
+    must_fail mixer "$browser" undo-unheard mixer-held-fader-is-one-edit \
+        "FAILED: Control+z: 0 writes, not 1"
+    must_fail mixer "$browser" typed-value-swallowed mixer-typed-percent \
+        "FAILED: after 62 typed the fader says"
+    must_fail mixer "$browser" mixer-sentences-unwritten mixer-mute-and-channels \
+        "FAILED: Space: 0 writes, not 1" "FAILED: Lead, channel 2, show inserts: 0 writes, not 1"
+    must_fail mixer "$browser" mixer-sentences-unwritten mixer-inserts \
+        "FAILED: Move insert 2, Delay, later: 0 writes, not 1"
+    must_fail mixer "$browser" channels-named-alike mixer-walk \
+        "FAILED: two stops of the Mixer are named \"Lead"
+    must_fail mixer "$browser" escape-swallowed-in-a-list mixer-lists \
+        "FAILED: after Escape on 96000 Hz the current element says"
+    must_fail mixer "$browser" play-never-pressed mixer-levels \
+        "FAILED: the transport never read playing"
     must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
     must_fail midi "$browser" midi-sends-nothing a-take \

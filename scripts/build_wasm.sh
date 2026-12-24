@@ -33,7 +33,9 @@ set -euo pipefail
 # The ceiling for the visitor's raw wasm, in mebibytes: the first good build's size rounded up to
 # the next mebibyte, plus one; that build was 5.94 MiB. A batch that needs more raises this number
 # and says why; it is never only a warning. The gate's bundle is measured and not held to it.
-SIZE_BUDGET_MEBIBYTES=7
+# It was 7 until the pinned compiler: the tree the Mixer view was added to measured 7.19 with that
+# compiler, and the view added 0.03.
+SIZE_BUDGET_MEBIBYTES=8
 # The same for the visitor's render worker, in kibibytes: a mebibyte and a half, half a mebibyte
 # over the first measured worker of the render crates alone, which was 0.99 MiB.
 WORKER_BUDGET_KIBIBYTES=1536

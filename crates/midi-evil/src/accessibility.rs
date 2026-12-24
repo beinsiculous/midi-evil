@@ -38,6 +38,33 @@ impl Accessible for egui::Response {
     }
 }
 
+/// Draws a scroll area's contents, and scrolls the area so that a control in them that has just
+/// taken the focus can be seen. It is done at once, not eased: egui opens a field for typing only
+/// while the field is in sight, so a digit typed before it arrives would be lost.
+pub fn following_the_focus<Drawn>(
+    ui: &mut egui::Ui,
+    contents: impl FnOnce(&mut egui::Ui) -> Drawn,
+) -> Drawn {
+    let focused_and_drawn = |context: &egui::Context| {
+        let focused = context.memory(|memory| {
+            memory
+                .focused()
+                .filter(|focused| !memory.had_focus_last_frame(*focused))
+        })?;
+        context.viewport(|viewport| {
+            let widget = viewport.this_pass.widgets.get(focused)?;
+            Some(widget.rect)
+        })
+    };
+    let drawn_before = focused_and_drawn(ui.ctx()).is_some();
+    let drawn = contents(ui);
+    if !drawn_before && let Some(rect) = focused_and_drawn(ui.ctx()) {
+        ui.scroll_to_rect_animation(rect.expand(4.0), None, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+    drawn
+}
+
 /// A control added unavailable while `refused` holds a reason, with what its activation means.
 pub struct Refusable {
     pub response: egui::Response,

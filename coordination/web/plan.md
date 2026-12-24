@@ -5933,6 +5933,37 @@ every frame (`#68`); Escape from an open list leaves nothing focused (`#69`); Ta
 panel's controls before the editor's (`#70`); the line under the canvas wraps and moves the
 panel (`#71`); a typed tick says the field, not where the point went (`#72`).
 
+## The Mixer view by keyboard, announced, and shown in the browser (`#17`)
+
+Planned 2026-12-09 (Jesse ruled yes to its four questions that day), built natively the same
+day and not committed; recovered and ported to `jesse` on 2026-12-23, when the browser half was
+built on it. The two halves are one batch with one sitting and one bundle.
+
+- **One parameter control, two faces.** A dial and a fader share their keys (arrows, Page Up and
+  Page Down for ten steps, Home, End), their accessible actions, their value's words and their
+  history: a held key or a drag is one undo entry. A gain is a percent wherever it is met.
+- **A frame's keys keep their order.** A dial takes its keys as it is drawn, after the key
+  dispatch, so a frame ends where its keys meet other input that acts, after a key that moves the
+  focus, and around a release; the rest waits for the next frame. The frame after a Shift+Tab takes no
+  input, since egui moves the focus back only as it begins.
+- **Every control has a name no other has**, and every command says what it did. Focus follows a
+  moved insert and goes to a sure place after a removal, an undo or a redo.
+- **Automation follows an insert's id** (`#73`), so a move says nothing of it; removing an
+  automated insert says its automation stays and drives nothing.
+- **Levels are read on demand**, from the last render, for the tracks it was asked for in. Live
+  meters are left out of the browser until `#74` (`Shown::LiveLevelMeters`).
+- **A control's hover text is not its description.** egui 0.38 makes it so, and every step of a fader
+  was then heard with its name again and how to drag it. The description is the unit on the desktop,
+  where the value is heard as a bare number, and empty in the browser, where the value says it.
+- **The view scrolls to the focus.** egui opens a field for typing only while it is in sight, so
+  a value typed into one reached by Tab below the fold was lost. The side panel, already shown,
+  had it too. The panels still without it are `#95`.
+- **The visitor's wasm budget is 8 MiB.** The pinned compiler took the tree from 6.80 to 7.19
+  MiB raw, and the view added 0.03; compressed, it is a little smaller than before.
+
+The gate has a `mixer` group of eight rows with eight controls. Rounds 110 to 114, 116, 118 and 127 to
+133.
+
 ## The later batches — constraints, not yet sections
 
 Each is the record's step plus what follows. Each gets its files and gates in a reviewed revision of

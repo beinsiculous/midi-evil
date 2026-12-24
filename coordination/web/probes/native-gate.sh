@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22 and the automation lanes' L-1 to L-6, then the record's nine
+# its five edges, then R-1 to R-22, the lanes' L-1 to L-6 and the Mixer's, then the record's nine
 # steps, the per-surface sequences and a row for each announced command that needs no dialog,
 # every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
@@ -507,6 +507,97 @@ run "The instrument list: Alt+Right and Alt+Left announce the sound a track now 
     --key F6 --key alt+Right --expect-announcement " 8 of $synth_sounds synth sounds" \
     --expect-node "Sound: " --expect-same-name \
     --key alt+Left --expect-announcement "Lead, 7 of $synth_sounds synth sounds"
+
+################ the Mixer
+# On fixtures/mixer.evil: two tracks named Lead and one named Master, so every strip's controls say
+# their channel; the first Lead's instrument holds two Delays and a Bitcrush, and its track automates
+# the Bitcrush, which the automation follows. A fader's number is all AT-SPI gives of its value: the words with its unit
+# ("62 percent") reach the browser alone, and the crate's app/mixer_tests.rs hold them, an
+# Increment action, and every name and sentence below, frame by frame.
+to_mixer=(--press "MIXER")
+lead_gain="Lead, channel 1, gain"
+
+run_with mixer "Mixer 1: F6 lands on the selected channel's name; the fader by Up, Down, Page Up, Home and End, and a value set" \
+    "${to_mixer[@]}" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "Lead, channel 1, show inserts" --expect-region Editor \
+    --expect-node "$lead_gain" --expect-node "Lead, channel 2, gain" \
+    --expect-node "Master, channel 3, gain" --expect-node "Master gain" \
+    --focus "$lead_gain" --expect-value 50 \
+    --key Up --expect "$lead_gain" --expect-value 51 \
+    --key Down --expect-value 50 \
+    --key Page_Up --expect-value 60 \
+    --key Home --expect-value 0 \
+    --key End --expect-value 100 \
+    --set-value "$lead_gain:62" --expect-value 62
+
+run_with mixer "Mixer 2: Up held on the fader is one edit, which one Control+Z takes back" \
+    "${to_mixer[@]}" --focus "$lead_gain" --expect-value 50 --expect-description "In percent." \
+    --hold Up:5 --expect-value 56 \
+    --key ctrl+z --expect-value 50 --expect-announcement "Undid the last edit."
+
+run_with mixer "Mixer 3: 62 typed into the fader's field is 62 percent" \
+    "${to_mixer[@]}" --focus "$lead_gain, value" \
+    --key 6 --key 2 --key Enter \
+    --focus "$lead_gain" --expect-value 62
+
+run_with mixer "Mixer 4: mute, a channel chosen, and a channel refused while recording" \
+    "${to_mixer[@]}" \
+    --press "Lead, channel 1, mute" --expect-announcement "Lead muted." \
+    --press "Lead, channel 2, show inserts" \
+    --expect-announcement "Lead, channel 2 of 3. No inserts." \
+    --press "Lead, channel 1, show inserts" \
+    --expect-announcement "Lead, channel 1 of 3. 3 inserts." \
+    --press "Record" \
+    --press "Master, channel 3, show inserts" --expect-announcement "Not while recording." \
+    --press "Stop take"
+
+run_with mixer "Mixer 5: move, add and remove inserts; focus and the sentence each time, the fourth addition, the empty list" \
+    "${to_mixer[@]}" \
+    --press "Move insert 2, Delay, earlier" --expect "Move insert 1, Delay, later" \
+    --expect-announcement "Delay is now insert 1 of 3." \
+    --press "Move insert 2, Delay, later" --expect "Move insert 3, Delay, earlier" \
+    --expect-announcement "Delay is now insert 3 of 3." \
+    --expect-node-description "Move insert 3, Delay, later|Already the last insert." \
+    --press "Add insert" --expect-node "Insert effects" --press "Reverb" \
+    --expect-announcement "Added Reverb as insert 4 of 4." --expect "Insert 4, Reverb, shown" \
+    --expect-disabled "Add insert" \
+    --expect-node-description "Add insert|All four insert slots are in use." \
+    --press "Remove insert 4, Reverb" --expect "Remove insert 3, Delay" \
+    --expect-announcement "Removed insert 4, Reverb. 3 inserts left." \
+    --expect-enabled "Add insert" \
+    --press "Remove insert 3, Delay" --expect "Remove insert 2, Bitcrush" \
+    --expect-announcement "Removed insert 3, Delay. 2 inserts left." \
+    --press "Remove insert 2, Bitcrush" --expect "Remove insert 1, Delay" \
+    --expect-announcement "Removed insert 2, Bitcrush. 1 insert left. Its automation stays and drives nothing." \
+    --press "Remove insert 1, Delay" --expect "Add insert" \
+    --expect-announcement "Removed insert 1, Delay. No inserts left."
+
+run_with mixer "Mixer 6: a fold says it is hidden and Tab walks past what it hides" \
+    "${to_mixer[@]}" \
+    --press "Insert 1, Delay, shown" --expect-node "Insert 1, Delay, hidden" \
+    --focus "Insert 1, Delay, hidden" --key Tab --expect "Insert 2, Delay, shown"
+
+run_with mixer "Mixer 7: a send's effect chosen by a press is said, and focus stays on its list" \
+    "${to_mixer[@]}" \
+    --press "Send A effect" --expect-node "Send A effects" --press "Reverb" \
+    --expect "Send A effect" --expect-announcement "Send A effect: Reverb." \
+    --expect-node "Send A, Reverb, room size"
+
+run_with mixer "Mixer 8: a levels button read on focus and read again when pressed" \
+    "${to_mixer[@]}" \
+    --focus "Lead, channel 1, levels" --expect "Nothing played yet." \
+    --expect-description "Enter reads the levels again" \
+    --key Enter --expect-announcement "Nothing played yet." \
+    --press "Output levels" --expect-announcement "Nothing played yet."
+
+run_with mixer "Mixer 9: each list's name and its open list's; nothing unnamed" \
+    "${to_mixer[@]}" \
+    --press "Sample rate" --expect-node "Sample rates" --key Escape --expect "Sample rate" \
+    --press "Insert 1, Delay, mode" --expect-node "Insert 1 delay modes" --key Escape \
+    --expect "Insert 1, Delay, mode" \
+    --press "Send B effect" --expect-node "Send B effects" --key Escape --expect "Send B effect" \
+    --expect-all-named
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the
