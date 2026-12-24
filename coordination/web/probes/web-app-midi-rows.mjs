@@ -504,7 +504,7 @@ export const MIDI_ROWS = {
     fixture: "chords-over-the-limit",
     async run(probe) {
       await start(probe, { project: "chords-over-the-limit", tracks: 4, inputs: [KEYS] });
-      await setTransportBox(probe, "Loop end bar", "205");
+      await setTransportBox(probe, "Loop end bar", "249");
       await refreshAndHear(probe, sentence.inputs(1));
       await chooseAndHearIt(probe, KEYS);
       const startedAt = await probe.page.evaluate(() => performance.now());
