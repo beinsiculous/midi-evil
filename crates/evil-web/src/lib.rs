@@ -14,6 +14,7 @@ mod held_files;
 mod keyboard;
 mod live;
 mod made_zips;
+mod meters;
 mod midi;
 mod settle;
 mod shell;

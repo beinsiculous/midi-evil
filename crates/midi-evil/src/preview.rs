@@ -11,29 +11,19 @@ use rodio::mixer::MixerSource;
 use rodio::{DeviceSinkBuilder, DeviceSinkError, MixerDeviceSink, Player, Source};
 use web_time::Instant;
 
+use crate::preview_meter::PreviewLevels;
 use crate::preview_output::{MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound};
-
-#[derive(Default)]
-struct MeterState {
-    master: MeterSnapshot,
-    channels: Vec<(usize, MeterSnapshot)>,
-}
 
 #[derive(Clone, Default)]
 struct PreviewMeter {
-    state: Arc<Mutex<MeterState>>,
+    levels: Arc<Mutex<PreviewLevels>>,
 }
 
 impl PreviewMeter {
     fn with_channels(channel_meters: &[(usize, ChannelMeter)]) -> Self {
+        let tracks = channel_meters.iter().map(|(track, _)| *track);
         Self {
-            state: Arc::new(Mutex::new(MeterState {
-                master: MeterSnapshot::default(),
-                channels: channel_meters
-                    .iter()
-                    .map(|(track, _)| (*track, MeterSnapshot::default()))
-                    .collect(),
-            })),
+            levels: Arc::new(Mutex::new(PreviewLevels::of_tracks(tracks))),
         }
     }
 
@@ -43,35 +33,28 @@ impl PreviewMeter {
         channel_meters: &[(usize, ChannelMeter)],
         block_index: usize,
     ) {
-        let mut state = self.state.lock().expect("preview meter lock");
-        update_snapshot(&mut state.master, master);
-        for ((_, snapshot), (_, meter)) in state.channels.iter_mut().zip(channel_meters) {
-            let peak = meter
-                .meter_blocks
-                .get(block_index)
-                .copied()
-                .unwrap_or([0.0; 2]);
-            update_snapshot(snapshot, peak);
-        }
+        self.levels
+            .lock()
+            .expect("preview meter lock")
+            .take_in(master, |place| {
+                channel_meters
+                    .get(place)
+                    .and_then(|(_, meter)| meter.meter_blocks.get(block_index))
+                    .copied()
+                    .unwrap_or([0.0; 2])
+            });
     }
 
     fn get(&self) -> MeterSnapshot {
-        self.state.lock().expect("preview meter lock").master
+        self.levels.lock().expect("preview meter lock").master
     }
 
     fn channels(&self) -> Vec<(usize, MeterSnapshot)> {
-        self.state
+        self.levels
             .lock()
             .expect("preview meter lock")
             .channels
             .clone()
-    }
-}
-
-fn update_snapshot(snapshot: &mut MeterSnapshot, block_peak: [f32; 2]) {
-    for (channel, block_peak) in block_peak.into_iter().enumerate() {
-        snapshot.level[channel] = block_peak.max(snapshot.level[channel] * 0.65);
-        snapshot.peak[channel] = snapshot.peak[channel].max(block_peak);
     }
 }
 
@@ -356,6 +339,31 @@ impl Source for StereoSource {
             ))
         }
     }
+}
+
+/// Every reading the desktop's source gives as it is taken, from the start: one after each of
+/// `frames`, in order.
+#[cfg(test)]
+pub(crate) fn levels_as_the_desktop_takes_it(
+    sound: StereoSound,
+    channel_meters: Vec<(usize, ChannelMeter)>,
+    repeats: bool,
+    frames: &[u64],
+) -> Vec<PreviewLevels> {
+    let meter = PreviewMeter::with_channels(&channel_meters);
+    let mut source =
+        StereoSource::new_with_loop_and_meters(sound, repeats, meter.clone(), channel_meters);
+    let mut taken = 0;
+    frames
+        .iter()
+        .map(|&until| {
+            while taken < until {
+                let _ = (source.next(), source.next());
+                taken += 1;
+            }
+            meter.levels.lock().expect("preview meter lock").clone()
+        })
+        .collect()
 }
 
 #[cfg(test)]

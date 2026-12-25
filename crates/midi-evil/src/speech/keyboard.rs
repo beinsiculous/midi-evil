@@ -87,9 +87,6 @@ pub const LIVE_SOUND: Words = Words {
 };
 pub const SAMPLES_TOO_LARGE: &str = "This sound's samples are too large to play from the keyboard \
                                      here. It still plays in the song.";
-/// Under the pads, where the view that saves a patch is not shown.
-pub const NOT_SAVED_WITH_THE_PROJECT: &str =
-    "Pads and knob change what you hear now. They are not saved with the project.";
 
 /// A sound the instrument did not take up, for the reason it gave.
 fn sound_refused(reason: &str) -> String {

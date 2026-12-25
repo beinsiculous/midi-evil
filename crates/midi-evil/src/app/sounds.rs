@@ -1,4 +1,4 @@
-use super::bank_loss::LosesTheBank;
+use super::draft_loss::LosesADraft;
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
 use crate::controls::{ListItems, ShowList};
@@ -16,12 +16,12 @@ impl StudioApp {
     }
 
     /// Whether `command` may replace the selected track's sound and lose its unsaved draft.
-    pub(super) fn can_replace_sound(&mut self, command: LosesTheBank) -> bool {
+    pub(super) fn can_replace_sound(&mut self, command: LosesADraft) -> bool {
         if !self.structural_edit_allowed() {
             return false;
         }
         if self.platform().keeps_files_elsewhere() {
-            return self.may_lose_the_bank(command);
+            return self.may_lose_a_draft(command);
         }
         self.confirm_sound_discard(self.has_a_synth_draft())
     }
@@ -150,49 +150,6 @@ impl StudioApp {
         self.report(said::load_outcome(&outcome, &failures));
     }
 
-    pub(super) fn load_patch_draft(&mut self) {
-        if !self.structural_edit_allowed() {
-            return;
-        }
-        let Some(path) = self
-            .file_dialog()
-            .add_filter("Synth patch", &["json"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.load_patch_draft_from(path);
-    }
-
-    /// The browser has no file system, and its dialogs choose nothing, so no patch is opened there.
-    #[cfg(target_arch = "wasm32")]
-    fn load_patch_draft_from(&mut self, _path: PathBuf) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn load_patch_draft_from(&mut self, path: PathBuf) {
-        let patch = match evil_render::load_patch_file(&path) {
-            Ok(patch) => patch,
-            Err(error) => {
-                self.status = format!("Could not load patch: {error}");
-                return;
-            }
-        };
-        let sound = Sound {
-            name: patch.name.clone(),
-            ..Sound::file(&path, crate::instruments::SoundKind::Synth)
-        };
-        if !self.can_replace_sound(LosesTheBank::AssignSound(sound.clone())) {
-            return;
-        }
-        self.sounds.remember(sound);
-        self.patch_lab = Some(PatchLab::draft(
-            patch,
-            path.to_string_lossy().into_owned(),
-            self.roll.selected_track,
-        ));
-        self.status = "Patch opened as a draft; Save & assign updates the song".into();
-    }
-
     pub(super) fn assign_sound(&mut self, sound: Sound) -> bool {
         if self
             .selected_sound()
@@ -215,7 +172,7 @@ impl StudioApp {
                 return false;
             }
             let track = self.roll.selected_track;
-            return self.can_replace_sound(LosesTheBank::AssignSound(sound.clone()))
+            return self.can_replace_sound(LosesADraft::AssignSound(sound.clone()))
                 && self.assign_loaded_file(track, &sound);
         }
         // Decode before touching the track or its draft: a missing file is recoverable.
@@ -226,7 +183,7 @@ impl StudioApp {
                 return false;
             }
         };
-        let command = LosesTheBank::AssignSound(sound.clone());
+        let command = LosesADraft::AssignSound(sound.clone());
         self.assign_loaded_sound(sound, loaded, command)
     }
 
@@ -393,7 +350,7 @@ impl StudioApp {
         &mut self,
         sound: Sound,
         loaded: LoadedSound,
-        command: LosesTheBank,
+        command: LosesADraft,
     ) -> bool {
         if !self.can_replace_sound(command) {
             return false;
@@ -455,7 +412,7 @@ impl StudioApp {
             }
             match self.loadable(sound) {
                 Some(loaded) => {
-                    let command = LosesTheBank::CycleSound { backwards };
+                    let command = LosesADraft::CycleSound { backwards };
                     let assigned = match loaded {
                         Some(loaded) => self.assign_loaded_sound(sound.clone(), loaded, command),
                         None => {

@@ -336,7 +336,7 @@ fn the_eleven_dialogs_that_silence_first_still_do_and_ask_what_they_asked() {
                 app.patch_lab = Some(lab);
             },
             Asked::file(SaveFile, patch, Some(base), Some("lead-custom.json")),
-            None,
+            Some("Not saved."),
         ),
         (
             StudioApp::load_sound_files,
@@ -346,7 +346,7 @@ fn the_eleven_dialogs_that_silence_first_still_do_and_ask_what_they_asked() {
         (
             StudioApp::load_patch_draft,
             Asked::file(PickFile, patch, Some(base), None),
-            None,
+            Some("Nothing opened."),
         ),
     ];
     for (index, (command, asked, heard)) in commands.into_iter().enumerate() {
@@ -597,7 +597,7 @@ fn the_patch_labs_sample_dialogs_ask_what_they_asked() {
     harness.run(vec![]);
 
     harness.dialogs.answer(Answer::Paths(vec![pulse]));
-    harness.click_in_reading_order("Load sample audio", 0);
+    harness.click_in_reading_order("Load a sample into Osc A", 0);
     let sampled =
         |harness: &Harness| harness.app.patch_lab.as_ref().unwrap().patch.oscillators[0].clone();
     assert_eq!(sampled(&harness).waveform, evil_synth::Waveform::Sample);
@@ -605,7 +605,7 @@ fn the_patch_labs_sample_dialogs_ask_what_they_asked() {
     harness.click("Add key zone");
     harness.run(vec![]);
     harness.dialogs.answer(Answer::Paths(vec![zone]));
-    harness.click_in_reading_order("Load / replace zone WAV", 0);
+    harness.click_in_reading_order("Load a sample into zone 1", 0);
     let zones = sampled(&harness).sample_zones;
     assert_eq!(zones[0].sample.name, "zone");
     assert_eq!(zones[1].sample.name, "pulse");

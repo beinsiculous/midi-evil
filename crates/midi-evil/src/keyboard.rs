@@ -18,12 +18,11 @@ use crate::{
     escape::FocusBefore,
     live_sound::StruckBy,
     note_sources::{NoteEvent, NoteSources},
-    platform::{Platform, Shown},
+    platform::Platform,
     recording::{InputEvent, LeftMoved},
     regions::{self, Region},
     speech::keyboard::{self as speech, Moves},
     theme,
-    workspace::View,
 };
 
 const KEY_MAP: [(Key, &str); 18] = [
@@ -144,11 +143,12 @@ pub struct KeyboardState {
     made_last_at: Option<Instant>,
     window_was_focused: bool,
     focus_before: FocusBefore,
-    /// The letters that went down in a field being typed in. They are its own until they come up,
-    /// though the typing ends first.
+    /// The letters that went down in a field being typed in, or under a question. They are its own
+    /// until they come up, though the typing or the question ends first.
     typed_letters: BTreeSet<Key>,
     /// The letters that were down when this was last drawn.
     letters_down: BTreeSet<Key>,
+    strikes_nothing_this_frame: bool,
     /// The piano button takes the focus the next time it is drawn.
     focus_piano: bool,
 }
@@ -170,6 +170,7 @@ impl Default for KeyboardState {
             focus_before: FocusBefore::default(),
             typed_letters: BTreeSet::new(),
             letters_down: BTreeSet::new(),
+            strikes_nothing_this_frame: false,
             focus_piano: false,
         }
     }
@@ -193,6 +194,17 @@ impl KeyboardState {
     #[cfg(test)]
     pub fn base(&self) -> u8 {
         self.base
+    }
+
+    /// A dialog stopped the frames before this one heard the keyboard. What its input says is
+    /// down may have come up under the dialog, so none of it is struck until it is let go.
+    pub fn a_dialog_stopped_the_frame(&mut self) {
+        self.strikes_nothing_this_frame = true;
+    }
+
+    /// No keyboard is shown, so what is struck when one next is was struck for it.
+    pub fn is_left(&mut self) {
+        self.strikes_nothing_this_frame = false;
     }
 
     /// Whether some source holds this pitch and it has not been silenced.
@@ -400,6 +412,8 @@ pub struct Surroundings<'a> {
     pub announcer: &'a mut Announcer,
     /// A menu, a list or a window is up, and Escape is its own.
     pub behind_a_popup: bool,
+    /// The application asks something in its own window, and what is typed is the question's.
+    pub behind_a_question: bool,
 }
 
 /// What this frame's keys and buttons did, gathered as the controls are drawn.
@@ -408,6 +422,7 @@ struct Heard {
     letters: BTreeSet<u8>,
     escape: bool,
     all_notes_off: bool,
+    behind_a_question: bool,
     said: Vec<String>,
 }
 
@@ -421,6 +436,7 @@ pub fn show(
     surroundings: Surroundings<'_>,
 ) -> Option<String> {
     let mut heard = hear_the_escape(ui, state, surroundings.behind_a_popup);
+    heard.behind_a_question = surroundings.behind_a_question;
     let height = ui.available_height();
     let scroll = egui::ScrollArea::vertical()
         .id_salt("keyboard-view")
@@ -440,13 +456,6 @@ pub fn show(
                 ui.horizontal_wrapped(|ui| performance_controls(ui, state, &mut heard));
                 ui.add_space(8.0);
                 deck(ui, patch, state, badge, bend_range, height, &mut heard);
-                if !crate::platform::shows(ui.ctx(), Shown::View(View::Synth)) {
-                    ui.label(
-                        RichText::new(speech::NOT_SAVED_WITH_THE_PROJECT)
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                }
                 ui.add_space(10.0);
                 hear_the_letters(ui, state, &mut heard);
                 ui.horizontal_wrapped(|ui| {
@@ -454,7 +463,8 @@ pub fn show(
                     regions::prefer_stop(ui.ctx(), Region::Editor, button.id);
                     key_hint(ui, state);
                 });
-                piano(ui, state, (height * 0.32).clamp(100.0, 340.0), &mut heard);
+                let (keys, painter) = place_the_piano(ui, (height * 0.32).clamp(100.0, 340.0));
+                piano(ui, state, &keys, &painter, &mut heard);
             });
         });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, speech::KEYBOARD);
@@ -462,13 +472,24 @@ pub fn show(
     finish(heard)
 }
 
-/// The same performance input as the full keyboard page, without its XY deck.
+/// A compact keyboard that has been drawn and has not yet heard what plays it.
+#[must_use = "it plays nothing until it is played"]
+pub struct Unplayed {
+    heard: Heard,
+    keys: egui::Response,
+    painter: egui::Painter,
+}
+
+/// The same performance input as the full keyboard page, without its XY deck. It is drawn first
+/// and played by [`Unplayed::play`] once everything else on the page is drawn: whether a letter
+/// is a field's is known only then.
 pub fn show_compact(
     ui: &mut egui::Ui,
     state: &mut KeyboardState,
     surroundings: Surroundings<'_>,
-) -> Option<String> {
+) -> Unplayed {
     let mut heard = hear_the_escape(ui, state, surroundings.behind_a_popup);
+    heard.behind_a_question = surroundings.behind_a_question;
     let narrow = ui.available_width() < 700.0;
     ui.scope(|ui| {
         if narrow {
@@ -477,16 +498,28 @@ pub fn show_compact(
         ui.horizontal_wrapped(|ui| {
             letters_switch(ui, state);
             performance_controls(ui, state, &mut heard);
-            hear_the_letters(ui, state, &mut heard);
             piano_button(ui, state, surroundings.announcer);
         });
     });
     if !narrow {
         ui.horizontal_wrapped(|ui| key_hint(ui, state));
     }
-    piano(ui, state, if narrow { 84.0 } else { 100.0 }, &mut heard);
-    state.focus_before.remember(ui);
-    finish(heard)
+    let (keys, painter) = place_the_piano(ui, if narrow { 84.0 } else { 100.0 });
+    Unplayed {
+        heard,
+        keys,
+        painter,
+    }
+}
+
+impl Unplayed {
+    /// Hears the letters and the pointer, and returns what the keyboard's commands say.
+    pub fn play(mut self, ui: &egui::Ui, state: &mut KeyboardState) -> Option<String> {
+        hear_the_letters(ui, state, &mut self.heard);
+        piano(ui, state, &self.keys, &self.painter, &mut self.heard);
+        state.focus_before.remember(ui);
+        finish(self.heard)
+    }
 }
 
 fn finish(heard: Heard) -> Option<String> {
@@ -544,6 +577,10 @@ fn hear_the_letters(ui: &egui::Ui, state: &mut KeyboardState, heard: &mut Heard)
         // One struck before the field had the focus sounds again once it is left.
         state.typed_letters.extend(down.difference(&held_since));
         return;
+    }
+    if heard.behind_a_question {
+        // egui still says these are down. One struck before the question sounds until it is let go.
+        state.typed_letters.extend(down.difference(&held_since));
     }
     if !hears_the_keys(ui, state) {
         return;
@@ -654,9 +691,18 @@ fn piano_button(
 /// What a pointer plays on and no key reaches, so it is no stop: the controls beside it are.
 const POINTER_ONLY: Sense = Sense::CLICK.union(Sense::DRAG);
 
+fn place_the_piano(ui: &mut egui::Ui, height: f32) -> (egui::Response, egui::Painter) {
+    ui.allocate_painter(vec2(ui.available_width(), height), POINTER_ONLY)
+}
+
 /// The piano's keys, and the notes this frame's keys, pointer and commands make.
-fn piano(ui: &mut egui::Ui, state: &mut KeyboardState, height: f32, heard: &mut Heard) {
-    let (response, painter) = ui.allocate_painter(vec2(ui.available_width(), height), POINTER_ONLY);
+fn piano(
+    ui: &egui::Ui,
+    state: &mut KeyboardState,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    heard: &mut Heard,
+) {
     let geometry = key_geometry(response.rect.shrink(2.0), state.base);
     let mut pointer = BTreeSet::new();
     let window_focused = ui.input(|input| input.focused);
@@ -679,6 +725,8 @@ fn piano(ui: &mut egui::Ui, state: &mut KeyboardState, height: f32, heard: &mut 
             heard.said.push(speech::SILENCED.to_owned());
         }
         ui.ctx().request_repaint();
+    } else if std::mem::take(&mut state.strikes_nothing_this_frame) {
+        state.sources.silence();
     } else {
         state.make(notes, Instant::now());
     }
@@ -686,7 +734,7 @@ fn piano(ui: &mut egui::Ui, state: &mut KeyboardState, height: f32, heard: &mut 
     let letters = letters(crate::platform::of(ui.ctx()));
     for key in &geometry {
         draw_key(
-            &painter,
+            painter,
             key,
             sounding.contains(&key.pitch),
             state.base,

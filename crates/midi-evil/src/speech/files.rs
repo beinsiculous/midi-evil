@@ -12,8 +12,9 @@ fn limit(bytes: u64) -> String {
 }
 
 /// Whether a picked file is read to open it as a project or to import it as a MIDI file, or is a
-/// recording to recover a rhythm from, or a drum bank to open or a sound to load into a pad: an Import says what an Open says, with "import" for "open",
-/// a bank and a pad's sound what an Open says too, and a recording what an Open says of a file
+/// recording to recover a rhythm from, or a drum bank or a synth patch to open, or a sound to load
+/// into a pad or a patch: an Import says what an Open says, with "import" for "open", a bank, a
+/// patch and a sound what an Open says too, and a recording what an Open says of a file
 /// refused by its size. A recording is never read by the application, so nothing else here is ever
 /// said of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,14 +23,15 @@ pub enum Reading {
     Import,
     Recording,
     Bank,
-    PadSound,
+    Patch,
+    Sound,
 }
 
 impl Reading {
     fn verb(self) -> &'static str {
         match self {
-            Self::Open | Self::Bank => "open",
-            Self::PadSound => "load",
+            Self::Open | Self::Bank | Self::Patch => "open",
+            Self::Sound => "load",
             Self::Import => "import",
             Self::Recording => "recover a rhythm from",
         }
@@ -37,8 +39,8 @@ impl Reading {
 
     fn present(self) -> &'static str {
         match self {
-            Self::Open | Self::Bank => "Opening",
-            Self::PadSound => "Loading",
+            Self::Open | Self::Bank | Self::Patch => "Opening",
+            Self::Sound => "Loading",
             Self::Import => "Importing",
             Self::Recording => "Recovering a rhythm from",
         }
@@ -46,8 +48,8 @@ impl Reading {
 
     fn past(self) -> &'static str {
         match self {
-            Self::Open | Self::Bank => "opened",
-            Self::PadSound => "loaded",
+            Self::Open | Self::Bank | Self::Patch => "opened",
+            Self::Sound => "loaded",
             Self::Import => "imported",
             Self::Recording => "recovered from",
         }
@@ -57,7 +59,8 @@ impl Reading {
         match self {
             Self::Open => "opens",
             Self::Bank => "opens as a bank",
-            Self::PadSound => "loads",
+            Self::Patch => "opens as a patch",
+            Self::Sound => "loads",
             Self::Import => "imports",
             Self::Recording => "recovers from",
         }
@@ -270,9 +273,9 @@ pub enum Making {
     Midi,
     Wav,
     Zip(ZipBatch),
-    /// A drum bank, or a strike of a pad as a WAV: each made on the page, with sentences of its
-    /// own in `pads` once it is written.
-    OfThePads,
+    /// A drum bank, a strike of a pad as a WAV, or a synth patch: each made on the page, with
+    /// sentences of its own in `pads` and `synth` once it is written.
+    MadeHere,
 }
 
 impl Making {
@@ -280,7 +283,7 @@ impl Making {
     pub fn in_the_background(self) -> &'static str {
         match self {
             Self::Midi => "Exporting in the background…",
-            Self::Wav | Self::Zip(_) | Self::OfThePads => super::RENDERING_ELSEWHERE,
+            Self::Wav | Self::Zip(_) | Self::MadeHere => super::RENDERING_ELSEWHERE,
         }
     }
 
@@ -288,14 +291,14 @@ impl Making {
     pub fn stopped(self) -> &'static str {
         match self {
             Self::Midi => "Export stopped.",
-            Self::Wav | Self::Zip(_) | Self::OfThePads => super::RENDER_STOPPED,
+            Self::Wav | Self::Zip(_) | Self::MadeHere => super::RENDER_STOPPED,
         }
     }
 
     /// "3 of 8 stems done": a WAV counts its tracks as Play does, and a zip its entries.
     fn progress(self, progress: RenderProgress) -> Option<String> {
         let entries = match self {
-            Self::Midi | Self::OfThePads => return None,
+            Self::Midi | Self::MadeHere => return None,
             Self::Wav => return super::render_progress(progress),
             Self::Zip(ZipBatch::Stems) => "stems",
             Self::Zip(ZipBatch::Parts) => "parts",
@@ -323,7 +326,7 @@ impl Making {
         let verb = match self {
             Self::Midi => "Exporting",
             Self::Wav | Self::Zip(_) => "Rendering",
-            Self::OfThePads => return still_saving(name),
+            Self::MadeHere => return still_saving(name),
         };
         let progress = progress
             .and_then(|progress| self.progress(progress))
@@ -335,7 +338,7 @@ impl Making {
         match self {
             Self::Midi => "Export it again",
             Self::Wav | Self::Zip(_) => "Render it again",
-            Self::OfThePads => "Save it again",
+            Self::MadeHere => "Save it again",
         }
     }
 
@@ -374,7 +377,7 @@ impl Making {
                     entries(batch, figures.entries_made)
                 ))
             ),
-            Self::OfThePads => format!("Saved {name}."),
+            Self::MadeHere => format!("Saved {name}."),
         }
     }
 
@@ -391,7 +394,7 @@ impl Making {
                 "Downloading {name}: {}",
                 entries(batch, figures.entries_made)
             )),
-            Self::OfThePads => format!("Downloading {name}"),
+            Self::MadeHere => format!("Downloading {name}"),
         };
         format!("{said}.")
     }
@@ -401,7 +404,7 @@ impl Making {
         match self {
             Self::Midi => format!("Could not export MIDI: {cause}."),
             Self::Wav | Self::Zip(_) => format!("Could not render audio: {cause}"),
-            Self::OfThePads => format!("Could not save: {cause}."),
+            Self::MadeHere => format!("Could not save: {cause}."),
         }
     }
 }

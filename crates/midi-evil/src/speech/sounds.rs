@@ -2,6 +2,8 @@
 //! too, and the browser's own, for sound files inspected in a worker and held by the page for the
 //! visit.
 
+use crate::instruments::SoundKind;
+
 /// A pick that chose nothing, or whose every file was refused.
 pub const NOTHING_LOADED: &str = "Nothing loaded";
 
@@ -11,10 +13,14 @@ pub fn loaded_and_assigned(count: usize) -> String {
 }
 
 /// The same where the track's bank is unsaved, which nothing asked about.
-pub fn loaded_beside_an_unsaved_bank(count: usize) -> String {
+pub fn loaded_beside_an_unsaved_draft(count: usize, kind: SoundKind) -> String {
     format!(
-        "{}. The track keeps its unsaved bank",
-        loaded_into_the_library(count)
+        "{}. The track keeps its unsaved {}",
+        loaded_into_the_library(count),
+        match kind {
+            SoundKind::Synth => "patch",
+            SoundKind::Kit => "bank",
+        }
     )
 }
 

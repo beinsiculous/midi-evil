@@ -2,6 +2,10 @@ use super::*;
 use crate::controls::caller_frames::Frames;
 use eframe::egui::accesskit::{Action, ActionData};
 
+fn own(effect: EffectType) -> EffectPlace {
+    EffectPlace::Patch { effect }
+}
+
 #[test]
 fn delay_sync_creates_and_removes_timing_and_disabled_time_rejects_actions() {
     let mut frames = Frames::new();
@@ -10,11 +14,11 @@ fn delay_sync_creates_and_removes_timing_and_disabled_time_rejects_actions() {
         ..Delay::default()
     };
     frames.run(vec![], |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     let time = delay.time_seconds;
-    frames.run(vec![frames.click("Beat sync")], |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    frames.run(vec![frames.click("Delay beat sync")], |ui| {
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     assert_eq!(delay.beats_per_cycle, Some(1.0));
     let events = vec![
@@ -30,11 +34,11 @@ fn delay_sync_creates_and_removes_timing_and_disabled_time_rejects_actions() {
         ),
     ];
     frames.run(events, |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     assert_eq!(delay.time_seconds, time);
-    frames.run(vec![frames.click("Beat sync")], |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+    frames.run(vec![frames.click("Delay beat sync")], |ui| {
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     assert_eq!(delay.beats_per_cycle, None);
 }
@@ -44,15 +48,15 @@ fn effect_steps_adjust_decibels_and_eighth_beats_without_rounding_the_readout() 
     let mut frames = Frames::new();
     let mut effect = InsertEffect::Compressor(Compressor::default());
     frames.run(vec![], |ui| {
-        effect_controls(ui, &mut effect, EffectPlace::Patch)
+        effect_controls(ui, &mut effect, own(EffectType::Compressor))
     });
     let InsertEffect::Compressor(before) = &effect else {
         unreachable!()
     };
     let original = before.threshold_db;
-    let increment = frames.action("Threshold", Action::Increment, None);
+    let increment = frames.action("Compressor threshold", Action::Increment, None);
     frames.run(vec![increment], |ui| {
-        effect_controls(ui, &mut effect, EffectPlace::Patch)
+        effect_controls(ui, &mut effect, own(EffectType::Compressor))
     });
     let InsertEffect::Compressor(after) = &effect else {
         unreachable!()
@@ -63,11 +67,11 @@ fn effect_steps_adjust_decibels_and_eighth_beats_without_rounding_the_readout() 
         ..Delay::default()
     };
     frames.run(vec![], |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     let increment = frames.action("Delay cycle", Action::Increment, None);
     frames.run(vec![increment], |ui| {
-        delay_controls(ui, &mut delay, EffectPlace::Patch)
+        delay_controls(ui, &mut delay, own(EffectType::Delay))
     });
     assert_eq!(delay.beats_per_cycle, Some(1.125));
     let readout = frames

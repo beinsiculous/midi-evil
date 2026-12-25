@@ -875,10 +875,8 @@ fn channel_level_meters(
         || last.map_or([0.0; 2], |meter| meter.pre_sum_peak),
         |meter| meter.peak,
     );
-    if shows_live_meters(ui) {
-        for (channel, level) in levels.into_iter().enumerate() {
-            meter_bar(ui, level, peaks[channel]);
-        }
+    for (channel, level) in levels.into_iter().enumerate() {
+        meter_bar(ui, level, peaks[channel]);
     }
     let peak = peaks[0].max(peaks[1]);
     ui.monospace(db_text(peak));
@@ -895,17 +893,15 @@ fn clip_label(ui: &mut egui::Ui, clipped: bool) {
 }
 
 fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixAnalysis>) {
-    if shows_live_meters(ui) {
-        ui.separator();
-        theme::label(ui, "OUTPUT METERS");
-        for channel in 0..2 {
-            meter_bar(ui, meter.level[channel], meter.peak[channel]);
-            ui.monospace(format!(
-                "{} {}",
-                if channel == 0 { "L" } else { "R" },
-                db_text(meter.peak[channel])
-            ));
-        }
+    ui.separator();
+    theme::label(ui, "OUTPUT METERS");
+    for channel in 0..2 {
+        meter_bar(ui, meter.level[channel], meter.peak[channel]);
+        ui.monospace(format!(
+            "{} {}",
+            if channel == 0 { "L" } else { "R" },
+            db_text(meter.peak[channel])
+        ));
     }
     if let Some(analysis) = analysis {
         ui.separator();
@@ -933,15 +929,12 @@ fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixA
     }
 }
 
-/// Whether the playing sound is measured here, so a bar that never moved is not drawn.
-fn shows_live_meters(ui: &egui::Ui) -> bool {
-    crate::platform::of(ui.ctx()).shows(crate::platform::Shown::LiveLevelMeters)
-}
-
 fn meter_bar(ui: &mut egui::Ui, level: f32, peak: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(112.0, 9.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, theme::BACKGROUND);
     let level_width = meter_fraction(level) * rect.width();
+    #[cfg(feature = "gate")]
+    let level_width = painted_bars::painting(ui.ctx(), level_width);
     if level_width > 0.0 {
         let fill = Rect::from_min_size(rect.min, vec2(level_width, rect.height()));
         ui.painter().rect_filled(fill, 2.0, theme::GREEN);
@@ -952,6 +945,73 @@ fn meter_bar(ui: &mut egui::Ui, level: f32, peak: f32) {
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
             Stroke::new(1.0, theme::IVORY),
         );
+    }
+}
+
+/// The bars as they were painted, for the browser gate: a row compares them with what is heard.
+#[cfg(feature = "gate")]
+pub mod painted_bars {
+    use eframe::egui;
+
+    /// A fault of the gate's own in what a bar paints.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum BarsBroken {
+        PaintedEmpty,
+        KeptAfterStop,
+    }
+
+    #[derive(Clone, Default)]
+    struct Bars {
+        broken: Option<BarsBroken>,
+        /// The pass the widths are of: a frame laid out twice shows only its last.
+        pass: u64,
+        /// Each bar's width in that pass, in the order they are painted.
+        widths: Vec<f32>,
+        /// The last width of each that was not nothing, and for how many frames it has been.
+        kept: Vec<(f32, u32)>,
+    }
+
+    fn with<R>(context: &egui::Context, change: impl FnOnce(&mut Bars) -> R) -> R {
+        context.data_mut(|data| {
+            change(data.get_temp_mut_or_default(egui::Id::unique("gate-painted-bars")))
+        })
+    }
+
+    pub fn break_them(context: &egui::Context, broken: BarsBroken) {
+        with(context, |bars| bars.broken = Some(broken));
+    }
+
+    /// The widths painted since this was last asked.
+    pub fn take(context: &egui::Context) -> Vec<f32> {
+        with(context, |bars| std::mem::take(&mut bars.widths))
+    }
+
+    /// The width to paint in place of `width`, noted.
+    pub(super) fn painting(context: &egui::Context, width: f32) -> f32 {
+        let pass = context.cumulative_pass_nr();
+        with(context, |bars| {
+            if bars.pass != pass {
+                bars.pass = pass;
+                bars.widths.clear();
+            }
+            let place = bars.widths.len();
+            bars.kept.resize(bars.kept.len().max(place + 1), (0.0, 0));
+            bars.kept[place] = match bars.kept[place] {
+                _ if width > 0.0 => (width, 0),
+                (kept, frames) => (kept, frames + 1),
+            };
+            let width = match bars.broken {
+                None => width,
+                Some(BarsBroken::PaintedEmpty) => 0.0,
+                // Gone again soon, so only a row that reads the first frames after Stop sees it.
+                Some(BarsBroken::KeptAfterStop) => match bars.kept[place] {
+                    (kept, 0..=3) => kept,
+                    _ => 0.0,
+                },
+            };
+            bars.widths.push(width);
+            width
+        })
     }
 }
 

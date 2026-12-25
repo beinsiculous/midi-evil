@@ -137,11 +137,13 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::Blob;
-use web_sys::js_sys::{Float32Array, Reflect, Uint8Array};
+use web_sys::js_sys::{Array, Float32Array, Reflect, Uint8Array};
 
 use crate::bridge::Bridge;
 use crate::held::{self, Channels};
+use crate::meters::ChannelMeasures;
 use crate::worker::{Answered, PageDraft, WorkerJob};
+use midi_evil::painted_bars::{self, BarsBroken};
 
 /// Compiled in by this feature alone, so a check of the bundle can tell the gate's from a
 /// visitor's: the fixtures' own names are ordinary words that prove nothing.
@@ -196,7 +198,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 30] = [
+const FIXTURES: [(&str, &str); 31] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -290,6 +292,10 @@ const FIXTURES: [(&str, &str); 30] = [
         include_str!("../../../coordination/web/probes/fixtures/saved.evil"),
     ),
     (
+        "synth",
+        include_str!("../../../coordination/web/probes/fixtures/synth.evil"),
+    ),
+    (
         "take-over-a-long-render",
         include_str!("../../../coordination/web/probes/fixtures/take-over-a-long-render.evil"),
     ),
@@ -358,6 +364,8 @@ struct Settings {
     /// The negative control whose renders keep every voice they meet, whatever its bytes.
     kept_voices_unbounded: bool,
     progress_unsaid: bool,
+    /// The negative control whose every reading of the meters takes twice a frame's bound.
+    bars_read_slowly: bool,
 }
 
 /// A route in progress, and what it has found.
@@ -446,7 +454,17 @@ pub fn application(
             == Some("tail-from-the-stored-envelope"),
         kept_voices_unbounded: query(&search, "kept-voices").as_deref() == Some("unbounded"),
         progress_unsaid: query(&search, "progress").as_deref() == Some("unsaid"),
+        bars_read_slowly: query(&search, "bars-control").as_deref() == Some("bars-read-slowly"),
     };
+    match query(&search, "bars-control").as_deref() {
+        Some("bars-painted-empty") => {
+            painted_bars::break_them(&creation.egui_ctx, BarsBroken::PaintedEmpty);
+        }
+        Some("bars-kept-after-stop") => {
+            painted_bars::break_them(&creation.egui_ctx, BarsBroken::KeptAfterStop);
+        }
+        _ => {}
+    }
     if query(&search, "live-control").as_deref() != Some("sample-limit-unheld")
         && let Some(bytes) =
             query(&search, "live-sample-limit-bytes").and_then(|value| value.parse().ok())
@@ -693,6 +711,9 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "bank-limits-skipped" => FilesBroken::BankLimitsSkipped,
         "another-tracks-bank-shown" => FilesBroken::AnotherTracksBankShown,
         "pads-sound-uncounted" => FilesBroken::PadsSoundUncounted,
+        "drafts-samples-uncounted" => FilesBroken::DraftsSamplesUncounted,
+        "section-length-judged-once-rendered" => FilesBroken::SectionLengthJudgedOnceRendered,
+        "section-let-go-untaken" => FilesBroken::SectionLetGoUntaken,
         _ => return None,
     })
 }
@@ -756,6 +777,7 @@ fn give_the_gate_its_words(context: &egui::Context) -> Result<(), JsValue> {
         edit_live_patch.as_ref(),
     )?;
     edit_live_patch.forget();
+    Reflect::set(&window, &"midiEvilGateBars".into(), &Array::new())?;
     // The page's own functions, for the page's life.
     word.forget();
     next_file.forget();
@@ -805,9 +827,47 @@ pub fn before_each_frame(app: &mut midi_evil::StudioApp) {
     }
 }
 
+/// Adds this frame's painted bars to the page's `midiEvilGateBars`: the page's clock, the audio's
+/// clock in seconds, each bar's width, and the transport's phase as the frame left it. A frame that painted none adds nothing.
+fn note_the_bars(context: &egui::Context, phase: &str) {
+    /// The frames kept: some minutes of them.
+    const KEPT_FRAMES: u32 = 20_000;
+    let widths = painted_bars::take(context);
+    if widths.is_empty() {
+        return;
+    }
+    let Some(frames) = web_sys::window()
+        .and_then(|window| Reflect::get(&window, &"midiEvilGateBars".into()).ok())
+        .and_then(|frames| frames.dyn_into::<Array>().ok())
+        .filter(|frames| frames.length() < KEPT_FRAMES)
+    else {
+        return;
+    };
+    let heard_at = crate::audio::clock_seconds().unwrap_or(0.0);
+    let widths: Array = widths
+        .into_iter()
+        .map(|width| JsValue::from_f64(f64::from(width)))
+        .collect();
+    frames.push(&Array::of4(
+        &now().into(),
+        &heard_at.into(),
+        &widths,
+        &phase.into(),
+    ));
+}
+
+/// Spins for twice a frame's bound, for the negative control that shows a slow reading is seen.
+pub fn before_a_meter_is_read() {
+    if SETTINGS.with(|settings| settings.borrow().bars_read_slowly) {
+        let until = now() + 100.0;
+        while now() < until {}
+    }
+}
+
 /// What the gate's bundle publishes each frame, beside its other markers, and the route's
 /// finding once it has one.
 pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egui::Context) {
+    note_the_bars(context, phase_name(app.transport_phase()));
     bridge.set_attribute(
         "data-transport-phase",
         phase_name(app.transport_phase()).to_owned(),
@@ -829,6 +889,8 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     bridge.set_attribute("data-live-nodes-made", live.nodes_made.to_string());
     bridge.set_attribute("data-live-pads", live.pads.standing.to_owned());
     for (name, count) in [
+        ("data-live-sounds-sent", live.sounds_sent),
+        ("data-live-sound-samples-sent", live.sound_samples_sent),
         ("data-live-pads-kits-sent", live.pads.kits_sent),
         ("data-live-pads-samples-sent", live.pads.samples_sent),
         ("data-live-pads-inputs-sent", live.pads.inputs_sent),
@@ -1126,6 +1188,8 @@ fn generated(name: &str) -> Result<String, JsValue> {
         // exactly, every repeat too short to keep a note.
         "parts-200-too-short" => parts_of_one_pattern(name, 20_000, 200, true),
         "sixteen-melodic-tracks" => melodic_tracks(name, 16),
+        "loud-silent-loud" => held_notes(name, 2, &[(0, 960), (2_880, 960)]),
+        "eight-sounding-tracks" => held_notes(name, 8, &[(0, 480 * 20)]),
         "zip-silent" => zip_project(name, &[ZipTrack::silent()]),
         "zip-empty-parts" => zip_project(name, &[ZipTrack::silent().with_empty_part()]),
         "zip-long-muted" => zip_project(
@@ -1242,6 +1306,28 @@ fn melodic_tracks(name: &str, tracks: usize) -> Result<evil_project::Project, ev
             }],
             ..evil_project::Track::default()
         })?;
+    }
+    Ok(project)
+}
+
+/// `tracks` tracks, each on an instrument of its own and each with a
+/// note held at every place in `notes`, given by its first tick and its length.
+fn held_notes(
+    name: &str,
+    tracks: usize,
+    notes: &[(u64, u64)],
+) -> Result<evil_project::Project, evil_project::Error> {
+    let mut project = melodic_tracks(name, tracks)?;
+    for track in &mut project.tracks {
+        track.notes = notes
+            .iter()
+            .map(|&(start_tick, duration_ticks)| evil_project::Note {
+                pitch: 60,
+                velocity: 100,
+                start_tick,
+                duration_ticks,
+            })
+            .collect();
     }
     Ok(project)
 }
@@ -2055,11 +2141,6 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
         let answer =
             match evil_render_worker::work::answer(crate::worker::render_request(request).0) {
                 wire::Answer::Rendered(output) => {
-                    let channels = Channels {
-                        left: Float32Array::from(output.sound.left.as_slice()),
-                        right: Float32Array::from(output.sound.right.as_slice()),
-                        spent_worker: None,
-                    };
                     let encoded = wire::encode_answer(wire::Answer::Rendered(output));
                     let lengths = wire::AnswerBuffers {
                         left: encoded.left.len(),
@@ -2068,6 +2149,15 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
                     };
                     match wire::decode_answer(&encoded.form, lengths).map(|decoded| decoded.form) {
                         Ok(wire::AnswerForm::Rendered(rendered)) => {
+                            let channels = Channels {
+                                left: Float32Array::from(encoded.left.as_slice()),
+                                right: Float32Array::from(encoded.right.as_slice()),
+                                measures: ChannelMeasures::new(
+                                    Float32Array::from(encoded.meter_blocks.as_slice()),
+                                    crate::worker::block_counts(&rendered),
+                                ),
+                                spent_worker: None,
+                            };
                             Ok(crate::worker::held_success(rendered, held::hold(channels)))
                         }
                         _ => Err(in_place_failure("the render in place could not be read")),
@@ -2081,6 +2171,10 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
 
     fn let_go(&mut self, sound: HeldSound) {
         held::let_go(sound.number);
+    }
+
+    fn take(&mut self, sound: HeldSound) -> Option<midi_evil::StereoSound> {
+        held::take_samples(sound.number, sound.sample_rate)
     }
 
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
@@ -2142,6 +2236,10 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
 
     fn let_go(&mut self, sound: HeldSound) {
         self.workers.let_go(sound);
+    }
+
+    fn take(&mut self, sound: HeldSound) -> Option<midi_evil::StereoSound> {
+        self.workers.take(sound)
     }
 
     fn begin_draft(

@@ -225,7 +225,12 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
         };
         run(&mut harness, vec![]);
         run(&mut harness, vec![]);
-        let names = ["Compare", "Save & assign…", "VOICE & FILTER", "INSERT FX"];
+        let names = [
+            "Compare",
+            "Save & assign…",
+            "Voice and filter page",
+            "Insert effects page",
+        ];
         let positions: Vec<_> = names
             .iter()
             .map(|name| harness.node(name).1.bounds().unwrap())
@@ -247,7 +252,7 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
             assert_eq!(harness.node(name).1.bounds().unwrap(), before);
             assert!(before.y1 < f64::from(size.y - 160.0));
         }
-        let effects = harness.node("INSERT FX").0;
+        let effects = harness.node("Insert effects page").0;
         run(&mut harness, vec![event(effects, Action::Click, None)]);
         assert_eq!(
             harness.app.patch_lab.as_ref().unwrap().page,

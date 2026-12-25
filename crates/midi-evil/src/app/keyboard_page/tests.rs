@@ -1406,29 +1406,6 @@ fn a_note_pressed_while_the_instrument_loads_neither_sounds_nor_is_recorded() {
 }
 
 #[test]
-fn the_way_to_the_synth_view_is_drawn_only_where_that_view_is_shown() {
-    let (mut harness, _) = shown_in(View::Keyboard);
-    let context = harness.context.clone();
-    for (platform, shown) in [
-        (crate::platform::Platform::Desktop, true),
-        (crate::platform::Platform::Browser, false),
-    ] {
-        crate::platform::install(&context, platform);
-        harness.output = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
-            harness.app.keyboard_panel(ui);
-        });
-        let names: Vec<_> = harness
-            .nodes()
-            .iter()
-            .filter_map(|node| node.label().map(str::to_owned))
-            .collect();
-        let has = |name: &str| names.iter().any(|drawn| drawn == name);
-        assert!(has("Letter keys play notes"));
-        assert_eq!(has("Edit / save synth patch"), shown, "{platform:?}");
-    }
-}
-
-#[test]
 fn a_drum_track_says_once_for_each_choice_that_it_plays_no_keyboard() {
     let message = "Select a synth instrument to edit and play it.";
     let mut project = project_with(&[&[]]);

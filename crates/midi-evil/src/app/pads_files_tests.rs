@@ -51,30 +51,30 @@ thread_local! {
 }
 
 /// A frame, what it announces kept for `said`.
-fn frame(harness: &mut Harness) {
+pub(super) fn frame(harness: &mut Harness) {
     let announced = spoken(harness, vec![]).announcement;
     HEARD.with(|heard| heard.borrow_mut().extend(announced));
 }
 
 /// Everything announced since it was last asked, and in three frames more.
-fn said(harness: &mut Harness) -> String {
+pub(super) fn said(harness: &mut Harness) -> String {
     for _ in 0..3 {
         frame(harness);
     }
     HEARD.with(std::cell::RefCell::take).join(" ")
 }
 
-fn command(harness: &mut Harness, run: impl FnOnce(&mut StudioApp)) {
+pub(super) fn command(harness: &mut Harness, run: impl FnOnce(&mut StudioApp)) {
     run(&mut harness.app);
     frame(harness);
 }
 
-fn click(harness: &mut Harness, label: &str) {
+pub(super) fn click(harness: &mut Harness, label: &str) {
     let clicked = spoken_click(harness, label).announcement;
     HEARD.with(|heard| heard.borrow_mut().extend(clicked));
 }
 
-fn answer(harness: &mut Harness, button: &str) {
+pub(super) fn answer(harness: &mut Harness, button: &str) {
     assert!(harness.app.question_is_open(), "a question is open");
     click(harness, button);
     frame(harness);
@@ -135,7 +135,7 @@ fn bytes_of(kit: &DrumKit) -> Vec<u8> {
     kit.to_json().unwrap().into_bytes()
 }
 
-fn held(number: u64, name: &str, bytes: &[u8]) -> HeldFile {
+pub(super) fn held(number: u64, name: &str, bytes: &[u8]) -> HeldFile {
     hold_file_in_this_process(number, bytes.to_vec());
     HeldFile {
         number,
@@ -145,12 +145,12 @@ fn held(number: u64, name: &str, bytes: &[u8]) -> HeldFile {
 }
 
 /// The chooser answers with a file, whose read is then held.
-fn pick(harness: &mut Harness, files: &ScriptedFiles, name: &str, bytes: &[u8]) {
+pub(super) fn pick(harness: &mut Harness, files: &ScriptedFiles, name: &str, bytes: &[u8]) {
     files.answer_pick(Picked::Picked(held(1, name, bytes)));
     frame(harness);
 }
 
-fn read(harness: &mut Harness, files: &ScriptedFiles, bytes: Vec<u8>) {
+pub(super) fn read(harness: &mut Harness, files: &ScriptedFiles, bytes: Vec<u8>) {
     files.answer_read(ReadAnswer::Read(bytes));
     frame(harness);
 }
@@ -170,7 +170,7 @@ fn kit_of(harness: &Harness, track: usize) -> String {
 }
 
 /// A place chosen as `name` for the save that is held, which wants its body.
-fn place(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
+pub(super) fn place(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
     files.choose(name);
     frame(harness);
     if files.save_held() {
@@ -181,7 +181,7 @@ fn place(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
     }
 }
 
-fn written(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
+pub(super) fn written(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
     files.answer_save(SaveAnswer::Written {
         place: SavePlace(9),
         name: name.to_owned(),
@@ -190,7 +190,7 @@ fn written(harness: &mut Harness, files: &ScriptedFiles, name: &str) {
     frame(harness);
 }
 
-fn wav(frames: usize) -> Vec<u8> {
+pub(super) fn wav(frames: usize) -> Vec<u8> {
     let mut made = evil_synth::WavInPieces::new(false, 48_000, frames).unwrap();
     made.push(&vec![0.25; frames]);
     made.finish()
@@ -404,7 +404,7 @@ fn each_command_that_loses_an_unsaved_bank_asks_first_and_no_says_what_was_kept(
             let project = harness.app.project.clone();
             said(&mut harness);
             command(&mut harness, run);
-            assert_eq!(asking(&harness), Some(Asking::LoseTheBank), "{place}");
+            assert_eq!(asking(&harness), Some(Asking::LoseADraft), "{place}");
             assert_eq!(
                 *harness.app.beats.kit(),
                 edited,
@@ -536,7 +536,7 @@ fn a_name_that_is_other_tracks_kit_is_asked_about_and_no_goes_back_to_the_name()
         clear_pad(&mut harness, 0);
         ask_for(&mut harness, BankCommand::Save);
         place(&mut harness, &files, "drums.evilkit");
-        assert_eq!(asking(&harness), Some(Asking::ReplaceTheKitOfOthers));
+        assert_eq!(asking(&harness), Some(Asking::ReplaceTheSoundOfOthers));
         assert!(
             files.script().held_bodies.is_empty(),
             "nothing is written yet"
@@ -1229,4 +1229,22 @@ fn an_unsaved_bank_come_back_to_stays_though_its_own_save_is_not_linked() {
     assert_eq!(kit_of(&harness, 0), "drums.evilkit");
     assert!(!harness.app.kit_loaded.is_reading());
     assert_eq!(harness.app.beats.bank(), kept);
+}
+
+#[test]
+fn a_letter_struck_under_a_question_strikes_no_pad_then_or_later() {
+    let (mut harness, _files) = shown("maxwell");
+    clear_pad(&mut harness, 0);
+    assert!(harness.app.beats.letters_play());
+    assert!(!harness.app.beats.was_played());
+    ask_for(&mut harness, BankCommand::New);
+    assert!(harness.app.question_is_open());
+    harness.run_holding(vec![plain(Key::X)]);
+    assert!(!harness.app.beats.was_played(), "it was struck");
+    answer(&mut harness, "No");
+    harness.run_holding(vec![]);
+    assert!(!harness.app.beats.was_played(), "it was struck later");
+    harness.run_holding(vec![release(Key::X)]);
+    harness.run_holding(vec![plain(Key::X)]);
+    assert!(harness.app.beats.was_played(), "a new strike sounds");
 }

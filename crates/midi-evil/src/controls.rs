@@ -5,13 +5,19 @@ mod paint;
 mod parameter;
 mod readout;
 mod rocker;
+mod unavailable;
 
 pub use knob::{Fader, Knob, Rail, Wheel, WheelPointer};
 pub use list::{ListItems, ShowList};
 pub use parameter::{PARAMETER_KEYS, ParameterKey, Unit, parameter_key};
 pub use rocker::switch;
+pub use unavailable::{
+    command, describe, field, readable, refuse, refuse_a_change, take_refusal, unavailable_while,
+    why_unavailable,
+};
 
 use crate::history::Gesture;
+use crate::speech::Unavailable;
 use eframe::egui::{self, Id, Ui};
 
 #[derive(Clone, Default)]
@@ -20,6 +26,12 @@ struct FrameState {
     owner: Option<Id>,
     dragging: Option<PointerDrag>,
     held: Option<HeldKey>,
+    /// Why the controls being drawn change nothing now.
+    unavailable: Option<Unavailable>,
+    /// Why a control did nothing, since the last time it was asked for.
+    refused: Option<Unavailable>,
+    /// The control a pointer still down was last refused by.
+    refused_under_the_pointer: Option<Id>,
 }
 
 /// A parameter whose key is held down this pass, and that key.
@@ -41,12 +53,18 @@ fn state_id() -> Id {
 
 /// Starts a pass with document-scoped owners and no inherited edit notification.
 pub fn begin_frame(context: &egui::Context, document: u64) {
+    let pointer_down =
+        context.input(|input| input.pointer.any_down() || input.pointer.any_released());
     context.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<FrameState>(state_id());
         state.document = document;
         state.owner = None;
         state.dragging = None;
         state.held = None;
+        state.unavailable = None;
+        if !pointer_down {
+            state.refused_under_the_pointer = None;
+        }
     });
 }
 
@@ -80,6 +98,17 @@ fn parameter_id(ui: &Ui, parameter: impl std::hash::Hash + std::fmt::Debug) -> I
             .unwrap_or(Id::unique(("hardware", state.document)))
             .with(parameter)
     })
+}
+
+/// Draws under an id of its owner's own, which nothing drawn before it shifts.
+fn owned_place<R>(
+    ui: &mut Ui,
+    place: impl std::hash::Hash + std::fmt::Debug,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let id = parameter_id(ui, place);
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), contents)
+        .inner
 }
 
 /// Only a parameter dragged or held by its key this pass can continue a project-history

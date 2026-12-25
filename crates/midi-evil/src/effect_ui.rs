@@ -1,4 +1,5 @@
 use crate::controls::{self, Knob, ListItems, ShowList, Unit};
+use crate::speech::Unavailable;
 use crate::speech::mixer::{self as speech, EffectControl, EffectPlace};
 use eframe::egui::{ComboBox, Ui};
 use evil_synth::{
@@ -345,19 +346,23 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay, place: EffectPlace) {
                 .step(0.125),
             );
         }
-        ui.add_enabled(
-            !beat_sync,
-            Knob::new(
-                &mut effect.time_seconds,
-                0.001..=2.0,
-                "delay-time",
-                "TIME",
-                &name(EffectControl::DelayTime),
-            )
-            .unit(Unit::Seconds)
-            .step(0.001)
-            .logarithmic(),
-        );
+        let time_name = name(EffectControl::DelayTime);
+        let time = Knob::new(
+            &mut effect.time_seconds,
+            0.001..=2.0,
+            "delay-time",
+            "TIME",
+            &time_name,
+        )
+        .unit(Unit::Seconds)
+        .step(0.001)
+        .logarithmic();
+        if matches!(place, EffectPlace::Patch { .. }) {
+            let refused = beat_sync.then_some(Unavailable::FollowsTheBeat);
+            controls::unavailable_while(ui, refused, |ui| ui.add(time));
+        } else {
+            ui.add_enabled(!beat_sync, time);
+        }
         ui.add(Knob::new(
             &mut effect.feedback,
             0.0..=0.95,

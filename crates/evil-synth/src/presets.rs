@@ -921,6 +921,7 @@ fn oscillator(waveform: Waveform, start: f32, end: f32, amplitude: f32) -> Oscil
         pulse_width: 0.5,
         sample: None,
         sample_zones: Vec::new(),
+        identity: Default::default(),
     }
 }
 

@@ -22,6 +22,7 @@ use web_sys::{
 
 use crate::describe;
 use crate::held::{self, Channels};
+use crate::meters::{ChannelMeasures, PlayingMeter};
 
 /// The frames handed over in one animation frame: about 22 seconds at 48 kHz, which the browser
 /// copies in a millisecond or two.
@@ -69,6 +70,17 @@ pub fn context() -> Result<AudioContext, String> {
     }
 }
 
+/// The context's clock, if one has been made.
+#[cfg(feature = "gate")]
+pub fn clock_seconds() -> Option<f64> {
+    CONTEXT.with(|context| {
+        context
+            .borrow()
+            .as_ref()
+            .map(|context| context.current_time())
+    })
+}
+
 /// Plays previews on the page's context, waking the application's context when a long sound's
 /// hand-over has ended, however it ended.
 pub struct PageOutput(pub egui::Context);
@@ -77,10 +89,10 @@ impl midi_evil::PreviewOutput for PageOutput {
     fn play(
         &mut self,
         sound: PreviewSound,
-        _channel_meters: Vec<(usize, midi_evil::ChannelMeter)>,
+        channel_meters: Vec<(usize, midi_evil::ChannelMeter)>,
         repeats: bool,
     ) -> Result<Box<dyn midi_evil::PlayingPreview>, String> {
-        let sound = Sound::of(sound)?;
+        let (sound, measures) = Sound::of(sound, &channel_meters)?;
         let context = CONTEXT
             .with(|context| context.borrow().clone())
             .ok_or_else(|| {
@@ -91,7 +103,7 @@ impl midi_evil::PreviewOutput for PageOutput {
                         |refusal| format!("the browser made no audio context: {refusal}"),
                     )
             })?;
-        PagePreview::start(context, sound, repeats, self.0.clone())
+        PagePreview::start(context, sound, measures, repeats, self.0.clone())
             .map_err(|error| describe(&error))
     }
 }
@@ -107,22 +119,34 @@ pub(crate) enum Sound {
 }
 
 impl Sound {
-    /// The sound a preview is given; a held one is taken from where it is held, so it is let go
-    /// whether or not the preview starts.
-    fn of(sound: PreviewSound) -> Result<Self, String> {
-        let sound = match sound {
-            PreviewSound::Samples(samples) => Self::Samples(samples),
-            PreviewSound::Held(sound) => Self::Held {
-                channels: held::take(sound.number)
-                    .ok_or("the rendered sound was let go before it was played")?,
-                frames: usize::try_from(sound.frames)
-                    .map_err(|_| "the sound is too long to play")?,
-                sample_rate: sound.sample_rate,
-            },
+    /// The sound a preview is given, and its channels' measures; a held one is taken from where
+    /// it is held, so it is let go whether or not the preview starts. A held sound's measures are
+    /// held with it, and `channel_meters` are the measures of one that is not.
+    fn of(
+        sound: PreviewSound,
+        channel_meters: &[(usize, midi_evil::ChannelMeter)],
+    ) -> Result<(Self, ChannelMeasures), String> {
+        let (sound, measures) = match sound {
+            PreviewSound::Samples(samples) => (
+                Self::Samples(samples),
+                ChannelMeasures::of_samples(channel_meters),
+            ),
+            PreviewSound::Held(sound) => {
+                let channels = held::take(sound.number)
+                    .ok_or("the rendered sound was let go before it was played")?;
+                let measures = channels.measures.clone();
+                let sound = Self::Held {
+                    channels,
+                    frames: usize::try_from(sound.frames)
+                        .map_err(|_| "the sound is too long to play")?,
+                    sample_rate: sound.sample_rate,
+                };
+                (sound, measures)
+            }
         };
         #[cfg(feature = "gate")]
         let sound = crate::gate::sound_in_place_of(sound);
-        Ok(sound)
+        Ok((sound, measures))
     }
 
     fn frames(&self) -> usize {
@@ -209,6 +233,8 @@ struct Playing {
     wake: egui::Context,
     repeats: bool,
     length_seconds: f64,
+    /// Measures the sound as it is heard; none once it is stopped or has failed.
+    meter: Option<PlayingMeter>,
     /// While the sound is still being handed over.
     hand_over: Option<HandOver>,
     /// Once the last slice is in.
@@ -237,6 +263,7 @@ impl PagePreview {
     fn start(
         context: AudioContext,
         sound: Sound,
+        measures: ChannelMeasures,
         repeats: bool,
         wake: egui::Context,
     ) -> Result<Box<dyn midi_evil::PlayingPreview>, JsValue> {
@@ -244,12 +271,20 @@ impl PagePreview {
         // A buffer of no frames is refused; one silent frame is the same preview.
         let length = u32::try_from(frames.max(1)).map_err(|_| "the sound is too long to play")?;
         let buffer = context.create_buffer(2, length, sound.sample_rate() as f32)?;
+        let meter = PlayingMeter::new(
+            measures,
+            buffer.clone(),
+            frames,
+            sound.sample_rate(),
+            repeats,
+        );
         let preview = Self {
             playing: Rc::new(RefCell::new(Playing {
                 context,
                 wake,
                 repeats,
                 length_seconds: frames as f64 / f64::from(sound.sample_rate()),
+                meter: Some(meter),
                 hand_over: None,
                 source: None,
                 started_at_seconds: 0.0,
@@ -364,6 +399,7 @@ impl Playing {
 
     fn fail(&mut self, reason: String) {
         self.hand_over = None;
+        self.meter = None;
         self.failed = Some(reason);
         self.wake.request_repaint();
     }
@@ -384,6 +420,7 @@ impl Playing {
             let _ = window.cancel_animation_frame(request);
         }
         self.hand_over = None;
+        self.meter = None;
         if let Some(source) = self.source.take() {
             let scheduled: &AudioScheduledSourceNode = &source;
             let _ = scheduled.stop();
@@ -439,6 +476,24 @@ impl midi_evil::PlayingPreview for PagePreview {
     /// preview plays, never only when it starts.
     fn device_running(&self) -> bool {
         self.playing.borrow().context.state() == AudioContextState::Running
+    }
+
+    fn meter(&self) -> midi_evil::MeterSnapshot {
+        let mut playing = self.playing.borrow_mut();
+        let elapsed = playing.elapsed_seconds();
+        playing
+            .meter
+            .as_mut()
+            .map_or_else(Default::default, |meter| meter.master_at(elapsed))
+    }
+
+    fn channel_meters(&self) -> Vec<(usize, midi_evil::MeterSnapshot)> {
+        let mut playing = self.playing.borrow_mut();
+        let elapsed = playing.elapsed_seconds();
+        playing
+            .meter
+            .as_mut()
+            .map_or_else(Vec::new, |meter| meter.channels_at(elapsed))
     }
 }
 

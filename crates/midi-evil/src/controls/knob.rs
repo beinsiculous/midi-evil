@@ -44,6 +44,11 @@ impl<'a, Number: Numeric> Knob<'a, Number> {
         self.parameter.logarithmic = true;
         self
     }
+    /// As a rail's: each step of the keys a twentieth of the way along a logarithmic range.
+    pub fn logarithmic_from(mut self, smallest: f64) -> Self {
+        self.parameter.steps_along_the_way_from = Some(smallest);
+        self
+    }
     pub fn compact(mut self) -> Self {
         self.width = 52.0;
         self

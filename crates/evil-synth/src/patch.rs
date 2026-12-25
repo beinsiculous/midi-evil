@@ -5,11 +5,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AuxEnvelope, Delay, Envelope, Error, Filter, Lfo, LfoDestination, LfoPhaseSync, ModalPartial,
     Oscillator, OscillatorMode, OscillatorSync, SEND_COUNT, Unison, VoiceMode, Waveshaper,
+    exact_audio,
     performance::{
         CENTERED_PERFORMANCE_VALUES, PERFORMANCE_SOURCE_COUNT, PerformancePatchbay,
         PerformanceRoute, apply_to_patch, effective_routes_for, send_gain_deltas,
     },
-    sample::validate_sample_zones,
+    sample::{AudioApart, AudioToWrite, SampleData, validate_sample_zones},
 };
 
 const MAX_DURATION_SECONDS: f32 = 60.0;
@@ -127,24 +128,95 @@ impl Default for Patch {
     }
 }
 
+// The list of audio is put into the fields' text by hand: given to the JSON writer, each of its
+// millions of letters would be looked at for one that needs a backslash.
+const LIST_OPENS: &str = ",\n  \"audio\": [\n    \"";
+const BETWEEN: &str = "\",\n    \"";
+const LIST_CLOSES: &str = "\"\n  ]";
+/// What a file ends in.
+const CLOSES: &str = "\n}";
+
+/// What the list adds to a file.
+fn bytes_of_the_list(audio: &[SampleData]) -> usize {
+    let Some(between) = audio.len().checked_sub(1) else {
+        return 0;
+    };
+    let letters: usize = audio
+        .iter()
+        .map(|samples| exact_audio::text_bytes(samples.len()))
+        .sum();
+    LIST_OPENS.len() + between * BETWEEN.len() + LIST_CLOSES.len() + letters
+}
+
 impl Patch {
+    /// Reads a patch as `to_json_pretty` writes it, or as it was written before audio was held
+    /// apart: each sample's numbers listed wherever they are played. Audio that repeats is held
+    /// once either way.
     pub fn from_json(json: &str) -> Result<Self, Error> {
-        let patch: Self = serde_json::from_str(json)?;
-        patch.validate()?;
-        Ok(patch)
+        Self::from_json_within(json, usize::MAX)
     }
 
     /// The same, refusing a patch whose samples come to more than `sample_limit_bytes`, each
     /// distinct sample counted once and shared by all that repeat it. They are counted as they
     /// are read, so no more than twice that is ever held.
     pub fn from_json_within(json: &str, sample_limit_bytes: usize) -> Result<Self, Error> {
-        crate::sample::reading_within(sample_limit_bytes, || Self::from_json(json))
-            .unwrap_or(Err(Error::SamplesTooLarge))
+        crate::sample::reading_within(sample_limit_bytes, || {
+            // Most patches hold none, and a file of numbers is slow to read twice. The name can only
+            // be written otherwise with letters escaped by their numbers.
+            if json.contains("\"audio\"") || json.contains("\\u") {
+                serde_json::from_str::<AudioApart>(json)?.name_the_audio();
+            }
+            let patch: Self = serde_json::from_str(json)?;
+            patch.validate()?;
+            Ok(patch)
+        })
+        .unwrap_or(Err(Error::SamplesTooLarge))
     }
 
+    /// The patch's file. Sampled audio is held apart from the fields, each distinct one once and
+    /// exactly, and a channel names the one it plays by its place: slices of a long sample cost a
+    /// few numbers each. A patch without samples has no such list.
     pub fn to_json_pretty(&self) -> Result<String, Error> {
         self.validate()?;
-        Ok(serde_json::to_string_pretty(self)?)
+        let audio = AudioToWrite::of(self.sampled_audio());
+        let mut json = self.fields(&audio)?;
+        if !audio.audio.is_empty() {
+            json.reserve_exact(bytes_of_the_list(&audio.audio));
+            json.truncate(json.len() - CLOSES.len());
+            for (place, samples) in audio.audio.iter().enumerate() {
+                let before = if place == 0 { LIST_OPENS } else { BETWEEN };
+                json.extend_from_slice(before.as_bytes());
+                exact_audio::write(samples, &mut json);
+            }
+            json.extend_from_slice(LIST_CLOSES.as_bytes());
+            json.extend_from_slice(CLOSES.as_bytes());
+        }
+        String::from_utf8(json).map_err(|error| Error::InvalidPatch(error.to_string()))
+    }
+
+    /// How many bytes `to_json_pretty` writes, worked out without writing the audio.
+    pub fn written_bytes(&self) -> Result<usize, Error> {
+        let audio = AudioToWrite::of(self.sampled_audio());
+        Ok(self.fields(&audio)?.len() + bytes_of_the_list(&audio.audio))
+    }
+
+    /// The file but for its list of audio.
+    fn fields(&self, audio: &AudioToWrite) -> Result<Vec<u8>, Error> {
+        Ok(audio.writing_places(|| serde_json::to_vec_pretty(self))?)
+    }
+
+    /// Every channel of sampled audio, repeats too: those that share one copy in memory are at one
+    /// address.
+    pub fn sampled_audio(&self) -> impl Iterator<Item = &SampleData> {
+        self.oscillators
+            .iter()
+            .flat_map(|oscillator| {
+                oscillator
+                    .sample
+                    .iter()
+                    .chain(oscillator.sample_zones.iter().map(|zone| &zone.sample))
+            })
+            .flat_map(crate::SampleOscillator::channels)
     }
 
     /// Resolve the original `sync: {...}` JSON representation as sync mode.
@@ -597,6 +669,143 @@ mod tests {
     use super::*;
     use crate::Waveform;
 
+    /// Slices of one stereo sound and a zone of another, among them values no decimal of a few
+    /// digits holds.
+    fn sliced(slices: usize) -> Patch {
+        let wave = |step: f32| {
+            (0..4_800)
+                .map(|frame| (frame as f32 * step).sin() / 3.0)
+                .collect()
+        };
+        let sound = crate::SampleOscillator::new_stereo(wave(0.01), wave(0.013), 48_000);
+        let mut patch = Patch::default();
+        patch.oscillators[0].waveform = Waveform::Sample;
+        patch.oscillators[0].sample_zones = sound.keyboard_slices(0, 126, slices).unwrap();
+        let mut odd = wave(0.02);
+        odd[..2].copy_from_slice(&[-0.0, f32::MIN_POSITIVE / 7.0]);
+        patch.oscillators[0]
+            .sample_zones
+            .push(crate::SampleZone::new(
+                127,
+                127,
+                crate::SampleOscillator::new(odd, 48_000),
+            ));
+        patch
+    }
+
+    /// As every patch was written before its audio was held apart.
+    fn in_the_old_form(patch: &Patch) -> String {
+        serde_json::to_string_pretty(patch).unwrap()
+    }
+
+    #[test]
+    fn a_patch_with_samples_is_written_with_each_audio_once_and_exactly() {
+        let patch = sliced(127);
+        let json = patch.to_json_pretty().unwrap();
+        assert_eq!(patch.written_bytes().unwrap(), json.len());
+        let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(file["audio"].as_array().unwrap().len(), 3);
+        let zones = file["oscillators"][0]["sample_zones"].as_array().unwrap();
+        assert_eq!(zones.len(), 128);
+        assert_eq!(zones[126]["sample"]["samples"], 0);
+        assert_eq!(zones[126]["sample"]["right_samples"], 1);
+        assert_eq!(zones[127]["sample"]["samples"], 2);
+        assert!(zones[0].get("identity").is_none());
+
+        let read = Patch::from_json(&json).unwrap();
+        assert_eq!(read, patch);
+        for (read, written) in read.sampled_audio().zip(patch.sampled_audio()) {
+            let bits = |samples: &SampleData| -> Vec<u32> {
+                samples.iter().map(|sample| sample.to_bits()).collect()
+            };
+            assert_eq!(bits(read), bits(written));
+        }
+    }
+
+    #[test]
+    fn the_old_and_the_new_form_read_to_the_same_values_and_render_the_same() {
+        let patch = sliced(5);
+        let old = in_the_old_form(&patch);
+        let new = patch.to_json_pretty().unwrap();
+        assert!(!old.contains("\"audio\"") && new.contains("\"audio\""));
+        let [old, new] = [old, new].map(|json| Patch::from_json(&json).unwrap());
+        assert_eq!(old, new);
+        assert_eq!(old, patch);
+        let rendered = [&old, &new].map(|patch| crate::render(patch).unwrap());
+        assert!(rendered[0].samples.iter().any(|sample| *sample != 0.0));
+        assert!(rendered[0].samples == rendered[1].samples, "to the bit");
+        let held = |patch: &Patch| {
+            let audio = patch.sampled_audio().map(|samples| samples.as_ptr());
+            audio.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert_eq!([held(&old), held(&new)], [3, 3], "each audio once");
+    }
+
+    #[test]
+    fn a_patch_without_samples_is_written_as_it_always_was() {
+        for name in crate::PRESET_NAMES {
+            let patch = crate::preset(name).unwrap();
+            let json = patch.to_json_pretty().unwrap();
+            assert_eq!(json, in_the_old_form(&patch), "{name}");
+            assert_eq!(patch.written_bytes().unwrap(), json.len(), "{name}");
+        }
+    }
+
+    #[test]
+    fn channels_alike_to_the_bit_are_written_once_and_others_each_for_themselves() {
+        for (right, written) in [([0.0, 0.5], 1), ([-0.0, 0.5], 2)] {
+            let mut sample = crate::SampleOscillator::new(vec![0.0, 0.5], 48_000);
+            sample.right_samples = Some(right.to_vec().into());
+            let mut patch = Patch::default();
+            patch.oscillators[0].sample = Some(sample);
+            let json = patch.to_json_pretty().unwrap();
+            assert_eq!(patch.written_bytes().unwrap(), json.len());
+            let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(file["audio"].as_array().unwrap().len(), written);
+            let read = Patch::from_json(&json).unwrap();
+            let sample = read.oscillators[0].sample.as_ref().unwrap();
+            let bits = |samples: &[f32]| [samples[0].to_bits(), samples[1].to_bits()];
+            assert_eq!(bits(&sample.samples), bits(&[0.0, 0.5]));
+            assert_eq!(bits(sample.right_samples.as_ref().unwrap()), bits(&right));
+        }
+    }
+
+    #[test]
+    fn audio_is_named_wherever_it_stands_in_the_file_and_only_where_it_is_there() {
+        let mut letters = Vec::new();
+        exact_audio::write(&[0.5, -0.5], &mut letters);
+        let entry = String::from_utf8(letters).unwrap();
+        let oscillators = |place: &str| {
+            format!(
+                r#""oscillators": [{{"waveform": "sample", "sample": {{"samples": {place}}}}}]"#
+            )
+        };
+        let after = format!(r#"{{{}, "audio": ["{entry}"]}}"#, oscillators("0"));
+        let before = format!(r#"{{"audio": ["{entry}"], {}}}"#, oscillators("0"));
+        let escaped = after.replace("\"audio\"", r#""aud\u0069o""#);
+        assert_ne!(escaped, after);
+        for json in [after, before, escaped] {
+            let read = Patch::from_json(&json).unwrap();
+            let sample = read.oscillators[0].sample.as_ref().unwrap();
+            assert_eq!(*sample.samples, [0.5, -0.5]);
+        }
+        for (place, audio, reason) in [
+            ("1", entry.to_string(), "the file holds no audio 1"),
+            ("-1", entry.to_string(), "invalid type: integer `-1`"),
+            (
+                "0",
+                "AAAA".to_owned(),
+                "expected samples as 32-bit values in base64",
+            ),
+        ] {
+            let json = format!(r#"{{{}, "audio": ["{audio}"]}}"#, oscillators(place));
+            let refused = Patch::from_json(&json).unwrap_err().to_string();
+            assert!(refused.contains(reason), "{refused}");
+        }
+        let left = Patch::from_json(&format!("{{{}}}", oscillators("0")));
+        assert!(left.is_err(), "no audio is left from the patch before");
+    }
+
     #[test]
     fn a_patch_read_within_a_limit_counts_each_distinct_sample_once_and_shares_it() {
         let zone = |low_key, first: f32| {
@@ -610,27 +819,28 @@ mod tests {
         let mut patch = Patch::default();
         patch.oscillators[0].waveform = Waveform::Sample;
         patch.oscillators[0].sample_zones = vec![zone(60, 0.0), zone(61, 0.0), zone(62, 0.5)];
-        let json = patch.to_json_pretty().unwrap();
-        let read = Patch::from_json_within(&json, 800).unwrap();
-        assert_eq!(read, patch);
-        let audio = |index: usize| {
-            read.oscillators[0].sample_zones[index]
-                .sample
-                .samples
-                .as_ptr()
-        };
-        assert_eq!(audio(0), audio(1));
-        assert_ne!(audio(0), audio(2));
-        for limit in [799, 400, 396, 0] {
-            assert!(
-                matches!(
-                    Patch::from_json_within(&json, limit),
-                    Err(Error::SamplesTooLarge)
-                ),
-                "{limit}"
-            );
+        for json in [in_the_old_form(&patch), patch.to_json_pretty().unwrap()] {
+            let read = Patch::from_json_within(&json, 800).unwrap();
+            assert_eq!(read, patch);
+            let audio = |index: usize| {
+                read.oscillators[0].sample_zones[index]
+                    .sample
+                    .samples
+                    .as_ptr()
+            };
+            assert_eq!(audio(0), audio(1));
+            assert_ne!(audio(0), audio(2));
+            for limit in [799, 400, 396, 0] {
+                assert!(
+                    matches!(
+                        Patch::from_json_within(&json, limit),
+                        Err(Error::SamplesTooLarge)
+                    ),
+                    "{limit}"
+                );
+            }
+            assert_eq!(Patch::from_json(&json).unwrap(), patch, "no limit is left");
         }
-        assert_eq!(Patch::from_json(&json).unwrap(), patch, "no limit is left");
         assert!(matches!(
             Patch::from_json_within("{", 800),
             Err(Error::Json(_))

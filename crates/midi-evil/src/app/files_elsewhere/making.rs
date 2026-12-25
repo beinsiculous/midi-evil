@@ -24,7 +24,7 @@ use crate::render_elsewhere::{
 use crate::speech::files::{MadeFigures, Making};
 use evil_beats::StrikeWav;
 
-use super::banks::OfThePads;
+use super::banks::MadeHere;
 use crate::files_elsewhere::InspectHandle;
 
 /// Half the slower browser's measured rate of writing and closing the largest WAV the estimate
@@ -44,9 +44,11 @@ pub(in crate::app) enum FileToMake {
     SectionWav,
     StemsZip,
     PartsZip,
-    /// The Pads view's bank, and one strike of a pad: made on the page, not by the worker.
+    /// The Pads view's bank, one strike of a pad, and the Synth view's patch: made on the page, not
+    /// by the worker.
     Bank,
     PadWav,
+    Patch,
 }
 
 impl FileToMake {
@@ -56,7 +58,7 @@ impl FileToMake {
             Self::Wav | Self::SectionWav => Making::Wav,
             Self::StemsZip => Making::Zip(ZipBatch::Stems),
             Self::PartsZip => Making::Zip(ZipBatch::Parts),
-            Self::Bank | Self::PadWav => Making::OfThePads,
+            Self::Bank | Self::PadWav | Self::Patch => Making::MadeHere,
         }
     }
 
@@ -65,11 +67,14 @@ impl FileToMake {
         match self {
             Self::StemsZip => Some(ZipBatch::Stems),
             Self::PartsZip => Some(ZipBatch::Parts),
-            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav => None,
+            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav | Self::Patch => {
+                None
+            }
         }
     }
 
-    /// The name offered, as the desktop offers it; the Pads view offers names of its own.
+    /// The name offered, as the desktop offers it; the Pads and Synth views offer names of their
+    /// own.
     fn offered(self) -> &'static str {
         match self {
             Self::Midi => "Untitled.mid",
@@ -79,6 +84,7 @@ impl FileToMake {
             Self::PartsZip => "Parts.zip",
             Self::Bank => "Untitled.evilkit",
             Self::PadWav => "pad.wav",
+            Self::Patch => "untitled.json",
         }
     }
 
@@ -87,6 +93,7 @@ impl FileToMake {
             Self::Midi => FileKind::Midi,
             Self::Wav | Self::SectionWav | Self::PadWav => FileKind::Wav,
             Self::Bank => FileKind::Kit,
+            Self::Patch => FileKind::Patch,
             Self::StemsZip | Self::PartsZip => FileKind::Zip,
         }
     }
@@ -95,7 +102,7 @@ impl FileToMake {
         match self {
             Self::Midi => NOTHING_EXPORTED,
             Self::Wav | Self::SectionWav | Self::StemsZip | Self::PartsZip => NOTHING_RENDERED,
-            Self::Bank | Self::PadWav => NOT_SAVED,
+            Self::Bank | Self::PadWav | Self::Patch => NOT_SAVED,
         }
     }
 
@@ -103,7 +110,7 @@ impl FileToMake {
     fn write_mebibytes_a_second(self) -> u64 {
         match self {
             Self::StemsZip | Self::PartsZip => ZIP_WRITE_MEBIBYTES_A_SECOND,
-            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav => {
+            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav | Self::Patch => {
                 WRITE_MEBIBYTES_A_SECOND
             }
         }
@@ -131,7 +138,7 @@ pub(in crate::app) struct MakingFile {
     /// what the worker is asked to make of it, with what a zip's command ordered.
     request: Option<(RenderRequest, FileMade)>,
     /// What is made here and not by the worker, as it was at its command.
-    pub(super) of_the_pads: Option<OfThePads>,
+    pub(super) made_here: Option<MadeHere>,
     /// A file the request's own bytes made too much, refused in this sentence once its place is
     /// ready, since the picker the command opened cannot be closed.
     refused_once_placed: Option<String>,
@@ -163,14 +170,14 @@ pub(super) enum Stage {
         size: u64,
     },
     AskingReplace,
-    /// A bank's chosen name is the kit of other tracks, and the question whether to replace it for
-    /// them is open.
+    /// A bank's or a patch's chosen name is the sound of other tracks, and the question whether to
+    /// replace it for them is open.
     AskingTheName,
     /// A pad's strike, rendered here a piece a frame.
     InPieces(Box<StrikeWav>),
-    /// A bank was downloaded, and the question whether it was kept is open.
+    /// A bank or a patch was downloaded, and the question whether it was kept is open.
     AskingKept,
-    /// The written bank is inspected, as a loaded file is.
+    /// The written bank or patch is inspected, as a loaded file is.
     Inspecting {
         handle: Box<dyn InspectHandle>,
         since: Instant,
@@ -183,6 +190,14 @@ impl MakingFile {
         self.request
             .as_ref()
             .is_some_and(|(request, _)| request.sends_held(number))
+    }
+
+    /// The number of the synth draft this saves, if it does one.
+    pub(super) fn saves_the_draft(&self) -> Option<u64> {
+        match &self.made_here {
+            Some(MadeHere::Patch(saved)) => Some(saved.draft()),
+            _ => None,
+        }
     }
 
     /// What to say of this file's render at intervals, while the worker renders it.
@@ -355,7 +370,7 @@ impl StudioApp {
             place: Some(place),
             refused_once_placed: too_much.then(|| crate::speech::TOO_MUCH_TO_RENDER.to_owned()),
             request: (!too_much).then_some((request, made)),
-            of_the_pads: None,
+            made_here: None,
             stage: Stage::Placing { chosen_at: None },
             saves_by_at_the_command,
             may_be_left_empty: false,
@@ -377,12 +392,12 @@ impl StudioApp {
         self.files.seam.save(to, name, to_make.kind())
     }
 
-    /// Asks for the place of a file the Pads view makes on the page, in its command's frame.
-    pub(super) fn place_a_file_of_the_pads(
+    /// Asks for the place of a file the Pads or the Synth view makes on the page, in its command's frame.
+    pub(super) fn place_a_file_made_here(
         &mut self,
         to_make: FileToMake,
         name: String,
-        what: OfThePads,
+        what: MadeHere,
     ) {
         self.files.pick = None;
         let saves_by_at_the_command = self.files.saves_by();
@@ -392,7 +407,7 @@ impl StudioApp {
             name,
             place: Some(place),
             request: None,
-            of_the_pads: Some(what),
+            made_here: Some(what),
             refused_once_placed: None,
             stage: Stage::Placing { chosen_at: None },
             saves_by_at_the_command,
@@ -491,8 +506,8 @@ impl StudioApp {
         recording: bool,
     ) -> Option<String> {
         match &self.files.operation {
-            // The pads' files start no worker and take nothing of the transport's.
-            Some(Operation::MakeFile(making)) if making.of_the_pads.is_some() => None,
+            // What is made on the page starts no worker and take nothing of the transport's.
+            Some(Operation::MakeFile(making)) if making.made_here.is_some() => None,
             Some(Operation::MakeFile(making)) => match making.stage {
                 Stage::Placing { .. } => Some(said::choosing_where(&making.name)),
                 Stage::Making { .. } if recording => Some(making.refusal()),
@@ -552,9 +567,17 @@ impl StudioApp {
                         self.end_the_made_file(said::a_projects_name(&name), false);
                         return;
                     }
-                    if making.to_make == FileToMake::Bank && !FileKind::Kit.names(&name) {
-                        // A bank under another name could never be loaded again.
-                        let sentence = crate::speech::pads::not_named_as_a_bank(&name);
+                    // A bank or a patch under another name could never be loaded again.
+                    let misnamed = match making.to_make {
+                        FileToMake::Bank if !FileKind::Kit.names(&name) => {
+                            Some(crate::speech::pads::not_named_as_a_bank(&name))
+                        }
+                        FileToMake::Patch if !FileKind::Patch.names(&name) => {
+                            Some(crate::speech::synth::not_named_as_a_patch(&name))
+                        }
+                        _ => None,
+                    };
+                    if let Some(sentence) = misnamed {
                         self.end_the_made_file(sentence, false);
                         return;
                     }
@@ -607,7 +630,7 @@ impl StudioApp {
                     None if since.elapsed() < deadline => return,
                     answer => answer,
                 };
-                self.the_saved_bank_is_inspected(
+                self.what_was_made_here_is_inspected(
                     answer.unwrap_or_else(|| Err("the browser did not check it in time".into())),
                 );
             }
@@ -630,7 +653,7 @@ impl StudioApp {
                 let request = making.request.take();
                 let to_make = making.to_make;
                 let refused = making.refused_once_placed.take();
-                let of_the_pads = making.of_the_pads.is_some();
+                let made_here = making.made_here.is_some();
                 if picker_refused {
                     self.report(said::PICKER_REFUSED);
                 }
@@ -638,8 +661,8 @@ impl StudioApp {
                     self.end_the_made_file(sentence, true);
                     return;
                 }
-                if of_the_pads {
-                    self.a_place_for_the_pads();
+                if made_here {
+                    self.a_place_for_what_is_made_here();
                     return;
                 }
                 let Some((request, mut made)) = request else {
@@ -731,14 +754,14 @@ impl StudioApp {
                 let Some(making) = self.making_mut() else {
                     return;
                 };
-                if making.of_the_pads.is_some() {
-                    self.a_file_of_the_pads_is_written(name, false);
+                if making.made_here.is_some() {
+                    self.a_file_made_here_is_written(name, false);
                     return;
                 }
                 (making_kind.written(&name, &making.figures), false)
             }
-            SaveAnswer::Downloaded { name, .. } if making.of_the_pads.is_some() => {
-                self.a_file_of_the_pads_is_written(name, true);
+            SaveAnswer::Downloaded { name, .. } if making.made_here.is_some() => {
+                self.a_file_made_here_is_written(name, true);
                 return;
             }
             SaveAnswer::Downloaded { name, .. } => {

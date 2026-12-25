@@ -39,9 +39,6 @@ pub enum Shown {
     View(View),
     /// The Notes view's Automation panel, its toggle, and the side panel's Automation button.
     Automation,
-    /// The Mixer's bars that move while the song plays; the last render's levels are read without
-    /// them.
-    LiveLevelMeters,
     /// Import MIDI, in the Project menu and in the About window.
     ImportMidi,
     RecoverRhythmFromWav,
@@ -61,14 +58,15 @@ pub enum Shown {
     /// Dragging the side panel's edge or the Automation panel's to resize it, each then a stop
     /// of its own.
     ResizingPanels,
+    /// Recording the microphone into a patch, and what is said of it.
+    Microphone,
 }
 
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
-/// its line: the views that have no keyboard model yet, the controls that need a file, a device,
-/// a renderer or a measure a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 5] = [
-    Shown::LiveLevelMeters,
-    Shown::View(View::Synth),
+/// its line: the controls that need a file or a device a page does not give this build, and
+/// the stops only a pointer can drag.
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 4] = [
+    Shown::Microphone,
     Shown::RelinkMidi,
     Shown::MovingWindows,
     Shown::ResizingPanels,
@@ -186,12 +184,6 @@ impl Platform {
     /// a file on its disk; in the browser a loaded file lasts only for the visit.
     pub fn remembers_sounds(self) -> bool {
         self == Self::Desktop
-    }
-
-    /// Whether a section can be resampled into a patch: it becomes samples in the patch, and
-    /// where renders run elsewhere the rendered sound never reaches the application.
-    pub fn resamples(self) -> bool {
-        !self.renders_elsewhere()
     }
 
     /// Whether a render runs elsewhere than on a thread of the application's own, from a request

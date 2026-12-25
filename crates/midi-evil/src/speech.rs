@@ -15,6 +15,7 @@ use crate::platform::{Platform, Shown};
 use crate::workspace::View;
 
 mod controls;
+pub mod drafts;
 pub(crate) mod files;
 pub(crate) mod keyboard;
 pub(crate) mod live;
@@ -22,6 +23,7 @@ pub(crate) mod mixer;
 pub(crate) mod pads;
 pub(crate) mod recovery;
 pub(crate) mod sounds;
+pub(crate) mod synth;
 pub use controls::*;
 
 const PITCH_CLASS_NAMES: [&str; 12] = [
@@ -443,6 +445,21 @@ pub enum Unavailable {
     AllInsertSlotsInUse,
     AlreadyTheFirstInsert,
     AlreadyTheLastInsert,
+    ComparingPatches,
+    AnotherOscillatorSamples,
+    OnlyOneOscillator,
+    RingNeedsTwoOscillators,
+    AllOscillatorsInUse,
+    AllPartialsInUse,
+    AllLfosInUse,
+    AllRoutesInUse,
+    NoLfo,
+    NoOtherLfo,
+    FollowsTheBeat,
+    OnlyOneZone,
+    EveryZoneIsOneKey,
+    NoResetToUndo,
+    WhileTheMicrophoneRecords,
 }
 
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
@@ -459,6 +476,23 @@ pub fn unavailable_reason(reason: Unavailable) -> &'static str {
         Unavailable::AllInsertSlotsInUse => "All four insert slots are in use.",
         Unavailable::AlreadyTheFirstInsert => "Already the first insert.",
         Unavailable::AlreadyTheLastInsert => "Already the last insert.",
+        Unavailable::ComparingPatches => "Stop comparing to edit.",
+        Unavailable::AnotherOscillatorSamples => {
+            "Another oscillator uses samples. Change its waveform first."
+        }
+        Unavailable::OnlyOneOscillator => "A patch needs one oscillator.",
+        Unavailable::RingNeedsTwoOscillators => "Ring mode needs oscillators A and B.",
+        Unavailable::AllOscillatorsInUse => "All eight oscillators are in use.",
+        Unavailable::AllPartialsInUse => "All 16 partials are in use.",
+        Unavailable::AllLfosInUse => "All eight LFOs are in use.",
+        Unavailable::AllRoutesInUse => "All 12 routes are in use.",
+        Unavailable::NoLfo => "Add an LFO first.",
+        Unavailable::NoOtherLfo => "Add another LFO first.",
+        Unavailable::FollowsTheBeat => "Not while it follows the beat.",
+        Unavailable::OnlyOneZone => "A sample needs one zone.",
+        Unavailable::EveryZoneIsOneKey => "Every zone is one key wide.",
+        Unavailable::NoResetToUndo => "No reset to undo.",
+        Unavailable::WhileTheMicrophoneRecords => "Stop the microphone recording first.",
     }
 }
 
@@ -494,11 +528,6 @@ pub const TAKE_STOPPED_BEFORE_IT_BEGAN: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub const DESKTOP_PLAYS_ONLY_SAMPLES: &str =
     "the desktop plays only the samples it rendered itself";
-
-/// Said when Resample is asked for where the song renders elsewhere: a resampled section becomes
-/// samples in the patch, and there the rendered sound never reaches the application.
-pub const RESAMPLING_NOT_IN_THE_BROWSER: &str =
-    "Resampling a section is not available in the browser yet.";
 
 /// Why a render that ran elsewhere ended without a sound.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -641,9 +670,6 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
         Shown::Automation => "The Notes view's automation lanes",
-        Shown::LiveLevelMeters => {
-            "Level meters that move while the song plays; the Mixer reads the last render's levels"
-        }
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",
@@ -654,6 +680,7 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",
         Shown::ResizingPanels => "Resizing the side panel or the Automation panel",
+        Shown::Microphone => "Recording the microphone into a synth patch",
     }
 }
 

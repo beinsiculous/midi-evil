@@ -30,7 +30,8 @@ const READY_MILLISECONDS = 8000;
 const GIVEN_UP_MILLISECONDS = 14000;
 // The limits, as crates/midi-evil/src/files_elsewhere.rs holds them, and how long the project
 // limit there lets a frame be held.
-const LIVE_PATCH_LIMIT_BYTES = 8 * 1048576;
+const LIVE_PATCH_LIMIT_BYTES = 32 * 1048576;
+const LIVE_NUMBERS_LIMIT_BYTES = 8 * 1048576;
 const PARSE_BOUND_MILLISECONDS = 500;
 
 // The sentences crates/midi-evil/src/speech/keyboard.rs says.
@@ -139,7 +140,7 @@ function strengthAt(samples, sampleRate, pitch) {
 // What is heard from now for half a second and a little: the loudest sample, the strongest
 // quarter of a semitone, how strong each pitch asked for is beside it, and how bright the sound
 // is — its steps from one sample to the next beside its samples.
-async function listen(probe, pitches = []) {
+export async function listen(probe, pitches = []) {
   const since = await pageNow(probe);
   await wait(800);
   const recording = await onThePage(probe, (from) => window.midiEvilAudio.recording(from), since);
@@ -907,8 +908,8 @@ export const KEYBOARD_ROWS = {
     fixture: "keyboard",
     async run(probe) {
       await intoTheKeyboard(probe);
-      const text = samplePatch("Long name", { sampleName: "N".repeat(LIVE_PATCH_LIMIT_BYTES - 200000) });
-      probe.check(text.length <= LIVE_PATCH_LIMIT_BYTES, `the patch is ${text.length} bytes, over what the view reads`);
+      const text = samplePatch("Long name", { sampleName: "N".repeat(LIVE_NUMBERS_LIMIT_BYTES - 200000) });
+      probe.check(text.length <= LIVE_NUMBERS_LIMIT_BYTES, `the patch is ${text.length} bytes, over what the view reads`);
       const loaded = await loadThePatch(probe, "long-name.json", text);
       await untilSaid(probe, NO_ROOM, "a loaded patch with no room for its notes", 10000, loaded);
       await expectASilent(probe, "A on a patch with no room for its notes");
@@ -924,7 +925,7 @@ export const KEYBOARD_ROWS = {
     async run(probe) {
       await intoTheKeyboard(probe);
       const text = patchOfManySamples();
-      probe.check(text.length <= LIVE_PATCH_LIMIT_BYTES, `the patch is ${text.length} bytes, over what the view reads`);
+      probe.check(text.length <= LIVE_NUMBERS_LIMIT_BYTES, `the patch is ${text.length} bytes, over what the view reads`);
       const since = await pageNow(probe);
       await loadThePatch(probe, "many-samples.json", text);
       await untilStanding(probe, "ready", 20000);
@@ -936,17 +937,22 @@ export const KEYBOARD_ROWS = {
   },
 
   "keyboard-loaded-at-the-limit": {
-    title: "a loaded patch as large as the view reads, all of it samples, is heard, and no frame of the page is held longer than half a second",
+    title: "a loaded patch as large as the view reads, all of it samples, written as numbers and then as text, is heard, and no frame of the page is held longer than half a second",
     fixture: "keyboard",
     async run(probe) {
       await intoTheKeyboard(probe);
-      const since = await pageNow(probe);
-      await loadThePatch(probe, "at-the-limit.json", patchOfBytes(LIVE_PATCH_LIMIT_BYTES));
-      await untilStanding(probe, "ready", 20000);
-      const longest = await longestFrame(probe, since);
-      probe.log(`    the longest frame was ${Math.round(longest)} ms`);
-      probe.check(longest <= PARSE_BOUND_MILLISECONDS, `a frame took ${Math.round(longest)} ms, over ${PARSE_BOUND_MILLISECONDS}`);
-      await expectAHeardAt(probe, LEAD_A + 7, "A on the patch at the limit");
+      for (const [name, text] of [
+        ["numbers-at-the-limit.json", patchOfBytes(LIVE_NUMBERS_LIMIT_BYTES)],
+        ["at-the-limit.json", patchOfText(LIVE_PATCH_LIMIT_BYTES)],
+      ]) {
+        const since = await pageNow(probe);
+        await loadThePatch(probe, name, text);
+        await untilStanding(probe, "ready", 20000);
+        const longest = await longestFrame(probe, since);
+        probe.log(`    ${name}: the longest frame was ${Math.round(longest)} ms`);
+        probe.check(longest <= PARSE_BOUND_MILLISECONDS, `${name}: a frame took ${Math.round(longest)} ms, over ${PARSE_BOUND_MILLISECONDS}`);
+        await expectAHeardAt(probe, LEAD_A + 7, `A on ${name}`);
+      }
     },
   },
 };
@@ -987,5 +993,16 @@ function patchOfBytes(bytes) {
     seconds -= 0.05;
     text = samplePatch("At the limit", { seconds, shortest: true });
   }
+  return `${text.slice(0, -1)}${" ".repeat(bytes - text.length)}}`;
+}
+
+// A stereo patch as the workstation writes it, its samples as text, of `bytes` and no more.
+function patchOfText(bytes) {
+  const { oscillators, ...patch } = JSON.parse(samplePatch("At the limit"));
+  const [period] = [oscillators[0].sample.samples];
+  const frames = Math.floor(((bytes - 2000) / 2) * (3 / 4) / 4 / period.length) * period.length;
+  const channel = (level) => Buffer.from(Float32Array.from({ length: frames }, (_, frame) => level * period[frame % period.length]).buffer).toString("base64");
+  oscillators[0].sample = { ...oscillators[0].sample, samples: 0, right_samples: 1, sample_rate: 192000, root_frequency_hz: 1760 };
+  const text = JSON.stringify({ ...patch, oscillators, audio: [channel(1), channel(0.5)] });
   return `${text.slice(0, -1)}${" ".repeat(bytes - text.length)}}`;
 }

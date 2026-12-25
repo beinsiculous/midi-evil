@@ -47,6 +47,9 @@ impl ShowList for egui::ComboBox<'_> {
         )]
         let mut shown = self.show_ui(ui, items);
         shown.response = shown.response.named(name);
+        if let Some(reason) = super::why_unavailable(ui.ctx()) {
+            super::describe(ui.ctx(), shown.response.id, reason);
+        }
         name_menu(ui.ctx(), &shown.response, list_name);
         // egui gives the list's contents back only when the list was open as it was drawn.
         let was_open = shown.inner.is_some();
@@ -80,6 +83,15 @@ impl ListItems for Ui {
         value: Value,
         text: impl IntoAtoms<'a>,
     ) -> Response {
+        // An unavailable list can still be opened and read; its items choose nothing.
+        if let Some(reason) = super::why_unavailable(self.ctx()) {
+            let item = self.list_label(*current == value, text);
+            super::describe(self.ctx(), item.id, reason);
+            if item.clicked() && *current != value {
+                super::refuse(self.ctx(), reason);
+            }
+            return item;
+        }
         #[expect(clippy::disallowed_methods, reason = "the list's own item")]
         let item = self.selectable_value(current, value, text);
         close_when_chosen(self, &item);
