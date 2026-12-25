@@ -22,5 +22,6 @@ default = ["entry"]
 entry = []
 
 [dependencies]
+evil-beats = { path = "../evil-beats" }
 evil-synth = { path = "../evil-synth" }
 serde_json = "1"

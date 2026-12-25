@@ -544,7 +544,7 @@ fn the_drum_banks_dialogs_ask_what_they_asked_and_a_dirty_bank_asks_first() {
     );
     assert!(evil_beats::DrumKit::read(&bank).is_ok());
 
-    harness.click("EDIT PAD");
+    harness.click("Edit pad page");
     harness.run(vec![]);
     harness.dialogs.answer(Answer::Paths(vec![pulse]));
     harness.click("Load WAV/AIFF");
@@ -566,8 +566,7 @@ fn the_drum_banks_dialogs_ask_what_they_asked_and_a_dirty_bank_asks_first() {
     );
     assert!(pad.exists());
 
-    // The toolbar's transport button is above the page's tab and carries the same name.
-    harness.click_in_reading_order("PLAY", 1);
+    harness.click("Play page");
     harness.run(vec![]);
     harness.dialogs.answer(Answer::No);
     harness.click("New bank");

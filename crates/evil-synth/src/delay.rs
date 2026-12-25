@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::buffer::lengthen;
+use crate::quiet::settled;
 use crate::{Error, Patch, RenderCancellation, SynthTempoChange};
 
 const DELAY_TAIL_TAPS: usize = 16;
@@ -51,7 +52,7 @@ pub(crate) fn stereo_delay_input(
     delayed: [f32; 2],
     feedback: f32,
 ) -> [f32; 2] {
-    match mode {
+    let input = match mode {
         DelayMode::Mono => [
             dry[0] + delayed[0] * feedback,
             dry[1] + delayed[1] * feedback,
@@ -64,7 +65,8 @@ pub(crate) fn stereo_delay_input(
             delayed[1] * feedback,
             (dry[0] + dry[1]) * 0.5 + delayed[0] * feedback,
         ],
-    }
+    };
+    input.map(settled)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -235,7 +237,7 @@ fn apply_mono_delay_with_cancellation(
         let read = (position + delay_line.len() - delay_frames) % delay_line.len();
         let dry = *sample;
         let delayed = delay_line[read];
-        delay_line[position] = dry + delayed * delay.feedback;
+        delay_line[position] = settled(dry + delayed * delay.feedback);
         *sample = dry + delayed * delay.mix;
         position = (position + 1) % delay_line.len();
     }
@@ -548,5 +550,35 @@ mod tests {
         assert_eq!(right[80], 0.125);
         assert_eq!(left[100], 0.125);
         assert_eq!(right[100], 0.0);
+    }
+
+    #[test]
+    fn an_echo_ends_in_silence_and_not_in_numbers_too_small_to_be_quick() {
+        for mode in [DelayMode::Mono, DelayMode::StereoCross, DelayMode::PingPong] {
+            let mut kept = [0.5; 2];
+            for _ in 0..4_000 {
+                kept = stereo_delay_input(mode, [0.0; 2], kept, 0.95);
+            }
+            assert_eq!(kept, [0.0; 2], "{mode:?}");
+        }
+        // One echo a frame, so that the tail holds as many as it takes.
+        let echo = Delay {
+            time_seconds: 0.000_125,
+            feedback: 0.95,
+            mix: 1.0,
+            tail_seconds: 0.5,
+            ..Delay::default()
+        };
+        let mut samples = vec![0.5];
+        apply_mono_delay_with_cancellation(
+            &mut samples,
+            8_000,
+            &echo,
+            &[],
+            &RenderCancellation::default(),
+        )
+        .unwrap();
+        assert!(samples[10] > 0.1);
+        assert_eq!(samples.last(), Some(&0.0));
     }
 }

@@ -3,10 +3,14 @@
 //! the sound plays; a patch is its own fields as text, and its sampled audio crosses beside it as
 //! arrays the browser hands over without a copy.
 
+use evil_beats::PadInput;
 use evil_synth::{
     Bitcrush, Chorus, Compressor, Delay, DelayMode, Equalizer, Filter, FilterMode, Flanger,
     INSERT_LIMIT, InsertEffect, LiveControls, PERFORMANCE_SOURCE_COUNT, Patch, Reverb, Waveshaper,
 };
+
+mod pads;
+pub use pads::{Kit, Pad, Repeat, RepeatsOfABlock, read_repeats};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -46,6 +50,14 @@ pub enum Message {
     PerformanceValues([f32; PERFORMANCE_SOURCE_COUNT]),
     Controls(Box<LiveControls>),
     Sound(Box<Sound>),
+    Kit(Box<Kit>),
+    /// What plays the pads from here on, in the take of the page's numbered so.
+    PadInput {
+        input: PadInput,
+        take: u32,
+    },
+    /// Ends every pad and lets go of what is held; the keyboard's notes go on.
+    SilencePads,
 }
 
 /// The bytes are not a message this release writes.
@@ -58,10 +70,10 @@ mod tag {
     pub const PERFORMANCE_VALUES: u8 = 3;
     pub const CONTROLS: u8 = 4;
     pub const SOUND: u8 = 5;
+    pub const KIT: u8 = 6;
+    pub const PAD_INPUT: u8 = 7;
+    pub const SILENCE_PADS: u8 = 8;
 }
-
-/// No message but a sound is as long as this.
-pub const LONGEST_OF_FIXED_LENGTH: usize = 512;
 
 /// The room of one insert, whichever it is: the largest's, a delay's.
 const INSERT_BYTES: usize = 32;
@@ -180,8 +192,27 @@ pub fn encode(message: &Message) -> Vec<u8> {
             write_controls(&mut form, controls);
         }
         Message::Sound(sound) => write_sound(&mut form, sound),
+        Message::Kit(kit) => {
+            form.u8(tag::KIT);
+            pads::write_kit(&mut form, kit);
+        }
+        Message::PadInput { input, take } => {
+            form.u8(tag::PAD_INPUT);
+            pads::write_input(&mut form, *input, *take);
+        }
+        Message::SilencePads => form.u8(tag::SILENCE_PADS),
     }
     form.0
+}
+
+/// Whether these bytes, not yet read, are a sound's, which takes room of its own to take up.
+pub fn is_a_sound(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&tag::SOUND)
+}
+
+/// The same of a kit's.
+pub fn is_a_kit(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&tag::KIT)
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Message, NotAMessage> {
@@ -201,6 +232,12 @@ pub fn decode(bytes: &[u8]) -> Result<Message, NotAMessage> {
         tag::PERFORMANCE_VALUES => Message::PerformanceValues(reading.f32s()?),
         tag::CONTROLS => Message::Controls(Box::new(read_controls(&mut reading)?)),
         tag::SOUND => Message::Sound(Box::new(read_sound(&mut reading)?)),
+        tag::KIT => Message::Kit(Box::new(pads::read_kit(&mut reading)?)),
+        tag::PAD_INPUT => {
+            let (input, take) = pads::read_input(&mut reading)?;
+            Message::PadInput { input, take }
+        }
+        tag::SILENCE_PADS => Message::SilencePads,
         _ => return Err(NotAMessage),
     };
     if reading.0.is_empty() {
@@ -350,11 +387,7 @@ fn write_filter(form: &mut Form, filter: &Filter) {
         key_tracking,
         key_tracking_ratio,
     } = filter;
-    form.u8(match mode {
-        FilterMode::LowPass => 0,
-        FilterMode::HighPass => 1,
-        FilterMode::BandPass => 2,
-    });
+    write_filter_mode(form, *mode);
     form.f32s([
         *cutoff_hz,
         *envelope_amount,
@@ -365,13 +398,25 @@ fn write_filter(form: &mut Form, filter: &Filter) {
     form.flag(*key_tracking);
 }
 
+fn write_filter_mode(form: &mut Form, mode: FilterMode) {
+    form.u8(match mode {
+        FilterMode::LowPass => 0,
+        FilterMode::HighPass => 1,
+        FilterMode::BandPass => 2,
+    });
+}
+
+fn read_filter_mode(reading: &mut Reading<'_>) -> Result<FilterMode, NotAMessage> {
+    match reading.u8()? {
+        0 => Ok(FilterMode::LowPass),
+        1 => Ok(FilterMode::HighPass),
+        2 => Ok(FilterMode::BandPass),
+        _ => Err(NotAMessage),
+    }
+}
+
 fn read_filter(reading: &mut Reading<'_>) -> Result<Filter, NotAMessage> {
-    let mode = match reading.u8()? {
-        0 => FilterMode::LowPass,
-        1 => FilterMode::HighPass,
-        2 => FilterMode::BandPass,
-        _ => return Err(NotAMessage),
-    };
+    let mode = read_filter_mode(reading)?;
     let [cutoff_hz, envelope_amount, resonance, key_tracking_ratio] = reading.f32s()?;
     Ok(Filter {
         mode,
@@ -728,7 +773,6 @@ mod tests {
             ..controls(Vec::new())
         };
         let room = round_trip(&Message::Controls(Box::new(bare)));
-        assert!(room <= LONGEST_OF_FIXED_LENGTH, "{room}");
         for inserts in every_insert().chunks(INSERT_LIMIT) {
             let message = Message::Controls(Box::new(controls(inserts.to_vec())));
             assert_eq!(round_trip(&message), room);

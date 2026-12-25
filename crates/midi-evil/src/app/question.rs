@@ -30,6 +30,12 @@ pub(super) enum Asking {
     WasTheDownloadKept,
     /// Before a recovered draft replaces unsaved work.
     DiscardForDraft,
+    /// Before a command loses an unsaved drum bank.
+    LoseTheBank,
+    /// After a file was read for a bank or a pad edited since.
+    ReplaceWhatChanged,
+    /// Before a bank is saved over the kit of other tracks.
+    ReplaceTheKitOfOthers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +237,9 @@ impl StudioApp {
             Asking::ReplaceChangedFile => self.replace_answered(reply),
             Asking::WasTheDownloadKept => self.kept_answered(reply),
             Asking::DiscardForDraft => self.draft_answered(reply),
+            Asking::LoseTheBank => self.bank_loss_answered(reply),
+            Asking::ReplaceWhatChanged => self.replace_what_changed_answered(reply),
+            Asking::ReplaceTheKitOfOthers => self.kit_of_others_answered(reply),
         }
     }
 
@@ -257,6 +266,7 @@ impl StudioApp {
         };
         let main_surface = match self.view() {
             View::Song => self.song.widget_id,
+            View::Pads => self.beats.widget_id,
             _ => self.roll.widget_id,
         };
         let target = before

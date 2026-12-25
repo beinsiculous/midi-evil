@@ -1,5 +1,6 @@
-//! What the page knows of its one instrument: which attempt to start it is under way, what sound
-//! it was last given and which the worklet has taken up, and what is still to be sent. It makes
+//! What the page knows of its one worklet: which attempt to start it is under way, what sound the
+//! keyboard and the pads were last given and which the worklet has taken up, and what is still to
+//! be sent. The keyboard's half is here, and the pads' in `pads`. It makes
 //! nothing and posts nothing itself, so that every order things can come in is tested natively;
 //! `evil-web` holds the browser's side.
 //!
@@ -19,10 +20,17 @@ use crate::rate::{turned_controls, turned_patch};
 use crate::samples;
 use crate::wire::{self, Message, Note, Sound, TakenUp};
 
+mod clock;
+mod pads;
+mod roll;
+pub use clock::Moment;
+use pads::Pads;
+pub use roll::Repeated;
+
 /// One message to post: its bytes and the samples that cross beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outgoing {
-    /// The number the worklet answers a sound with.
+    /// The number the worklet answers a sound or a kit with.
     pub number: Option<u32>,
     pub bytes: Vec<u8>,
     pub samples: Vec<SampleData>,
@@ -36,7 +44,7 @@ pub enum Refusal {
     Because(String),
 }
 
-/// How far the instrument has come.
+/// How far an instrument has come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing<Failure> {
     Loading,
@@ -118,12 +126,14 @@ pub struct Page<Failure> {
     /// The samples the worklet holds.
     samples: Vec<SampleData>,
     refused_edit: Option<Refusal>,
-    /// The attempt under way has yet to be answered for its first sound.
+    pads: Pads,
+    /// The attempt under way has yet to be answered for its first sound or kit.
     starting: bool,
 }
 
 impl<Failure> Page<Failure> {
-    pub fn new(sample_limit_bytes: usize) -> Self {
+    /// A page whose sounds may have this many bytes of samples, and whose kits that many.
+    pub fn new(sample_limit_bytes: usize, kit_limit_bytes: usize) -> Self {
         Self {
             sample_limit_bytes,
             sample_rate: 0,
@@ -134,6 +144,7 @@ impl<Failure> Page<Failure> {
             awaited: VecDeque::new(),
             samples: Vec::new(),
             refused_edit: None,
+            pads: Pads::new(kit_limit_bytes),
             starting: false,
         }
     }
@@ -155,8 +166,7 @@ impl<Failure: Clone> Page<Failure> {
         self.sample_rate = sample_rate;
         self.node = Node::Loading;
         self.starting = true;
-        self.awaited.clear();
-        self.samples.clear();
+        self.lose_the_worklet();
         if let Some(surface) = &mut self.surface {
             surface.taken = Taken::Waiting;
         }
@@ -190,9 +200,19 @@ impl<Failure: Clone> Page<Failure> {
         }
         self.attempt += 1;
         self.node = Node::Failed(failure);
+        self.lose_the_worklet();
+        true
+    }
+
+    /// Nothing sent is answered any more, and the next worklet holds no samples.
+    fn lose_the_worklet(&mut self) {
         self.awaited.clear();
         self.samples.clear();
-        true
+        self.pads.lose_the_worklet();
+    }
+
+    fn is_up(&self) -> bool {
+        matches!(self.node, Node::Up)
     }
 
     /// The worklet has its module and hears the page: it is sent the state as it is now.
@@ -201,20 +221,39 @@ impl<Failure: Clone> Page<Failure> {
             return Vec::new();
         }
         self.node = Node::Up;
-        let sound = self.send_the_sound();
+        let mut outgoing = Vec::from_iter(self.send_the_sound());
+        outgoing.extend(self.send_the_kit());
         // With nothing shown that plays, or a sound the page itself refuses, there is no answer
         // to wait for.
-        self.starting = sound.is_some();
-        sound.into_iter().collect()
+        self.starting = !outgoing.is_empty();
+        outgoing
     }
 
-    /// The worklet took up the sound numbered so, or refused it.
-    pub fn answered(&mut self, attempt: u64, number: u32, answer: Result<(), String>) {
-        if !self.is_current(attempt)
-            || self
-                .awaited
-                .front()
-                .is_none_or(|awaited| awaited.number != number)
+    /// The worklet took up the sound or the kit numbered so, or refused it; what waited for that
+    /// is sent.
+    pub fn answered(
+        &mut self,
+        attempt: u64,
+        number: u32,
+        answer: Result<(), String>,
+    ) -> Vec<Outgoing> {
+        if !self.is_current(attempt) {
+            return Vec::new();
+        }
+        if self.pads.awaits(number) {
+            self.starting = false;
+            self.pads.answered(answer);
+            return self.send_the_kit().into_iter().collect();
+        }
+        self.sound_answered(number, answer);
+        Vec::new()
+    }
+
+    fn sound_answered(&mut self, number: u32, answer: Result<(), String>) {
+        if self
+            .awaited
+            .front()
+            .is_none_or(|awaited| awaited.number != number)
         {
             return;
         }
@@ -265,13 +304,13 @@ impl<Failure: Clone> Page<Failure> {
             controls_refused: false,
             notes_at_once: None,
         });
-        if matches!(self.node, Node::Up) {
+        if self.is_up() {
             outgoing.extend(self.send_the_sound());
         }
         outgoing
     }
 
-    /// No surface that plays is shown: everything that sounds ends, and the node is kept.
+    /// No keyboard is shown: everything it sounds ends, and the node is kept.
     pub fn leave(&mut self) -> Vec<Outgoing> {
         self.surface = None;
         self.refused_edit = None;
@@ -281,10 +320,10 @@ impl<Failure: Clone> Page<Failure> {
         self.silence()
     }
 
-    /// Ends everything that sounds, the worklet's sustain with it: one that is on afterwards is
+    /// Ends everything the keyboard sounds, the worklet's sustain with it: one that is on afterwards is
     /// sent again.
     pub fn silence(&mut self) -> Vec<Outgoing> {
-        if !matches!(self.node, Node::Up) {
+        if !self.is_up() {
             return Vec::new();
         }
         if let Some(surface) = &mut self.surface {
@@ -315,7 +354,7 @@ impl<Failure: Clone> Page<Failure> {
         if let Some(patch) = edited {
             surface.patch.clone_from(patch);
         }
-        if !matches!(self.node, Node::Up) {
+        if !self.is_up() {
             return Vec::new();
         }
         let mut outgoing = Vec::new();
@@ -473,10 +512,14 @@ impl<Failure: Clone> Page<Failure> {
     }
 
     pub fn standing(&self) -> Standing<Failure> {
+        self.standing_of(self.surface.as_ref().map(|surface| &surface.taken))
+    }
+
+    fn standing_of(&self, taken: Option<&Taken>) -> Standing<Failure> {
         match &self.node {
             Node::Failed(failure) => Standing::Failed(failure.clone()),
             Node::NoneYet | Node::Loading => Standing::Loading,
-            Node::Up => match self.surface.as_ref().map(|surface| &surface.taken) {
+            Node::Up => match taken {
                 None | Some(Taken::Waiting) => Standing::Loading,
                 Some(Taken::Playing) => Standing::Ready,
                 Some(Taken::Refused(refusal)) => Standing::Refused(refusal.clone()),
@@ -505,5 +548,7 @@ impl<Failure: Clone> Page<Failure> {
     }
 }
 
+#[cfg(test)]
+mod pads_tests;
 #[cfg(test)]
 mod tests;

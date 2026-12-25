@@ -141,14 +141,8 @@ impl StudioApp {
         if let Some(reason) = refusal {
             self.report(reason);
         }
-        if let Some(sound) = selected
-            && self.assign_sound(sound)
-        {
-            let assigned = self.status.clone();
-            match self.describe_selected_sound() {
-                Some(place) => self.report(format!("{assigned}; {place}.")),
-                None => self.report(assigned),
-            }
+        if let Some(sound) = selected {
+            self.assign_the_sound_chosen(sound);
         }
     }
 }

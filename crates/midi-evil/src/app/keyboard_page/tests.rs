@@ -69,6 +69,13 @@ impl LiveOutput for ScriptedLive {
             None => Ok(Box::new(self.clone())),
         }
     }
+
+    fn start_pads(
+        &mut self,
+        _kit: &evil_beats::DrumKit,
+    ) -> Result<Box<dyn crate::live_output::LivePads>, String> {
+        Err("this script plays no pads".to_owned())
+    }
 }
 
 impl LiveInstrument for ScriptedLive {
@@ -795,22 +802,6 @@ fn a_bend_silenced_under_the_pointer_stays_at_the_center_until_it_lets_go() {
     }
 }
 
-/// A take of the shown track that began `ago`.
-fn begin_a_take(harness: &mut Harness, ago: Duration) -> Instant {
-    let started_at = Instant::now() - ago;
-    harness.app.recorder = Some(crate::recording::Recorder::new(
-        crate::recording::RecordingTarget::Track(0),
-        0,
-        96_000,
-        None,
-    ));
-    harness.app.recording_snapshot = Some(harness.app.editor_snapshot());
-    harness.app.transport.start_tick = 0;
-    harness.app.transport.end_tick = 96_000;
-    harness.app.recording_started_at = Some(started_at);
-    started_at
-}
-
 #[test]
 fn a_take_of_overlapping_letters_and_midi_holds_what_sounded_when_it_did() {
     let (mut harness, live, midi) = with_a_device();
@@ -1520,4 +1511,100 @@ fn an_octave_is_said_on_the_status_line_and_to_the_screen_reader() {
     assert_eq!(said_after(&mut harness, vec![plain(Key::X)]), ["C4 to B6."]);
     assert_eq!(harness.app.status, "C4 to B6.");
     assert_eq!(said_by(&mut harness, "Octave down"), ["C3 to B5."]);
+}
+
+#[test]
+fn what_is_typed_into_a_field_plays_nothing_in_the_frame_that_ends_the_typing_nor_after() {
+    for (view, field) in [
+        (View::Keyboard, "Velocity, value"),
+        (View::Keyboard, "Track name"),
+        (View::Synth, "Velocity, value"),
+        (View::Synth, "Project name"),
+    ] {
+        for ending in [Key::Enter, Key::Escape] {
+            let (mut harness, live) = shown_in(view);
+            let base = harness.app.keyboard.base();
+            focus(&mut harness, field);
+            assert!(harness.context.text_edit_focused(), "{field}");
+            live.take_notes();
+            harness.run_holding(vec![
+                plain(Key::S),
+                egui::Event::Text("s".into()),
+                plain(Key::X),
+                egui::Event::Text("x".into()),
+                plain(ending),
+            ]);
+            assert!(!harness.context.text_edit_focused(), "{ending:?} ends it");
+            let case = format!("{field} in {view:?}, ended by {ending:?}");
+            assert_eq!(live.take_notes(), [], "{case}");
+            assert_eq!(harness.app.keyboard.base(), base, "{case}");
+            harness.run_holding(vec![]);
+            assert_eq!(live.take_notes(), [], "{case}, a frame later");
+            harness.run(vec![release(Key::S), release(Key::X), release(ending)]);
+            harness.run_holding(vec![plain(Key::S)]);
+            assert_eq!(
+                live.take_notes(),
+                [NoteEvent::On(base + 2, 100)],
+                "{case}, then a letter"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_is_typed_in_the_frame_a_field_takes_the_focus_plays_nothing() {
+    let (mut harness, live) = shown_in(View::Keyboard);
+    let node = harness.node("Velocity, value").0;
+    live.take_notes();
+    harness.run_holding(vec![
+        egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: Action::Focus,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: node,
+            data: None,
+        }),
+        plain(Key::S),
+    ]);
+    assert!(harness.context.text_edit_focused());
+    assert_eq!(live.take_notes(), []);
+}
+
+#[test]
+fn a_letter_struck_anew_within_a_frame_is_whose_the_keys_are_then() {
+    let struck_anew = || vec![release(Key::A), plain(Key::A)];
+
+    let (mut harness, live) = shown_in(View::Keyboard);
+    let base = harness.app.keyboard.base();
+    focus(&mut harness, "Track name");
+    harness.run_holding(vec![plain(Key::A)]);
+    focus(&mut harness, "Sustain");
+    harness.run_holding(vec![]);
+    assert_eq!(live.take_notes(), [], "typed, and held since");
+    harness.run_holding(struck_anew());
+    assert_eq!(live.take_notes(), [NoteEvent::On(base, 100)]);
+
+    let (mut harness, live) = shown_in(View::Keyboard);
+    harness.run_holding(vec![plain(Key::A)]);
+    focus(&mut harness, "Track name");
+    harness.run_holding(struck_anew());
+    live.take_notes();
+    focus(&mut harness, "Sustain");
+    harness.run_holding(vec![]);
+    assert_eq!(live.take_notes(), [], "played, and then typed");
+}
+
+#[test]
+fn a_letter_held_past_a_field_sounds_again_once_the_field_is_left() {
+    let (mut harness, live) = shown_in(View::Keyboard);
+    let base = harness.app.keyboard.base();
+    live.take_notes();
+    harness.run_holding(vec![plain(Key::A)]);
+    assert_eq!(live.take_notes(), [NoteEvent::On(base, 100)]);
+    focus(&mut harness, "Track name");
+    assert!(harness.context.text_edit_focused());
+    harness.run_holding(vec![]);
+    assert_eq!(live.take_notes(), [NoteEvent::Off(base)]);
+    focus(&mut harness, "Sustain");
+    harness.run_holding(vec![]);
+    assert_eq!(live.take_notes(), [NoteEvent::On(base, 100)]);
 }

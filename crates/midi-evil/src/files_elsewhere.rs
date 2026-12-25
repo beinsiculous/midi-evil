@@ -17,7 +17,7 @@
 
 use evil_render::SourceKind;
 
-pub use crate::file_names::{PROJECT_KINDS, project_file_name};
+pub use crate::file_names::{PROJECT_KINDS, pad_file_name, project_file_name};
 use crate::instruments::SoundKind;
 use crate::render_elsewhere::LocalTime;
 
@@ -67,6 +67,27 @@ pub const LOADED_LIMIT_BYTES: u64 = 64 * 1_048_576;
 /// sample counted once: twice that, one sound sounding and another being taken up beside it, fits
 /// in what the worklet that plays it may take.
 pub const LIVE_SAMPLE_LIMIT_BYTES: usize = 96 * 1_048_576;
+/// The most bytes of samples a drum bank may have to be played from its pads in a browser: half a
+/// minute of one stereo pad at 48,000, which a page still opens without standing still.
+pub const LIVE_BANK_SAMPLE_LIMIT_BYTES: usize = BANK_SAMPLE_LIMIT * size_of::<f32>();
+
+/// The most samples a drum bank opened in the browser may hold in all, both channels counted: one
+/// stereo pad of thirty seconds at 48,000. They are counted as the bank's text is parsed, which
+/// stops at the limit. Measured to the longest frame of the first open, from the file's bytes to a
+/// bank drawn and sent to be played, of a bank at this limit and at `BANK_LIMIT_BYTES`: 223 ms in
+/// Chromium and 164 in an installed Firefox at the median, and 388 and 436 at the worst, on the
+/// slow cores of a busy machine. The bound of half a second was judged in those two, since the
+/// tests' Firefox never optimizes, and took 687.
+pub const BANK_SAMPLE_LIMIT: usize = 2_880_000;
+
+/// The most bytes of a drum bank the browser opens to edit it, refused by its picked size before
+/// it is read. A sample is written in 17 characters at the most, so a bank within
+/// `BANK_SAMPLE_LIMIT` can be saved within this and opened again. It bounds as well what is read
+/// for one pad, whose samples are counted from the sound file's header before one is decoded.
+/// Measured in Chromium and an installed Firefox with that limit, over ten banks opened one after
+/// another: the application's memory settled at 162 MiB with banks of 64 MiB, and is less at
+/// this.
+pub const BANK_LIMIT_BYTES: u64 = 48 * 1_048_576;
 
 /// The most bytes of a loaded patch the browser reads to play it live, refused by its picked size
 /// before it is read, since its text is parsed within one frame, which may take half a second.
@@ -152,8 +173,10 @@ pub enum FileKind {
     Zip,
     /// A synth patch, loaded into the sound library.
     Patch,
-    /// A drum kit, loaded into the sound library.
+    /// A drum kit, loaded into the sound library, or a bank opened in the Pads view or saved.
     Kit,
+    /// A sound for one pad.
+    PadAudio,
 }
 
 /// The one extension each kind of sound is picked by, as the desktop's dialog filters it.
@@ -170,6 +193,7 @@ impl FileKind {
             Self::Zip => &["zip"],
             Self::Patch => &PATCH_EXTENSIONS,
             Self::Kit => &KIT_EXTENSIONS,
+            Self::PadAudio => &["wav", "aif", "aiff", "aifc"],
         }
     }
 
@@ -182,6 +206,7 @@ impl FileKind {
             Self::Zip => "Zip archive",
             Self::Patch => SoundKind::Synth.label(),
             Self::Kit => SoundKind::Kit.label(),
+            Self::PadAudio => "WAV / AIFF audio",
         }
     }
 
@@ -190,7 +215,7 @@ impl FileKind {
         match self {
             Self::Project | Self::Patch | Self::Kit => "application/json",
             Self::Midi => "audio/midi",
-            Self::Wav => "audio/wav",
+            Self::Wav | Self::PadAudio => "audio/wav",
             Self::Zip => "application/zip",
         }
     }
@@ -234,6 +259,10 @@ pub trait FilesElsewhere {
 
     /// Begins reading at most `at_most` bytes of `file`, from its start.
     fn read(&mut self, file: &HeldFile, at_most: u64) -> Box<dyn ReadHandle>;
+
+    /// Holds `bytes`, which the application made, as a pick holds the file it chose: to be written,
+    /// inspected, read and let go as one. A front end that only downloads holds it all the same.
+    fn hold(&mut self, name: &str, bytes: Vec<u8>) -> HeldFile;
 
     /// Lets go of a file the front end holds; asked of a file it no longer holds, does nothing.
     fn let_go(&mut self, file: HeldFile);
@@ -477,6 +506,14 @@ impl FilesElsewhere for () {
         ))))
     }
 
+    fn hold(&mut self, name: &str, bytes: Vec<u8>) -> HeldFile {
+        HeldFile {
+            number: 0,
+            name: name.to_owned(),
+            size: bytes.len() as u64,
+        }
+    }
+
     fn let_go(&mut self, _file: HeldFile) {}
 
     fn save(&mut self, _to: SaveTo, _name: &str, _kind: FileKind) -> Box<dyn SaveHandle> {
@@ -613,5 +650,9 @@ mod tests {
         assert!(FileKind::Kit.names("drums.evilkit"));
         assert!(!FileKind::Kit.names("drums.json"));
         assert_eq!(FileKind::of_sound(SoundKind::Kit), FileKind::Kit);
+        for name in ["hat.wav", "hat.AIF", "hat.aiff", "hat.aifc"] {
+            assert!(FileKind::PadAudio.names(name), "{name}");
+        }
+        assert!(!FileKind::PadAudio.names("hat.mp3"));
     }
 }

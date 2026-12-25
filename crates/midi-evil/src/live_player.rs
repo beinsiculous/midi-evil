@@ -3,10 +3,12 @@ use std::num::NonZero;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
+use evil_beats::DrumKit;
 use evil_synth::{LiveControls, LiveSynth, PERFORMANCE_SOURCE_COUNT, Patch};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
-use crate::live_output::{LiveInstrument, LiveOutput, LiveState};
+use crate::beats_player::BeatsPlayer;
+use crate::live_output::{LiveInstrument, LiveOutput, LivePads, LiveState};
 use crate::note_sources::NoteEvent;
 
 enum Command {
@@ -27,6 +29,10 @@ impl LiveOutput for DeviceLiveOutput {
         controls: &LiveControls,
     ) -> Result<Box<dyn LiveInstrument>, String> {
         Ok(Box::new(LivePlayer::new(patch.clone(), controls.clone())?))
+    }
+
+    fn start_pads(&mut self, kit: &DrumKit) -> Result<Box<dyn LivePads>, String> {
+        Ok(Box::new(BeatsPlayer::new(kit)?))
     }
 }
 

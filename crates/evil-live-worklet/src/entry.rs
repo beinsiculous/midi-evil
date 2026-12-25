@@ -54,7 +54,7 @@ pub extern "C" fn live_sample_room(samples: usize) -> *mut f32 {
     with(|instance| place(instance.engine.sample_room(samples)))
 }
 
-/// Takes the message written in: 0 when it was, and 1 when it was a sound that is refused, for
+/// Takes the message written in: 0 when it was, and 1 when it was a sound or a kit that is refused, for
 /// the reason `live_refusal` holds.
 // SAFETY: the only function of this name, as above.
 #[unsafe(no_mangle)]
@@ -84,6 +84,20 @@ pub extern "C" fn live_refusal_length() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn live_render() {
     with(|instance| instance.engine.render());
+}
+
+/// The pads' repeats in the block just rendered, for the script to post.
+// SAFETY: the only function of this name, as above.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_repeats() -> *const u8 {
+    with(|instance| instance.engine.repeats().as_ptr())
+}
+
+/// 0 for a block without any.
+// SAFETY: the only function of this name, as above.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_repeats_length() -> usize {
+    with(|instance| instance.engine.repeats().len())
 }
 
 // SAFETY: the only function of this name, as above.

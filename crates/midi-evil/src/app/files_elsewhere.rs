@@ -28,6 +28,7 @@ use super::files::{
 };
 use super::question::{Asking, Reply};
 use super::*;
+use crate::beats::BankState;
 use crate::files_elsewhere::{
     AbandonedWrite, FileKind, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES, IMPORT_TRACK_LIMIT,
     OPEN_LIMIT_BYTES, PickHandle, Picked, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle,
@@ -36,12 +37,15 @@ use crate::files_elsewhere::{
 use crate::platform::ZipLimits;
 use crate::speech::files::{self as said, Reading, SaveEnding};
 
+mod banks;
 mod loaded;
 mod loading;
 mod making;
 mod patch_reading;
 mod recovering;
 
+pub(super) use banks::LoadedKit;
+use banks::{BegunWith, ReadFor, ReadingForPads};
 use loaded::Matching;
 pub(super) use loaded::{LoadedFile, LoadedFiles, last_component};
 use loading::Loading;
@@ -150,6 +154,22 @@ pub enum Broken {
     WorkTermLeftOut,
     /// A zip's archive is counted without its entries' tails, though each entry is charged them.
     ArchiveCountedWithoutTails,
+    /// What was read for the Pads view takes its place without looking at the place again.
+    PutWithoutLookingAgain,
+    /// A file read for the Pads view is put in whatever bank is shown when it ends.
+    PutInWhateverBankIsShown,
+    /// A bank is saved over the kit of other tracks without asking.
+    KitReplacedForOthersUnasked,
+    /// A saved bank is linked to whatever drum track is selected when it ends.
+    BankLinkedToTheSelected,
+    /// An unsaved bank is replaced without asking.
+    BankReplacedWithoutAsking,
+    /// A bank is opened whatever its size and however many samples it holds.
+    BankLimitsSkipped,
+    /// The bank shown for a track whose kit is not loaded is the one shown before.
+    AnotherTracksBankShown,
+    /// A pad's sound is counted only once it is decoded, and not refused.
+    PadsSoundUncounted,
 }
 
 /// How long the machine has to give a picked file, to say what a kept place's file is now, to say
@@ -200,15 +220,17 @@ pub(super) struct FilesKeptElsewhere {
 enum Picking {
     One(Reading),
     Sounds(crate::instruments::SoundKind),
+    ForPads(ReadFor, BegunWith),
 }
 
 enum Operation {
     Open(Opening),
     Import(Opening),
     Save(Saving),
-    MakeFile(MakingFile),
+    MakeFile(Box<MakingFile>),
     Draft(Drafting),
     Load(Loading),
+    ForPads(ReadingForPads),
 }
 
 impl Operation {
@@ -221,6 +243,7 @@ impl Operation {
             Self::MakeFile(making) => making.refusal(),
             Self::Draft(drafting) => drafting.refusal(),
             Self::Load(_) => crate::speech::sounds::STILL_LOADING.to_owned(),
+            Self::ForPads(reading) => reading.refusal(),
         }
     }
 }
@@ -273,21 +296,23 @@ struct Allowance {
     discard: Discard,
 }
 
-/// Each kind of unsaved work, so that something newly unsaved can be told from what was. Sound
-/// drafts are a flag and not a fingerprint: they are made only on the views the browser leaves
-/// out, so none can be begun or changed while a file is read there.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Each kind of unsaved work, so that something newly unsaved can be told from what was. A synth
+/// draft is a flag and not a count: none is made where the Synth view is left out.
+#[derive(Clone, PartialEq, Eq)]
 struct UnsavedWork {
     edited: bool,
     recording: bool,
-    drafts: bool,
+    synths: bool,
+    /// Every unsaved drum bank, as often edited as it was.
+    banks: Vec<BankState>,
 }
 
 impl UnsavedWork {
-    fn includes(self, other: Self) -> bool {
+    fn includes(&self, other: &Self) -> bool {
         (self.edited || !other.edited)
             && (self.recording || !other.recording)
-            && (self.drafts || !other.drafts)
+            && (self.synths || !other.synths)
+            && other.banks.iter().all(|bank| self.banks.contains(bank))
     }
 }
 
@@ -379,6 +404,11 @@ impl FilesKeptElsewhere {
     /// Whether a save is in flight: from its command until it ends, its question included.
     pub(super) fn saving(&self) -> bool {
         matches!(self.operation, Some(Operation::Save(_)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn operation_ended(&self) -> bool {
+        self.operation.is_none()
     }
 
     /// Names the document as a file of it was called, as an Open does.
@@ -498,7 +528,8 @@ impl StudioApp {
         UnsavedWork {
             edited: self.dirty,
             recording: self.recorder.is_some(),
-            drafts: self.has_sound_drafts(),
+            synths: self.has_synth_drafts(),
+            banks: self.unsaved_banks(),
         }
     }
 
@@ -569,6 +600,7 @@ impl StudioApp {
         if self.question_is_open() {
             return;
         }
+        self.poll_reading_for_the_pads();
         self.poll_open();
         if self.question_is_open() {
             return;
@@ -609,6 +641,13 @@ impl StudioApp {
                 self.sounds_picked(kind, answer);
                 return;
             }
+            Picking::ForPads(read_for, begun) => match answer {
+                Picked::Picked(file) => {
+                    self.picked_for_the_pads(read_for, begun, file);
+                    return;
+                }
+                _ => read_for.reading(),
+            },
             Picking::One(reading) => reading,
         };
         match answer {
@@ -619,7 +658,8 @@ impl StudioApp {
                 }
             }
             Picked::Cancelled => self.report(match reading {
-                Reading::Open => NOTHING_OPENED,
+                Reading::Open | Reading::Bank => NOTHING_OPENED,
+                Reading::PadSound => crate::speech::pads::NOTHING_LOADED,
                 Reading::Import => NOTHING_IMPORTED,
                 Reading::Recording => crate::speech::recovery::NOTHING_CHOSEN,
             }),
@@ -695,12 +735,8 @@ impl StudioApp {
 
     fn begin_a_pick(&mut self, reading: Reading) {
         self.files.end_any_open();
-        let kind = match reading {
-            Reading::Open => FileKind::Project,
-            Reading::Import => FileKind::Midi,
-            Reading::Recording => FileKind::Wav,
-        };
-        self.files.pick = Some((Picking::One(reading), self.files.seam.pick(kind)));
+        let pick = self.files.seam.pick(kind_of(reading));
+        self.files.pick = Some((Picking::One(reading), pick));
     }
 
     /// A picked file for an Open or an Import, once no other operation is under way: an import's
@@ -829,7 +865,7 @@ impl StudioApp {
         let now = self.unsaved_work();
         let still_allowed = self.files_broken(Broken::AdoptsWithoutLookingAgain)
             || (self.recorder.is_none()
-                && allowed.unsaved.includes(now)
+                && allowed.unsaved.includes(&now)
                 && *allowed.project == self.project);
         if still_allowed {
             self.adopt_read(adoption, &name, allowed.discard);
@@ -1190,6 +1226,10 @@ impl StudioApp {
     }
 
     pub(super) fn kept_answered(&mut self, reply: Reply) {
+        if self.files.making() {
+            self.bank_kept_answered(reply);
+            return;
+        }
         let name = self.saving_name();
         match reply {
             Reply::Yes => self.complete_the_save(None, name),
@@ -1321,32 +1361,47 @@ impl StudioApp {
     }
 }
 
+/// What a chooser offers for each reading.
+fn kind_of(reading: Reading) -> FileKind {
+    match reading {
+        Reading::Open => FileKind::Project,
+        Reading::Import => FileKind::Midi,
+        Reading::Recording => FileKind::Wav,
+        Reading::Bank => FileKind::Kit,
+        Reading::PadSound => FileKind::PadAudio,
+    }
+}
+
 /// The most an Open or an Import reads, past which a file is refused, and the most of a recording
-/// the browser recovers from.
+/// the browser recovers from, and of a bank it edits and a sound it loads into a pad.
 fn limit_of(reading: Reading) -> u64 {
     match reading {
         Reading::Open => OPEN_LIMIT_BYTES,
         Reading::Import => IMPORT_LIMIT_BYTES,
         Reading::Recording => crate::files_elsewhere::RECOVER_LIMIT_BYTES,
+        Reading::Bank | Reading::PadSound => crate::files_elsewhere::BANK_LIMIT_BYTES,
     }
 }
 
-/// What a No to the discard question says. A recording asks none: a draft is adopted apart from
-/// its recording, and its No says what an Open's does.
+/// What a No to the discard question says. Only an Open and an Import ask it before they read: a
+/// draft is adopted apart from its recording, and a bank asks a question of its own.
 fn kept_nothing(reading: Reading) -> &'static str {
     match reading {
-        Reading::Open | Reading::Recording => KEPT_NOTHING_OPENED,
+        Reading::Open | Reading::Recording | Reading::Bank | Reading::PadSound => {
+            KEPT_NOTHING_OPENED
+        }
         Reading::Import => KEPT_NOTHING_IMPORTED,
     }
 }
 
-/// The operation an Open or an Import is. A recording is never read as a document's file:
-/// `decide_about` hands it to the recovery before anything is.
+/// The operation an Open or an Import is. Nothing else is read as a document's file.
 fn reading_operation(reading: Reading, opening: Opening) -> Operation {
     match reading {
         Reading::Open => Operation::Open(opening),
         Reading::Import => Operation::Import(opening),
-        Reading::Recording => unreachable!("a recording is judged before anything is read"),
+        Reading::Recording | Reading::Bank | Reading::PadSound => {
+            unreachable!("each is judged apart, as its pick answers")
+        }
     }
 }
 

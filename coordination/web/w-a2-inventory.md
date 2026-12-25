@@ -32,10 +32,11 @@ judged by Playwright's computation.
 The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
-Synth and Pads views come back each with a batch and a gate of its own (D12); the
+Synth view comes back with a batch and a gate of its own (D12); the
 Automation panel came back with A-2 and the gate's lanes group, the Mixer with the gate's
 mixer group, but for its live level meters, which the page's audio does not measure yet, and the
-Keyboard with the gate's keyboard group and a live sound of its own, an audio worklet. The stops only a pointer can drag are not brought
+Keyboard with the gate's keyboard group and a live sound of its own, an audio worklet, and the
+Pads with the gate's pads group, the same worklet and files of their own. The stops only a pointer can drag are not brought
 back to the browser: a window there does not move and the side panel does not resize.
 
 ## Toolbar, first row
@@ -72,7 +73,7 @@ back to the browser: a window there does not move and the side panel does not re
 | MIXER | H | S | every row of *web-app-mixer-rows.mjs* opens the view with it |
 | SYNTH | H | X (its own batch) | *absence-walk*, and its negative control reaches it with `?shows=desktop` |
 | KEYBOARD | H | S | every row of *web-app-keyboard-rows.mjs* opens the view with it |
-| PADS | H | X (its own batch) | *absence-walk* |
+| PADS | H | S | every row of *web-app-pads-rows.mjs* opens the view with it |
 | Export | S | X (W4, W5b) | *absence-walk* |
 | Redo | A | B | "Redid the edit." when available; "Redo, button, unavailable. Nothing to redo.", and Enter says it — *r22-unavailable-controls* |
 | Undo | A | B | "Undid the last edit." — *r22-unavailable-controls*, *delete-and-undo*; unavailable with "Nothing to undo." — *unavailable* |
@@ -124,7 +125,7 @@ back to the browser: a window there does not move and the side panel does not re
 | control | W-A1 | browser | evidence |
 |---|---|---|---|
 | Add a synth track (+) | A | B | *nine-steps* |
-| Add a Maxwell drum-kit track (+KIT) | A | X (with Pads) | *absence-walk*; a drum track is added from + Track › Drum track instead |
+| Add a Maxwell drum-kit track (+KIT) | A | B | the same command as + Track › Drum track, after which the Pads view is shown — *absence-walk* reaches it |
 | 01   Lead, … (the track rack) | S | S | selects the track; *regions* reaches it |
 | Track rack, vertical scroll bar | S | S | |
 | Track actions | S | S | its menu, named "Track actions menu" — *absence-walk* walks it |
@@ -133,7 +134,8 @@ back to the browser: a window there does not move and the side panel does not re
 | Track actions › Delete track | A | B | *track-list*, *r8-delete-the-last-track* |
 | Track name | A | B | "Track name, Cleanx" committed once — *track-panel*, *text-fields*; markup reaches the page as text — *markup-as-text* |
 | Browse sounds… | A | B | the same command as the sound bar's Sound button — *track-panel* |
-| Open Evil Synth / Open Pads | H | X (their own batches) | *absence-walk* |
+| Open Evil Synth | H | X (its own batch) | *absence-walk* |
+| Open Pads | H | S | the PADS button's command, on a drum track |
 | Samples, Modulation | H | X (with Synth) | *absence-walk* |
 | Mixer & FX | H | S | *absence-walk* reaches it; `the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all` |
 | Automation | H | B | "The Automation panel is shown, below the piano roll.", the focus staying on the button — every row of *web-app-lane-rows.mjs* and *r4-roll-beside-a-lane* press it |
@@ -187,6 +189,30 @@ browser — *keyboard-apostrophe-is-the-browsers*.
 | XY 1 and XY 2, an axis each, and their Center | B | the axis named by what it moves, "62 percent, plus 0.72 octaves" — *keyboard-pads-and-knob*, *keyboard-walk* |
 | Piano: … (the keys) | B | "Piano: C3 to B5. Holding C3, E3, G3. Sustain off.", read by Enter — *keyboard-letters-are-heard* |
 | Retry instrument | B | drawn when the sound did not start or a loaded file could not be read: "Keyboard sound is loading.", "Keyboard sound is ready." — *keyboard-worklet-refused*, *keyboard-script-refused*, *keyboard-no-answer* |
+
+## The Pads view
+
+Not in W-A1's list, which left the view out. The letters, the digits and Escape act wherever the
+focus is but in a text field, and are heard rather than said — *pads-letters*. No strike is said.
+
+| control | browser | evidence |
+|---|---|---|
+| Letter keys play pads | S | off, no letter plays — *pads-switch-off* |
+| Pad 1, Z, … (the pads) | B | one stop: the arrows, Home and End move the cursor and say the pad, striking nothing; at an edge "First pad of the row."; Enter plays it — *pads-cursor* |
+| Play page / Edit pad page / Output page | S | *pads-walk* walks each |
+| Silence all | B | "All pads silenced." — *pads-walk* reaches it |
+| Bank name | S | a letter in it is typed, and strikes nothing — *pads-letters*; focused after a No to a name in use — *pads-name-already-used* |
+| Open bank | B | "Opened mine.evilkit, 1 pad with a sound. Save bank links it to track 1."; refused with the figure over either limit — *pads-bank-too-large*; read too late — *pads-late-answer* |
+| Save bank, Control+S | B | "Saved mine.evilkit. Load it again with this project next time." — *pads-save-and-link*, *pads-save-then-another-track*; asks before it replaces other tracks' kit — *pads-name-already-used* |
+| New bank / Lab kit | B | "New bank, every pad empty.", "Lab kit, 16 pads with a sound."; over unsaved changes a question — *pads-new-bank-unsaved*, *pads-commands* |
+| Repeat held pads | S | *pads-roll-in-a-take*, *pads-two-takes*, *pads-save-during-a-roll*, *pads-crop-during-a-roll* |
+| Auto beat rate, Velocity, Bank gain | S | *pads-walk* |
+| Load WAV/AIFF | B | "Pad 1, tone, loaded, stereo, 5 seconds.", or why not — *pads-load-audio*; asks where the pad was edited meanwhile — *pads-edited-while-loading* |
+| Save WAV, Crop to trim, Normalize, Apply effect to sample, Clear pad | B | each says what it did, or why it could not, and keeps the focus — *pads-commands* |
+| Undo sample edit | B | "Undid the clearing of pad 1, …", "No sample edit to undo." — *pads-undo* |
+| A pad's name, trim, direction, loop, choke group, envelope, filter, gain, pan and sends; a bus's | S | *pads-walk*; heard at the next strike, no sample sent again — *pads-edit-is-heard*, *pads-drag-a-large-pad* |
+| Pad 1, mute | B | "Pad 1, …, muted." — *pads-edit-is-heard* |
+| Load files for this track / New bank | B | drawn where the visit has not loaded the track's kit: "drums.evilkit is not loaded. Load it to play and edit this track's pads." — *pads-kit-not-loaded* |
 
 ## The Song view
 

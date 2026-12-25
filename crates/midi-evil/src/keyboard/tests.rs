@@ -175,9 +175,10 @@ fn the_apostrophe_plays_on_the_desktop_and_is_the_browsers_own() {
 fn with_the_switch_off_no_letter_octave_key_or_escape_is_the_keyboards() {
     let mut alone = Alone::on(Platform::Desktop);
     alone.notes(vec![key(Key::A, true)]);
-    alone.act(speech::LETTER_KEYS_PLAY, accesskit::Action::Click);
+    let (pressed, _) = alone.act(speech::LETTER_KEYS_PLAY, accesskit::Action::Click);
+    let after = alone.notes(vec![]);
     assert_eq!(
-        alone.notes(vec![]),
+        [pressed, after].concat(),
         [NoteEvent::Off(48)],
         "a letter held as the switch goes off is let go"
     );

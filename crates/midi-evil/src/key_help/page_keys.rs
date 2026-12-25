@@ -5,7 +5,6 @@
 use eframe::egui;
 
 use super::{ChordModifier, Surface};
-use crate::keyboard;
 use crate::piano_roll::edits::RollCommand;
 use crate::platform::Platform;
 
@@ -119,11 +118,11 @@ impl KeyTable {
         Self { chords }
     }
 
-    /// The same with the letters a keyboard plays, for as long as one is shown and they are its.
-    pub fn with_the_letters(mut self, platform: Platform) -> Self {
+    /// The same with the letters and digits that play, for as long as a view whose they are is
+    /// shown.
+    pub fn with_playing_keys(mut self, keys: impl Iterator<Item = egui::Key>) -> Self {
         let plain = Held::of(ChordModifier::None);
-        self.chords
-            .extend(keyboard::playing_keys(platform).map(|key| (plain, key)));
+        self.chords.extend(keys.map(|key| (plain, key)));
         self
     }
 

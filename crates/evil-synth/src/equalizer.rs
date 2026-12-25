@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, quiet::settled};
 use evil_performance::EffectParameter;
 
 /// Fixed-band, three-band equalizer with low/high shelves and a mid bell.
@@ -108,11 +108,13 @@ impl EqualizerProcessor {
             for band in 0..3 {
                 let coefficients = self.coefficients[band];
                 let state = &mut self.states[channel][band];
-                let output = coefficients[0] * sample
-                    + coefficients[1] * state.x1
-                    + coefficients[2] * state.x2
-                    - coefficients[3] * state.y1
-                    - coefficients[4] * state.y2;
+                let output = settled(
+                    coefficients[0] * sample
+                        + coefficients[1] * state.x1
+                        + coefficients[2] * state.x2
+                        - coefficients[3] * state.y1
+                        - coefficients[4] * state.y2,
+                );
                 state.x2 = state.x1;
                 state.x1 = sample;
                 state.y2 = state.y1;
@@ -191,5 +193,27 @@ mod tests {
         boosted.process(&mut filtered);
         assert_ne!(filtered, stereo);
         assert!(filtered.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn an_equalizer_ends_in_silence_and_not_in_numbers_too_small_to_be_quick() {
+        let settings = Equalizer {
+            low_gain_db: 6.0,
+            mid_gain_db: -6.0,
+            high_gain_db: 6.0,
+            mix: 1.0,
+        };
+        let mut processor = EqualizerProcessor::new(&settings, 48_000);
+        for frame in 0..48_000 {
+            processor.process(&mut [if frame < 480 { 0.5 } else { 0.0 }; 2]);
+        }
+        assert!(
+            processor
+                .states
+                .iter()
+                .flatten()
+                .flat_map(|state| [state.x1, state.x2, state.y1, state.y2])
+                .all(|value| value == 0.0)
+        );
     }
 }

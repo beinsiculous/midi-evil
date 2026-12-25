@@ -23,6 +23,7 @@ mod patch;
 pub mod performance;
 mod polyphony;
 mod presets;
+mod quiet;
 mod render;
 mod reverb;
 mod sample;
@@ -85,12 +86,15 @@ pub use render::{
     render_notes_with_tempo,
 };
 pub use reverb::Reverb;
-pub use sample::{DistinctSamples, SampleData, SampleDirection, SampleOscillator, SampleZone};
+pub use sample::{
+    DistinctSamples, SampleData, SampleDirection, SampleOscillator, SampleZone,
+    reading_every_sample_within,
+};
 pub use sync::OscillatorSync;
 use thiserror::Error;
 pub use unison::Unison;
 pub use voice::VoiceMode;
-pub use wav::{DecodedAudio, decode_wav};
+pub use wav::{DecodedAudio, WavInPieces, decode_wav};
 #[cfg(not(target_arch = "wasm32"))]
 pub use wav::{read_mono_wav, read_wav};
 
@@ -112,6 +116,16 @@ pub fn decode_audio(file_name: &str, bytes: &[u8]) -> Result<DecodedAudio, Error
         decode_aiff(bytes)
     } else {
         decode_wav(bytes)
+    }
+}
+
+/// How many samples, every channel's counted, the header of WAV or AIFF/AIFC audio held in memory
+/// says it holds: what [`decode_audio`] would make, known before a sample is decoded.
+pub fn audio_sample_count(file_name: &str, bytes: &[u8]) -> Result<usize, Error> {
+    if names_aiff(std::path::Path::new(file_name)) {
+        aiff::sample_count(bytes)
+    } else {
+        wav::sample_count(bytes)
     }
 }
 

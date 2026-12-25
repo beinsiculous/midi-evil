@@ -4,6 +4,11 @@ use evil_synth::FilterProcessor;
 
 use crate::{DrumPad, SampleDirection};
 
+/// The one interpolation a sound is read by at any rate but its own.
+pub(crate) fn between(from: f32, to: f32, fraction: f32) -> f32 {
+    from + (to - from) * fraction
+}
+
 /// The shared offline/live polyphony limit. The oldest voice is stolen first.
 pub const VOICE_LIMIT: usize = 32;
 
@@ -124,10 +129,10 @@ impl PlaybackVoice {
 
     fn frame_at_position(&self) -> Option<[f32; 2]> {
         let (index, next, fraction) = self.interpolation_points()?;
-        let left =
-            self.pad.samples[index] + (self.pad.samples[next] - self.pad.samples[index]) * fraction;
+        let samples = &self.pad.samples;
+        let left = between(samples[index], samples[next], fraction);
         let right = match &self.pad.right_samples {
-            Some(right) => right[index] + (right[next] - right[index]) * fraction,
+            Some(right) => between(right[index], right[next], fraction),
             None => left,
         };
         Some([left, right])

@@ -1,14 +1,16 @@
-//! The worklet's work: the one synth, played by the messages it is given. It runs on the
-//! browser's audio thread, so it takes a patch's samples as they lie and copies none of them, and
-//! it asks for the room a patch needs before it takes the patch up: one there is no room for
-//! leaves the sounding patch as it was, where running out would end the worklet.
+//! The worklet's work: the one synth and the one drum machine, played by the messages it is
+//! given. It runs on the browser's audio thread, so it takes a sound's samples as they lie and
+//! copies none of them, and it asks for the room a sound needs before it takes the sound up: one
+//! there is no room for leaves what sounds as it was, where running out would end the worklet.
 
 use evil_synth::{LiveSynth, SampleData};
 
 use crate::BLOCK_FRAMES;
 use crate::cost::NOTES_WITH_NO_LIMIT;
+use crate::pads::{Pads, ROOM_FOR_A_KIT_BYTES};
+use crate::rate;
 use crate::samples;
-use crate::wire::{self, Message, Note, Sound, TakenUp};
+use crate::wire::{self, Kit, Message, Note, RepeatsOfABlock, Sound, TakenUp};
 
 /// What taking up a patch needs besides its samples: the synth's delay line and its inserts'
 /// lines, at the highest rate a patch has, and the voices.
@@ -23,6 +25,7 @@ const UNREADABLE: &str = "its audio worklet could not read what the page sent";
 
 pub struct Engine {
     synth: Option<LiveSynth>,
+    pads: Option<Pads>,
     /// The distinct samples of the last patch that brought any, which a later one may play again.
     samples: Vec<SampleData>,
     /// The message being written in, and the samples beside it.
@@ -30,17 +33,20 @@ pub struct Engine {
     beside: Vec<Vec<f32>>,
     left: [f32; BLOCK_FRAMES],
     right: [f32; BLOCK_FRAMES],
+    repeats: RepeatsOfABlock,
 }
 
 impl Default for Engine {
     fn default() -> Self {
         Self {
             synth: None,
+            pads: None,
             samples: Vec::new(),
             message: Vec::new(),
             beside: Vec::new(),
             left: [0.0; BLOCK_FRAMES],
             right: [0.0; BLOCK_FRAMES],
+            repeats: RepeatsOfABlock::default(),
         }
     }
 }
@@ -102,16 +108,35 @@ impl Engine {
         if bytes.is_empty() {
             return Err(NO_ROOM.to_owned());
         }
-        if bytes.len() > wire::LONGEST_OF_FIXED_LENGTH
-            && !there_is_room_for(room_for_a_sound(bytes.len()))
-        {
+        let needed = if wire::is_a_sound(&bytes) {
+            room_for_a_sound(bytes.len())
+        } else if wire::is_a_kit(&bytes) {
+            ROOM_FOR_A_KIT_BYTES
+        } else {
+            0
+        };
+        if needed > 0 && !there_is_room_for(needed) {
             return Err(NO_ROOM.to_owned());
         }
         let message = wire::decode(&bytes).map_err(|_| UNREADABLE)?;
         drop(bytes);
-        if let Message::Sound(sound) = message {
-            return self.take_up(*sound, beside);
-        }
+        let message = match message {
+            Message::Sound(sound) => return self.take_up(*sound, beside),
+            Message::Kit(kit) => return self.take_up_a_kit(*kit, beside),
+            Message::PadInput { input, take } => {
+                if let Some(pads) = &mut self.pads {
+                    pads.play(input, take);
+                }
+                return Ok(());
+            }
+            Message::SilencePads => {
+                if let Some(pads) = &mut self.pads {
+                    pads.silence();
+                }
+                return Ok(());
+            }
+            of_the_keyboard => of_the_keyboard,
+        };
         let Some(synth) = &mut self.synth else {
             return Ok(());
         };
@@ -130,7 +155,10 @@ impl Engine {
             Message::Controls(controls) => {
                 let _ = synth.set_controls(*controls);
             }
-            Message::Sound(_) => {}
+            Message::Sound(_)
+            | Message::Kit(_)
+            | Message::PadInput { .. }
+            | Message::SilencePads => {}
         }
         Ok(())
     }
@@ -177,14 +205,38 @@ impl Engine {
         Ok(())
     }
 
+    fn take_up_a_kit(&mut self, kit: Kit, beside: Vec<Vec<f32>>) -> Result<(), String> {
+        if !rate::is_playable(kit.sample_rate) {
+            return Err(UNREADABLE.to_owned());
+        }
+        if Pads::take_up(&mut self.pads, kit, beside) {
+            Ok(())
+        } else {
+            Err(NO_ROOM.to_owned())
+        }
+    }
+
     /// Plays the next block, which `left` and `right` then hold: silence before the first sound.
     pub fn render(&mut self) {
-        let Some(synth) = &mut self.synth else {
-            return;
-        };
-        for (left, right) in self.left.iter_mut().zip(&mut self.right) {
-            [*left, *right] = synth.next_frame();
+        match &mut self.synth {
+            Some(synth) => {
+                for (left, right) in self.left.iter_mut().zip(&mut self.right) {
+                    [*left, *right] = synth.next_frame();
+                }
+            }
+            None => {
+                self.left = [0.0; BLOCK_FRAMES];
+                self.right = [0.0; BLOCK_FRAMES];
+            }
         }
+        if let Some(pads) = &mut self.pads {
+            pads.add_a_block(&mut self.left, &mut self.right, &mut self.repeats);
+        }
+    }
+
+    /// The pads' repeats in that block, as `wire::read_repeats` reads them; empty for none.
+    pub fn repeats(&self) -> &[u8] {
+        self.repeats.bytes()
     }
 
     pub fn left(&self) -> &[f32; BLOCK_FRAMES] {

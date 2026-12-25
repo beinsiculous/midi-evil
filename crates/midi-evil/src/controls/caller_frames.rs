@@ -47,6 +47,12 @@ impl Frames {
             .unwrap_or_else(|| panic!("missing {name}"))
             .0
     }
+    pub fn toggled(&self, name: &str) -> Option<egui::accesskit::Toggled> {
+        let id = self.node(name);
+        let update = self.output.platform_output.accesskit_update.as_ref()?;
+        let (_, node) = update.nodes.iter().find(|(node, _)| *node == id)?;
+        node.toggled()
+    }
     pub fn click(&self, name: &str) -> Event {
         self.action(name, Action::Click, None)
     }

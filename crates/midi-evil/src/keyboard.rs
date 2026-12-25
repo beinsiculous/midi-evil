@@ -15,7 +15,8 @@ use crate::{
     accessibility::Accessible,
     announcer::Announcer,
     controls::{self, Knob, Rail, Unit, Wheel, WheelPointer},
-    keyboard_sound::StruckBy,
+    escape::FocusBefore,
+    live_sound::StruckBy,
     note_sources::{NoteEvent, NoteSources},
     platform::{Platform, Shown},
     recording::{InputEvent, LeftMoved},
@@ -142,9 +143,12 @@ pub struct KeyboardState {
     /// The latest of those times yet.
     made_last_at: Option<Instant>,
     window_was_focused: bool,
-    /// What had the focus when this was last drawn, and whether it was a field being typed in:
-    /// egui drops the focus on an Escape before anything here is asked.
-    focus_before: Option<(egui::Id, bool)>,
+    focus_before: FocusBefore,
+    /// The letters that went down in a field being typed in. They are its own until they come up,
+    /// though the typing ends first.
+    typed_letters: BTreeSet<Key>,
+    /// The letters that were down when this was last drawn.
+    letters_down: BTreeSet<Key>,
     /// The piano button takes the focus the next time it is drawn.
     focus_piano: bool,
 }
@@ -163,7 +167,9 @@ impl Default for KeyboardState {
             made: Vec::new(),
             made_last_at: None,
             window_was_focused: true,
-            focus_before: None,
+            focus_before: FocusBefore::default(),
+            typed_letters: BTreeSet::new(),
+            letters_down: BTreeSet::new(),
             focus_piano: false,
         }
     }
@@ -181,6 +187,12 @@ impl KeyboardState {
 
     pub fn bend(&self) -> f32 {
         self.bend
+    }
+
+    /// The lowest pitch the letters play.
+    #[cfg(test)]
+    pub fn base(&self) -> u8 {
+        self.base
     }
 
     /// Whether some source holds this pitch and it has not been silenced.
@@ -408,7 +420,7 @@ pub fn show(
     bend_range: f32,
     surroundings: Surroundings<'_>,
 ) -> Option<String> {
-    let mut heard = hear_the_keys(ui, state, surroundings.behind_a_popup);
+    let mut heard = hear_the_escape(ui, state, surroundings.behind_a_popup);
     let height = ui.available_height();
     let scroll = egui::ScrollArea::vertical()
         .id_salt("keyboard-view")
@@ -436,6 +448,7 @@ pub fn show(
                     );
                 }
                 ui.add_space(10.0);
+                hear_the_letters(ui, state, &mut heard);
                 ui.horizontal_wrapped(|ui| {
                     let button = piano_button(ui, state, surroundings.announcer);
                     regions::prefer_stop(ui.ctx(), Region::Editor, button.id);
@@ -445,7 +458,7 @@ pub fn show(
             });
         });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, speech::KEYBOARD);
-    remember_the_focus(ui, state);
+    state.focus_before.remember(ui);
     finish(heard)
 }
 
@@ -455,7 +468,7 @@ pub fn show_compact(
     state: &mut KeyboardState,
     surroundings: Surroundings<'_>,
 ) -> Option<String> {
-    let mut heard = hear_the_keys(ui, state, surroundings.behind_a_popup);
+    let mut heard = hear_the_escape(ui, state, surroundings.behind_a_popup);
     let narrow = ui.available_width() < 700.0;
     ui.scope(|ui| {
         if narrow {
@@ -464,6 +477,7 @@ pub fn show_compact(
         ui.horizontal_wrapped(|ui| {
             letters_switch(ui, state);
             performance_controls(ui, state, &mut heard);
+            hear_the_letters(ui, state, &mut heard);
             piano_button(ui, state, surroundings.announcer);
         });
     });
@@ -471,18 +485,12 @@ pub fn show_compact(
         ui.horizontal_wrapped(|ui| key_hint(ui, state));
     }
     piano(ui, state, if narrow { 84.0 } else { 100.0 }, &mut heard);
-    remember_the_focus(ui, state);
+    state.focus_before.remember(ui);
     finish(heard)
 }
 
 fn finish(heard: Heard) -> Option<String> {
     (!heard.said.is_empty()).then(|| heard.said.join(" "))
-}
-
-fn remember_the_focus(ui: &egui::Ui, state: &mut KeyboardState) {
-    state.focus_before = ui
-        .memory(|memory| memory.focused())
-        .map(|focused| (focused, ui.ctx().text_edit_focused()));
 }
 
 /// Whether the letters, Z, X and Escape are the keyboard's: the first control of either
@@ -497,48 +505,65 @@ pub fn letters_switch(ui: &mut egui::Ui, state: &mut KeyboardState) {
     );
 }
 
-/// What the letters, Z, X and Escape do this frame. They act wherever the focus is while the
-/// switch is on, but in a field being typed in or with a modifier held.
-fn hear_the_keys(ui: &egui::Ui, state: &mut KeyboardState, behind_a_popup: bool) -> Heard {
-    let mut heard = Heard::default();
-    let accepted = state.letters_play
-        && !ui.ctx().text_edit_focused()
-        && ui.input(|input| input.focused && !input.modifiers.any());
-    if !accepted {
-        return heard;
+/// Whether the letters, Z, X and Escape are heard: the switch is on and no modifier is held.
+fn hears_the_keys(ui: &egui::Ui, state: &KeyboardState) -> bool {
+    state.letters_play && ui.input(|input| input.focused && !input.modifiers.any())
+}
+
+/// Heard before anything is drawn, so that what an Escape took the focus from is drawn with it.
+fn hear_the_escape(ui: &egui::Ui, state: &KeyboardState, behind_a_popup: bool) -> Heard {
+    let escape = hears_the_keys(ui, state)
+        && ui.input(|input| input.key_pressed(KeyboardCommand::Silence.key()))
+        && state
+            .focus_before
+            .escape_is_the_instruments(ui, behind_a_popup);
+    Heard {
+        escape,
+        ..Heard::default()
     }
-    let (downs, ups, escape) = ui.input(|input| {
-        (
-            input.num_presses(KeyboardCommand::OctaveDown.key()),
-            input.num_presses(KeyboardCommand::OctaveUp.key()),
-            input.key_pressed(KeyboardCommand::Silence.key()),
-        )
+}
+
+/// What the letters, Z and X do this frame. They act wherever the focus is, but in a field being
+/// typed in, which is known only once the fields are drawn.
+fn hear_the_letters(ui: &egui::Ui, state: &mut KeyboardState, heard: &mut Heard) {
+    let letters = letters(crate::platform::of(ui.ctx()));
+    let down: BTreeSet<Key> = ui.input(|input| {
+        letters
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| input.key_down(*key))
+            .collect()
     });
-    for (presses, up) in [(downs, false), (ups, true)] {
+    // One let go and struck again since the last frame is down in both, and is a new strike.
+    let held_since: BTreeSet<Key> = std::mem::replace(&mut state.letters_down, down.clone())
+        .into_iter()
+        .filter(|key| down.contains(key) && !ui.input(|input| input.key_released(*key)))
+        .collect();
+    state.typed_letters.retain(|key| held_since.contains(key));
+    if state.focus_before.a_field_has_the_keys(ui) {
+        // One struck before the field had the focus sounds again once it is left.
+        state.typed_letters.extend(down.difference(&held_since));
+        return;
+    }
+    if !hears_the_keys(ui, state) {
+        return;
+    }
+    for (command, up) in [
+        (KeyboardCommand::OctaveDown, false),
+        (KeyboardCommand::OctaveUp, true),
+    ] {
+        let presses = ui.input(|input| input.num_presses(command.key()));
         if let Some(said) = (0..presses).map(|_| state.octave(up)).last() {
             heard.said.push(said);
+            // The octave is shown above, and was drawn before this was known.
+            ui.ctx().request_repaint();
         }
     }
-    let was_typing = state.focus_before.is_some_and(|(_, typing)| typing);
-    if escape && !behind_a_popup && !was_typing {
-        heard.escape = true;
-        if let Some((focused, _)) = state.focus_before {
-            ui.memory_mut(|memory| {
-                if memory.focused().is_none() {
-                    memory.request_focus(focused);
-                }
-            });
+    for (offset, (key, _)) in letters.iter().enumerate() {
+        if down.contains(key) && !state.typed_letters.contains(key) {
+            heard.letters.insert(state.base + offset as u8);
         }
     }
-    let letters = letters(crate::platform::of(ui.ctx()));
-    ui.input(|input| {
-        for (offset, (key, _)) in letters.iter().enumerate() {
-            if input.key_down(*key) {
-                heard.letters.insert(state.base + offset as u8);
-            }
-        }
-    });
-    heard
 }
 
 /// The octave, the velocity, the sustain and All notes off, in the row the caller has begun.

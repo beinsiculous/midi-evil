@@ -222,7 +222,9 @@ fn the_pads_say_they_are_not_saved_and_moving_one_is_no_unsaved_work() {
     assert_eq!(values(&harness)[0], 1.0);
     assert!(!spoken(&mut harness, vec![]).unsaved);
     assert!(
-        harness.app.can_replace_sound(),
+        harness
+            .app
+            .can_replace_sound(crate::app::bank_loss::LosesTheBank::DeleteTrack),
         "and no question about it stands before another sound"
     );
     let (mut desktop, _) = shown_in(View::Keyboard);
