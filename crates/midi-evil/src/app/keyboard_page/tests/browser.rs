@@ -213,25 +213,19 @@ fn a_heavy_sound_says_how_many_notes_it_plays() {
 }
 
 #[test]
-fn the_pads_say_they_are_not_saved_and_moving_one_is_no_unsaved_work() {
-    let line = "Pads and knob change what you hear now. They are not saved with the project.";
+fn moving_a_pad_is_an_unsaved_patch_as_on_the_desktop() {
     let (mut harness, _) = shown(LiveState::Ready);
-    assert!(drawn(&harness, line));
+    assert!(!spoken(&mut harness, vec![]).unsaved);
     focus(&mut harness, XY_1_X);
     harness.key(plain(Key::End));
     assert_eq!(values(&harness)[0], 1.0);
-    assert!(!spoken(&mut harness, vec![]).unsaved);
+    assert!(spoken(&mut harness, vec![]).unsaved);
     assert!(
-        harness
+        !harness
             .app
-            .can_replace_sound(crate::app::bank_loss::LosesTheBank::DeleteTrack),
-        "and no question about it stands before another sound"
+            .can_replace_sound(crate::app::draft_loss::LosesADraft::DeleteTrack),
+        "a question stands before another sound"
     );
-    let (mut desktop, _) = shown_in(View::Keyboard);
-    assert!(!drawn(&desktop, line), "the desktop saves them");
-    focus(&mut desktop, XY_1_X);
-    desktop.key(plain(Key::End));
-    assert!(desktop.app.has_sound_drafts());
 }
 
 #[test]
@@ -346,20 +340,31 @@ fn a_reading_that_ends_after_the_track_or_the_file_changed_changes_nothing() {
 }
 
 #[test]
-fn only_the_loaded_patch_in_hand_is_kept() {
+fn a_loaded_patch_is_kept_for_its_track_only_while_it_is_edited() {
     let text = sampled("Sampled");
     let (mut harness, files, _) = playing_a_loaded_file(text.len() as u64);
+    files.answer_read(ReadAnswer::Read(text.clone()));
+    settle(&mut harness);
+    harness.app.select_sound_track(1);
+    settle(&mut harness);
+    assert!(
+        harness.app.drafts.keeps_no_synth(),
+        "its samples are let go"
+    );
+    harness.app.select_sound_track(0);
+    settle(&mut harness);
+    assert_eq!(files.script().reads.len(), 2, "it is read again");
     files.answer_read(ReadAnswer::Read(text));
     settle(&mut harness);
     focus(&mut harness, XY_1_X);
     harness.key(plain(Key::End));
-    assert_eq!(values(&harness)[0], 1.0);
     harness.app.select_sound_track(1);
     settle(&mut harness);
-    assert!(harness.app.drafts.keeps_no_synth());
+    assert!(!harness.app.drafts.keeps_no_synth());
     harness.app.select_sound_track(0);
     settle(&mut harness);
-    assert_eq!(files.script().reads.len(), 2, "it is read again");
+    assert_eq!(files.script().reads.len(), 2, "the draft is what it was");
+    assert_eq!(values(&harness)[0], 1.0);
 }
 
 #[test]

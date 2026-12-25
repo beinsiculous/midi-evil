@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's, the Keyboard's and the Pads', then
-# the record's nine steps, the per-surface sequences and a row for each announced command that needs no dialog,
-# every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
+# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's, the Keyboard's, the Pads' and the
+# Synth's, then the record's nine steps, the per-surface sequences and a row for each announced
+# command that needs no dialog, every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
 # what the row says. What keys cannot show from outside — which of two identical notes a Delete
 # took, a lane point clicked with a pointer — the crate's unit and integration tests prove; those
@@ -803,6 +803,124 @@ run_with pads "Pads 10: a new bank says what it holds, and every pad of it says 
     --focus "Pad 1, Z, empty" --key Right --expect "Pad 2, X, empty" \
     --focus "Lab kit" --key Enter \
     --expect-announcement "Lab kit, 16 pads with a sound. Save bank links it to track 1."
+
+################ the Synth
+# On fixtures/three-notes.evil, one synth track with the Lead sound. No row presses a letter that
+# plays, a button that opens a file dialog, or the microphone's. What a letter typed in a field
+# does, every stop's name on every page, a zone's commands, what a draft that is gone does with a
+# section, and the thirty seconds to the frame are held by the crate's app/synth_tests.rs, which
+# also asks for these rows' sentences. A render ends when it ends, so what it says is waited for on
+# the status line rather than heard in the key's own window. As the Mixer's, a value is a bare number here; its words ("50 percent")
+# are those tests' too.
+to_synth=(--press "SYNTH")
+
+run_with three-notes "Synth 1: F6 lands on the button of the page that is shown" \
+    "${to_synth[@]}" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "Voice and filter page" --expect-region Editor \
+    --press "Modulation page" --focus "Add LFO" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "Modulation page" --expect-region Editor
+
+run_with three-notes "Synth 2: each page's button keeps the focus and shows its page; nothing unnamed on any" \
+    "${to_synth[@]}" --expect-all-named \
+    --focus "Samples page" --key Enter --expect "Samples page" \
+    --expect-node "Resample section into Osc A" --expect-all-named \
+    --focus "Modulation page" --key Enter --expect "Modulation page" --expect-node "Add LFO" \
+    --expect-all-named \
+    --focus "Insert effects page" --key Enter --expect "Insert effects page" \
+    --expect-node "Waveshaper" --expect-all-named \
+    --focus "Performance page" --key Enter --expect "Performance page" \
+    --expect-node "Route 4, depth" --expect-all-named \
+    --focus "Voice and filter page" --key Enter --expect "Voice and filter page" \
+    --expect-node "Osc A level"
+
+run_with three-notes "Synth 3: Tab from the patch's commands through the pages to the first controls" \
+    "${to_synth[@]}" --focus "Compare" \
+    --key Tab --expect "Save & assign…" --key Tab --expect "Voice and filter page" \
+    --key Tab --expect "Samples page" --key Tab --expect "Modulation page" \
+    --key Tab --expect "Insert effects page" --key Tab --expect "Performance page" \
+    --key Tab --expect "Preset and output, hidden" --key Tab --expect "Voice mode"
+
+run_with three-notes "Synth 4: a heading says whether what is under it is shown, and keeps the focus" \
+    "${to_synth[@]}" --focus "Osc A, shown" \
+    --key Enter --expect "Osc A, hidden" --key Enter --expect "Osc A, shown" \
+    --expect-node "Osc A level"
+
+run_with three-notes "Synth 5: a level by the parameter's keys, and a field Tab reaches ready for typing" \
+    "${to_synth[@]}" --focus "Osc B level" --expect-value 20 \
+    --key Up --expect-value 21 --key Down --expect-value 20 \
+    --key Tab --expect "Osc B level, value" --expect-value 20
+
+run_with three-notes "Synth 6: adding goes to what was added, removing to what took its place, and the last one's to Add" \
+    "${to_synth[@]}" --press "Modulation page" --focus "Add LFO" \
+    --key Enter --expect-announcement "Added LFO 1. 1 LFO." --expect "LFO 1, destination" \
+    --focus "Add LFO" --key Enter --expect-announcement "Added LFO 2. 2 LFOs." \
+    --expect "LFO 2, destination" \
+    --focus "Remove LFO 1" --key Enter --expect-announcement "Removed LFO 1. 1 LFO left." \
+    --expect "Remove LFO 1" \
+    --key Enter --expect-announcement "Removed LFO 1. No LFOs left." --expect "Add LFO" \
+    --press "Performance page" --focus "Remove route 4" \
+    --key Enter --expect-announcement "Removed route 4. 3 routes left." --expect "Remove route 3"
+
+run_with three-notes "Synth 7: a command that is unavailable stays, and says why" \
+    "${to_synth[@]}" --expect-node-description "Undo reset|No reset to undo." \
+    --focus "Undo reset" --key Enter --expect-announcement "No reset to undo." --expect "Undo reset" \
+    --focus "Remove Osc B" --key Enter --expect-announcement "Removed Osc B. 1 oscillator left." \
+    --expect "Remove Osc A" \
+    --key Enter --expect-announcement "A patch needs one oscillator." --expect "Remove Osc A"
+
+run_with three-notes "Synth 8: Compare keeps the edits aside, changes nothing, and gives them back" \
+    "${to_synth[@]}" --focus "Osc B level" --key Up --expect-value 21 \
+    --focus "Compare" --key Enter \
+    --expect-announcement "Comparing with the opened patch. Your edits are kept aside." \
+    --expect "Compare" \
+    --focus "Osc B level" --expect-value 20 \
+    --key Up --expect-announcement "Stop comparing to edit." --expect-value 20 \
+    --focus "Add oscillator" --key Enter --expect-announcement "Stop comparing to edit." \
+    --expect "Add oscillator" \
+    --focus "Compare" --key Enter \
+    --expect-announcement "Stopped comparing. Your edits are back." \
+    --focus "Osc B level" --expect-value 21
+
+run_with three-notes "Synth 9: Reset says what it restored, and is taken back once" \
+    "${to_synth[@]}" --focus "Reset" --key Enter \
+    --expect-announcement "Lead is as it was opened, so there is nothing to reset." \
+    --focus "Osc B level" --key Up --expect-value 21 \
+    --focus "Reset" --key Enter \
+    --expect-announcement "Reset Lead to how it was opened. Undo reset takes that back." \
+    --expect "Reset" --focus "Osc B level" --expect-value 20 \
+    --focus "Undo reset" --key Enter \
+    --expect-announcement "Undid the reset. Your edits are back." --expect "Undo reset" \
+    --key Enter --expect-announcement "No reset to undo." \
+    --focus "Osc B level" --expect-value 21
+
+run_with three-notes "Synth 10: a section resampled into oscillator A says so, and About this sample reads it" \
+    "${to_synth[@]}" --press "Samples page" --focus "Resample section into Osc A" \
+    --key Enter --expect-announcement "Resampling the section." \
+    --expect-node "Resampled 1.37 seconds into oscillator A. Save & assign to keep it." \
+    --expect "Resample section into Osc A" \
+    --focus "About this sample" --key Enter \
+    --expect-announcement "Project section, 1.37 seconds, stereo, 44,100 hertz, " \
+    --focus "Add key zone" --key Enter \
+    --expect-announcement "Split the keyboard into zones 1 and 2, with the same sample in both." \
+    --expect "Zone 1, lowest key"
+
+run_with three-notes "Synth 11: a section longer than a sample holds is refused at once, and a silent one once it is heard" \
+    "${to_synth[@]}" --press "Samples page" \
+    --set-value "Loop end bar:17" --press "Repeat section" \
+    --focus "Resample section into Osc A" --key Enter \
+    --expect-announcement "The section is 34 seconds long. A sample holds 30. Set a loop end to take less." \
+    --expect "Resample section into Osc A" \
+    --press "Repeat section" --set-value "Start bar:9" \
+    --focus "Resample section into Osc A" --key Enter \
+    --expect-node "Nothing sounds from here." --expect-node "Load a sample into Osc A"
+
+run_with three-notes "Synth 12: each list's name and its open list's" \
+    "${to_synth[@]}" \
+    --focus "Voice mode" --key Enter --expect-node "Voice modes" --key Escape --expect "Voice mode" \
+    --focus "Osc A waveform" --key Enter --expect-node "Osc A waveforms" --key Escape --expect "Osc A waveform" \
+    --focus "Filter mode" --key Enter --expect-node "Filter modes" --key Escape --expect "Filter mode"
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the

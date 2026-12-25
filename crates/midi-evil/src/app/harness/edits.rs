@@ -625,7 +625,9 @@ mod tests {
         harness
             .app
             .start_render(crate::app::PendingRender::Resample {
-                track_index: 0,
+                into: Box::new(crate::app::ResampleFor::draft(
+                    &mut crate::patch_lab::PatchLab::new_preset(0),
+                )),
                 start_tick: 0,
                 end_tick: None,
             });

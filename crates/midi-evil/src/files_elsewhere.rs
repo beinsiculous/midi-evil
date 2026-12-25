@@ -89,13 +89,19 @@ pub const BANK_SAMPLE_LIMIT: usize = 2_880_000;
 /// this.
 pub const BANK_LIMIT_BYTES: u64 = 48 * 1_048_576;
 
-/// The most bytes of a loaded patch the browser reads to play it live, refused by its picked size
-/// before it is read, since its text is parsed within one frame, which may take half a second.
-/// Measured in both browsers to the longest frame. What takes longest to parse is a stereo sample
-/// written with one digit a value, the most values a byte gives: at 8 MiB 417 ms in Firefox, the
-/// slower browser, and 110 ms in Chromium, and at 16 MiB 828 and 211. A patch as the workstation
-/// writes it takes 91 and 30 ms at 8 MiB.
-pub const LIVE_PATCH_LIMIT_BYTES: u64 = 8 * 1_048_576;
+/// The most bytes of a patch the browser reads to play or edit it, refused by its picked size before
+/// it is read, and the most it saves one with, so that it can open it again: its text is parsed, and
+/// written, within one frame, which may take half a second. At this size, all of it samples, the
+/// frame that takes the patch up to play takes 271 ms in Firefox, the slower browser, and 62 ms in
+/// Chromium; at 29 MiB the frame that opens it as a draft takes 265 ms in Firefox, and the one that
+/// writes it 182 ms.
+pub const LIVE_PATCH_LIMIT_BYTES: u64 = 32 * 1_048_576;
+
+/// The most bytes of that which may stand outside its strings: a patch written before its samples
+/// were strings has them there as numbers, which take far longer to parse. What takes longest is a
+/// stereo sample written with one digit a value, the most values a byte gives: at 8 MiB 417 ms in
+/// Firefox, the slower browser, and 110 ms in Chromium, and at 16 MiB 828 and 211.
+pub const LIVE_NUMBERS_LIMIT_BYTES: u64 = 8 * 1_048_576;
 
 /// The most files one Load files… takes; a pick of more is refused whole.
 pub const LOADED_PICK_LIMIT: usize = 64;
@@ -171,12 +177,12 @@ pub enum FileKind {
     Midi,
     Wav,
     Zip,
-    /// A synth patch, loaded into the sound library.
+    /// A synth patch, loaded into the sound library, opened in the Synth view or saved.
     Patch,
     /// A drum kit, loaded into the sound library, or a bank opened in the Pads view or saved.
     Kit,
-    /// A sound for one pad.
-    PadAudio,
+    /// A sound for one pad, or for an oscillator or a key zone of a patch.
+    Audio,
 }
 
 /// The one extension each kind of sound is picked by, as the desktop's dialog filters it.
@@ -193,7 +199,7 @@ impl FileKind {
             Self::Zip => &["zip"],
             Self::Patch => &PATCH_EXTENSIONS,
             Self::Kit => &KIT_EXTENSIONS,
-            Self::PadAudio => &["wav", "aif", "aiff", "aifc"],
+            Self::Audio => &["wav", "aif", "aiff", "aifc"],
         }
     }
 
@@ -206,7 +212,7 @@ impl FileKind {
             Self::Zip => "Zip archive",
             Self::Patch => SoundKind::Synth.label(),
             Self::Kit => SoundKind::Kit.label(),
-            Self::PadAudio => "WAV / AIFF audio",
+            Self::Audio => "WAV / AIFF audio",
         }
     }
 
@@ -215,7 +221,7 @@ impl FileKind {
         match self {
             Self::Project | Self::Patch | Self::Kit => "application/json",
             Self::Midi => "audio/midi",
-            Self::Wav | Self::PadAudio => "audio/wav",
+            Self::Wav | Self::Audio => "audio/wav",
             Self::Zip => "application/zip",
         }
     }
@@ -651,8 +657,8 @@ mod tests {
         assert!(!FileKind::Kit.names("drums.json"));
         assert_eq!(FileKind::of_sound(SoundKind::Kit), FileKind::Kit);
         for name in ["hat.wav", "hat.AIF", "hat.aiff", "hat.aifc"] {
-            assert!(FileKind::PadAudio.names(name), "{name}");
+            assert!(FileKind::Audio.names(name), "{name}");
         }
-        assert!(!FileKind::PadAudio.names("hat.mp3"));
+        assert!(!FileKind::Audio.names("hat.mp3"));
     }
 }

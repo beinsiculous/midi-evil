@@ -4,15 +4,19 @@ use std::{
     fmt::{self, Formatter},
     ops::{Deref, Range},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{Error as _, SeqAccess, Visitor},
+    de::{SeqAccess, Visitor},
+    ser::Error as _,
 };
 
-use crate::{DecodedAudio, Error, StereoSound, decode_audio};
+use crate::{DecodedAudio, Error, StereoSound, decode_audio, exact_audio};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{read_aiff, read_audio, read_wav};
 
@@ -22,12 +26,40 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
+/// Which oscillator or key zone this is, whatever its settings, its place among the others and its
+/// audio become: what it is known by when something begun for it ends later. A copy of one is the
+/// same one. It is no part of the sound, so it is written in no file and any two compare as equal.
+#[derive(Debug, Clone, Copy)]
+pub struct PartIdentity(u64);
+
+impl PartIdentity {
+    pub fn is(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Default for PartIdentity {
+    /// One like no other.
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for PartIdentity {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// One embedded sample assigned to an inclusive MIDI keyboard range.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SampleZone {
     pub low_key: u8,
     pub high_key: u8,
     pub sample: SampleOscillator,
+    #[serde(skip)]
+    pub identity: PartIdentity,
 }
 
 impl SampleZone {
@@ -36,6 +68,7 @@ impl SampleZone {
             low_key,
             high_key,
             sample,
+            identity: PartIdentity::default(),
         }
     }
 
@@ -84,20 +117,59 @@ impl SampleDirection {
 
 /// One channel of a sample's audio, shared by every copy of the patch that holds it: a voice
 /// copies its patch as a note is struck, and thirty seconds copied there would be heard as a gap.
-/// It is written and read as the plain list of numbers it holds.
+/// By itself it is written and read as the plain list of numbers it holds; a patch's file writes
+/// each distinct one once, as `exact_audio` does, and where it is played only its place there.
 #[derive(Debug, Clone, Default)]
-pub struct SampleData(Arc<Vec<f32>>);
+pub struct SampleData(Arc<Audio>);
+
+#[derive(Debug, Default)]
+struct Audio {
+    samples: Vec<f32>,
+    read_through: OnceLock<ReadThrough>,
+}
+
+/// What reading all of a sample's audio finds, kept beside it since the audio never changes: a
+/// patch is checked, and its audio told apart, again at every step of a control that is dragged.
+#[derive(Debug)]
+struct ReadThrough {
+    hash: u64,
+    is_finite: bool,
+}
 
 impl SampleData {
+    fn read_through(&self) -> &ReadThrough {
+        self.0.read_through.get_or_init(|| ReadThrough {
+            hash: hash_of(self),
+            is_finite: self.iter().all(|sample| sample.is_finite()),
+        })
+    }
+
     /// Whether both are one copy in memory, which asks nothing of the samples themselves.
     pub fn is_shared_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The same for all that share one copy, for as long as one of them is held.
+    fn address(&self) -> usize {
+        Arc::as_ptr(&self.0).addr()
+    }
+
+    fn is_the_same_to_the_bit(&self, other: &Self) -> bool {
+        self.is_shared_with(other)
+            || (self.len() == other.len()
+                && self
+                    .iter()
+                    .zip(other.iter())
+                    .all(|(sample, other)| sample.to_bits() == other.to_bits()))
     }
 }
 
 impl From<Vec<f32>> for SampleData {
     fn from(samples: Vec<f32>) -> Self {
-        Self(Arc::new(samples))
+        Self(Arc::new(Audio {
+            samples,
+            read_through: OnceLock::new(),
+        }))
     }
 }
 
@@ -111,26 +183,89 @@ impl Deref for SampleData {
     type Target = [f32];
 
     fn deref(&self) -> &[f32] {
-        &self.0
+        &self.0.samples
     }
 }
 
 impl PartialEq for SampleData {
     fn eq(&self, other: &Self) -> bool {
-        self.is_shared_with(other) || self.0 == other.0
+        self.is_shared_with(other) || **self == **other
     }
 }
 
 impl Serialize for SampleData {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        let place = PLACES_WRITTEN.with(|places| {
+            places
+                .borrow()
+                .as_ref()
+                .map(|places| places.get(&self.address()).copied())
+        });
+        match place {
+            None => self.0.samples.serialize(serializer),
+            Some(Some(place)) => serializer.serialize_u64(place as u64),
+            Some(None) => Err(S::Error::custom("the audio has no place in the file")),
+        }
+    }
+}
+
+thread_local! {
+    /// Set while a patch's fields are written: where each audio's own text is in the file.
+    static PLACES_WRITTEN: RefCell<Option<HashMap<usize, usize>>> = const { RefCell::new(None) };
+}
+
+/// The distinct audio of these channels in the order it is first met, told apart by its bits: a
+/// file gives back exactly the values it was written from, a zero's sign with them.
+#[derive(Debug, Default)]
+pub(crate) struct AudioToWrite {
+    places: HashMap<usize, usize>,
+    pub audio: Vec<SampleData>,
+}
+
+impl AudioToWrite {
+    pub fn of<'data>(channels: impl Iterator<Item = &'data SampleData>) -> Self {
+        let mut to_write = Self::default();
+        let mut places_by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
+        for channel in channels {
+            if to_write.places.contains_key(&channel.address()) {
+                continue;
+            }
+            let alike = places_by_hash
+                .entry(channel.read_through().hash)
+                .or_default();
+            let place = alike
+                .iter()
+                .copied()
+                .find(|place| to_write.audio[*place].is_the_same_to_the_bit(channel))
+                .unwrap_or_else(|| {
+                    to_write.audio.push(channel.clone());
+                    alike.push(to_write.audio.len() - 1);
+                    to_write.audio.len() - 1
+                });
+            to_write.places.insert(channel.address(), place);
+        }
+        to_write
+    }
+
+    /// Runs `write` with every channel written as its place among the audio.
+    pub fn writing_places<Written>(&self, write: impl FnOnce() -> Written) -> Written {
+        /// Cleared however `write` ends, or a later list of samples would be refused.
+        struct Cleared;
+        impl Drop for Cleared {
+            fn drop(&mut self) {
+                PLACES_WRITTEN.set(None);
+            }
+        }
+        PLACES_WRITTEN.set(Some(self.places.clone()));
+        let _cleared = Cleared;
+        write()
     }
 }
 
 impl<'de> Deserialize<'de> for SampleData {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         if READING_WITHIN.with(|reading| reading.borrow().is_some()) {
-            return deserializer.deserialize_seq(WithinTheLimit);
+            return deserializer.deserialize_any(WithinTheLimit);
         }
         Vec::deserialize(deserializer).map(Self::from)
     }
@@ -143,6 +278,9 @@ impl<'de> Deserialize<'de> for SampleData {
 pub struct DistinctSamples {
     held: Vec<SampleData>,
     places_by_hash: HashMap<u64, Vec<usize>>,
+    /// By where a held one is in memory: a hundred slices of one long sample are found without
+    /// reading it a hundred times.
+    places_by_address: HashMap<usize, usize>,
     bytes: usize,
 }
 
@@ -150,8 +288,15 @@ impl DistinctSamples {
     /// Where these samples are held, now or already; `None` where they are new and would take
     /// what is held over `limit_bytes`.
     pub fn place_within(&mut self, samples: SampleData, limit_bytes: usize) -> Option<usize> {
-        let places = self.places_by_hash.entry(hash_of(&samples)).or_default();
-        if let Some(place) = places.iter().find(|place| self.held[**place] == samples) {
+        if let Some(place) = self.places_by_address.get(&samples.address()) {
+            return Some(*place);
+        }
+        let hash = samples.read_through().hash;
+        let places = self.places_by_hash.entry(hash).or_default();
+        if let Some(place) = places
+            .iter()
+            .find(|place| self.held[**place].is_the_same_to_the_bit(&samples))
+        {
             return Some(*place);
         }
         let bytes = self.bytes + size_of_val(&*samples);
@@ -159,6 +304,8 @@ impl DistinctSamples {
             return None;
         }
         self.bytes = bytes;
+        self.places_by_address
+            .insert(samples.address(), self.held.len());
         self.held.push(samples);
         places.push(self.held.len() - 1);
         places.last().copied()
@@ -169,11 +316,11 @@ impl DistinctSamples {
     }
 }
 
-/// The same for samples that are equal, a zero of either sign included.
+/// The same for samples that are the same to the bit.
 fn hash_of(samples: &[f32]) -> u64 {
     const SPREAD: u64 = 0x517c_c1b7_2722_0a95;
     samples.iter().fold(samples.len() as u64, |hash, sample| {
-        let bits = u64::from((sample + 0.0).to_bits());
+        let bits = u64::from(sample.to_bits());
         (hash.rotate_left(5) ^ bits).wrapping_mul(SPREAD)
     })
 }
@@ -193,6 +340,8 @@ enum Counting {
 struct ReadingWithin {
     counting: Counting,
     passed: bool,
+    /// The audio the file holds apart from what plays it, which names an entry by its place.
+    audio: Vec<SampleData>,
 }
 
 thread_local! {
@@ -236,6 +385,7 @@ fn counted_by<Read>(counting: Counting, read: impl FnOnce() -> Read) -> Option<R
     READING_WITHIN.set(Some(ReadingWithin {
         counting,
         passed: false,
+        audio: Vec::new(),
     }));
     let read = read();
     let passed = READING_WITHIN.take().is_some_and(|reading| reading.passed);
@@ -248,25 +398,21 @@ impl<'de> Visitor<'de> for WithinTheLimit {
     type Value = SampleData;
 
     fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a list of samples")
+        formatter.write_str("a list of samples or the place of an audio the file holds")
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, place: u64) -> Result<SampleData, E> {
+        READING_WITHIN
+            .with(|reading| {
+                let reading = reading.borrow();
+                let audio = &reading.as_ref()?.audio;
+                audio.get(usize::try_from(place).ok()?).cloned()
+            })
+            .ok_or_else(|| E::custom(format!("the file holds no audio {place}")))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<SampleData, A::Error> {
-        let too_many = || {
-            READING_WITHIN.with(|reading| {
-                if let Some(reading) = reading.borrow_mut().as_mut() {
-                    reading.passed = true;
-                }
-            });
-            A::Error::custom("the samples are over the limit")
-        };
-        let at_most = READING_WITHIN.with(|reading| match reading.borrow().as_ref() {
-            None => usize::MAX,
-            Some(reading) => match reading.counting {
-                Counting::Distinct { limit_bytes, .. } => limit_bytes / size_of::<f32>(),
-                Counting::Every { samples_left } => samples_left,
-            },
-        });
+        let at_most = samples_at_most();
         let mut samples: Vec<f32> = Vec::new();
         while let Some(sample) = list.next_element()? {
             if samples.len() == at_most {
@@ -279,25 +425,92 @@ impl<'de> Visitor<'de> for WithinTheLimit {
             samples.push(sample);
         }
         samples.shrink_to_fit();
-        let samples = SampleData::from(samples);
-        READING_WITHIN
-            .with(|reading| {
-                let mut reading = reading.borrow_mut();
-                let Some(reading) = reading.as_mut() else {
-                    return Some(samples);
-                };
-                match &mut reading.counting {
-                    Counting::Distinct { limit_bytes, read } => {
-                        let place = read.place_within(samples, *limit_bytes)?;
-                        Some(read.held[place].clone())
-                    }
-                    Counting::Every { samples_left } => {
-                        *samples_left -= samples.len();
-                        Some(samples)
-                    }
+        counted(samples.into()).ok_or_else(too_many)
+    }
+}
+
+fn too_many<E: serde::de::Error>() -> E {
+    READING_WITHIN.with(|reading| {
+        if let Some(reading) = reading.borrow_mut().as_mut() {
+            reading.passed = true;
+        }
+    });
+    E::custom("the samples are over the limit")
+}
+
+/// The most one audio may hold where it is being read.
+fn samples_at_most() -> usize {
+    READING_WITHIN.with(|reading| match reading.borrow().as_ref() {
+        None => usize::MAX,
+        Some(reading) => match reading.counting {
+            Counting::Distinct { limit_bytes, .. } => limit_bytes / size_of::<f32>(),
+            Counting::Every { samples_left } => samples_left,
+        },
+    })
+}
+
+/// The samples just read, or those read before that they repeat; `None` over the limit.
+fn counted(samples: SampleData) -> Option<SampleData> {
+    READING_WITHIN.with(|reading| {
+        let mut reading = reading.borrow_mut();
+        let Some(reading) = reading.as_mut() else {
+            return Some(samples);
+        };
+        match &mut reading.counting {
+            Counting::Distinct { limit_bytes, read } => {
+                let place = read.place_within(samples, *limit_bytes)?;
+                Some(read.held[place].clone())
+            }
+            Counting::Every { samples_left } => {
+                *samples_left -= samples.len();
+                Some(samples)
+            }
+        }
+    })
+}
+
+/// The audio a file holds apart from what plays it, which is all this reads of the file: it may
+/// come after the fields that name it. It is given to them by `name_the_audio`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct AudioApart {
+    audio: Vec<ReadExactly>,
+}
+
+impl AudioApart {
+    /// Lets the samples read next, for as long as this reading goes on, name this audio.
+    pub fn name_the_audio(self) {
+        READING_WITHIN.with(|reading| {
+            if let Some(reading) = reading.borrow_mut().as_mut() {
+                reading.audio = self.audio.into_iter().map(|audio| audio.0).collect();
+            }
+        });
+    }
+}
+
+#[derive(Debug)]
+struct ReadExactly(SampleData);
+
+impl<'de> Deserialize<'de> for ReadExactly {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl Visitor<'_> for Text {
+            type Value = SampleData;
+
+            fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+                formatter.write_str("samples as 32-bit values in base64")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<SampleData, E> {
+                if exact_audio::samples_in(text) > samples_at_most() {
+                    return Err(too_many());
                 }
-            })
-            .ok_or_else(too_many)
+                let samples = exact_audio::read(text)
+                    .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Other("text"), &self))?;
+                counted(samples.into()).ok_or_else(too_many)
+            }
+        }
+        deserializer.deserialize_str(Text).map(Self)
     }
 }
 
@@ -384,14 +597,13 @@ impl SampleOscillator {
     }
 
     /// Preserve stereo channels when embedding a rendered stereo section.
-    pub fn from_stereo(name: impl Into<String>, sound: &StereoSound) -> Result<Self, Error> {
+    pub fn from_stereo(name: impl Into<String>, sound: StereoSound) -> Result<Self, Error> {
         if sound.left.len() != sound.right.len() {
             return Err(Error::InvalidMix(
                 "resampled audio channels must have the same frame count".to_owned(),
             ));
         }
-        let mut sample =
-            Self::new_stereo(sound.left.clone(), sound.right.clone(), sound.sample_rate);
+        let mut sample = Self::new_stereo(sound.left, sound.right, sound.sample_rate);
         sample.name = name.into();
         sample.validate()?;
         Ok(sample)
@@ -447,14 +659,22 @@ impl SampleOscillator {
             .into_owned()
     }
 
+    /// Every channel of audio this holds.
+    pub fn channels(&self) -> impl Iterator<Item = &SampleData> {
+        std::iter::once(&self.samples).chain(&self.right_samples)
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
         if !(8_000..=192_000).contains(&self.sample_rate)
             || self.samples.is_empty()
             || self.samples.len() > self.sample_rate as usize * MAX_SAMPLE_SECONDS as usize
-            || self.samples.iter().any(|sample| !sample.is_finite())
-            || self.right_samples.as_ref().is_some_and(|right| {
-                right.len() != self.samples.len() || right.iter().any(|sample| !sample.is_finite())
-            })
+            || self
+                .right_samples
+                .as_ref()
+                .is_some_and(|right| right.len() != self.samples.len())
+            || !self
+                .channels()
+                .all(|channel| channel.read_through().is_finite)
             || !self.root_frequency_hz.is_finite()
             || self.root_frequency_hz <= 0.0
             || self.root_frequency_hz > self.sample_rate as f32 / 2.0
@@ -691,16 +911,30 @@ mod tests {
             .map(|last| hash_of(&ending_in(f32::from(last))))
             .collect();
         assert_eq!(hashes.len(), 1024, "each is compared with no other");
-        assert_eq!(hash_of(&[0.0, 1.0]), hash_of(&[-0.0, 1.0]));
 
         let bytes = 41 * size_of::<f32>();
         let mut held = DistinctSamples::default();
         assert_eq!(held.place_within(ending_in(1.0), 2 * bytes), Some(0));
         assert_eq!(held.place_within(ending_in(0.0), 2 * bytes), Some(1));
-        assert_eq!(held.place_within(ending_in(-0.0), 2 * bytes), Some(1));
         assert_eq!(held.place_within(ending_in(2.0), 2 * bytes), None);
+        assert_eq!(held.place_within(ending_in(-0.0), 2 * bytes), None);
         assert_eq!(held.place_within(ending_in(1.0), 2 * bytes), Some(0));
         assert_eq!(held.into_held(), [ending_in(1.0), ending_in(0.0)]);
+    }
+
+    #[test]
+    fn a_zone_is_the_same_zone_when_copied_and_no_other_and_compares_by_its_sound_alone() {
+        let zone = || SampleZone::new(0, 9, SampleOscillator::new(vec![0.5], 48_000));
+        let (one, another) = (zone(), zone());
+        let mut moved = one.clone();
+        moved.high_key = 5;
+        assert!(moved.identity.is(&one.identity));
+        assert!(!one.identity.is(&another.identity));
+        assert_eq!(one, another);
+        let read: SampleZone = serde_json::from_str(&serde_json::to_string(&one).unwrap()).unwrap();
+        assert!(!read.identity.is(&one.identity));
+        let slices = one.sample.keyboard_slices(0, 9, 1).unwrap();
+        assert!(!slices[0].identity.is(&one.identity));
     }
 
     #[test]
@@ -803,22 +1037,18 @@ mod tests {
 
     #[test]
     fn stereo_resampling_preserves_channels_and_validates_embedded_audio() {
-        let sound = crate::StereoSound {
+        let sound = |right| crate::StereoSound {
             left: vec![0.5, -0.25],
-            right: vec![0.25, 0.75],
+            right,
             sample_rate: 48_000,
         };
-        let sample = SampleOscillator::from_stereo("Section", &sound).unwrap();
+        let sample = SampleOscillator::from_stereo("Section", sound(vec![0.25, 0.75])).unwrap();
         assert_eq!(sample.name, "Section");
         assert_eq!(sample.samples, vec![0.5, -0.25].into());
         assert_eq!(sample.right_samples, Some(vec![0.25, 0.75].into()));
         assert_eq!(sample.sample_rate, 48_000);
         assert!(sample.is_stereo());
-        let mismatched = crate::StereoSound {
-            right: Vec::new(),
-            ..sound
-        };
-        assert!(SampleOscillator::from_stereo("Invalid", &mismatched).is_err());
+        assert!(SampleOscillator::from_stereo("Invalid", sound(Vec::new())).is_err());
 
         let stereo_json = serde_json::to_string(&sample).unwrap();
         assert_eq!(

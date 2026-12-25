@@ -2,7 +2,7 @@
 //! have no ids, so neither the roll's cursor nor the lane's can be found again by comparing them
 //! after an undo; the snapshot carries both.
 
-use super::bank_loss::LosesTheBank;
+use super::draft_loss::LosesADraft;
 use super::*;
 use crate::history::{Gesture, Snapshot};
 use crate::lane::{self, LaneContext};
@@ -227,7 +227,7 @@ impl StudioApp {
         let preserve_drafts = self.history_preserves_sound_drafts(target);
         if (self.history.can_undo() || self.recorder.is_some())
             && !preserve_drafts
-            && !self.confirm_history_change(LosesTheBank::Undo)
+            && !self.confirm_history_change(LosesADraft::Undo)
         {
             return;
         }
@@ -256,7 +256,7 @@ impl StudioApp {
         let preserve_drafts = self.history_preserves_sound_drafts(self.history.redo_target());
         if self.history.can_redo()
             && !preserve_drafts
-            && !self.confirm_history_change(LosesTheBank::Redo)
+            && !self.confirm_history_change(LosesADraft::Redo)
         {
             return;
         }

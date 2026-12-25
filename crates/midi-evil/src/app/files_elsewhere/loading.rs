@@ -292,7 +292,7 @@ impl StudioApp {
                     loads::loaded_and_assigned(count)
                 } else if target.is_some_and(|target| self.has_an_unsaved_sound(target.instrument))
                 {
-                    loads::loaded_beside_an_unsaved_bank(count)
+                    loads::loaded_beside_an_unsaved_draft(count, kind)
                 } else {
                     loads::loaded_into_the_library(count)
                 }
@@ -347,15 +347,16 @@ impl StudioApp {
         sound
     }
 
-    /// Whether assigning a file to `instrument` would lose an unsaved bank, which nothing asked
-    /// about.
+    /// Whether assigning a file to `instrument` would lose an unsaved patch or bank, which nothing
+    /// asked about.
     fn has_an_unsaved_sound(&self, instrument: usize) -> bool {
         self.drafts.parks(instrument)
+            || (self.drafts.synth_owner() == Some(instrument) && self.has_a_synth_draft())
             || (self.drafts.kit_owner() == Some(instrument) && self.beats.has_unsaved_changes())
     }
 
     /// Assigns a load's first sound to the track its pick noted, if the document, its edits and
-    /// that track's instrument are still as noted and no unsaved bank would be lost by it; with the gate's control, to whatever track is
+    /// that track's instrument are still as noted and no unsaved draft would be lost by it; with the gate's control, to whatever track is
     /// selected.
     fn assign_to_the_noted_track(&mut self, target: Option<Target>, sound: &Sound) -> bool {
         if self.files_broken(Broken::AssignedToTheSelected) {

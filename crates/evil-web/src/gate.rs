@@ -196,7 +196,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 30] = [
+const FIXTURES: [(&str, &str); 31] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -288,6 +288,10 @@ const FIXTURES: [(&str, &str); 30] = [
     (
         "saved",
         include_str!("../../../coordination/web/probes/fixtures/saved.evil"),
+    ),
+    (
+        "synth",
+        include_str!("../../../coordination/web/probes/fixtures/synth.evil"),
     ),
     (
         "take-over-a-long-render",
@@ -693,6 +697,9 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "bank-limits-skipped" => FilesBroken::BankLimitsSkipped,
         "another-tracks-bank-shown" => FilesBroken::AnotherTracksBankShown,
         "pads-sound-uncounted" => FilesBroken::PadsSoundUncounted,
+        "drafts-samples-uncounted" => FilesBroken::DraftsSamplesUncounted,
+        "section-length-judged-once-rendered" => FilesBroken::SectionLengthJudgedOnceRendered,
+        "section-let-go-untaken" => FilesBroken::SectionLetGoUntaken,
         _ => return None,
     })
 }
@@ -829,6 +836,8 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     bridge.set_attribute("data-live-nodes-made", live.nodes_made.to_string());
     bridge.set_attribute("data-live-pads", live.pads.standing.to_owned());
     for (name, count) in [
+        ("data-live-sounds-sent", live.sounds_sent),
+        ("data-live-sound-samples-sent", live.sound_samples_sent),
         ("data-live-pads-kits-sent", live.pads.kits_sent),
         ("data-live-pads-samples-sent", live.pads.samples_sent),
         ("data-live-pads-inputs-sent", live.pads.inputs_sent),
@@ -2083,6 +2092,10 @@ impl midi_evil::RenderElsewhere for RendersInPlace {
         held::let_go(sound.number);
     }
 
+    fn take(&mut self, sound: HeldSound) -> Option<midi_evil::StereoSound> {
+        held::take_samples(sound.number, sound.sample_rate)
+    }
+
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
         file_made_in_place(request, made)
     }
@@ -2142,6 +2155,10 @@ impl midi_evil::RenderElsewhere for FilesMadeOnThePage {
 
     fn let_go(&mut self, sound: HeldSound) {
         self.workers.let_go(sound);
+    }
+
+    fn take(&mut self, sound: HeldSound) -> Option<midi_evil::StereoSound> {
+        self.workers.take(sound)
     }
 
     fn begin_draft(

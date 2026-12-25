@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, TextureHandle};
 
-mod bank_loss;
 mod chrome;
 #[cfg(test)]
 mod command_outcome_tests;
 #[cfg(test)]
 mod dialog_tests;
+mod draft_loss;
 mod drafts;
 mod files;
 mod files_elsewhere;
@@ -55,6 +55,9 @@ mod pads_files_tests;
 mod pads_sound_tests;
 #[cfg(test)]
 mod pads_tests;
+mod patch_files;
+#[cfg(test)]
+mod patch_files_tests;
 mod patch_toolbar;
 mod question;
 #[cfg(test)]
@@ -65,6 +68,7 @@ pub(crate) use question::question_layer;
 mod recording;
 #[cfg(test)]
 mod render_elsewhere_tests;
+mod resampling;
 #[cfg(test)]
 mod shown_tests;
 #[cfg(test)]
@@ -74,6 +78,8 @@ mod sound_library;
 mod sounds;
 #[cfg(test)]
 mod surface_names_tests;
+#[cfg(test)]
+mod synth_tests;
 #[cfg(test)]
 mod test_harness;
 mod track_rack;
@@ -108,6 +114,7 @@ use crate::render_elsewhere::RenderElsewhere;
 use crate::render_job::WavExportQueue;
 use crate::render_job::{RenderJob, RenderOwner, RenderSuccess, WorkerPlace};
 use crate::transport::Transport;
+use resampling::ResampleFor;
 
 pub struct StudioApp {
     #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
@@ -180,7 +187,9 @@ pub struct StudioApp {
     beats: crate::beats::BeatsPage,
     beats_binding: Option<(usize, String)>,
     kit_loaded: files_elsewhere::LoadedKit,
-    bank_loss: bank_loss::BankLoss,
+    draft_loss: draft_loss::DraftLoss,
+    /// A section rendered for a synth draft, until it is in it.
+    resampled: Option<resampling::ResampledSection>,
     recorder: Option<crate::recording::Recorder>,
     recording_started_at: Option<web_time::Instant>,
     /// Whether the take is made and waits for its song: where the song renders elsewhere it is
@@ -237,7 +246,7 @@ enum PendingRender {
         arrangement: u64,
     },
     Resample {
-        track_index: usize,
+        into: Box<ResampleFor>,
         start_tick: u64,
         end_tick: Option<u64>,
     },
@@ -275,13 +284,18 @@ struct AcceptedRender {
     place: WorkerPlace,
 }
 
+#[derive(Clone, Copy)]
 enum PatchLabAction {
     New,
     Open,
     Duplicate,
     Reset,
+    UndoReset,
     Compare,
     SaveAs,
+    ResampleSection,
+    /// Load a sample, into an oscillator or a key zone.
+    Load(patch_lab::LoadInto),
 }
 
 impl StudioApp {
@@ -381,7 +395,8 @@ impl StudioApp {
             beats: crate::beats::BeatsPage::new(context),
             beats_binding: None,
             kit_loaded: files_elsewhere::LoadedKit::default(),
-            bank_loss: bank_loss::BankLoss::default(),
+            draft_loss: draft_loss::DraftLoss::default(),
+            resampled: None,
             recorder: None,
             recording_started_at: None,
             take_waits_for_its_song: false,
@@ -515,66 +530,6 @@ impl StudioApp {
         }
     }
 
-    fn save_patch_lab(&mut self, lab: &mut PatchLab) {
-        if self.instrument_resolution_in_progress() {
-            self.report_source_write_refusal("a patch");
-            return;
-        }
-        if lab.track_index >= self.project.tracks.len() {
-            self.status = "The patch's original track no longer exists".to_owned();
-            return;
-        }
-        let Some(output) = self
-            .file_dialog()
-            .add_filter("Synth patch", &["json"])
-            .set_file_name(lab.save_file_name())
-            .save_file()
-        else {
-            return;
-        };
-        self.save_patch_lab_to(lab, output);
-    }
-
-    /// The browser has no file system, and its dialogs choose nothing, so no patch is saved there.
-    #[cfg(target_arch = "wasm32")]
-    fn save_patch_lab_to(&mut self, _lab: &mut PatchLab, _output: PathBuf) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn save_patch_lab_to(&mut self, lab: &mut PatchLab, output: PathBuf) {
-        let json = match lab.patch.to_json_pretty() {
-            Ok(json) => json,
-            Err(error) => {
-                self.status = format!("Could not validate patch: {error}");
-                return;
-            }
-        };
-        if let Err(error) = evil_project::atomic_write(&output, json.as_bytes()) {
-            self.status = format!("Could not save patch: {error}");
-            return;
-        }
-        let patch_base = self.patch_base();
-        let reference = portable_file_reference(&output, patch_base);
-        let instrument = match self.project.instrument_for_track_mut(lab.track_index) {
-            Ok(instrument) => instrument,
-            Err(error) => {
-                self.status = format!("Could not assign synth patch: {error}");
-                return;
-            }
-        };
-        instrument.source = InstrumentSource::Synth {
-            patch: reference.clone(),
-        };
-        instrument.apply_patch_metadata(&lab.patch);
-        self.keyboard_binding = Some((lab.track_index, reference.clone()));
-        self.sounds.remember(crate::instruments::Sound {
-            name: lab.patch.name.clone(),
-            ..crate::instruments::Sound::file(&output, crate::instruments::SoundKind::Synth)
-        });
-        lab.mark_saved(reference);
-        self.dirty = true;
-        self.status = format!("Saved synth patch to {}", output.display());
-    }
-
     fn patch_lab_panel(&mut self, ui: &mut egui::Ui) {
         if !self.prepare_keyboard(ui) {
             return;
@@ -586,7 +541,7 @@ impl StudioApp {
             }
             return;
         };
-        egui::Panel::bottom("synth-keyboard")
+        let unplayed = egui::Panel::bottom("synth-keyboard")
             .frame(
                 egui::Frame::new()
                     .fill(theme::BACKGROUND)
@@ -595,131 +550,205 @@ impl StudioApp {
                         ..Default::default()
                     }),
             )
-            .show(ui, |ui| {
-                self.compact_keyboard(ui);
-            });
+            .show(ui, |ui| self.compact_keyboard(ui))
+            .inner;
+        let action = self.patch_editor(ui, &mut lab);
+        if let Some(reason) = crate::controls::take_refusal(ui.ctx()) {
+            self.report(reason);
+        }
+        // Before the command. A file dialog it opens ends every note, and a letter let go under
+        // the dialog is still down in this frame's input. A section resampled ends a take, which
+        // holds the notes struck in this frame.
+        self.hear_the_compact_keyboard(ui, unplayed);
+        let on_the_draft = match action {
+            Some(action) if self.is_asked_of_the_draft_in_hand(action) => Some(action),
+            Some(action) => {
+                self.patch_command(action, &mut lab);
+                None
+            }
+            None => None,
+        };
+        lab.count_edits();
+        self.play_the_compact_keyboard(&lab.patch);
+        self.patch_lab = Some(lab);
+        if let Some(action) = on_the_draft {
+            self.command_on_the_draft_in_hand(action);
+        }
+    }
+
+    /// Whether a command takes the draft from where the application keeps it, and so runs once it
+    /// is put back there: Open, which replaces it, and where files are kept elsewhere each that
+    /// asks a question of the application's own or waits for a file.
+    fn is_asked_of_the_draft_in_hand(&self, action: PatchLabAction) -> bool {
+        match action {
+            PatchLabAction::Open => true,
+            PatchLabAction::New | PatchLabAction::Load(_) | PatchLabAction::SaveAs => {
+                self.platform().keeps_files_elsewhere()
+            }
+            _ => false,
+        }
+    }
+
+    fn command_on_the_draft_in_hand(&mut self, action: PatchLabAction) {
+        if self.question_holds_the_application() {
+            return;
+        }
+        match action {
+            PatchLabAction::Open if self.platform().keeps_files_elsewhere() => {
+                self.open_a_patch_elsewhere();
+            }
+            PatchLabAction::Open => self.load_patch_draft(),
+            PatchLabAction::New => self.new_patch_elsewhere(),
+            PatchLabAction::Load(into) => self.load_a_sound_elsewhere(into),
+            PatchLabAction::SaveAs => self.save_the_patch_elsewhere(),
+            _ => {}
+        }
+    }
+
+    /// The draft's toolbar and the page shown, giving the command either was asked for.
+    fn patch_editor(&mut self, ui: &mut egui::Ui, lab: &mut PatchLab) -> Option<PatchLabAction> {
         let track_name = self
             .project
             .tracks
             .get(lab.track_index)
             .map_or("Unassigned", |track| track.name.as_str());
-        let action = patch_toolbar::show(
-            ui,
-            &mut lab,
-            track_name,
-            !self.instrument_resolution_in_progress(),
-        );
-        let comparing = lab.is_comparing();
+        // The toolbar outlives the draft: New must not take the focus from its own button.
+        let (mut action, page) = crate::controls::owner(ui, "patch-toolbar", |ui| {
+            patch_toolbar::show(ui, lab, track_name)
+        });
+        regions::prefer_stop(ui.ctx(), Region::Editor, page);
         let editor = egui::ScrollArea::vertical()
             .id_salt(("patch-controls", lab.page))
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let message = ui
-                    .add_enabled_ui(!comparing, |ui| {
-                        if lab.page == patch_lab::PatchPage::Samples || lab.recording_active() {
-                            self.sample_capture_controls(ui, &mut lab);
-                        }
-                        crate::controls::owner(
-                            ui,
-                            (
-                                "patch",
-                                self.project
-                                    .tracks
-                                    .get(lab.track_index)
-                                    .map(|track| track.instrument),
-                                lab.file_name.clone(),
-                            ),
-                            |ui| patch_lab::show(ui, &mut lab, self.dialogs.as_mut()),
-                        )
-                    })
-                    .inner;
-                if let Some(message) = message {
-                    self.status = message;
-                }
+                crate::accessibility::following_the_focus(ui, |ui| {
+                    if lab.page == patch_lab::PatchPage::Samples || lab.recording_active() {
+                        action = self.sample_capture_controls(ui, lab).or(action.take());
+                    }
+                    let draft = ("patch", lab.number());
+                    let (said, load) =
+                        crate::controls::owner(ui, draft, |ui| patch_lab::show(ui, lab));
+                    if let Some(into) = load {
+                        action = Some(PatchLabAction::Load(into));
+                    }
+                    said
+                })
             });
-        crate::accessibility::name_scroll_bars(ui.ctx(), editor.id, "Synth editor");
-        let load_patch = matches!(action, Some(PatchLabAction::Open));
-        match action {
-            Some(PatchLabAction::New) if self.confirm_sound_discard(lab.has_unsaved_changes()) => {
-                lab = PatchLab::new_preset(lab.track_index);
-                self.status = "New synth patch; use Save & assign to assign it".to_owned();
-            }
-            Some(PatchLabAction::Open) => {}
-            Some(PatchLabAction::Duplicate) => {
-                lab.duplicate();
-                self.status = "Duplicated synth patch; use Save & assign to assign it".to_owned();
-            }
-            Some(PatchLabAction::Reset) => {
-                lab.reset();
-                self.status = "Restored the last opened, duplicated, or saved patch".to_owned();
-            }
-            Some(PatchLabAction::Compare) => {
-                lab.toggle_compare();
-                self.status = if lab.is_comparing() {
-                    "Comparing the original preset; edits are parked".to_owned()
+        crate::accessibility::name_scroll_bars(
+            ui.ctx(),
+            editor.id,
+            crate::speech::synth::SYNTH_EDITOR,
+        );
+        if let Some(said) = editor.inner {
+            self.report(said);
+        }
+        action
+    }
+
+    fn patch_command(&mut self, action: PatchLabAction, lab: &mut PatchLab) {
+        use crate::speech::synth as speech;
+        let track_name = self
+            .project
+            .tracks
+            .get(lab.track_index)
+            .map_or_else(String::new, |track| track.name.clone());
+        let said = match action {
+            PatchLabAction::New => {
+                if self.confirm_sound_discard(lab.has_unsaved_changes()) {
+                    *lab = PatchLab::new_preset(lab.track_index);
+                    speech::new_patch(&track_name)
                 } else {
-                    "Restored the edited preset".to_owned()
-                };
+                    speech::KEPT_THE_DRAFT.to_owned()
+                }
             }
-            Some(PatchLabAction::SaveAs) => self.save_patch_lab(&mut lab),
-            Some(PatchLabAction::New) | None => {}
-        }
-        self.play_the_compact_keyboard(&lab.patch);
-        self.patch_lab = Some(lab);
-        if load_patch {
-            self.load_patch_draft();
-        }
+            // It takes the patch in hand, so it is asked for once this one is put back.
+            PatchLabAction::Open => return,
+            PatchLabAction::ResampleSection => return self.resample_section(lab),
+            PatchLabAction::Duplicate => {
+                lab.duplicate();
+                speech::duplicated(lab.save_file_name(), &track_name)
+            }
+            PatchLabAction::Reset => {
+                let was = lab.baseline();
+                if lab.reset() {
+                    speech::reset(&lab.patch.name, was)
+                } else {
+                    speech::nothing_to_reset(&lab.patch.name, was)
+                }
+            }
+            PatchLabAction::UndoReset => match lab.undo_reset() {
+                Some(edited_since) => speech::reset_undone(edited_since).to_owned(),
+                None => return,
+            },
+            PatchLabAction::Compare => {
+                lab.toggle_compare();
+                if lab.is_comparing() {
+                    speech::COMPARING
+                } else {
+                    speech::STOPPED_COMPARING
+                }
+                .to_owned()
+            }
+            PatchLabAction::SaveAs => return self.save_patch_lab(lab),
+            PatchLabAction::Load(into) => self.load_a_sound(lab, into),
+        };
+        self.report(said);
     }
 
-    fn sample_capture_controls(&mut self, ui: &mut egui::Ui, lab: &mut PatchLab) {
+    /// Records or renders audio into oscillator A.
+    fn sample_capture_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        lab: &mut PatchLab,
+    ) -> Option<PatchLabAction> {
+        use crate::controls;
+        use crate::speech::{Unavailable, synth as speech};
+        let comparing = lab.is_comparing().then_some(Unavailable::ComparingPatches);
+        let recording = lab.recording_active();
+        let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            let can_capture = !lab.patch.oscillators.iter().skip(1)
-                .any(|osc| osc.waveform == evil_synth::Waveform::Sample);
-            if ui.add_enabled(
-                can_capture && !lab.recording_active(),
-                egui::Button::new("Resample section to Osc A"),
-            )
-            .on_hover_text(
-                "Embed the saved instruments' song section, using the transport start and loop end. \
-                 Only one sample oscillator can be active.",
-            )
-            .clicked() {
-                self.resample_section(lab.track_index);
+            let refused = comparing
+                .or(recording.then_some(Unavailable::WhileTheMicrophoneRecords))
+                .or(lab.refuses_a_recording());
+            let name = speech::RESAMPLE_SECTION;
+            let (button, pressed) =
+                controls::command(ui, "resample", refused, egui::Button::new(name), name);
+            if refused.is_none() {
+                ui.ctx().accesskit_node_builder(button.id, |node| {
+                    node.set_description(speech::RESAMPLE_HELP);
+                });
+                button.on_hover_text(speech::RESAMPLE_HELP);
             }
-            let recording = lab.recording_active();
-            let record_label = if recording { "Stop & embed mic" } else { "Record mic to Osc A" };
-            if ui.add_enabled(
-                can_capture || recording,
-                egui::Button::new(record_label).selected(recording),
-            )
-            .on_hover_text(
-                "Record up to 30 seconds into Osc A; stop to embed the audio. \
-                 Only one sample oscillator can be active.",
-            )
-            .clicked() {
-                let result = if recording { lab.stop_recording() } else { lab.start_recording() };
-                self.status = match result {
-                    Ok(message) | Err(message) => message,
+            if pressed {
+                action = Some(PatchLabAction::ResampleSection);
+            }
+            if !crate::platform::shows(ui.ctx(), crate::platform::Shown::Microphone) {
+                return;
+            }
+            // A recording can be ended whatever else is so.
+            let refused = comparing
+                .or(lab.refuses_a_recording())
+                .filter(|_| !recording);
+            let name = if recording {
+                speech::STOP_MICROPHONE
+            } else {
+                speech::RECORD_MICROPHONE
+            };
+            let button = egui::Button::new(name).selected(recording);
+            if controls::command(ui, "microphone", refused, button, name).1 {
+                let done = if recording {
+                    lab.stop_recording().map(|()| speech::MICROPHONE_KEPT)
+                } else {
+                    lab.start_recording().map(|()| speech::MICROPHONE_RECORDING)
                 };
+                match done {
+                    Ok(said) => self.report(said),
+                    Err(error) => self.report(speech::microphone_failed(&error)),
+                }
             }
         });
-    }
-
-    /// Renders the transport's section to embed in `track_index`'s patch, where the platform
-    /// resamples; elsewhere it is refused aloud before anything is gathered or rendered, and
-    /// nothing else changes.
-    fn resample_section(&mut self, track_index: usize) {
-        if !self.platform().resamples() {
-            self.report(crate::speech::RESAMPLING_NOT_IN_THE_BROWSER);
-            return;
-        }
-        let (start_tick, end_tick) = self.transport.range();
-        self.start_render(PendingRender::Resample {
-            track_index,
-            start_tick,
-            end_tick,
-        });
+        action
     }
 
     /// Play, as a person asks for it: refused aloud, and nothing rendered, when it is more than
@@ -891,6 +920,7 @@ impl StudioApp {
         ))
     }
 
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     fn start_render(&mut self, action: PendingRender) {
         self.start_render_within(action, None);
     }
@@ -905,6 +935,11 @@ impl StudioApp {
     ) -> bool {
         if self.file_export_in_progress() {
             self.report("WAV export in progress; cancel it before requesting another render");
+            return true;
+        }
+        // Before anything is ended, so a section refused leaves a take going on as it was.
+        if let Some(refusal) = self.section_refused(&action) {
+            self.report(refusal);
             return true;
         }
         let ends_a_take = Self::is_file_render(&action)
@@ -932,10 +967,14 @@ impl StudioApp {
                     // The project gathered now holds the take, which the first judgement did not
                     // see: it is judged again, and over, refused with the take kept.
                     let rejudged = self.accept_render(judged.action);
-                    if !self.files_broken(files_elsewhere::Broken::TakeJudgedOnce)
-                        && self.is_too_much(&rejudged, platform)
-                    {
-                        return false;
+                    if !self.files_broken(files_elsewhere::Broken::TakeJudgedOnce) {
+                        if let Some(refusal) = self.section_refused(&rejudged.action) {
+                            self.report(refusal);
+                            return true;
+                        }
+                        if self.is_too_much(&rejudged, platform) {
+                            return false;
+                        }
                     }
                     rejudged
                 } else {
@@ -943,8 +982,13 @@ impl StudioApp {
                 }
             }
             None => {
-                if ends_a_take {
+                if ends_a_take && self.recorder.is_some() {
                     self.finish_recording();
+                    // The song holds the take now, and the section may be too long for it.
+                    if let Some(refusal) = self.section_refused(&action) {
+                        self.report(refusal);
+                        return true;
+                    }
                 }
                 self.accept_render(action)
             }
@@ -966,29 +1010,29 @@ impl StudioApp {
         true
     }
 
-    /// Whether a preview is more than `platform` renders on its range alone, before any request
+    /// Whether a preview or a section is more than `platform` renders on its range alone, before any request
     /// is gathered for it: the files it would send can only add to that.
     fn is_too_much_before_its_files(
         &self,
         action: &PendingRender,
         platform: crate::platform::Platform,
     ) -> bool {
-        let PendingRender::Preview { end_tick, .. } = action else {
+        let Some((end_tick, held_here)) = self.judged_range(action) else {
             return false;
         };
         platform.renders_too_much(
             &self.project,
             self.sound_files_judged(),
-            *end_tick,
-            0,
+            end_tick,
+            held_here,
             self.work_judged(),
         )
     }
 
-    /// Whether a preview is more than `platform` renders: the range to its end, and the bytes of
+    /// Whether a preview or a section is more than `platform` renders: the range to its end, and the bytes of
     /// the request that would be sent for it, which is exactly what the estimate counts.
     fn is_too_much(&self, accepted: &AcceptedRender, platform: crate::platform::Platform) -> bool {
-        let PendingRender::Preview { end_tick, .. } = accepted.action else {
+        let Some((end_tick, held_here)) = self.judged_range(&accepted.action) else {
             return false;
         };
         let request_bytes = match &accepted.place {
@@ -999,9 +1043,24 @@ impl StudioApp {
             &self.project,
             self.sound_files_judged(),
             end_tick,
-            request_bytes,
+            request_bytes + held_here,
             self.work_judged(),
         )
+    }
+
+    /// Where a render that is judged ends, and the bytes of its sound the application holds beside
+    /// it: a preview's are the front end's, and a section's are copied into the patch.
+    fn judged_range(&self, action: &PendingRender) -> Option<(Option<u64>, usize)> {
+        match *action {
+            PendingRender::Preview { end_tick, .. } => Some((end_tick, 0)),
+            PendingRender::Resample {
+                start_tick,
+                end_tick,
+                ..
+            } => Some((end_tick, self.section_bytes(start_tick, end_tick))),
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => None,
+        }
     }
 
     fn start_render_now(&mut self, accepted: AcceptedRender) {
@@ -1056,9 +1115,7 @@ impl StudioApp {
         };
         self.render_job = Some(job);
         let status = match &action {
-            PendingRender::Resample { .. } => {
-                "Resampling the section in the background…".to_owned()
-            }
+            PendingRender::Resample { .. } => crate::speech::synth::RESAMPLING.to_owned(),
             #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { current, queue } => format!(
                 "Rendering export {} of {}: {}…",
@@ -1073,6 +1130,7 @@ impl StudioApp {
         let asked_for = match &action {
             #[cfg(not(target_arch = "wasm32"))]
             PendingRender::WavExport { queue, .. } => queue.completed == 0,
+            PendingRender::Resample { .. } => true,
             _ => Self::is_file_render(&action),
         };
         if asked_for {
@@ -1138,38 +1196,8 @@ impl StudioApp {
                 );
                 self.play_render(rendered, status, repeat);
             }
-            (Some(PendingRender::Resample { .. }), Ok(rendered))
-                if rendered.sound.held().is_some() =>
-            {
-                self.let_go_of_a_sound_nobody_plays(&rendered);
-                self.status = crate::speech::RESAMPLING_NOT_IN_THE_BROWSER.to_owned();
-            }
-            (Some(PendingRender::Resample { track_index, .. }), Ok(rendered)) => {
-                let crate::preview_output::PreviewSound::Samples(sound) = &rendered.sound else {
-                    unreachable!("a held sound is refused above");
-                };
-                match evil_synth::SampleOscillator::from_stereo("Project section", sound) {
-                    Ok(sample) => {
-                        if let Some(lab) = self
-                            .patch_lab
-                            .as_mut()
-                            .filter(|lab| lab.track_index == track_index)
-                        {
-                            let oscillator = &mut lab.patch.oscillators[0];
-                            oscillator.sample = Some(sample);
-                            oscillator.sample_zones.clear();
-                            oscillator.waveform = evil_synth::Waveform::Sample;
-                            self.status =
-                                "Resampled section into Osc A; use Save & assign to keep it"
-                                    .to_owned();
-                        } else {
-                            self.status =
-                                "Resampling finished, but the original Patch Lab is no longer open"
-                                    .to_owned();
-                        }
-                    }
-                    Err(error) => self.status = format!("Could not embed resampled audio: {error}"),
-                }
+            (Some(PendingRender::Resample { into, .. }), Ok(rendered)) => {
+                self.section_rendered(*into, rendered.sound);
             }
             #[cfg(not(target_arch = "wasm32"))]
             (
@@ -1781,6 +1809,7 @@ impl eframe::App for StudioApp {
         // Before the frame's keys and clicks, so a question a settlement opens is already the
         // whole application for the input that arrived with it.
         self.poll_files();
+        self.poll_the_section();
         self.poll_preview_start();
         self.begin_a_take_that_waits_for_its_song();
         self.say_a_long_render_goes_on(root.ctx().input(|input| input.time));
@@ -2993,7 +3022,7 @@ mod tests {
         app.recorder = Some(recorder);
         app.recording_started_at = Some(std::time::Instant::now());
         app.start_render(PendingRender::Resample {
-            track_index: 0,
+            into: Box::new(ResampleFor::draft(&mut PatchLab::new_preset(0))),
             start_tick: 0,
             end_tick: Some(480),
         });

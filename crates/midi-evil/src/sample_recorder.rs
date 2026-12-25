@@ -4,7 +4,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dasp_sample::ToSample;
 use evil_synth::SampleOscillator;
 
-const MAX_SAMPLE_SECONDS: usize = 30;
+const MAX_SAMPLE_SECONDS: usize = evil_synth::MAX_SAMPLE_SECONDS as usize;
 
 struct RecordingBuffer {
     interleaved: Vec<f32>,

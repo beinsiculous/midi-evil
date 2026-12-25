@@ -1,4 +1,4 @@
-use super::bank_loss::LosesTheBank;
+use super::draft_loss::LosesADraft;
 use super::*;
 use crate::beats::BankState;
 use std::collections::HashMap;
@@ -17,6 +17,16 @@ impl SoundDrafts {
         self.kit_owner
     }
 
+    /// The instrument of the patch in hand: the selected synth track's.
+    pub(super) fn synth_owner(&self) -> Option<usize> {
+        self.synth_owner
+    }
+
+    /// Puts `lab` in place of the draft kept for `instrument`.
+    pub(super) fn replace_synth(&mut self, instrument: usize, lab: PatchLab) {
+        self.synths.insert(instrument, lab);
+    }
+
     pub(super) fn parks(&self, instrument: usize) -> bool {
         self.synths.contains_key(&instrument) || self.kits.contains_key(&instrument)
     }
@@ -31,6 +41,18 @@ impl SoundDrafts {
     pub(super) fn bank_written(&mut self, written: BankState, file_name: &str, name: &str) {
         self.kits
             .retain(|_, draft| draft.unsaved_after(written, file_name, name));
+    }
+
+    pub(super) fn parked_synths(&mut self) -> impl Iterator<Item = &mut PatchLab> {
+        self.synths.values_mut()
+    }
+
+    /// The instrument the synth draft with this number is kept for, if it is.
+    pub(super) fn instrument_of_a_parked_synth(&self, number: u64) -> Option<usize> {
+        self.synths
+            .iter()
+            .find(|(_, lab)| lab.number() == number)
+            .map(|(instrument, _)| *instrument)
     }
 
     #[cfg(test)]
@@ -60,21 +82,26 @@ impl StudioApp {
                 InstrumentSource::DrumKit { .. }
             )
         });
+        let awaited = self.drafts_awaited();
         if self.drafts.synth_owner != synth {
             self.stop_keyboard();
             if let Some(lab) = self.patch_lab.take()
                 && let Some(owner) = self.drafts.synth_owner
-                && lab.has_unsaved_changes()
-                // Its samples are the page's to hold for one sound at a time.
-                && !self.keyboard_patch.is_from_a_loaded_file()
+                && (lab.is_worth_keeping() || awaited.contains(&lab.number()))
             {
                 self.drafts.synths.insert(owner, lab);
             }
-            // Its file is no sign that the patch taken up next is another than its track plays.
-            self.keyboard_patch.let_go();
             self.patch_lab = synth.and_then(|owner| self.drafts.synths.remove(&owner));
+            // The file the draft is of, and not the last track's, says whether its track plays
+            // another sound by now.
+            self.keyboard_patch
+                .hold(self.patch_lab.as_ref().and_then(|lab| lab.loaded_from));
             self.drafts.synth_owner = synth;
         }
+        // One with nothing to lose is kept for the section or the file it awaits, and no longer.
+        self.drafts
+            .synths
+            .retain(|_, lab| lab.is_worth_keeping() || awaited.contains(&lab.number()));
         if let Some(lab) = &mut self.patch_lab {
             lab.track_index = track_index;
         }
@@ -103,27 +130,45 @@ impl StudioApp {
         }
     }
 
-    /// Whether the patch in hand is work that can be lost. Where the view that saves a patch is
-    /// not shown, all that moves one is the Keyboard's pads and knob, which that view says are
-    /// not saved, so nothing asks about them.
+    /// Whether the patch in hand is work that can be lost.
     pub(super) fn has_a_synth_draft(&self) -> bool {
-        self.saves_patches()
-            && self
-                .patch_lab
-                .as_ref()
-                .is_some_and(PatchLab::has_unsaved_changes)
-    }
-
-    fn saves_patches(&self) -> bool {
-        crate::platform::shows(self.context(), crate::platform::Shown::View(View::Synth))
+        self.patch_lab
+            .as_ref()
+            .is_some_and(PatchLab::has_unsaved_changes)
     }
 
     pub(super) fn has_sound_drafts(&self) -> bool {
-        self.has_synth_drafts() || self.beats.has_unsaved_changes() || !self.drafts.kits.is_empty()
+        self.has_synth_drafts() || self.has_unsaved_banks()
+    }
+
+    pub(super) fn has_unsaved_banks(&self) -> bool {
+        self.beats.has_unsaved_changes() || !self.drafts.kits.is_empty()
+    }
+
+    /// Every synth draft something under way will answer to.
+    fn drafts_awaited(&self) -> Vec<u64> {
+        self.drafts_awaiting_a_section()
+            .chain(self.files.drafts_awaiting_a_file())
+            .collect()
+    }
+
+    /// Every synth draft not saved, and how often each had been edited.
+    pub(super) fn unsaved_synths(&mut self) -> Vec<(u64, u64)> {
+        self.patch_lab
+            .iter_mut()
+            .chain(self.drafts.synths.values_mut())
+            .filter(|lab| lab.has_unsaved_changes())
+            .map(|lab| (lab.number(), lab.count_edits()))
+            .collect()
     }
 
     pub(super) fn has_synth_drafts(&self) -> bool {
-        self.has_a_synth_draft() || (self.saves_patches() && !self.drafts.synths.is_empty())
+        self.has_a_synth_draft()
+            || self
+                .drafts
+                .synths
+                .values()
+                .any(PatchLab::has_unsaved_changes)
     }
 
     /// Every bank not saved: the one in the view, and each kept for its track.
@@ -141,9 +186,9 @@ impl StudioApp {
     }
 
     /// Whether `change`, an undo or a redo, may discard the unsaved drafts.
-    pub(super) fn confirm_history_change(&mut self, change: LosesTheBank) -> bool {
+    pub(super) fn confirm_history_change(&mut self, change: LosesADraft) -> bool {
         if self.platform().keeps_files_elsewhere() {
-            return self.may_lose_the_bank(change);
+            return self.may_lose_a_draft(change);
         }
         if !self.has_sound_drafts() {
             return true;

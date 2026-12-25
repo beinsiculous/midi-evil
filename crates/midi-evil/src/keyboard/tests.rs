@@ -46,14 +46,16 @@ impl Alone {
                 ..Default::default()
             },
             |ui| {
-                said = show_compact(
+                let unplayed = show_compact(
                     ui,
                     state,
                     Surroundings {
                         announcer,
                         behind_a_popup: *behind_a_popup,
+                        behind_a_question: false,
                     },
                 );
+                said = unplayed.play(ui, state);
             },
         );
         let notes = self

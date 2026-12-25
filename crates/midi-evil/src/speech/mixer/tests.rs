@@ -74,13 +74,29 @@ fn an_effects_controls_are_named_for_where_they_are_drawn() {
         effect_control_name(EffectPlace::Pad { pad: 2 }, EffectControl::WetMix),
         "Pad 3 effect, wet mix"
     );
+    let own_delay = EffectPlace::Patch {
+        effect: EffectType::Delay,
+    };
     assert_eq!(
-        effect_control_name(EffectPlace::Patch, EffectControl::DelayTime),
+        effect_control_name(own_delay, EffectControl::DelayTime),
         "Delay time"
     );
     assert_eq!(
-        effect_control_name(EffectPlace::Patch, EffectControl::DelayMode),
+        effect_control_name(own_delay, EffectControl::DelayMode),
         "Delay mode"
+    );
+    assert_eq!(
+        effect_control_name(own_delay, EffectControl::WetMix),
+        "Delay wet mix"
+    );
+    assert_eq!(
+        effect_control_name(
+            EffectPlace::Patch {
+                effect: EffectType::Waveshaper
+            },
+            EffectControl::Drive
+        ),
+        "Waveshaper drive"
     );
 }
 

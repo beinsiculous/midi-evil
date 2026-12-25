@@ -20,9 +20,9 @@ judged by Playwright's computation.
   that says the reason again when activated; with the row that hears the reason.
 - **X** — absent from the browser: not drawn, so neither a Tab stop nor in the frame's tree, with
   its absence row and the batch that brings it back by removing its line from the platform's
-  list. Its absence rows are *absence-walk* (no stop of the Song, Notes and Mixer views, a menu or a
-  window is a removed thing; its negative control, the gate's bundle with `?shows=desktop`, must
-  reach the Synth view's tab and fail), *absence-no-way-in* and *no-window-moves*, and the crate's
+  list. Its absence rows are *absence-walk* (no stop of the Song, Notes, Mixer, Pads and Synth views, a
+  menu or a window is a removed thing; its negative control, the gate's bundle with `?shows=desktop`,
+  must reach the side panel's edge and fail), *synth-no-microphone*, *absence-no-way-in* and *no-window-moves*, and the crate's
   `the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all`.
 - **S** — a named standard control; activating it changes nothing a listener must be told beyond
   the control's own name, role, state and value, which the bridge writes (*states*,
@@ -32,11 +32,11 @@ judged by Playwright's computation.
 The batches that bring an **X** back: **W3** gave the MIDI input announced states and brought it
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
-Synth view comes back with a batch and a gate of its own (D12); the
 Automation panel came back with A-2 and the gate's lanes group, the Mixer with the gate's
 mixer group, but for its live level meters, which the page's audio does not measure yet, and the
 Keyboard with the gate's keyboard group and a live sound of its own, an audio worklet, and the
-Pads with the gate's pads group, the same worklet and files of their own. The stops only a pointer can drag are not brought
+Pads with the gate's pads group, the same worklet and files of their own, and the Synth view with
+the gate's synth group, all but its microphone, which a page may not record here yet. The stops only a pointer can drag are not brought
 back to the browser: a window there does not move and the side panel does not resize.
 
 ## Toolbar, first row
@@ -71,7 +71,7 @@ back to the browser: a window there does not move and the side panel does not re
 | SONG | S | S | its selected state — *r12-every-stop-named* |
 | PIANO ROLL | S | S | the same |
 | MIXER | H | S | every row of *web-app-mixer-rows.mjs* opens the view with it |
-| SYNTH | H | X (its own batch) | *absence-walk*, and its negative control reaches it with `?shows=desktop` |
+| SYNTH | H | S | every row of *web-app-synth-rows.mjs* opens the view with it |
 | KEYBOARD | H | S | every row of *web-app-keyboard-rows.mjs* opens the view with it |
 | PADS | H | S | every row of *web-app-pads-rows.mjs* opens the view with it |
 | Export | S | X (W4, W5b) | *absence-walk* |
@@ -134,9 +134,9 @@ back to the browser: a window there does not move and the side panel does not re
 | Track actions › Delete track | A | B | *track-list*, *r8-delete-the-last-track* |
 | Track name | A | B | "Track name, Cleanx" committed once — *track-panel*, *text-fields*; markup reaches the page as text — *markup-as-text* |
 | Browse sounds… | A | B | the same command as the sound bar's Sound button — *track-panel* |
-| Open Evil Synth | H | X (its own batch) | *absence-walk* |
+| Open Evil Synth | H | S | *absence-walk* reaches it |
 | Open Pads | H | S | the PADS button's command, on a drum track |
-| Samples, Modulation | H | X (with Synth) | *absence-walk* |
+| Samples, Modulation | H | S | the pages they open — *synth-walk* |
 | Mixer & FX | H | S | *absence-walk* reaches it; `the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all` |
 | Automation | H | B | "The Automation panel is shown, below the piano roll.", the focus staying on the button — every row of *web-app-lane-rows.mjs* and *r4-roll-beside-a-lane* press it |
 | Gain, Pan | S | S | *r12-every-stop-named* |
@@ -189,6 +189,26 @@ browser — *keyboard-apostrophe-is-the-browsers*.
 | XY 1 and XY 2, an axis each, and their Center | B | the axis named by what it moves, "62 percent, plus 0.72 octaves" — *keyboard-pads-and-knob*, *keyboard-walk* |
 | Piano: … (the keys) | B | "Piano: C3 to B5. Holding C3, E3, G3. Sustain off.", read by Enter — *keyboard-letters-are-heard* |
 | Retry instrument | B | drawn when the sound did not start or a loaded file could not be read: "Keyboard sound is loading.", "Keyboard sound is ready." — *keyboard-worklet-refused*, *keyboard-script-refused*, *keyboard-no-answer* |
+
+## The Synth view
+
+Not in W-A1's list, which left the view out. The Keyboard's letters, buttons and piano stand at its
+end and are heard as the Keyboard's are. What each control says as it moves is the crate's
+`app/synth_tests.rs` and `controls/patch_tests.rs`, the same on both platforms; the rows here are
+what the browser adds.
+
+| control | browser | evidence |
+|---|---|---|
+| Voice and filter, Samples, Modulation, Insert effects and Performance page | S | *synth-walk* walks each, every stop named and no two of a page alike |
+| New, Load patch… | B | "New patch. Save & assign gives it to Lead."; over unsaved changes a question first; the file picked is read by the page — *synth-open-and-save* |
+| Reset, Undo reset | B | "… to how it was opened. Undo reset takes that back.", "Undid the reset. Your edits are back." — *synth-reset-undo* |
+| Compare | B | "Comparing with the opened patch. Your edits are kept aside."; the controls stay stops and say how to edit — *synth-compare* |
+| Save & assign… | B | "Saved Lead.json and assigned it to Lead. The project names the sound and does not hold it: load it again with the project next time." — *synth-open-and-save* |
+| Load a sample into Osc A, Osc B or a zone; Replace the sample of… | B | "Loaded tone into oscillator A. Save & assign to keep it."; past what a draft may hold refused with the figures — *synth-samples* |
+| Resample section into Osc A | B | "Resampled 2.12 seconds into oscillator A. Save & assign to keep it." — *synth-resample*; a section too long refused before anything is rendered — *synth-resample-too-long*; a question where oscillator A changed meanwhile — *synth-resample-edited-meanwhile* |
+| Record microphone into Osc A | X (no batch yet) | *synth-no-microphone*, whose control reaches it with `?shows=desktop`; named in the page's desktop-only list |
+| Add and Remove, for oscillators, zones, LFOs and routes | B | "Added LFO 1. 1 LFO.", "Removed LFO 1. No LFOs left." with the focus on what is left — *synth-add-and-remove* |
+| Every slider, value, list and check box of the five pages | S | *synth-walk*; an edit is heard at the next note and sends none of the patch's samples — *synth-edit-is-heard* |
 
 ## The Pads view
 
@@ -302,14 +322,15 @@ the browser at all (*no-window-moves*).
 ## Totals
 
 The lines of the control tables above, counted as `w-a1-inventory.md` counts them, the Recover
-rhythm window's eight among them, and the Mixer's and the Keyboard's, which W-A1 did not count, not.
+rhythm window's eight among them, and the Mixer's, the Keyboard's, the Synth's and the Pads', which W-A1
+did not count, not.
 
 | ending | lines |
 |---|---|
 | B — announced in the browser, with its row | 50 |
 | U — unavailable until a named batch | 0 |
-| X — absent from the browser | 38 |
-| S — a named standard control | 34 |
+| X — absent from the browser | 35 |
+| S — a named standard control | 37 |
 | F — failing | 0 |
 
 122 lines, as W-A1's 68, 9, 40 and 5 are; the About window's line for its absent title bar is

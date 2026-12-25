@@ -121,6 +121,22 @@ pub fn take(number: u64) -> Option<Channels> {
     })
 }
 
+/// The samples held under `number` in the application's memory, their worker ended before they are
+/// copied there; none when they were let go.
+pub fn take_samples(number: u64, sample_rate: u32) -> Option<midi_evil::StereoSound> {
+    let Channels {
+        left,
+        right,
+        spent_worker,
+    } = take(number)?;
+    drop(spent_worker);
+    Some(midi_evil::StereoSound {
+        left: left.to_vec(),
+        right: right.to_vec(),
+        sample_rate,
+    })
+}
+
 /// Lets go of the sound held under `number`, if it is still held.
 pub fn let_go(number: u64) {
     drop(take(number));

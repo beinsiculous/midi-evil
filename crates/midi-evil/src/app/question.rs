@@ -30,12 +30,14 @@ pub(super) enum Asking {
     WasTheDownloadKept,
     /// Before a recovered draft replaces unsaved work.
     DiscardForDraft,
-    /// Before a command loses an unsaved drum bank.
-    LoseTheBank,
-    /// After a file was read for a bank or a pad edited since.
+    /// Before a command loses an unsaved synth patch or drum bank.
+    LoseADraft,
+    /// After a file was read for a bank, a pad or a synth draft edited since.
     ReplaceWhatChanged,
-    /// Before a bank is saved over the kit of other tracks.
-    ReplaceTheKitOfOthers,
+    /// Before a bank or a patch is saved over the sound of other tracks.
+    ReplaceTheSoundOfOthers,
+    /// After a section was resampled into an oscillator changed since.
+    ReplaceOscillatorA,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,9 +239,10 @@ impl StudioApp {
             Asking::ReplaceChangedFile => self.replace_answered(reply),
             Asking::WasTheDownloadKept => self.kept_answered(reply),
             Asking::DiscardForDraft => self.draft_answered(reply),
-            Asking::LoseTheBank => self.bank_loss_answered(reply),
+            Asking::LoseADraft => self.draft_loss_answered(reply),
             Asking::ReplaceWhatChanged => self.replace_what_changed_answered(reply),
-            Asking::ReplaceTheKitOfOthers => self.kit_of_others_answered(reply),
+            Asking::ReplaceTheSoundOfOthers => self.sound_of_others_answered(reply),
+            Asking::ReplaceOscillatorA => self.replace_oscillator_a_answered(reply),
         }
     }
 

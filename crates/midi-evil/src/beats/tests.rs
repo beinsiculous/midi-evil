@@ -12,6 +12,11 @@ impl BeatsPage {
         self.player.is_some() || self.holds.held() != 0
     }
 
+    /// Whether a pad is held, or was struck since the pads were last silenced.
+    pub(crate) fn was_played(&self) -> bool {
+        self.holds.held() != 0 || self.struck_since_silence
+    }
+
     pub(crate) fn kit(&mut self) -> &mut DrumKit {
         &mut self.kit
     }

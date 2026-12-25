@@ -118,7 +118,7 @@ fn seconds(length: f64) -> String {
 }
 
 /// "12,000".
-fn grouped(count: usize) -> String {
+pub(super) fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut text = String::new();
     for (position, digit) in digits.chars().enumerate() {
@@ -506,12 +506,17 @@ pub fn bank_not_shown(cause: &str) -> String {
 pub const KIT_IN_USE_TITLE: &str = "Kit of other tracks";
 
 pub fn also_the_kit_of(file: &str, tracks: &[&str]) -> String {
-    let tracks = match tracks {
-        [] => String::new(),
-        [track] => (*track).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    };
+    let tracks = listed(tracks);
     format!("{file} is also the kit of {tracks}. Replace it for them too?")
+}
+
+/// "Bass", "Bass and Lead", "Bass, Lead and Pad".
+pub(super) fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [name] => (*name).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 pub const NAME_THE_BANK: &str = "Not saved. Change the bank's name to save it under another.";
@@ -545,20 +550,6 @@ pub fn pad_downloading(slot: usize, name: &str, file: &str) -> String {
 
 /// The view was left while a pad's file was being made.
 pub const PAD_NOT_MADE: &str = "Left the pads, so the pad was not saved.";
-
-/// The questions before a command that takes an unsaved bank with it.
-pub const DISCARD_BANKS_FOR_HISTORY: &str =
-    "This undo or redo changes the project's instruments. Discard every unsaved bank?";
-pub const DISCARD_BANK_WITH_ITS_TRACK: &str =
-    "Delete the track and discard its bank's unsaved changes?";
-pub const DISCARD_BANK_FOR_A_SOUND: &str =
-    "Change the track's sound and discard its bank's unsaved changes?";
-
-/// What the No to a question about an unsaved bank keeps, for each command that would lose it.
-pub const KEPT_NOTHING_UNDONE: &str = "Kept the unsaved bank. Nothing was undone.";
-pub const KEPT_NOTHING_REDONE: &str = "Kept the unsaved bank. Nothing was redone.";
-pub const KEPT_THE_TRACK: &str = "Kept the unsaved bank and its track.";
-pub const KEPT_THE_SOUND: &str = "Kept the unsaved bank. The track's sound is unchanged.";
 
 pub fn bank_not_replaced(error: &str) -> String {
     format!("Could not open the bank: {error}")

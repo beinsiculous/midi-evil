@@ -11,6 +11,7 @@ mod dynamics;
 mod effects;
 mod envelope;
 mod equalizer;
+mod exact_audio;
 mod filter;
 mod insert_automation;
 mod lfo;
@@ -87,8 +88,8 @@ pub use render::{
 };
 pub use reverb::Reverb;
 pub use sample::{
-    DistinctSamples, SampleData, SampleDirection, SampleOscillator, SampleZone,
-    reading_every_sample_within,
+    DistinctSamples, MAX_SAMPLE_SECONDS, PartIdentity, SampleData, SampleDirection,
+    SampleOscillator, SampleZone, reading_every_sample_within,
 };
 pub use sync::OscillatorSync;
 use thiserror::Error;

@@ -647,7 +647,7 @@ export const MATRIX_ROWS = {
 
   "track-list": {
     group: "surfaces",
-    title: "the track list: duplicate, move down and up, delete, and add a drum track, each said, the view staying where it was",
+    title: "the track list: duplicate, move down and up and delete, each said, the view staying where it was, and add a drum track, which opens the Pads view on it",
     fixture: "two-tracks",
     async run(probe) {
       await expectFixture(probe, "two-tracks", 2);
@@ -661,11 +661,11 @@ export const MATRIX_ROWS = {
         await pressByTab(probe, "Track actions");
         await pressByTab(probe, item, [said]);
       }
+      await probe.pressUntil("Alt+PageDown", "Song,");
       await probe.pressUntil("Shift+Tab", "+ Track");
       await probe.press("Enter");
       await pressByTab(probe, "Drum track", ["Added Drums 3, a drum track with the Maxwell kit sound."]);
-      const song = await probe.pressUntil("Alt+PageDown", "Song,");
-      probe.check(plain(song.current).startsWith("Song, track 3 of 3, Drums 3"), `after adding a drum track the editor is ${song.current}`);
+      await probe.pressUntil("Alt+PageDown", "Pad 1,");
     },
   },
 
