@@ -305,7 +305,8 @@ class Probe {
   // `waitForEditor` false the row reads the page before the application has started. An
   // `untouched` page is read through its console alone, from the moment it opens: the tap and the
   // bridge report there, and nothing the probe does to read it counts as a gesture.
-  async open(url, { viewport = VIEWPORT, before = null, waitForEditor = true, untouched = false } = {}) {
+  // `touch` gives the page a touch screen beside its mouse and keys, for a row that taps.
+  async open(url, { viewport = VIEWPORT, before = null, waitForEditor = true, untouched = false, touch = false } = {}) {
     this.url = url;
     let context;
     if (this.persistentContext) {
@@ -318,6 +319,7 @@ class Probe {
       if (this.page) await this.page.context().close();
       context = await this.browser.newContext({
         viewport,
+        hasTouch: touch,
         ...(this.userAgent ? { userAgent: this.userAgent } : {}),
       });
     }

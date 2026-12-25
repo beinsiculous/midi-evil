@@ -8,6 +8,8 @@
 // The probe steers the tap through `window.midiEvilAudio`: `constructorThrows` makes the
 // constructor throw, as a browser with no audio does; `holdSuspended()` suspends every context
 // and keeps each suspended, the page's resume() answered and ignored, until `release()`;
+// `resumesOnlyAsAFingerLifts()` suspends it and ignores every resume() but one made while a touch
+// ends or a click is told of, which is Safari's rule for a finger;
 // `stopTheLiveSound()` has every processor of the live sound throw in the next block, which the
 // browser alone tells the page of. A row
 // about a page nobody has touched reads none of this until its own input is past —
@@ -25,6 +27,7 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
     inputs: [],
     constructorThrows: false,
     suspended: false,
+    fingerLifts: false,
     liveProcessors: 0,
     errors: [],
   });
@@ -136,7 +139,9 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
     }
 
     resume() {
-      if (audio.suspended) return Promise.resolve();
+      const lifted = audio.fingerLifts && ["touchend", "click"].includes(window.event?.type);
+      if (audio.suspended && !lifted) return Promise.resolve();
+      audio.suspended = false;
       return nativeResume.call(this);
     }
   }
@@ -153,8 +158,13 @@ export function installAudioTap({ reportThroughConsole = false } = {}) {
     audio.suspended = true;
     if (audio.live) nativeSuspend.call(audio.live);
   };
+  audio.resumesOnlyAsAFingerLifts = () => {
+    audio.holdSuspended();
+    audio.fingerLifts = true;
+  };
   audio.release = () => {
     audio.suspended = false;
+    audio.fingerLifts = false;
   };
   audio.state = () => audio.live?.state ?? "none";
   // The loudest sample of the chunks that reached the page between two of its clock's readings.

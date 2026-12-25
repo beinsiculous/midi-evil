@@ -224,7 +224,9 @@ fn install_keys(
 }
 
 /// A paste, a composed character and the pointer reach the editor without a key the table would
-/// see. A pointer press anywhere on the page also wakes the page's audio, as any key does.
+/// see. A pointer press anywhere on the page also wakes the page's audio, as any key does, and so
+/// does letting go: a finger's press gives a page no leave to sound, in Safari above all, and only
+/// its lift does.
 fn install_input_marks(
     window: &web_sys::Window,
     document: &web_sys::Document,
@@ -246,9 +248,6 @@ fn install_input_marks(
     for name in ["pointerdown", "pointermove", "pointerup"] {
         let (canvas, shared) = (canvas.clone(), Rc::clone(shared));
         listen(window, name, true, move |event: web_sys::MouseEvent| {
-            if name == "pointerdown" {
-                crate::audio::wake();
-            }
             let target = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
@@ -257,6 +256,9 @@ fn install_input_marks(
                 shared.input_since_frame.set(true);
             }
         })?;
+    }
+    for name in ["pointerdown", "pointerup", "touchend", "click"] {
+        listen(window, name, true, |_: web_sys::Event| crate::audio::wake())?;
     }
     Ok(())
 }
