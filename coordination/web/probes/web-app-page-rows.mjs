@@ -14,7 +14,7 @@ const DRAGGED_ONLY = ["title bar", "Side panel width", "Automation panel height"
 
 // What the page's desktop-only list must name: one line for each thing the browser leaves out.
 const DESKTOP_ONLY = [
-  "Level meters that move while the song plays", "Recording the microphone into a synth patch",
+  "Recording the microphone into a synth patch",
   "Relinking the MIDI file", "Moving a window by its title bar",
   "Resizing the side panel or the Automation panel",
 ];
@@ -23,7 +23,7 @@ const NOW_SHOWN = [
   "Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row",
   "Recovering a rhythm from a WAV file", "Rendering track stems and arrangement parts",
   "Loading sound files", "automation lanes", "The Mixer", "The Keyboard view", "The Pads view",
-  "The Synth view",
+  "The Synth view", "Level meters that move while the song plays",
 ];
 // Every chord of the browser's table. None is refused: Space and B play in the browser too.
 const BROWSER_CHORDS = [

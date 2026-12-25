@@ -670,9 +670,6 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
         Shown::Automation => "The Notes view's automation lanes",
-        Shown::LiveLevelMeters => {
-            "Level meters that move while the song plays; the Mixer reads the last render's levels"
-        }
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",

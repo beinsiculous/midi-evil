@@ -43,6 +43,7 @@ mod piano_roll;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod preview;
+mod preview_meter;
 mod preview_output;
 mod recording;
 mod recovery;
@@ -83,7 +84,10 @@ pub use live_output::{
 pub use midi_ports::{
     MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
 };
+#[cfg(feature = "gate")]
+pub use mixer::painted_bars;
 pub use note_sources::NoteEvent;
+pub use preview_meter::{MeasuredSound, PositionMeter, PreviewLevels};
 pub use preview_output::{
     HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
 };
