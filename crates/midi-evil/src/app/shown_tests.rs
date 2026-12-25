@@ -7,12 +7,9 @@ use super::test_harness::*;
 use super::*;
 
 /// The names of what the browser leaves out, as the desktop draws them.
-const LEFT_OUT: [&str; 9] = [
+const LEFT_OUT: [&str; 6] = [
     "SYNTH",
-    "PADS",
-    "Add a Maxwell drum-kit track",
     "Open Evil Synth",
-    "Open Pads",
     "Samples",
     "Modulation",
     "Edit / save synth patch",
@@ -35,8 +32,8 @@ fn drum_and_synth_project() -> Project {
     project
 }
 
-/// Every name in the tree, across the Song, Notes, Mixer and Keyboard views, the Project menu, the About window,
-/// the Keyboard notes, the sound library and the export row, with a note under the cursor and a
+/// Every name in the tree, across the Song, Notes, Mixer, Keyboard and Pads views, the Project menu, the
+/// About window, the Keyboard notes, the sound library and the export row, with a note under the cursor and a
 /// drum track and a synth track each selected in turn.
 fn every_name(harness: &mut Harness) -> Vec<String> {
     let mut names = Vec::new();
@@ -55,7 +52,13 @@ fn every_name(harness: &mut Harness) -> Vec<String> {
     harness.app.show_automation = true;
     for track in [0, 1] {
         harness.app.select_sound_track(track);
-        for view in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
+        for view in [
+            View::Song,
+            View::Notes,
+            View::Mixer,
+            View::Keyboard,
+            View::Pads,
+        ] {
             harness.app.select_view(view);
             collect(harness);
         }
@@ -117,6 +120,9 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "MIXER",
         "KEYBOARD",
         "Letter keys play notes",
+        "PADS",
+        "Add a Maxwell drum-kit track",
+        "Open Pads",
         "Mixer & FX",
         "Drums gain",
         "Output levels: Nothing played yet.",
@@ -130,33 +136,39 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
 
 #[test]
 fn in_the_browser_a_request_for_a_view_it_leaves_out_stays_where_it_is_by_every_command() {
-    let hidden = [View::Synth, View::Pads];
     let mut harness = browser(drum_and_synth_project());
     for start in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
         assert!(harness.app.select_view(start));
-        for view in hidden {
-            assert!(!harness.app.select_view(view), "{view:?} from {start:?}");
-            assert!(harness.app.view() == start, "{view:?} from {start:?}");
-        }
+        assert!(
+            !harness.app.select_view(View::Synth),
+            "Synth from {start:?}"
+        );
+        assert!(harness.app.view() == start, "Synth from {start:?}");
         harness.app.open_patch_lab();
         assert!(harness.app.view() == start, "opening the patch lab");
-        harness.app.select_sound_track(1);
-        harness.app.keep_view_with_sound_kind();
-        assert!(harness.app.view() == start, "a drum track's sound");
-        harness.app.select_sound_track(0);
-        harness.app.keep_view_with_sound_kind();
-        assert!(harness.app.view() == start, "a synth track's sound");
-        harness.app.add_drum_track();
-        assert!(harness.app.view() == start, "adding a drum track");
         harness.app.add_track_quietly().unwrap();
         assert!(harness.app.view() == start, "adding a synth track");
         harness.run(vec![]);
     }
     let mut desktop = Harness::new(drum_and_synth_project());
-    desktop.app.add_drum_track();
-    assert!(desktop.app.view() == View::Pads, "the desktop goes to Pads");
-    for view in hidden {
-        assert!(desktop.app.select_view(view), "the desktop shows {view:?}");
+    assert!(desktop.app.select_view(View::Synth));
+}
+
+#[test]
+fn a_drum_track_goes_to_the_pads_and_a_synth_from_them_to_where_the_platform_plays_it() {
+    for (mut harness, plays_a_synth) in [
+        (Harness::new(drum_and_synth_project()), View::Synth),
+        (browser(drum_and_synth_project()), View::Keyboard),
+    ] {
+        harness.app.select_view(View::Keyboard);
+        harness.app.select_sound_track(1);
+        assert!(harness.app.view() == View::Pads, "a drum track chosen");
+        harness.app.select_sound_track(0);
+        assert!(harness.app.view() == plays_a_synth, "a synth track chosen");
+        harness.app.add_drum_track();
+        assert!(harness.app.view() == View::Pads, "a drum track added");
+        harness.app.add_track();
+        assert!(harness.app.view() == plays_a_synth, "a synth track added");
     }
 }
 

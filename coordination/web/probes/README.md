@@ -61,7 +61,10 @@ holds it to the import, and W0's main sequence goes on importing the MIDI file i
   bar silent, is the longest section a WAV admits; `native-only-automation` — `three-notes` with
   three send-gain automation events a MIDI file cannot carry, beside one of gain; `mixer` — two
   tracks named Lead and one named Master, the first Lead's instrument holding two Delays and a
-  Bitcrush whose slot its track automates, for the Mixer's rows.
+  Bitcrush whose slot its track automates, for the Mixer's rows; `keyboard` — a Lead, a Low an
+  octave under it and a drum track, for the Keyboard's; `pads` — one drum track on the built-in
+  kit, for the Pads' of both gates; `pads-kits` — that and two more, both on a `drums.evilkit`
+  that is not loaded.
 
 Steps, run in command-line order:
 
@@ -408,12 +411,13 @@ visitor's, the gate's and the tree's are one, so neither bundle can be left from
 
 `web-app-gate.sh` serves copies of both on `127.0.0.1` and runs every row through
 `web-app-probe.mjs` in headless Chromium and then headless Firefox — each row in a fresh page — in
-sixteen groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
+seventeen groups, each under a deadline of its own in each browser (`WEB_APP_GROUP_TIMEOUT_SECONDS`,
 default 300; `WEB_APP_MATRIX_TIMEOUT_SECONDS`, default 420, for the matrix group;
 `WEB_APP_LANES_TIMEOUT_SECONDS`, default 600, for the lanes group;
 `WEB_APP_MIXER_TIMEOUT_SECONDS`, default 600, for the mixer group;
 `WEB_APP_KEYBOARD_TIMEOUT_SECONDS`, default 1200, for the keyboard group;
-`WEB_APP_ABSENCE_TIMEOUT_SECONDS`, default 600, for the absence group;
+`WEB_APP_PADS_TIMEOUT_SECONDS`, default 1800, for the pads group;
+`WEB_APP_ABSENCE_TIMEOUT_SECONDS`, default 900, for the absence group;
 `WEB_APP_PLAYING_TIMEOUT_SECONDS`, default 900, for the playing group;
 `WEB_APP_MIDI_TIMEOUT_SECONDS`, default 1200, for the midi group;
 `WEB_APP_WORKER_TIMEOUT_SECONDS`, default 2400, for the worker group; and
@@ -440,6 +444,11 @@ worklet and heard by the tap: letters, octaves, the bend, the pads and the knob,
 the worklet refused, late, unanswering or of another release, and Retry; the track or the visit
 changed meanwhile; MIDI and a take; a patch given through Load files…; every stop walked both ways;
 on the gate's bundle),
+**pads** (`web-app-pads-rows.mjs`: the Pads view, played through the same worklet: the cursor, the
+letters, a roll in a take, in the next one and in a project saved meanwhile, each command and its
+undo, a pad retuned while it sounds; a sound loaded, a bank opened, refused for its size, answered
+late or over an edit, saved and linked, saved under a name other tracks use, and a kit not loaded;
+every stop of the three pages walked both ways; on the gate's bundle),
 **surfaces** (the
 same file's sequences for the instrument list, the Song view, the roll's toolbar, the track panel
 and the windows, the same way, and the sound bar's track list closed by Escape and by a choice),
@@ -463,22 +472,22 @@ chooser, each inspected in a worker of its own and held by the page for the visi
 enters by focusing the page's heading, reads the bundle's address from the page's
 `midi-evil-bundle` meta and the ids from the `shell.json` the page carries; the group refuses to
 start on a site whose bundle is not of this tree or not what the site recorded). Then one hundred and
-forty-three negative controls in each browser, each run on the row that
+sixty-eight negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
 (`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed`, the lanes'
-seven and the Mixer's five copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
+seven, the Mixer's five, all but two of the Keyboard's and eleven of the Pads' copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
 bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
 the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
 files' each by `files-control=` and its name, and the drafts' by `draft-control=`), and the
 site's three the site's page with a change `web-app-site-rows.mjs` makes before its scripts run
 (`--site-control`). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but one hundred and forty-six in each browser. How the page saves — by writing where the browser has a save picker,
+controls but one hundred and sixty-eight in each browser. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and forty-six controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and sixty-eight controls
 in each failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names

@@ -1443,6 +1443,8 @@ pub(super) struct FilesScript {
     live_read: Option<usize>,
     read_answer: Option<(usize, crate::files_elsewhere::ReadAnswer)>,
     pub(super) let_go: Vec<crate::files_elsewhere::HeldFile>,
+    /// Each file the application made and had held, with its bytes.
+    pub(super) held: Vec<(crate::files_elsewhere::HeldFile, Vec<u8>)>,
     /// Each save begun: where, and the name offered; and the kind of file each was for.
     pub(super) saves: Vec<(crate::files_elsewhere::SaveTo, String)>,
     pub(super) save_kinds: Vec<crate::files_elsewhere::FileKind>,
@@ -1667,6 +1669,19 @@ impl crate::files_elsewhere::FilesElsewhere for ScriptedFiles {
         })
     }
 
+    fn hold(&mut self, name: &str, bytes: Vec<u8>) -> crate::files_elsewhere::HeldFile {
+        let mut script = self.script();
+        let file = crate::files_elsewhere::HeldFile {
+            // Apart from the numbers the tests give the files they pick.
+            number: 1_000 + script.number_a_handle() as u64,
+            name: name.to_owned(),
+            size: bytes.len() as u64,
+        };
+        hold_file_in_this_process(file.number, bytes.clone());
+        script.held.push((file.clone(), bytes));
+        file
+    }
+
     fn let_go(&mut self, file: crate::files_elsewhere::HeldFile) {
         self.script().let_go.push(file);
     }
@@ -1875,4 +1890,20 @@ impl crate::files_elsewhere::AbandonedWrite for ScriptedAbandoned {
         }
         landed
     }
+}
+
+/// A take of the shown track that began `ago`.
+pub(super) fn begin_a_take(harness: &mut Harness, ago: std::time::Duration) -> web_time::Instant {
+    let started_at = web_time::Instant::now() - ago;
+    harness.app.recorder = Some(crate::recording::Recorder::new(
+        crate::recording::RecordingTarget::Track(0),
+        0,
+        96_000,
+        None,
+    ));
+    harness.app.recording_snapshot = Some(harness.app.editor_snapshot());
+    harness.app.transport.start_tick = 0;
+    harness.app.transport.end_tick = 96_000;
+    harness.app.recording_started_at = Some(started_at);
+    started_at
 }

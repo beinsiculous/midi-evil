@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, quiet::settled};
 use evil_performance::EffectParameter;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,8 +197,8 @@ impl ModulatedDelayProcessor {
                 + (self.line[next][channel] - self.line[index][channel]) * fraction;
         }
         self.line[self.position] = [
-            dry[0] + delayed[0] * self.feedback,
-            dry[1] + delayed[1] * self.feedback,
+            settled(dry[0] + delayed[0] * self.feedback),
+            settled(dry[1] + delayed[1] * self.feedback),
         ];
         for (channel, sample) in stereo.iter_mut().enumerate() {
             *sample = dry[channel] + delayed[channel] * self.mix;
@@ -250,5 +250,26 @@ mod tests {
                 .all(|sample| sample.is_finite())
         );
         assert_ne!(chorus_output, flanger_output);
+    }
+
+    #[test]
+    fn a_chorus_and_a_flanger_end_in_silence_and_not_in_numbers_too_small_to_be_quick() {
+        let settings = Flanger {
+            feedback: 0.9,
+            ..Flanger::default()
+        };
+        let chorus = Chorus {
+            feedback: 0.9,
+            ..Chorus::default()
+        };
+        for mut processor in [
+            ModulatedDelayProcessor::flanger(&settings, 1_000),
+            ModulatedDelayProcessor::chorus(&chorus, 1_000),
+        ] {
+            for frame in 0..40_000 {
+                processor.process(&mut [if frame < 50 { 0.5 } else { 0.0 }; 2], 1_000);
+            }
+            assert!(processor.line.iter().flatten().all(|value| *value == 0.0));
+        }
     }
 }

@@ -23,7 +23,7 @@ struct Both {
 impl Both {
     /// A page whose surface shows `patch`, its node still loading.
     fn loading(patch: &Patch, sample_rate: u32) -> Self {
-        let mut page = Page::new(LIMIT);
+        let mut page = Page::new(LIMIT, LIMIT);
         let attempt = page.begin(sample_rate);
         assert_eq!(page.show(patch.clone(), LiveControls::for_patch(patch)), []);
         Self {

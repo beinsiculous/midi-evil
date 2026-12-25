@@ -88,6 +88,13 @@ impl SampleDirection {
 #[derive(Debug, Clone, Default)]
 pub struct SampleData(Arc<Vec<f32>>);
 
+impl SampleData {
+    /// Whether both are one copy in memory, which asks nothing of the samples themselves.
+    pub fn is_shared_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl From<Vec<f32>> for SampleData {
     fn from(samples: Vec<f32>) -> Self {
         Self(Arc::new(samples))
@@ -110,7 +117,7 @@ impl Deref for SampleData {
 
 impl PartialEq for SampleData {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+        self.is_shared_with(other) || self.0 == other.0
     }
 }
 
@@ -171,15 +178,25 @@ fn hash_of(samples: &[f32]) -> u64 {
     })
 }
 
-/// What has been read of a patch whose samples are read under a limit.
+/// How the samples read under a limit are counted.
+enum Counting {
+    /// Each distinct sample once, one that repeats an earlier shared with it.
+    Distinct {
+        limit_bytes: usize,
+        read: DistinctSamples,
+    },
+    /// Every one, repeats too, down from what the reader's caller allows.
+    Every { samples_left: usize },
+}
+
+/// What is read under a limit, and whether it has passed it.
 struct ReadingWithin {
-    limit_bytes: usize,
-    read: DistinctSamples,
+    counting: Counting,
     passed: bool,
 }
 
 thread_local! {
-    /// Set while a patch is read under a limit: serde hands a field's reader nothing of its
+    /// Set while samples are read under a limit: serde hands a field's reader nothing of its
     /// caller's.
     static READING_WITHIN: RefCell<Option<ReadingWithin>> = const { RefCell::new(None) };
 }
@@ -191,9 +208,33 @@ pub(crate) fn reading_within<Read>(
     limit_bytes: usize,
     read: impl FnOnce() -> Read,
 ) -> Option<Read> {
+    counted_by(
+        Counting::Distinct {
+            limit_bytes,
+            read: DistinctSamples::default(),
+        },
+        read,
+    )
+}
+
+/// Reads with every sample counted as it is read, each repeat of an earlier one too, as a file
+/// written back holds them. `None` when they came to more than `limit`, which are all that was
+/// ever held.
+pub fn reading_every_sample_within<Read>(
+    limit: usize,
+    read: impl FnOnce() -> Read,
+) -> Option<Read> {
+    counted_by(
+        Counting::Every {
+            samples_left: limit,
+        },
+        read,
+    )
+}
+
+fn counted_by<Read>(counting: Counting, read: impl FnOnce() -> Read) -> Option<Read> {
     READING_WITHIN.set(Some(ReadingWithin {
-        limit_bytes,
-        read: DistinctSamples::default(),
+        counting,
         passed: false,
     }));
     let read = read();
@@ -219,16 +260,21 @@ impl<'de> Visitor<'de> for WithinTheLimit {
             });
             A::Error::custom("the samples are over the limit")
         };
-        let limit_bytes = READING_WITHIN.with(|reading| {
-            reading
-                .borrow()
-                .as_ref()
-                .map_or(usize::MAX, |reading| reading.limit_bytes)
+        let at_most = READING_WITHIN.with(|reading| match reading.borrow().as_ref() {
+            None => usize::MAX,
+            Some(reading) => match reading.counting {
+                Counting::Distinct { limit_bytes, .. } => limit_bytes / size_of::<f32>(),
+                Counting::Every { samples_left } => samples_left,
+            },
         });
         let mut samples: Vec<f32> = Vec::new();
         while let Some(sample) = list.next_element()? {
-            if size_of_val(&*samples) >= limit_bytes {
+            if samples.len() == at_most {
                 return Err(too_many());
+            }
+            if samples.len() == samples.capacity() {
+                // Doubled, as a list grows, and never past what may still be read.
+                samples.reserve_exact(samples.len().max(1_024).min(at_most - samples.len()));
             }
             samples.push(sample);
         }
@@ -240,8 +286,16 @@ impl<'de> Visitor<'de> for WithinTheLimit {
                 let Some(reading) = reading.as_mut() else {
                     return Some(samples);
                 };
-                let place = reading.read.place_within(samples, limit_bytes)?;
-                Some(reading.read.held[place].clone())
+                match &mut reading.counting {
+                    Counting::Distinct { limit_bytes, read } => {
+                        let place = read.place_within(samples, *limit_bytes)?;
+                        Some(read.held[place].clone())
+                    }
+                    Counting::Every { samples_left } => {
+                        *samples_left -= samples.len();
+                        Some(samples)
+                    }
+                }
             })
             .ok_or_else(too_many)
     }

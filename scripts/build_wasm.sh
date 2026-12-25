@@ -2,7 +2,7 @@
 # Builds MIDI Evil's browser bundle into target/web/dist/: the web entry compiled with the
 # wasm-release profile, bound by the wasm-bindgen CLI, beside crates/evil-web/index.html; and its
 # render worker — the render crates alone, crates/evil-render-worker, bound the same way — beside
-# crates/evil-web/worker.js; and its live sound — the synth alone, crates/evil-live-worklet, whose
+# crates/evil-web/worker.js; and its live sound — the synth and the drum machine alone, crates/evil-live-worklet, whose
 # module has plain exports, needs no glue and is copied as it was linked — beside
 # crates/evil-web/live-worklet.js. Both scripts are stamped with the build's identity. Then it
 # prints each wasm's size, raw and gzipped, and fails when one is over its budget below.

@@ -173,6 +173,10 @@ impl StudioApp {
         };
         let now = web_time::Instant::now();
         for hit in hits {
+            // One that sounded before the take began is not its own.
+            if self.recording_started_at.is_none_or(|began| hit.at < began) {
+                continue;
+            }
             let offset_seconds = hit.at.checked_duration_since(now).map_or_else(
                 || -now.duration_since(hit.at).as_secs_f64(),
                 |duration| duration.as_secs_f64(),
@@ -216,8 +220,11 @@ impl StudioApp {
             }
             return;
         }
-        if received.is_empty() {
+        if received.is_empty() && left_at.is_none() {
             return;
+        }
+        if left_at.is_some() {
+            self.beats.page_was_left();
         }
         let events: Vec<_> = received
             .into_iter()
@@ -236,7 +243,11 @@ impl StudioApp {
         };
         match &instrument.source {
             InstrumentSource::DrumKit { base_note, .. } if self.view() == View::Pads => {
-                for (event, _) in events {
+                // What came before the page was left ended with it.
+                for (event, _) in events
+                    .into_iter()
+                    .filter(|(_, at)| left_at.is_none_or(|left_at| *at >= left_at))
+                {
                     match event {
                         InputEvent::NoteOn { pitch, velocity }
                             if pitch >= *base_note && pitch - *base_note < 16 =>
@@ -314,6 +325,8 @@ impl StudioApp {
 
     pub(super) fn finish_recording(&mut self) {
         self.give_the_take_what_waits();
+        let hits = self.beats.finish_the_take();
+        self.record_pad_hits(&hits);
         let Some(recorder) = self.recorder.take() else {
             return;
         };

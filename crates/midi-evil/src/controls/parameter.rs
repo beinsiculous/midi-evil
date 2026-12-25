@@ -24,6 +24,7 @@ pub enum Unit {
     Seconds,
     Hertz,
     Cents,
+    Semitones,
     Octaves,
     Beats,
 }
@@ -109,6 +110,39 @@ const RAIL_HEIGHT: f32 = 24.0;
 const WHEEL_WIDTH: f32 = 46.0;
 const FADER_WIDTH: f32 = 56.0;
 const FADER_HEIGHT: f32 = 132.0;
+/// How much of a logarithmic slot one step of its keys covers.
+const LOGARITHMIC_STEP: f64 = 1.0 / 20.0;
+
+/// The way along a parameter's range, from 0 at its lowest value to 1 at its highest.
+#[derive(Clone, Copy)]
+struct Way {
+    minimum: f64,
+    maximum: f64,
+    /// Where the way is logarithmic, the value it starts from: the lowest, or the least above a
+    /// lowest of zero, which has no logarithm and is the way's very start.
+    logarithmic_from: Option<f64>,
+}
+
+impl Way {
+    fn fraction(self, value: f64) -> f64 {
+        let value = value.clamp(self.minimum, self.maximum);
+        if self.maximum <= self.minimum {
+            return 0.0;
+        }
+        match self.logarithmic_from {
+            Some(from) => (value.max(from) / from).ln() / (self.maximum / from).ln(),
+            None => (value - self.minimum) / (self.maximum - self.minimum),
+        }
+    }
+
+    fn value_at(self, fraction: f64) -> f64 {
+        match self.logarithmic_from {
+            Some(_) if fraction <= 0.0 => self.minimum,
+            Some(from) => from * (self.maximum / from).powf(fraction),
+            None => self.minimum + fraction * (self.maximum - self.minimum),
+        }
+    }
+}
 
 pub(super) struct Parameter<'a, Number> {
     pub value: &'a mut Number,
@@ -118,6 +152,9 @@ pub(super) struct Parameter<'a, Number> {
     pub unit: Unit,
     pub step: f64,
     pub logarithmic: bool,
+    /// Makes the range logarithmic, each step of its keys a twentieth of the way along it, to the
+    /// nearest whole `step`; and says the least value above a lowest of zero.
+    pub steps_along_the_way_from: Option<f64>,
     /// The value's words, given the stored value, where the unit's own do not say it.
     pub words: Option<&'a dyn Fn(f64) -> String>,
     /// What the control's description says on the desktop, where a screen reader is given the
@@ -142,6 +179,7 @@ impl<'a, Number: Numeric> Parameter<'a, Number> {
             unit: Unit::None,
             step: if Number::INTEGRAL { 1.0 } else { 0.01 },
             logarithmic: false,
+            steps_along_the_way_from: None,
             words: None,
             help: None,
             pointer_moves_it: true,
@@ -171,14 +209,30 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         let maximum = self.range.end().to_f64();
         let original = self.value.to_f64();
         let logarithmic = self.logarithmic && minimum > 0.0;
-        let fraction = |value: f64| {
-            let value = value.clamp(minimum, maximum);
-            if logarithmic {
-                (value / minimum).ln() / (maximum / minimum).ln()
+        let step = self.step;
+        let steps_along_the_way = self.steps_along_the_way_from.is_some();
+        let way = Way {
+            minimum,
+            maximum,
+            logarithmic_from: match self.steps_along_the_way_from {
+                Some(_) if minimum > 0.0 => Some(minimum),
+                Some(smallest) => Some(smallest),
+                None => logarithmic.then_some(minimum),
+            },
+        };
+        let whole_steps = |value: f64| {
+            // Through its decimal text, or a thousandth would be stored a rounding away from it.
+            let whole = (value / step).round() * step;
+            format!("{whole:.9}").parse().unwrap_or(whole)
+        };
+        let stepped = |value: f64, steps: f64| {
+            if steps_along_the_way {
+                whole_steps(way.value_at(way.fraction(value) + steps * LOGARITHMIC_STEP))
             } else {
-                (value - minimum) / (maximum - minimum)
+                value + steps * step
             }
         };
+        let fraction = |value: f64| way.fraction(value);
         let in_a_row = matches!(face, Face::Rail { .. });
         let sets_where_pressed = !matches!(face, Face::Dial { .. });
         let (width, height, control) = match face {
@@ -235,14 +289,16 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                                 },
                             )
                         });
-                        candidate = keyed(ui, candidate, minimum, maximum, self.step);
+                        candidate = keyed(ui, candidate, minimum, maximum, stepped);
                         hold_if_a_key_is_down(ui, id, |key| parameter_key(key, Modifiers::NONE));
                     }
                     ui.input(|input| {
-                        candidate += (input.num_accesskit_action_requests(id, Action::Increment)
+                        let steps = input.num_accesskit_action_requests(id, Action::Increment)
                             as f64
-                            - input.num_accesskit_action_requests(id, Action::Decrement) as f64)
-                            * self.step;
+                            - input.num_accesskit_action_requests(id, Action::Decrement) as f64;
+                        if steps != 0.0 {
+                            candidate = stepped(candidate, steps);
+                        }
                         for request in input.accesskit_action_requests(id, Action::SetValue) {
                             if let Some(ActionData::NumericValue(value)) = request.data
                                 && value.is_finite()
@@ -271,11 +327,10 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                         // The value is set where the slot is pressed, and follows the pointer
                         // along it while dragged, as the slider it replaced did: the frame that
                         // lets go may hold the pointer's last move.
-                        candidate = if logarithmic {
-                            minimum * (maximum / minimum).powf(along)
-                        } else {
-                            minimum + along * (maximum - minimum)
-                        };
+                        candidate = way.value_at(along);
+                        if steps_along_the_way {
+                            candidate = whole_steps(candidate);
+                        }
                     } else if response.dragged() && !sets_where_pressed {
                         super::dragging(ui, id, true);
                         let mut drag =
@@ -427,7 +482,14 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
 }
 
 /// The value after this frame's parameter keys, pressed or repeated, in the order they came.
-fn keyed(ui: &Ui, mut value: f64, minimum: f64, maximum: f64, step: f64) -> f64 {
+/// `stepped` gives the value so many steps from another.
+fn keyed(
+    ui: &Ui,
+    mut value: f64,
+    minimum: f64,
+    maximum: f64,
+    stepped: impl Fn(f64, f64) -> f64,
+) -> f64 {
     ui.input(|input| {
         for event in &input.events {
             let egui::Event::Key {
@@ -440,10 +502,10 @@ fn keyed(ui: &Ui, mut value: f64, minimum: f64, maximum: f64, step: f64) -> f64 
                 continue;
             };
             match parameter_key(*key, *modifiers) {
-                Some(ParameterKey::StepUp) => value += step,
-                Some(ParameterKey::StepDown) => value -= step,
-                Some(ParameterKey::TenStepsUp) => value += step * 10.0,
-                Some(ParameterKey::TenStepsDown) => value -= step * 10.0,
+                Some(ParameterKey::StepUp) => value = stepped(value, 1.0),
+                Some(ParameterKey::StepDown) => value = stepped(value, -1.0),
+                Some(ParameterKey::TenStepsUp) => value = stepped(value, 10.0),
+                Some(ParameterKey::TenStepsDown) => value = stepped(value, -10.0),
                 Some(ParameterKey::Lowest) => value = minimum,
                 Some(ParameterKey::Highest) => value = maximum,
                 // A saved value may lie outside what the control edits: only its own keys move it.

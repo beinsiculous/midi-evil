@@ -26,6 +26,8 @@ pub fn parameter_value(number: &str, unit: Unit) -> String {
         Unit::Hertz => "hertz",
         Unit::Cents if one => "cent",
         Unit::Cents => "cents",
+        Unit::Semitones if one => "semitone",
+        Unit::Semitones => "semitones",
         Unit::Octaves if one => "octave",
         Unit::Octaves => "octaves",
         Unit::Beats if one => "beat",
@@ -43,6 +45,7 @@ pub fn unit_symbol(unit: Unit) -> &'static str {
         Unit::Seconds => "s",
         Unit::Hertz => "Hz",
         Unit::Cents => "ct",
+        Unit::Semitones => "st",
         Unit::Octaves => "oct",
         Unit::Beats => "beats",
     }

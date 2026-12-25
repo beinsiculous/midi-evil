@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(portable_kit, kit);
         for (index, pad) in kit.pads.iter().flatten().enumerate() {
             RenderedSound {
-                samples: pad.voice.samples.clone(),
+                samples: pad.voice.samples.to_vec(),
                 sample_rate: pad.voice.sample_rate,
             }
             .write_wav(pads_directory.join(format!("pad-{index:02}.wav")))

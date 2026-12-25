@@ -49,6 +49,11 @@ pub fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, Error> {
     decode_wav_from(WavReader::new(Cursor::new(bytes))?)
 }
 
+/// How many samples, every channel's counted, a WAV's header says it holds.
+pub(crate) fn sample_count(bytes: &[u8]) -> Result<usize, Error> {
+    Ok(WavReader::new(Cursor::new(bytes))?.len() as usize)
+}
+
 /// The WAV rules, once for a file and for bytes. The length is refused from the header, before a
 /// sample is read.
 pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<DecodedAudio, Error> {
@@ -241,24 +246,70 @@ fn write_planar_wav<W: Write + Seek>(
             "audio channels must have the same frame count".to_owned(),
         ));
     }
-    let spec = WavSpec {
-        channels: channels.len() as u16,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: SampleFormat::Int,
-    };
+    let spec = spec_of(channels.len() as u16, sample_rate);
     cancellation.check()?;
     let mut writer = create(spec)?;
     for frame in 0..frame_count {
         cancellation.check_frame(frame)?;
         for channel in channels {
-            let sample = (channel[frame].clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
-            writer.write_sample(sample)?;
+            writer.write_sample(sixteen_bit(channel[frame]))?;
         }
     }
     cancellation.check()?;
     writer.finalize()?;
     Ok(())
+}
+
+fn spec_of(channels: u16, sample_rate: u32) -> WavSpec {
+    WavSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: 16,
+        sample_format: SampleFormat::Int,
+    }
+}
+
+fn sixteen_bit(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
+}
+
+/// Where the header gives the length of all that follows it, and of the samples.
+const RIFF_LENGTH_AT: usize = 4;
+const DATA_LENGTH_AT: usize = WAV_HEADER_BYTES - 4;
+
+/// A WAV made a frame at a time, for a sound rendered in pieces: its bytes are those
+/// [`StereoSound::to_wav_bytes`], or [`RenderedSound::to_wav_bytes`], makes of the whole.
+pub struct WavInPieces {
+    bytes: Vec<u8>,
+}
+
+impl WavInPieces {
+    /// A WAV of one channel, or of two, with room for `frames` of them.
+    pub fn new(is_stereo: bool, sample_rate: u32, frames: usize) -> Result<Self, Error> {
+        let channels = if is_stereo { 2 } else { 1 };
+        let mut header = Cursor::new(Vec::new());
+        WavWriter::new(&mut header, spec_of(channels, sample_rate))?.finalize()?;
+        let mut bytes = header.into_inner();
+        debug_assert_eq!(bytes.len(), WAV_HEADER_BYTES);
+        bytes.reserve_exact(frames * usize::from(channels) * size_of::<i16>());
+        Ok(Self { bytes })
+    }
+
+    /// The next frame, one sample for each channel.
+    pub fn push(&mut self, frame: &[f32]) {
+        for sample in frame {
+            self.bytes
+                .extend_from_slice(&sixteen_bit(*sample).to_le_bytes());
+        }
+    }
+
+    pub fn finish(mut self) -> Vec<u8> {
+        for (at, before) in [(RIFF_LENGTH_AT, 8), (DATA_LENGTH_AT, WAV_HEADER_BYTES)] {
+            let length = u32::try_from(self.bytes.len() - before).unwrap_or(u32::MAX);
+            self.bytes[at..at + 4].copy_from_slice(&length.to_le_bytes());
+        }
+        self.bytes
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +328,49 @@ pub(crate) mod tests {
         assert_eq!(reader.spec().sample_rate, 48_000);
         assert_eq!(reader.spec().bits_per_sample, 16);
         assert_eq!(reader.samples::<i16>().count(), sound.samples.len());
+    }
+
+    #[test]
+    fn a_wav_made_in_pieces_is_the_one_made_of_the_whole() {
+        let left = vec![0.5, -0.5, 1.5, -1.5, 0.0];
+        let right = vec![-0.25, 0.25, 0.1, -0.1, 1.0];
+        let stereo = StereoSound {
+            left: left.clone(),
+            right: right.clone(),
+            sample_rate: 44_100,
+        };
+        let mono = RenderedSound {
+            samples: left.clone(),
+            sample_rate: 8_000,
+        };
+        let mut pieces = super::WavInPieces::new(true, 44_100, 5).unwrap();
+        for (left, right) in left.iter().zip(&right) {
+            pieces.push(&[*left, *right]);
+        }
+        assert_eq!(pieces.finish(), stereo.to_wav_bytes().unwrap());
+        let mut pieces = super::WavInPieces::new(false, 8_000, 0).unwrap();
+        for sample in &left {
+            pieces.push(&[*sample]);
+        }
+        assert_eq!(pieces.finish(), mono.to_wav_bytes().unwrap());
+    }
+
+    #[test]
+    fn a_header_says_how_many_samples_every_channel_together_holds() {
+        let stereo = StereoSound {
+            left: vec![0.0; 300],
+            right: vec![0.0; 300],
+            sample_rate: 48_000,
+        };
+        assert_eq!(
+            crate::audio_sample_count("a.wav", &stereo.to_wav_bytes().unwrap()).unwrap(),
+            600
+        );
+        assert_eq!(
+            crate::audio_sample_count("long.WAV", &three_hour_wav_header()).unwrap(),
+            48_000 * 3 * 60 * 60,
+            "read from the header, though no sample follows it"
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The keyboard notes: one table of chords per surface — the application's own, the arranger's,
-//! the piano roll's, the automation lane's and the keyboard's. The key dispatch reads them, and every place a chord is written for a
+//! the piano roll's, the automation lane's, the pads' and the keyboard's. The key dispatch reads them, and every place a chord is written for a
 //! person — an editor's accessible description, the help window, a menu item, a button's hover
 //! text, a notice — is written from them, so the browser's build, which leaves out every chord a
 //! browser gives a meaning to, cannot show or say one it does not bind.
@@ -7,6 +7,7 @@
 use eframe::egui;
 
 use crate::arranger::edits::SongCommand;
+use crate::beats::{self, cursor::PadCommand};
 use crate::keyboard::{self, KeyboardCommand};
 use crate::lane::edits::LaneCommand;
 use crate::piano_roll::edits::RollCommand;
@@ -286,17 +287,19 @@ pub enum Surface {
     Lane,
     /// The Keyboard view and the keyboard under the Synth view.
     Keyboard,
+    Pads,
     /// Every dial and fader: one table, the same in every view.
     Parameters,
 }
 
 impl Surface {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Application,
         Self::Song,
         Self::Roll,
         Self::Lane,
         Self::Keyboard,
+        Self::Pads,
         Self::Parameters,
     ];
 
@@ -307,6 +310,7 @@ impl Surface {
             Self::Roll => "Piano roll",
             Self::Lane => "Automation lane",
             Self::Keyboard => "Keyboard and Synth (the piano)",
+            Self::Pads => "Pads",
             Self::Parameters => "Dials and faders",
         }
     }
@@ -320,6 +324,7 @@ impl Surface {
                 platform.shows(Shown::View(View::Keyboard))
                     || platform.shows(Shown::View(View::Synth))
             }
+            Self::Pads => platform.shows(Shown::View(View::Pads)),
             _ => true,
         })
     }
@@ -386,6 +391,14 @@ impl Surface {
                     action: speech::keyboard::command_action(command),
                 })
                 .collect(),
+            Self::Pads => PadCommand::ALL
+                .into_iter()
+                .map(|command| KeyNote {
+                    modifier: ChordModifier::None,
+                    key: command.key(),
+                    action: speech::pads::command_action(command),
+                })
+                .collect(),
             Self::Parameters => crate::controls::PARAMETER_KEYS
                 .into_iter()
                 .map(|(modifier, key, command)| KeyNote {
@@ -398,7 +411,8 @@ impl Surface {
     }
 
     /// The surface's notes as a person reads them, one line a chord. The keyboard's letters all
-    /// do one thing, so they are one line, and the switch that turns its keys off is named last.
+    /// do one thing, so they are one line, and the switch that turns its keys off is named last; the
+    /// same for the pads'.
     fn lines(
         self,
         command_key: &str,
@@ -410,14 +424,26 @@ impl Surface {
             .into_iter()
             .filter(keep)
             .map(|note| format!("{}: {}", note.chord(command_key), note.action));
-        if self != Self::Keyboard {
-            return chords.collect();
+        match self {
+            Self::Keyboard => {
+                let letters: Vec<_> = keyboard::playing_keys(platform).map(key_name).collect();
+                std::iter::once(speech::keyboard::letters_play(&letters))
+                    .chain(chords)
+                    .chain(std::iter::once(speech::keyboard::switch_of_the_letters()))
+                    .collect()
+            }
+            Self::Pads => {
+                let letters: Vec<_> = beats::playing_keys().map(key_name).collect();
+                chords
+                    .chain([
+                        speech::pads::letters_play(&letters),
+                        speech::pads::ESCAPE_SILENCES.to_owned(),
+                        speech::pads::switch_of_the_letters(),
+                    ])
+                    .collect()
+            }
+            _ => chords.collect(),
         }
-        let letters: Vec<_> = keyboard::playing_keys(platform).map(key_name).collect();
-        std::iter::once(speech::keyboard::letters_play(&letters))
-            .chain(chords)
-            .chain(std::iter::once(speech::keyboard::switch_of_the_letters()))
-            .collect()
     }
 }
 
@@ -436,8 +462,14 @@ pub fn editor_description(surface: Surface, command_key: &str, platform: Platfor
         "{}. {} move between {}; Tab leaves the {}.",
         sentence(&surface.notes_on(platform), command_key),
         region_chords(platform),
-        speech::regions_listed(platform),
+        // The Pads view has the whole of the window under the toolbar.
+        if surface == Surface::Pads {
+            "the toolbar and the editor"
+        } else {
+            speech::regions_listed(platform)
+        },
         match surface {
+            Surface::Pads => "pads",
             Surface::Song => "arranger",
             Surface::Lane => "lane",
             Surface::Roll | Surface::Application | Surface::Keyboard | Surface::Parameters =>
@@ -567,6 +599,12 @@ mod tests {
                 "{note:?}"
             );
         }
+        for note in Surface::Pads.notes() {
+            assert!(
+                PadCommand::from_key(note.key, modifiers_of(note.modifier)).is_some(),
+                "{note:?}"
+            );
+        }
         for note in Surface::Lane.notes() {
             assert!(
                 LaneCommand::from_key(note.key, modifiers_of(note.modifier)).is_some(),
@@ -610,6 +648,39 @@ mod tests {
                  keys off",
             ]
         );
+    }
+
+    #[test]
+    fn the_pads_notes_name_their_keys_and_are_written_only_where_the_platform_shows_them() {
+        let help = help_text("Control", |_| true);
+        let section = help
+            .split("\n\n")
+            .find(|section| section.starts_with("Pads\n"))
+            .expect("no section for the pads");
+        assert_eq!(
+            section.lines().skip(1).collect::<Vec<_>>(),
+            [
+                "Left: pad to the left",
+                "Right: pad to the right",
+                "Up: pad above",
+                "Down: pad below",
+                "Home: first pad of the row",
+                "End: last pad of the row",
+                "Enter: plays the pad, repeated while held if Repeat held pads is on",
+                "Z, X, C, V, A, S, D, F, Q, W, E, R, 1, 2, 3, 4: play pads 1 to 16, from \
+                 anywhere in the view but a text field",
+                "Escape: stops every pad, as Silence all does",
+                "Letter keys play pads: the switch, first in the view, that turns the letters, \
+                 the digits and Escape off",
+            ]
+        );
+        for platform in PLATFORMS {
+            assert_eq!(
+                help_text_on("Control", platform, |_| true).contains("pad to the left"),
+                platform.shows(Shown::View(View::Pads)),
+                "{platform:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's and the Keyboard's, then
+# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's, the Keyboard's and the Pads', then
 # the record's nine steps, the per-surface sequences and a row for each announced command that needs no dialog,
 # every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
@@ -698,6 +698,111 @@ run_with three-notes "Keyboard 10: the keyboard under the Synth view has the sam
     --focus "Velocity" --expect-value 100 --key Up --expect-value 101 \
     --press "Letter keys play notes" "${to_keyboard[@]}" --focus "Velocity" --expect-value 101 \
     --key x --expect-announcement-count "C5 to B7.:0"
+
+################ the Pads
+# On fixtures/pads.evil, one drum track with the built-in kit. No row presses a letter that plays,
+# nor Enter on the pads: either would open the audio device, and a machine without one would fail
+# the row for that. Nor does any press a button that opens a file dialog. What a letter, Enter, a
+# pointer or a MIDI device strikes, holds and lets go, and what a file loaded over a pad is undone
+# to, are held by the crate's beats/holds.rs, beats/tests.rs and app/pads_tests.rs. As the
+# Mixer's, a value is a bare number here; its words ("19,200 frames, 0.4 seconds") are those
+# tests' too.
+to_pads=(--press "PADS")
+
+run_with pads "Pads 1: F6 lands on the pads; the arrows, Home and End move the cursor, and an edge says so" \
+    "${to_pads[@]}" \
+    --key F6 --expect-region Toolbar \
+    --key F6 --expect "Pad 1, Z, Reactor Kick" --expect-region Editor \
+    --expect-description "Tab leaves the pads" \
+    --key Up --expect "Pad 5, A, Low Tom" --key Right --expect "Pad 6, S, Mid Tom" \
+    --key End --expect "Pad 8, F, Clap Trap" --key Home --expect "Pad 5, A, Low Tom" \
+    --key Down --expect "Pad 1, Z, Reactor Kick" \
+    --key Down --expect-announcement "Bottom row." --expect-same-name \
+    --key Left --expect-announcement "First pad of the row." --expect-same-name \
+    --key F6 --expect-region Toolbar
+
+run_with pads "Pads 2: each page's button says it is shown and keeps the focus; nothing unnamed on any" \
+    "${to_pads[@]}" --expect-all-named \
+    --focus "Edit pad page" --key Enter --expect "Edit pad page" --expect-node "Pad 1, tuning" \
+    --expect-all-named \
+    --focus "Output page" --key Enter --expect "Output page" --expect-node "Bus 3, gain" \
+    --expect-all-named \
+    --focus "Play page" --key Enter --expect "Play page" --expect-node "Auto beat rate"
+
+run_with pads "Pads 3: Tab from the switch, the view's first control, to the pads, its last" \
+    "${to_pads[@]}" --focus "Letter keys play pads" \
+    --key Tab --expect "Play page" --key Tab --expect "Edit pad page" \
+    --key Tab --expect "Output page" --key Tab --expect "Silence all" \
+    --key Tab --expect "Bank name" --key Tab --expect "Open bank" --key Tab --expect "Save bank" \
+    --key Tab --expect "New bank" --key Tab --expect "Lab kit" \
+    --key Tab --expect "Repeat held pads" --key Tab --expect "Auto beat rate" \
+    --key Tab --expect "Velocity" --key Tab --expect "Velocity, value" \
+    --key Tab --expect "Bank gain" --key Tab --expect "Bank gain, value" \
+    --key Tab --expect "Pad 1, Z, Reactor Kick"
+
+run_with pads "Pads 4: a value by the parameter's keys, a trim in frames, a logarithmic range by twentieths of its way" \
+    "${to_pads[@]}" --focus "Velocity" --expect-value 100 \
+    --key Up --expect-value 101 --key Page_Down --expect-value 91 \
+    --press "Edit pad page" \
+    --focus "Pad 1, trim end" --expect-value 19200 \
+    --expect-description "In frames, 48,000 to a second." \
+    --key Down --expect-value 19152 --key Page_Up --expect-value 19200 \
+    --focus "Pad 1, tuning" --expect-value 0 --expect-description "In semitones." \
+    --key Up --expect-value 1 --key Home --expect-value -48 \
+    --press "Pad 1, filter" --focus "Pad 1, filter cutoff" --expect-description "In hertz." \
+    --set-value "Pad 1, filter cutoff:1000" --expect-value 1000 \
+    --key Up --expect-value 1775 --key Down --expect-value 1000 --key Home --expect-value 1
+
+run_with pads "Pads 5: a command says what it did with the pad's number and name, keeps the focus, and is undone in one step" \
+    "${to_pads[@]}" --press "Edit pad page" \
+    --focus "Undo sample edit" --key Enter --expect-announcement "No sample edit to undo." \
+    --focus "Crop to trim" --key Enter \
+    --expect-announcement "Pad 1, Reactor Kick, is not trimmed, so there is nothing to crop." \
+    --focus "Pad 1, trim end" --key Page_Down --expect-value 18720 \
+    --focus "Crop to trim" --key Enter \
+    --expect-announcement "Pad 1, Reactor Kick, cropped to 0.39 seconds." --expect "Crop to trim" \
+    --focus "Clear pad" --key Enter \
+    --expect-announcement "Pad 1, Reactor Kick, cleared." --expect "Clear pad" \
+    --key Enter --expect-announcement "Pad 1 is already empty." --expect-enabled "Clear pad" \
+    --focus "Normalize" --key Enter \
+    --expect-announcement "Pad 1 is empty. Load a WAV or AIFF first." --expect "Normalize" \
+    --focus "Undo sample edit" --key Enter \
+    --expect-announcement "Undid the clearing of pad 1, Reactor Kick." --expect "Undo sample edit" \
+    --focus "Pad 1, trim end" --expect-value 18720
+
+run_with pads "Pads 6: a mute is said, and the pad's name says it" \
+    "${to_pads[@]}" --press "Output page" \
+    --focus "Pad 1, mute" --key Enter --expect-announcement "Pad 1, Reactor Kick, muted." \
+    --focus "Bus 2, mute" --key Enter --expect-announcement "Bus 2 muted." \
+    --focus "Pad 1, Z, Reactor Kick, muted" --key Right --expect "Pad 2, X, Lab Snare"
+
+run_with pads "Pads 7: Silence all says so; Escape is silent with nothing to stop, and keeps the focus" \
+    "${to_pads[@]}" --focus "Silence all" --key Enter --expect-announcement "All pads silenced." \
+    --focus "Velocity" \
+    --key Escape --expect-announcement-count "All pads silenced.:0" --expect "Velocity"
+
+run_with pads "Pads 8: with the switch off no letter is the pads', and nothing is said for one" \
+    "${to_pads[@]}" --press "Letter keys play pads" --focus "Velocity" \
+    --key a --expect-announcement-count "pads' audio:0" --expect-value 100 \
+    --press "Edit pad page" --expect-node "Pad 1, tuning"
+
+run_with pads "Pads 9: each list's name and its open list's" \
+    "${to_pads[@]}" \
+    --press "Auto beat rate" --expect-node "Auto beat rates" --key Escape --expect "Auto beat rate" \
+    --press "Edit pad page" \
+    --press "Pad 1, direction" --expect-node "Pad 1, directions" --key Escape \
+    --expect "Pad 1, direction" \
+    --press "Pad 1, choke group" --expect-node "Pad 1, choke groups" --key Escape \
+    --expect "Pad 1, choke group" \
+    --press "Sample effect" --expect-node "Sample effects" --key Escape --expect "Sample effect"
+
+run_with pads "Pads 10: a new bank says what it holds, and every pad of it says it is empty" \
+    "${to_pads[@]}" --focus "New bank" --key Enter \
+    --expect-announcement "New bank, every pad empty. Save bank links it to track 1." \
+    --expect "New bank" \
+    --focus "Pad 1, Z, empty" --key Right --expect "Pad 2, X, empty" \
+    --focus "Lab kit" --key Enter \
+    --expect-announcement "Lab kit, 16 pads with a sound. Save bank links it to track 1."
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the

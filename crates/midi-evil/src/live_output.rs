@@ -1,12 +1,28 @@
-//! What plays the keyboard live. The application is handed one, as it is handed what plays its
+//! What plays the keyboard and the pads live. The application is handed one, as it is handed what plays its
 //! previews: the desktop's plays through the default audio device, and the library names no
 //! device here.
 
+use evil_beats::{DrumKit, PadInput};
 use evil_synth::{LiveControls, PERFORMANCE_SOURCE_COUNT, Patch};
 
 use web_time::Instant;
 
 use crate::note_sources::NoteEvent;
+
+/// One press of a pad that sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadStrike {
+    pub slot: usize,
+    pub velocity: u8,
+}
+
+/// A repeat of a held pad, which the instrument struck by itself.
+#[derive(Clone, Copy, Debug)]
+pub struct RepeatHit {
+    pub slot: u8,
+    pub velocity: u8,
+    pub at: Instant,
+}
 
 /// How far a live instrument has come towards being heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +36,8 @@ pub enum LiveState {
     /// It plays nothing: the sound it was given is refused, and the one before has ended. It goes
     /// on, and another sound may be accepted.
     Refused(LiveRefusal),
-    /// It ended, for this reason, in words that follow "Could not start keyboard audio: ".
+    /// It ended, for this reason, in words that follow "Could not start keyboard audio: " and the
+    /// same of the pads.
     Failed(String),
 }
 
@@ -55,6 +72,44 @@ pub trait LiveOutput {
         patch: &Patch,
         controls: &LiveControls,
     ) -> Result<Box<dyn LiveInstrument>, String>;
+
+    /// Starts the pads of `kit` playing, or says why it could not, as `start` does.
+    fn start_pads(&mut self, kit: &DrumKit) -> Result<Box<dyn LivePads>, String>;
+}
+
+/// The pads of a bank that have been started. Dropping them ends what they sound.
+pub trait LivePads {
+    fn state(&self) -> LiveState;
+
+    /// Why it did not take up the last change, answered once: the pads go on as they were.
+    fn take_refused_change(&mut self) -> Option<LiveRefusal> {
+        None
+    }
+
+    /// The bank as it is at this frame. What was struck keeps the sound it was struck with, and
+    /// takes up only the gain, the balance and the sends.
+    fn update(&mut self, kit: &DrumKit) -> Result<(), String>;
+
+    /// Sounds each strike in its order, and then holds what is held.
+    fn play(&mut self, strikes: &[PadStrike], then: PadInput);
+
+    /// The repeats of what is held since this was last asked.
+    fn repeated_hits(&mut self) -> Vec<RepeatHit>;
+
+    /// The same for a take that ends now: every repeat due until this moment, and none of those
+    /// again later.
+    fn finish_the_take(&mut self) -> Vec<RepeatHit> {
+        self.repeated_hits()
+    }
+
+    /// Ends every pad and lets go of what is held.
+    fn silence(&mut self);
+
+    /// The next `frames` frames of the sound, the louder channel of each.
+    #[cfg(test)]
+    fn pull(&mut self, _frames: usize) -> Vec<f32> {
+        unreachable!("only the desktop's player is pulled by a test")
+    }
 }
 
 /// An instrument that has been started. Dropping it ends it.

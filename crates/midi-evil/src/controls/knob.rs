@@ -129,6 +129,12 @@ impl<'a, Number: Numeric> Rail<'a, Number> {
         self.parameter.help = Some(help);
         self
     }
+    /// Makes the slot logarithmic, each step of the keys a twentieth of the way along it, to the
+    /// nearest whole `step`. `smallest` is the least value above a lowest of zero.
+    pub fn logarithmic_from(mut self, smallest: f64) -> Self {
+        self.parameter.steps_along_the_way_from = Some(smallest);
+        self
+    }
 }
 
 impl<Number: Numeric + std::fmt::Display> Widget for Rail<'_, Number> {

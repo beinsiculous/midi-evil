@@ -2,6 +2,7 @@
 //! have no ids, so neither the roll's cursor nor the lane's can be found again by comparing them
 //! after an undo; the snapshot carries both.
 
+use super::bank_loss::LosesTheBank;
 use super::*;
 use crate::history::{Gesture, Snapshot};
 use crate::lane::{self, LaneContext};
@@ -194,7 +195,9 @@ impl StudioApp {
             self.mixer
                 .tracks_changed(&start.project.tracks, &self.project.tracks);
             let selection = start.selection.unwrap_or_else(|| self.editor_selection());
+            let instruments_before = start.project.instruments.len();
             self.history.record(start.project, selection, None);
+            self.instruments_were_added_after(instruments_before);
             self.dirty = true;
         }
         self.begin_project_frame();
@@ -224,7 +227,7 @@ impl StudioApp {
         let preserve_drafts = self.history_preserves_sound_drafts(target);
         if (self.history.can_undo() || self.recorder.is_some())
             && !preserve_drafts
-            && !self.confirm_history_change()
+            && !self.confirm_history_change(LosesTheBank::Undo)
         {
             return;
         }
@@ -251,7 +254,10 @@ impl StudioApp {
         }
         self.record_pending_edit();
         let preserve_drafts = self.history_preserves_sound_drafts(self.history.redo_target());
-        if self.history.can_redo() && !preserve_drafts && !self.confirm_history_change() {
+        if self.history.can_redo()
+            && !preserve_drafts
+            && !self.confirm_history_change(LosesTheBank::Redo)
+        {
             return;
         }
         let current = self.current_selection();
@@ -348,8 +354,10 @@ impl StudioApp {
             let selection = previous
                 .selection
                 .unwrap_or_else(|| self.editor_selection());
+            let instruments_before = previous_project.instruments.len();
             self.history
                 .record(previous_project, selection, self.parameter_gesture);
+            self.instruments_were_added_after(instruments_before);
             self.dirty = true;
         }
         if let Some(saved) = saved {

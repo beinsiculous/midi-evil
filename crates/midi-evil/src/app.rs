@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, TextureHandle};
 
+mod bank_loss;
 mod chrome;
 #[cfg(test)]
 mod command_outcome_tests;
@@ -48,6 +49,12 @@ mod mixer_tests;
 mod notes_view;
 #[cfg(test)]
 mod one_action_tests;
+#[cfg(test)]
+mod pads_files_tests;
+#[cfg(test)]
+mod pads_sound_tests;
+#[cfg(test)]
+mod pads_tests;
 mod patch_toolbar;
 mod question;
 #[cfg(test)]
@@ -163,7 +170,7 @@ pub struct StudioApp {
     keyboard_badge: TextureHandle,
     keyboard_binding: Option<(usize, String)>,
     keyboard_error: Option<String>,
-    keyboard_sound: crate::keyboard_sound::KeyboardSound,
+    keyboard_sound: crate::live_sound::LiveSound,
     keyboard_patch: keyboard_page::PatchInHand,
     /// The view and the track last told that a drum track plays no keyboard.
     no_synth_said_for: Option<(View, usize)>,
@@ -172,6 +179,8 @@ pub struct StudioApp {
     frame_began_behind_a_popup: bool,
     beats: crate::beats::BeatsPage,
     beats_binding: Option<(usize, String)>,
+    kit_loaded: files_elsewhere::LoadedKit,
+    bank_loss: bank_loss::BankLoss,
     recorder: Option<crate::recording::Recorder>,
     recording_started_at: Option<web_time::Instant>,
     /// Whether the take is made and waits for its song: where the song renders elsewhere it is
@@ -363,12 +372,16 @@ impl StudioApp {
             keyboard_badge: art::load_keyboard(context),
             keyboard_binding: None,
             keyboard_error: None,
-            keyboard_sound: crate::keyboard_sound::KeyboardSound::default(),
+            keyboard_sound: crate::live_sound::LiveSound::saying(
+                &crate::speech::keyboard::LIVE_SOUND,
+            ),
             keyboard_patch: keyboard_page::PatchInHand::default(),
             no_synth_said_for: None,
             frame_began_behind_a_popup: false,
             beats: crate::beats::BeatsPage::new(context),
             beats_binding: None,
+            kit_loaded: files_elsewhere::LoadedKit::default(),
+            bank_loss: bank_loss::BankLoss::default(),
             recorder: None,
             recording_started_at: None,
             take_waits_for_its_song: false,
@@ -469,6 +482,7 @@ impl StudioApp {
 
     fn invalidate_beats_link(&mut self) {
         self.beats_binding = None;
+        self.kit_loaded.stop_reading();
         self.beats.clear_instrument_link();
     }
 
@@ -1631,9 +1645,14 @@ impl StudioApp {
                 InstrumentSource::Synth { .. } => None,
             })
         else {
+            self.no_track_for_the_pads();
             return;
         };
         let binding = (track_index, source.clone());
+        if self.platform().keeps_files_elsewhere() && !is_built_in(SourceKind::Kit, &source) {
+            self.show_the_loaded_kit(binding);
+            return;
+        }
         if self.beats_binding.as_ref() == Some(&binding) || self.beats.has_unsaved_changes() {
             return;
         }
@@ -1644,17 +1663,25 @@ impl StudioApp {
                 self.beats.load_instrument(kit, path, track_index);
                 self.status = format!("Pads linked to song track {:02}", track_index + 1);
             }
-            Err(error) => self.status = format!("Could not load track drum bank: {error}"),
+            Err(error) => self.report(crate::speech::pads::track_bank_not_loaded(
+                &error.to_string(),
+            )),
         }
         self.beats_binding = Some(binding);
     }
 
     fn save_beats_bank(&mut self) {
+        if self.platform().keeps_files_elsewhere() {
+            self.save_the_bank_elsewhere();
+            return;
+        }
         if self.instrument_resolution_in_progress() {
             self.report_source_write_refusal("a bank");
             return;
         }
-        self.beats.save(self.dialogs.as_mut());
+        if let Some(not_saved) = self.beats.save(self.dialogs.as_mut()) {
+            self.report(not_saved);
+        }
         self.link_saved_beats_bank();
     }
 
@@ -1663,6 +1690,10 @@ impl StudioApp {
             return;
         }
         let Some((track_index, path)) = self.beats.take_saved_bank() else {
+            return;
+        };
+        let Some(track_index) = track_index else {
+            self.report(crate::speech::pads::bank_saved(&path, None));
             return;
         };
         let reference = portable_file_reference(&path, self.patch_base());
@@ -1687,14 +1718,10 @@ impl StudioApp {
                     crate::instruments::SoundKind::Kit,
                 ));
                 self.dirty = true;
-                self.status = format!(
-                    "Saved {} and linked song track {:02}",
-                    path.display(),
-                    track_index + 1
-                );
+                self.report(crate::speech::pads::bank_saved(&path, Some(track_index)));
             }
             Err(error) => {
-                self.status = format!("Saved {}, but could not link it: {error}", path.display())
+                self.report(crate::speech::pads::bank_saved_not_linked(&path, &error));
             }
         }
     }
@@ -1917,15 +1944,24 @@ impl StudioApp {
             View::Keyboard => self.keyboard_panel(ui),
             View::Pads => {
                 self.sync_beats_instrument();
-                let allow_bank_save = !self.instrument_resolution_in_progress();
-                let hits = self.beats.show(
+                let outcome = self.beats.show(
                     ui,
-                    self.project.tempo_bpm,
-                    self.dialogs.as_mut(),
-                    allow_bank_save,
+                    crate::beats::Surroundings {
+                        tempo: self.project.tempo_bpm,
+                        dialogs: self.dialogs.as_mut(),
+                        announcer: &mut self.announcer,
+                        behind_a_popup: self.frame_began_behind_a_popup,
+                        output: self.live_output.as_mut(),
+                    },
                 );
+                if let Some(said) = outcome.said {
+                    self.report(said);
+                }
+                if let Some(command) = outcome.asked {
+                    self.bank_command(command);
+                }
                 self.link_saved_beats_bank();
-                self.record_pad_hits(&hits);
+                self.record_pad_hits(&outcome.hits);
             }
         }
     }

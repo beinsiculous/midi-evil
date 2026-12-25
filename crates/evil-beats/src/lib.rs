@@ -3,7 +3,7 @@
 
 use std::{ops::Range, sync::Arc};
 
-use evil_synth::{Envelope, RenderedSound};
+use evil_synth::{Envelope, RenderedSound, SampleData};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -11,13 +11,17 @@ mod kit;
 mod machine;
 mod presets;
 mod render;
+mod resampled;
 mod routing;
+mod strike;
 mod voice;
 pub use kit::{DrumKit, KitPad, MAX_BANK_BYTES, PAD_COUNT};
-pub use machine::{DrumMachine, PreparedPad};
+pub use machine::{DrumMachine, PadInput, PreparedPad};
 pub use presets::{chiptune_kit, maxwell_kit};
 pub use render::{KitHit, render_kit, render_kit_with_cancellation};
+pub use resampled::ResampledMachine;
 pub use routing::{BUS_COUNT, DrumBus, DrumFilter};
+pub use strike::StrikeWav;
 pub use voice::VOICE_LIMIT;
 
 const MAX_RENDER_SECONDS: f64 = 3_600.0;
@@ -33,9 +37,10 @@ pub enum SampleDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DrumPad {
     pub name: String,
-    pub samples: Vec<f32>,
+    /// Shared by every copy of the pad, so that a change of any other field copies no sound.
+    pub samples: SampleData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub right_samples: Option<Vec<f32>>,
+    pub right_samples: Option<SampleData>,
     pub sample_rate: u32,
     pub gain: f32,
     pub tuning_semitones: f32,
@@ -59,7 +64,7 @@ impl DrumPad {
     pub fn new(samples: Vec<f32>, sample_rate: u32) -> Self {
         Self {
             name: "Pad".to_owned(),
-            samples,
+            samples: samples.into(),
             right_samples: None,
             sample_rate,
             gain: 0.8,
@@ -80,7 +85,7 @@ impl DrumPad {
 
     pub fn new_stereo(left: Vec<f32>, right: Vec<f32>, sample_rate: u32) -> Self {
         Self {
-            right_samples: Some(right),
+            right_samples: Some(right.into()),
             ..Self::new(left, sample_rate)
         }
     }
@@ -113,9 +118,9 @@ impl DrumPad {
         if playback.start == 0 && playback.end == self.samples.len() {
             return Ok(false);
         }
-        self.samples = self.samples[playback.clone()].to_vec();
+        self.samples = self.samples[playback.clone()].to_vec().into();
         if let Some(right) = &mut self.right_samples {
-            *right = right[playback].to_vec();
+            *right = right[playback].to_vec().into();
         }
         self.playback_start_frame = 0;
         self.playback_end_frame = None;
@@ -133,18 +138,13 @@ impl DrumPad {
         let peak = self
             .right_samples
             .iter()
-            .flatten()
+            .flat_map(|right| right.iter())
             .fold(left_peak, |peak, sample| peak.max(sample.abs()));
         if peak == 0.0 || peak == 1.0 {
             return Ok(false);
         }
-        for sample in &mut self.samples {
-            *sample /= peak;
-        }
-        if let Some(right) = &mut self.right_samples {
-            for sample in right {
-                *sample /= peak;
-            }
+        for channel in std::iter::once(&mut self.samples).chain(&mut self.right_samples) {
+            *channel = channel.iter().map(|sample| sample / peak).collect();
         }
         self.validate()?;
         Ok(true)
@@ -161,8 +161,8 @@ impl DrumPad {
     ) -> Result<bool, Error> {
         self.validate()?;
         if let Some(existing_right) = &self.right_samples {
-            let mut left = self.samples.clone();
-            let mut right = existing_right.clone();
+            let mut left = self.samples.to_vec();
+            let mut right = existing_right.to_vec();
             evil_synth::apply_stereo_insert(
                 &mut left,
                 &mut right,
@@ -170,35 +170,46 @@ impl DrumPad {
                 effect,
                 tempo_bpm,
             )?;
-            if left == self.samples && right == *existing_right {
+            if *left == *self.samples && *right == **existing_right {
                 return Ok(false);
             }
-            self.samples = left;
-            self.right_samples = Some(right);
+            self.samples = left.into();
+            self.right_samples = Some(right.into());
         } else {
-            let mut processed = self.samples.clone();
+            let mut processed = self.samples.to_vec();
             evil_synth::apply_mono_insert(&mut processed, self.sample_rate, effect, tempo_bpm)?;
-            if processed == self.samples {
+            if *processed == *self.samples {
                 return Ok(false);
             }
-            self.samples = processed;
+            self.samples = processed.into();
         }
         self.validate()?;
         Ok(true)
     }
 
     pub fn validate(&self) -> Result<(), Error> {
+        self.validate_with(|pad| {
+            !pad.samples.is_empty()
+                && pad.samples.iter().all(|sample| sample.is_finite())
+                && pad.right_samples.as_ref().is_none_or(|right| {
+                    right.len() == pad.samples.len()
+                        && right.iter().all(|sample| sample.is_finite())
+                })
+        })
+    }
+
+    /// The same without reading the samples, which have been checked and are shared since.
+    pub(crate) fn validate_settings(&self) -> Result<(), Error> {
+        self.validate_with(|_| true)
+    }
+
+    fn validate_with(&self, samples_are_sound: impl FnOnce(&Self) -> bool) -> Result<(), Error> {
         if !(8_000..=192_000).contains(&self.sample_rate) {
             return Err(Error::InvalidPad(
                 "sample_rate must be 8000..=192000".to_owned(),
             ));
         }
-        if self.samples.is_empty()
-            || self.samples.iter().any(|sample| !sample.is_finite())
-            || self.right_samples.as_ref().is_some_and(|right| {
-                right.len() != self.samples.len() || right.iter().any(|sample| !sample.is_finite())
-            })
-        {
+        if !samples_are_sound(self) {
             return Err(Error::InvalidPad(
                 "samples must be nonempty, finite, and matched across channels".to_owned(),
             ));
@@ -327,6 +338,13 @@ impl DrumPad {
         })
     }
 
+    /// The voice of one hit, not yet begun.
+    pub(crate) fn voice_of(&self, hit: &DrumHit) -> Result<voice::PlaybackVoice, Error> {
+        let scheduled = self.schedule_hits(std::slice::from_ref(hit))?;
+        let voice = scheduled.into_iter().next().map(|(_, _, voice)| voice);
+        voice.ok_or(Error::InvalidHit(0))
+    }
+
     fn schedule_hits(
         &self,
         hits: &[DrumHit],
@@ -400,6 +418,8 @@ pub enum Error {
     InvalidHit(usize),
     #[error("looped drum hit at index {0} needs a finite gate for offline rendering")]
     UngatedLoop(usize),
+    #[error("more than {limit} samples")]
+    TooManySamples { limit: usize },
     #[error("drum render exceeds the maximum length of one hour")]
     RenderTooLong,
 }
@@ -424,7 +444,7 @@ mod tests {
         };
         let trimmed_render = pad.render(&[hit]).unwrap();
         assert!(pad.crop_to_playback_range().unwrap());
-        assert_eq!(pad.samples, [0.25, -0.5]);
+        assert_eq!(*pad.samples, [0.25, -0.5]);
         assert_eq!(pad.playback_range(), 0..2);
         assert_eq!(pad.direction, SampleDirection::Reverse);
         assert!(pad.loop_enabled);
@@ -432,7 +452,7 @@ mod tests {
         assert_eq!(pad.render(&[hit]).unwrap().samples, trimmed_render.samples);
 
         assert!(pad.normalize().unwrap());
-        assert_eq!(pad.samples, [0.5, -1.0]);
+        assert_eq!(*pad.samples, [0.5, -1.0]);
         let normalized_render = pad.render(&[hit]).unwrap();
         for (normalized, original) in normalized_render.samples.iter().zip(trimmed_render.samples) {
             assert!((normalized - 2.0 * original).abs() < 1e-6);
@@ -440,7 +460,7 @@ mod tests {
         assert!(!pad.normalize().unwrap());
         let mut silent = DrumPad::new(vec![0.0, 0.0], 48_000);
         assert!(!silent.normalize().unwrap());
-        assert_eq!(silent.samples, [0.0, 0.0]);
+        assert_eq!(*silent.samples, [0.0, 0.0]);
     }
 
     #[test]
@@ -456,10 +476,10 @@ mod tests {
             mix: 1.0,
             ..evil_synth::Delay::default()
         });
-        let mut expected = pad.samples.clone();
+        let mut expected = pad.samples.to_vec();
         evil_synth::apply_mono_insert(&mut expected, 8_000, &effect, 120.0).unwrap();
         assert!(pad.apply_effect(&effect, 120.0).unwrap());
-        assert_eq!(pad.samples, expected);
+        assert_eq!(*pad.samples, *expected);
         assert_eq!(pad.samples.len(), 4 + 16 * 2);
         assert!(pad.samples[2] > 0.99);
         assert_eq!(pad.playback_start_frame, 1);
@@ -487,7 +507,7 @@ mod tests {
     fn tiny_sources_normalize_without_overflow() {
         let mut pad = DrumPad::new(vec![0.0, f32::from_bits(1)], 48_000);
         assert!(pad.normalize().unwrap());
-        assert_eq!(pad.samples, [0.0, 1.0]);
+        assert_eq!(*pad.samples, [0.0, 1.0]);
         assert!(pad.samples.iter().all(|sample| sample.is_finite()));
     }
 
@@ -556,7 +576,7 @@ mod tests {
                 velocity: 127,
             }])
             .unwrap();
-        assert_eq!(output.samples, [1.0, 1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(*output.samples, [1.0, 1.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -671,12 +691,12 @@ mod tests {
         assert_eq!(trimmed.left, [0.25, -0.125]);
         assert_eq!(trimmed.right, [-0.5, 0.25]);
         assert!(pad.crop_to_playback_range().unwrap());
-        assert_eq!(pad.samples, [0.25, -0.125]);
-        assert_eq!(pad.right_samples, Some(vec![-0.5, 0.25]));
+        assert_eq!(*pad.samples, [0.25, -0.125]);
+        assert_eq!(pad.right_samples, Some(vec![-0.5, 0.25].into()));
 
         assert!(pad.normalize().unwrap());
-        assert_eq!(pad.samples, [0.5, -0.25]);
-        assert_eq!(pad.right_samples, Some(vec![-1.0, 0.5]));
+        assert_eq!(*pad.samples, [0.5, -0.25]);
+        assert_eq!(pad.right_samples, Some(vec![-1.0, 0.5].into()));
         assert!(!pad.normalize().unwrap());
 
         let effect = evil_synth::InsertEffect::Delay(evil_synth::Delay {

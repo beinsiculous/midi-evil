@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::quiet::{settled, settled_pair};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterMode {
@@ -127,16 +129,16 @@ impl Filter {
                 .iter_mut()
                 .take(self.stages.div_ceil(2) as usize)
             {
-                *high += alpha * (output - *high);
+                *high = settled(*high + alpha * (output - *high));
                 let high_pass = output - *high;
-                *low += alpha * (high_pass - *low);
+                *low = settled(*low + alpha * (high_pass - *low));
                 output = *low;
             }
             return output;
         }
         let mut output = input;
         for stage in state.one_pole.iter_mut().take(self.stages as usize) {
-            *stage += alpha * (output - *stage);
+            *stage = settled(*stage + alpha * (output - *stage));
             output = match self.mode {
                 FilterMode::LowPass => *stage,
                 FilterMode::HighPass => output - *stage,
@@ -171,8 +173,7 @@ impl Filter {
             let v3 = stage_input - stage[1];
             let v1 = a1 * stage[0] + a2 * v3;
             let v2 = stage[1] + a2 * stage[0] + a3 * v3;
-            stage[0] = 2.0 * v1 - stage[0];
-            stage[1] = 2.0 * v2 - stage[1];
+            *stage = settled_pair([2.0 * v1 - stage[0], 2.0 * v2 - stage[1]]);
             output = match self.mode {
                 FilterMode::LowPass => v2,
                 FilterMode::BandPass => v1,
@@ -302,5 +303,58 @@ mod tests {
         20.0 * (energy / (sample_rate * 2 - settled_frame) as f32)
             .sqrt()
             .log10()
+    }
+
+    #[test]
+    fn a_filter_ends_in_silence_and_not_in_numbers_too_small_to_be_quick() {
+        for mode in [
+            FilterMode::LowPass,
+            FilterMode::BandPass,
+            FilterMode::HighPass,
+        ] {
+            for resonance in [0.0, 0.5, 1.0] {
+                for cutoff_hz in [60.0, 4_000.0, 20_000.0] {
+                    let filter = Filter {
+                        mode,
+                        cutoff_hz,
+                        resonance,
+                        stages: 4,
+                        ..Filter::default()
+                    };
+                    let mut state = FilterState::default();
+                    for frame in 0..240_000_i32 {
+                        let input = if frame < 480 {
+                            (frame * 7 % 13 - 6) as f32 / 6.0
+                        } else {
+                            0.0
+                        };
+                        filter.process(input, &mut state, 48_000, 0.0, 0.0, 0.0);
+                    }
+                    let kept: Vec<_> = state
+                        .one_pole
+                        .into_iter()
+                        .chain(state.band_pass.into_iter().flatten())
+                        .chain(state.svf.into_iter().flatten())
+                        .collect();
+                    assert!(
+                        kept.iter().all(|value| *value == 0.0),
+                        "{mode:?} at {cutoff_hz} Hz, resonance {resonance}: {kept:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_filter_of_the_lowest_cutoff_still_gathers_a_quiet_input() {
+        let filter = Filter {
+            cutoff_hz: 0.001,
+            ..Filter::default()
+        };
+        let mut state = FilterState::default();
+        for _ in 0..1_000 {
+            filter.process(1e-6, &mut state, 192_000, 0.0, 0.0, 0.0);
+        }
+        assert!(state.one_pole[0] > 0.0);
     }
 }

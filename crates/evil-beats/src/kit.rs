@@ -54,6 +54,16 @@ impl KitPad {
 
     pub fn validate(&self) -> Result<(), Error> {
         self.voice.validate()?;
+        self.validate_routing()
+    }
+
+    /// The same without reading the samples, which have been checked and are shared since.
+    pub fn validate_settings(&self) -> Result<(), Error> {
+        self.voice.validate_settings()?;
+        self.validate_routing()
+    }
+
+    fn validate_routing(&self) -> Result<(), Error> {
         if self
             .gate_seconds
             .is_some_and(|gate| !gate.is_finite() || gate <= 0.0 || gate > 30.0)
@@ -130,6 +140,15 @@ impl DrumKit {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
+        self.validate_with(KitPad::validate)
+    }
+
+    /// The same without reading the samples, which have been checked and are shared since.
+    pub fn validate_settings(&self) -> Result<(), Error> {
+        self.validate_with(KitPad::validate_settings)
+    }
+
+    fn validate_with(&self, pad_is_sound: fn(&KitPad) -> Result<(), Error>) -> Result<(), Error> {
         if self.format != "midi-evil-drumkit" || self.version != 1 {
             return Err(Error::InvalidKit("unsupported format or version".into()));
         }
@@ -139,7 +158,7 @@ impl DrumKit {
             ));
         }
         for pad in self.pads.iter().flatten() {
-            pad.validate()?;
+            pad_is_sound(pad)?;
         }
         for bus in self.buses {
             bus.validate()?;
@@ -168,12 +187,28 @@ impl DrumKit {
     /// first, then the bank's limit, then the bank itself, so an over-long bank that is not text
     /// says it is not text.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let json =
-            std::str::from_utf8(bytes).map_err(|_| Error::InvalidKit(NOT_TEXT.to_owned()))?;
-        if json.len() as u64 > MAX_BANK_BYTES {
-            return Err(Error::InvalidKit("bank exceeds 128 MiB".into()));
-        }
-        Self::from_json(json)
+        Self::from_json(bank_text(bytes)?)
+    }
+
+    /// The same, refusing a bank whose pads hold more than `sample_limit` samples in all, both
+    /// channels counted. They are counted as they are read, so no more than that is ever held.
+    pub fn from_bytes_within(bytes: &[u8], sample_limit: usize) -> Result<Self, Error> {
+        let text = bank_text(bytes)?;
+        evil_synth::reading_every_sample_within(sample_limit, || Self::from_json(text)).unwrap_or(
+            Err(Error::TooManySamples {
+                limit: sample_limit,
+            }),
+        )
+    }
+
+    /// How many samples the pads hold in all, both channels counted, each as often as the bank's
+    /// file writes it.
+    pub fn sample_count(&self) -> usize {
+        self.pads
+            .iter()
+            .flatten()
+            .map(|pad| pad.voice.sample_count())
+            .sum()
     }
 
     /// A bank file, of which no more than the bank's limit plus one byte is ever read.
@@ -188,7 +223,38 @@ impl DrumKit {
     }
 }
 
+/// A bank's text, checked to be text and then to be no longer than a bank may be.
+fn bank_text(bytes: &[u8]) -> Result<&str, Error> {
+    let json = std::str::from_utf8(bytes).map_err(|_| Error::InvalidKit(NOT_TEXT.to_owned()))?;
+    if json.len() as u64 > MAX_BANK_BYTES {
+        return Err(Error::InvalidKit("bank exceeds 128 MiB".into()));
+    }
+    Ok(json)
+}
+
 impl DrumPad {
+    /// How many samples the pad holds, both channels counted.
+    pub fn sample_count(&self) -> usize {
+        self.samples.len() + self.right_samples.as_ref().map_or(0, |right| right.len())
+    }
+
+    /// [`DrumPad::from_audio_bytes`], refusing a sound its header says is of more than
+    /// `sample_limit` samples, both channels counted, before any is decoded.
+    pub fn from_audio_bytes_within(
+        file_name: &str,
+        bytes: &[u8],
+        sample_limit: usize,
+    ) -> Result<Self, Error> {
+        let samples = evil_synth::audio_sample_count(file_name, bytes)
+            .map_err(|error| Error::InvalidPad(error.to_string()))?;
+        if samples > sample_limit {
+            return Err(Error::TooManySamples {
+                limit: sample_limit,
+            });
+        }
+        Self::from_audio_bytes(file_name, bytes)
+    }
+
     /// Import WAV or uncompressed AIFF/AIFC audio already in memory, choosing the decoder by the
     /// file name's extension and naming the pad by its stem, preserving stereo.
     pub fn from_audio_bytes(file_name: &str, bytes: &[u8]) -> Result<Self, Error> {
@@ -263,6 +329,54 @@ mod tests {
                 DrumKit::read(&path).unwrap_err().to_string()
             );
         }
+    }
+
+    #[test]
+    fn a_bank_read_within_a_limit_counts_every_sample_of_both_channels_and_every_repeat() {
+        let mut kit = DrumKit::empty("Counted");
+        let stereo = DrumPad::new_stereo(vec![0.25; 100], vec![0.5; 100], 48_000);
+        kit.pads[0] = Some(KitPad::new(stereo.clone()));
+        kit.pads[1] = Some(KitPad::new(DrumPad::new(vec![0.25; 100], 48_000)));
+        kit.pads[9] = Some(KitPad::new(stereo));
+        assert_eq!(kit.sample_count(), 500);
+        let bytes = kit.to_json().unwrap().into_bytes();
+        assert_eq!(DrumKit::from_bytes_within(&bytes, 500).unwrap(), kit);
+        for limit in [499, 250, 100, 99, 0] {
+            assert!(
+                matches!(
+                    DrumKit::from_bytes_within(&bytes, limit),
+                    Err(Error::TooManySamples { limit: refused }) if refused == limit
+                ),
+                "{limit}"
+            );
+        }
+        assert_eq!(
+            DrumKit::from_bytes(&bytes).unwrap(),
+            kit,
+            "no limit is left"
+        );
+        assert!(matches!(
+            DrumKit::from_bytes_within(b"{", 500),
+            Err(Error::Json(_))
+        ));
+    }
+
+    #[test]
+    fn a_sound_is_counted_from_its_header_before_it_is_decoded() {
+        let sound = evil_synth::StereoSound {
+            left: vec![0.25; 100],
+            right: vec![0.5; 100],
+            sample_rate: 48_000,
+        };
+        let mut bytes = sound.to_wav_bytes().unwrap();
+        let pad = DrumPad::from_audio_bytes_within("hat.wav", &bytes, 200).unwrap();
+        assert_eq!((pad.name.as_str(), pad.sample_count()), ("hat", 200));
+        // Cut short, so that decoding it would fail in other words.
+        bytes.truncate(60);
+        assert!(matches!(
+            DrumPad::from_audio_bytes_within("hat.wav", &bytes, 199),
+            Err(Error::TooManySamples { limit: 199 })
+        ));
     }
 
     #[test]
@@ -423,8 +537,8 @@ mod tests {
         }
         writer.finalize().unwrap();
         let stereo_pad = DrumPad::read_wav(&path).unwrap();
-        assert_eq!(stereo_pad.samples, vec![0.5, -0.5]);
-        assert_eq!(stereo_pad.right_samples, Some(vec![0.0, 0.25]));
+        assert_eq!(*stereo_pad.samples, [0.5, -0.5]);
+        assert_eq!(stereo_pad.right_samples, Some(vec![0.0, 0.25].into()));
         assert!(stereo_pad.is_stereo());
 
         let mut kit = DrumKit::empty("Stereo");
@@ -469,8 +583,8 @@ mod tests {
         aiff.extend(chunks);
         std::fs::write(&aiff_path, aiff).unwrap();
         let aiff_pad = DrumPad::read(&aiff_path).unwrap();
-        assert_eq!(aiff_pad.samples, vec![0.5, -0.5]);
-        assert_eq!(aiff_pad.right_samples, Some(vec![-0.25, 0.25]));
+        assert_eq!(*aiff_pad.samples, [0.5, -0.5]);
+        assert_eq!(aiff_pad.right_samples, Some(vec![-0.25, 0.25].into()));
         assert_eq!(DrumPad::read_aiff(&aiff_path).unwrap(), aiff_pad);
         std::fs::remove_file(aiff_path).unwrap();
 

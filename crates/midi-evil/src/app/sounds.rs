@@ -1,3 +1,4 @@
+use super::bank_loss::LosesTheBank;
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
 use crate::controls::{ListItems, ShowList};
@@ -14,9 +15,13 @@ impl StudioApp {
             .map(|instrument| Sound::from_source(&instrument.source, self.sound_base()))
     }
 
-    pub(super) fn can_replace_sound(&mut self) -> bool {
+    /// Whether `command` may replace the selected track's sound and lose its unsaved draft.
+    pub(super) fn can_replace_sound(&mut self, command: LosesTheBank) -> bool {
         if !self.structural_edit_allowed() {
             return false;
+        }
+        if self.platform().keeps_files_elsewhere() {
+            return self.may_lose_the_bank(command);
         }
         self.confirm_sound_discard(self.has_a_synth_draft())
     }
@@ -51,13 +56,18 @@ impl StudioApp {
         true
     }
 
+    /// From Pads to where the selected synth is edited, or played where nothing edits it.
+    pub(super) fn leave_the_pads_for_a_synth(&mut self) {
+        if self.view() == View::Pads && !self.select_view(View::Synth) {
+            self.select_view(View::Keyboard);
+        }
+    }
+
     /// A synth track is never shown in Pads, nor a drum kit in Synth or Keyboard.
     pub(super) fn keep_view_with_sound_kind(&mut self) {
         if let Some(sound) = self.selected_sound() {
             match sound.kind {
-                crate::instruments::SoundKind::Synth if self.view() == View::Pads => {
-                    self.select_view(View::Synth);
-                }
+                crate::instruments::SoundKind::Synth => self.leave_the_pads_for_a_synth(),
                 crate::instruments::SoundKind::Kit
                     if matches!(self.view(), View::Synth | View::Keyboard) =>
                 {
@@ -72,7 +82,7 @@ impl StudioApp {
         self.stop_keyboard();
         self.patch_lab = None;
         self.keyboard_patch.let_go();
-        self.beats.discard_draft();
+        self.beats.let_the_bank_go();
         self.invalidate_beats_link();
     }
 
@@ -167,13 +177,14 @@ impl StudioApp {
                 return;
             }
         };
-        if !self.can_replace_sound() {
-            return;
-        }
-        self.sounds.remember(Sound {
+        let sound = Sound {
             name: patch.name.clone(),
             ..Sound::file(&path, crate::instruments::SoundKind::Synth)
-        });
+        };
+        if !self.can_replace_sound(LosesTheBank::AssignSound(sound.clone())) {
+            return;
+        }
+        self.sounds.remember(sound);
         self.patch_lab = Some(PatchLab::draft(
             patch,
             path.to_string_lossy().into_owned(),
@@ -204,7 +215,8 @@ impl StudioApp {
                 return false;
             }
             let track = self.roll.selected_track;
-            return self.assign_loaded_file(track, &sound);
+            return self.can_replace_sound(LosesTheBank::AssignSound(sound.clone()))
+                && self.assign_loaded_file(track, &sound);
         }
         // Decode before touching the track or its draft: a missing file is recoverable.
         let loaded = match sound.load(self.instrument_sources().as_ref()) {
@@ -214,7 +226,19 @@ impl StudioApp {
                 return false;
             }
         };
-        self.assign_loaded_sound(sound, loaded)
+        let command = LosesTheBank::AssignSound(sound.clone());
+        self.assign_loaded_sound(sound, loaded, command)
+    }
+
+    /// The library's choice of `sound`: assigned, and said with its place in the list.
+    pub(super) fn assign_the_sound_chosen(&mut self, sound: Sound) {
+        if self.assign_sound(sound) {
+            let assigned = self.status.clone();
+            match self.describe_selected_sound() {
+                Some(place) => self.report(format!("{assigned}; {place}.")),
+                None => self.report(assigned),
+            }
+        }
     }
 
     /// Assigns the loaded file that satisfies `sound`'s reference to `track_index`'s instrument,
@@ -222,6 +246,7 @@ impl StudioApp {
     /// draft is made of it and nothing is loaded into the pads. The instrument's reference stays
     /// where the file already satisfies it, so a project keeps naming its folder; otherwise it
     /// becomes the file's bare name. A patch's program and sends are what its inspection found.
+    /// The instrument's own draft is discarded with its sound, and no other's.
     pub(super) fn assign_loaded_file(&mut self, track_index: usize, sound: &Sound) -> bool {
         let kind = sound.kind.source_kind();
         let Some(loaded) = self
@@ -250,7 +275,12 @@ impl StudioApp {
             loaded.held.name.clone()
         };
         self.stop_preview();
-        self.discard_sound_drafts();
+        let assigned = self.project.tracks[track_index].instrument;
+        let selected = self.project.tracks.get(self.roll.selected_track);
+        if selected.is_some_and(|track| track.instrument == assigned) {
+            self.discard_sound_drafts();
+        }
+        self.drafts.forget(assigned);
         let instrument = self.project.instrument_for_track_mut(track_index).unwrap();
         match &mut instrument.source {
             InstrumentSource::Synth { patch } => {
@@ -359,8 +389,13 @@ impl StudioApp {
             .map(Some)
     }
 
-    fn assign_loaded_sound(&mut self, sound: Sound, loaded: LoadedSound) -> bool {
-        if !self.can_replace_sound() {
+    fn assign_loaded_sound(
+        &mut self,
+        sound: Sound,
+        loaded: LoadedSound,
+        command: LosesTheBank,
+    ) -> bool {
+        if !self.can_replace_sound(command) {
             return false;
         }
         self.stop_preview();
@@ -420,9 +455,13 @@ impl StudioApp {
             }
             match self.loadable(sound) {
                 Some(loaded) => {
+                    let command = LosesTheBank::CycleSound { backwards };
                     let assigned = match loaded {
-                        Some(loaded) => self.assign_loaded_sound(sound.clone(), loaded),
-                        None => self.assign_loaded_file(self.roll.selected_track, sound),
+                        Some(loaded) => self.assign_loaded_sound(sound.clone(), loaded, command),
+                        None => {
+                            self.can_replace_sound(command)
+                                && self.assign_loaded_file(self.roll.selected_track, sound)
+                        }
                     };
                     if assigned {
                         let mut text = self

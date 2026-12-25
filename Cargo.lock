@@ -1173,6 +1173,7 @@ dependencies = [
 name = "evil-live-worklet"
 version = "0.1.0"
 dependencies = [
+ "evil-beats",
  "evil-synth",
  "serde_json",
 ]

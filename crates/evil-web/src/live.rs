@@ -1,5 +1,6 @@
 //! The page's live sound: one audio worklet node on the page's context, running the workstation's
-//! own synth on the browser's audio thread, kept for the page's life once it is up. What it was
+//! own synth and drum machine on the browser's audio thread, kept for the page's life once it is
+//! up. The keyboard and the pads are handed an instrument each and share all the rest. What it was
 //! given, what it has taken up and which attempt is under way are `evil_live_worklet::page`'s to
 //! know; here are the script, the module, the node and the time they are given.
 //!
@@ -11,12 +12,17 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use eframe::egui;
-use evil_live_worklet::page::{Outgoing, Page, Refusal, Standing};
+use evil_beats::{DrumKit, PadInput};
+use evil_live_worklet::page::{Moment, Outgoing, Page, Refusal, Repeated, Standing};
 use evil_live_worklet::{rate, wire};
 use evil_synth::{LiveControls, PERFORMANCE_SOURCE_COUNT, Patch};
-use midi_evil::{LiveFailure, LiveInstrument, LiveOutput, LiveRefusal, LiveState, NoteEvent};
+use midi_evil::{
+    LIVE_BANK_SAMPLE_LIMIT_BYTES, LiveFailure, LiveInstrument, LiveOutput, LivePads, LiveRefusal,
+    LiveState, NoteEvent, PadStrike, RepeatHit,
+};
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::js_sys::{Array, Float32Array, Object, Promise, Reflect, Uint8Array, WebAssembly};
@@ -81,12 +87,38 @@ pub fn leave_the_leaving_unsaid_for_the_gate() {
 pub struct Published {
     pub standing: &'static str,
     pub nodes_made: u32,
+    pub pads: PublishedPads,
+}
+
+/// What a row reads of the pads: how they stand, and how often each thing crossed since the page
+/// was opened.
+#[cfg(feature = "gate")]
+#[derive(Clone, Copy)]
+pub struct PublishedPads {
+    pub standing: &'static str,
+    pub kits_sent: u32,
+    /// Arrays of samples, which cross only when they change.
+    pub samples_sent: u32,
+    /// Changes of what is held, and silences.
+    pub inputs_sent: u32,
+    /// Blocks of audio in which the worklet struck a held pad by itself.
+    pub repeats_heard: u32,
 }
 
 #[cfg(feature = "gate")]
 thread_local! {
     static PUBLISHED: Cell<Published> = const {
-        Cell::new(Published { standing: "none", nodes_made: 0 })
+        Cell::new(Published {
+            standing: "none",
+            nodes_made: 0,
+            pads: PublishedPads {
+                standing: "none",
+                kits_sent: 0,
+                samples_sent: 0,
+                inputs_sent: 0,
+                repeats_heard: 0,
+            },
+        })
     };
 }
 
@@ -103,6 +135,22 @@ fn publish(change: impl FnOnce(&mut Published)) {
     PUBLISHED.set(published);
 }
 
+/// Counts a message that is the pads', by what it is: whatever road it was sent by.
+#[cfg(feature = "gate")]
+fn count_the_pads(sent: &Outgoing) {
+    let Ok(message) = wire::decode(&sent.bytes) else {
+        return;
+    };
+    publish(|Published { pads, .. }| match message {
+        wire::Message::Kit(_) => {
+            pads.kits_sent += 1;
+            pads.samples_sent += sent.samples.len() as u32;
+        }
+        wire::Message::PadInput { .. } | wire::Message::SilencePads => pads.inputs_sent += 1,
+        _ => {}
+    });
+}
+
 /// The node that is starting or up, with what listens to it.
 struct Node {
     node: AudioWorkletNode,
@@ -111,18 +159,33 @@ struct Node {
     _error: Closure<dyn FnMut()>,
 }
 
-struct Live {
-    context: egui::Context,
-    page: Page<LiveFailure>,
+/// One of the two instruments the node plays, as the application holds it.
+#[derive(Clone, Copy, Default)]
+struct HandedOut {
+    /// Which was handed out last: only that one still plays.
+    number: u64,
     /// The application has been told of the failure that ended the last node, so another start it
     /// asks for is a person's Retry.
     failure_told: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Plays {
+    Keyboard,
+    Pads,
+}
+
+struct Live {
+    context: egui::Context,
+    page: Page<LiveFailure>,
+    keyboard: HandedOut,
+    pads: HandedOut,
+    /// Where the page's clock begins, which the audio context's time is placed on.
+    opened_at: Instant,
     node: Option<Node>,
     timer: Option<(i32, Closure<dyn FnMut()>)>,
     /// Listeners taken off, kept until none of them can be what is running.
     retired: Vec<Box<dyn Any>>,
-    /// Which instrument was handed out last: only that one still plays.
-    instrument: u64,
     /// When the page was left, until the application has heard of it.
     left_at: Option<Instant>,
 }
@@ -137,12 +200,13 @@ impl PageLiveOutput {
     pub fn new(context: egui::Context) -> Self {
         let live = Rc::new(RefCell::new(Live {
             context,
-            page: Page::new(SAMPLE_LIMIT.get()),
-            failure_told: false,
+            page: Page::new(SAMPLE_LIMIT.get(), LIVE_BANK_SAMPLE_LIMIT_BYTES),
+            keyboard: HandedOut::default(),
+            pads: HandedOut::default(),
+            opened_at: Instant::now(),
             node: None,
             timer: None,
             retired: Vec::new(),
-            instrument: 0,
             left_at: None,
         }));
         silence_when_the_page_is_left(&live);
@@ -159,6 +223,9 @@ fn silence_when_the_page_is_left(live: &Rc<RefCell<Live>>) {
         move || {
             let mut live = live.borrow_mut();
             let silence = live.page.silence();
+            live.post(silence);
+            let now = live.now();
+            let silence = live.page.silence_pads(now);
             live.post(silence);
             // The first of the two events a page that is hidden may send before a frame.
             live.left_at.get_or_insert_with(Instant::now);
@@ -202,26 +269,51 @@ impl LiveOutput for PageLiveOutput {
         patch: &Patch,
         controls: &LiveControls,
     ) -> Result<Box<dyn LiveInstrument>, String> {
-        let instrument = {
+        {
             let mut live = self.0.borrow_mut();
             let outgoing = live.page.show(patch.clone(), controls.clone());
             live.post(outgoing);
-            live.instrument += 1;
-            live.instrument
-        };
-        // A failure the application has not heard of waits for its Retry all the same.
-        let waits_for_retry = {
-            let live = self.0.borrow();
-            live.page.has_failed() && !live.failure_told
+        }
+        Ok(Box::new(PageInstrument {
+            live: Rc::clone(&self.0),
+            instrument: self.hand_out(Plays::Keyboard),
+        }))
+    }
+
+    fn start_pads(&mut self, kit: &DrumKit) -> Result<Box<dyn LivePads>, String> {
+        {
+            let mut live = self.0.borrow_mut();
+            let now = live.now();
+            let outgoing = live.page.show_pads(kit, now);
+            live.post(outgoing);
+        }
+        Ok(Box::new(PagePads {
+            live: Rc::clone(&self.0),
+            instrument: self.hand_out(Plays::Pads),
+        }))
+    }
+}
+
+impl PageLiveOutput {
+    /// Numbers the instrument that is handed out now, and starts the node if there is none.
+    fn hand_out(&self, plays: Plays) -> u64 {
+        let (number, waits_for_retry) = {
+            let mut live = self.0.borrow_mut();
+            let has_failed = live.page.has_failed();
+            let handed_out = live.handed_out(plays);
+            handed_out.number += 1;
+            // A failure the application has not heard of waits for its Retry all the same.
+            (handed_out.number, has_failed && !handed_out.failure_told)
         };
         if !waits_for_retry {
             begin(&self.0);
         }
-        Ok(Box::new(PageInstrument {
-            live: Rc::clone(&self.0),
-            instrument,
-        }))
+        number
     }
+}
+
+fn context_is_running() -> bool {
+    crate::audio::context().is_ok_and(|context| context.state() == AudioContextState::Running)
 }
 
 /// Starts the node, unless the page's context has one that is starting or up.
@@ -237,7 +329,8 @@ fn begin(live: &Rc<RefCell<Live>>) {
         }
         live.end_the_node();
         live.retired.clear();
-        live.failure_told = false;
+        live.keyboard.failure_told = false;
+        live.pads.failure_told = false;
         live.page.begin(rate)
     };
     let worklet = context
@@ -417,16 +510,16 @@ impl Node {
     }
 }
 
-/// What the worklet says: that it is up, an answer to a sound, or that it stopped.
+/// What the worklet says: that it is up, an answer to a sound or a kit, the pads' own repeats, or
+/// that it stopped.
 fn heard(live: &Weak<RefCell<Live>>, attempt: u64, said: &JsValue) {
     let field = |name: &str| Reflect::get(said, &name.into()).unwrap_or(JsValue::UNDEFINED);
     let text = |name: &str| field(name).as_string();
-    let bytes = |name: &str| {
-        field(name)
-            .dyn_into::<Uint8Array>()
-            .ok()
-            .map(|bytes| String::from_utf8_lossy(&bytes.to_vec()).into_owned())
+    let raw = |name: &str| {
+        let bytes = field(name).dyn_into::<Uint8Array>();
+        bytes.ok().map(|bytes| bytes.to_vec())
     };
+    let bytes = |name: &str| raw(name).map(|raw| String::from_utf8_lossy(&raw).into_owned());
     match text("kind").as_deref() {
         Some("up") => {
             let this_release = text("script").as_deref() == Some(BUILD_IDENTITY)
@@ -443,8 +536,21 @@ fn heard(live: &Weak<RefCell<Live>>, attempt: u64, said: &JsValue) {
             let answer = bytes("refusal").map_or(Ok(()), Err);
             with(live, |live| {
                 if let Some(number) = field("number").as_f64() {
-                    live.page.answered(attempt, number as u32, answer);
+                    // Only a kit waits for the one before it.
+                    let waited = live.page.answered(attempt, number as u32, answer);
+                    live.post(waited);
                 }
+            });
+        }
+        Some("repeats") => {
+            let (Some(block), Some(repeats)) = (field("frame").as_f64(), raw("bytes")) else {
+                return;
+            };
+            with(live, |live| {
+                let now = live.now();
+                live.page.pads_repeated(attempt, block, &repeats, now);
+                #[cfg(feature = "gate")]
+                publish(|published| published.pads.repeats_heard += 1);
             });
         }
         _ => fail(live, attempt, LiveFailure::Stopped(text("reason"))),
@@ -469,23 +575,56 @@ impl Live {
             if let Err(error) = post(&node.port, &message) {
                 log::error!("the live sound's message: {}", describe(&error));
             }
+            #[cfg(feature = "gate")]
+            count_the_pads(&message);
         }
     }
 
-    /// What the application is told of the live sound; a failure it is told of is one a person may
-    /// press Retry for.
-    fn state(&mut self) -> LiveState {
-        match self.page.standing() {
+    fn handed_out(&mut self, plays: Plays) -> &mut HandedOut {
+        match plays {
+            Plays::Keyboard => &mut self.keyboard,
+            Plays::Pads => &mut self.pads,
+        }
+    }
+
+    /// The page's clock and the audio context's, which stands still while it is suspended.
+    fn now(&self) -> Moment {
+        Moment {
+            on_the_page: self.opened_at.elapsed().as_secs_f64(),
+            in_the_context: crate::audio::context().map_or(0.0, |context| context.current_time()),
+            running: context_is_running(),
+        }
+    }
+
+    fn hits(&self, repeats: Vec<Repeated>) -> Vec<RepeatHit> {
+        repeats
+            .into_iter()
+            .filter_map(|repeat| {
+                Some(RepeatHit {
+                    slot: repeat.slot,
+                    velocity: repeat.velocity,
+                    at: self.opened_at + Duration::try_from_secs_f64(repeat.at_seconds).ok()?,
+                })
+            })
+            .collect()
+    }
+
+    /// What the application is told of one of the two; a failure it is told of is one a person
+    /// may press Retry for.
+    fn state(&mut self, plays: Plays) -> LiveState {
+        let standing = match plays {
+            Plays::Keyboard => self.page.standing(),
+            Plays::Pads => self.page.pads_standing(),
+        };
+        match standing {
             Standing::Loading => LiveState::Loading,
             Standing::Refused(refused) => LiveState::Refused(refusal(refused)),
             Standing::Failed(failure) => {
-                self.failure_told = true;
+                self.handed_out(plays).failure_told = true;
                 LiveState::Failed(failure.reason())
             }
             Standing::Ready => {
-                let running = crate::audio::context()
-                    .is_ok_and(|context| context.state() == AudioContextState::Running);
-                if running {
+                if context_is_running() {
                     LiveState::Ready
                 } else {
                     LiveState::Suspended
@@ -537,7 +676,7 @@ struct PageInstrument {
 impl Drop for PageInstrument {
     fn drop(&mut self) {
         let mut live = self.live.borrow_mut();
-        if live.instrument == self.instrument {
+        if live.keyboard.number == self.instrument {
             let outgoing = live.page.leave();
             live.post(outgoing);
             #[cfg(feature = "gate")]
@@ -571,6 +710,17 @@ fn note(event: NoteEvent) -> wire::Note {
     }
 }
 
+#[cfg(feature = "gate")]
+fn name_of(state: &LiveState) -> &'static str {
+    match state {
+        LiveState::Loading => "loading",
+        LiveState::Ready => "ready",
+        LiveState::Suspended => "suspended",
+        LiveState::Refused(_) => "refused",
+        LiveState::Failed(_) => "failed",
+    }
+}
+
 fn refusal(refusal: Refusal) -> LiveRefusal {
     match refusal {
         Refusal::SamplesTooLarge => LiveRefusal::SamplesTooLarge,
@@ -580,17 +730,9 @@ fn refusal(refusal: Refusal) -> LiveRefusal {
 
 impl LiveInstrument for PageInstrument {
     fn state(&self) -> LiveState {
-        let state = self.live.borrow_mut().state();
+        let state = self.live.borrow_mut().state(Plays::Keyboard);
         #[cfg(feature = "gate")]
-        publish(|published| {
-            published.standing = match &state {
-                LiveState::Loading => "loading",
-                LiveState::Ready => "ready",
-                LiveState::Suspended => "suspended",
-                LiveState::Refused(_) => "refused",
-                LiveState::Failed(_) => "failed",
-            }
-        });
+        publish(|published| published.standing = name_of(&state));
         state
     }
 
@@ -631,5 +773,76 @@ impl LiveInstrument for PageInstrument {
         let values = patch.effective_performance_values();
         self.send(Some(patch), values, controls, sustain, events);
         Ok(())
+    }
+}
+
+/// The page's pads as the application holds them, on the same node: letting go of them ends what
+/// they sound and leaves the keyboard's notes alone.
+struct PagePads {
+    live: Rc<RefCell<Live>>,
+    instrument: u64,
+}
+
+impl Drop for PagePads {
+    fn drop(&mut self) {
+        let mut live = self.live.borrow_mut();
+        if live.pads.number == self.instrument {
+            let now = live.now();
+            let outgoing = live.page.leave_pads(now);
+            live.post(outgoing);
+            #[cfg(feature = "gate")]
+            publish(|published| published.pads.standing = "none");
+        }
+    }
+}
+
+impl LivePads for PagePads {
+    fn state(&self) -> LiveState {
+        let state = self.live.borrow_mut().state(Plays::Pads);
+        #[cfg(feature = "gate")]
+        publish(|published| published.pads.standing = name_of(&state));
+        state
+    }
+
+    fn take_refused_change(&mut self) -> Option<LiveRefusal> {
+        let refused = self.live.borrow_mut().page.take_refused_pads_change();
+        refused.map(refusal)
+    }
+
+    fn update(&mut self, kit: &DrumKit) -> Result<(), String> {
+        let mut live = self.live.borrow_mut();
+        let outgoing = live.page.update_pads(kit);
+        live.post(outgoing);
+        Ok(())
+    }
+
+    fn play(&mut self, strikes: &[PadStrike], then: PadInput) {
+        let strikes = strikes.iter().map(|strike| (strike.slot, strike.velocity));
+        let mut live = self.live.borrow_mut();
+        let now = live.now();
+        let outgoing = live.page.play_pads(strikes, then, now);
+        live.post(outgoing);
+    }
+
+    fn repeated_hits(&mut self) -> Vec<RepeatHit> {
+        let mut live = self.live.borrow_mut();
+        let now = live.now();
+        let repeats = live.page.take_pads_repeats(now);
+        live.hits(repeats)
+    }
+
+    fn finish_the_take(&mut self) -> Vec<RepeatHit> {
+        let mut live = self.live.borrow_mut();
+        let now = live.now();
+        let (repeats, outgoing) = live.page.finish_the_pads_take(now);
+        live.post(outgoing);
+        live.hits(repeats)
+    }
+
+    fn silence(&mut self) {
+        let mut live = self.live.borrow_mut();
+        let now = live.now();
+        let outgoing = live.page.silence_pads(now);
+        live.post(outgoing);
     }
 }
