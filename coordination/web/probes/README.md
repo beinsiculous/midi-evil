@@ -480,22 +480,22 @@ chooser, each inspected in a worker of its own and held by the page for the visi
 enters by focusing the page's heading, reads the bundle's address from the page's
 `midi-evil-bundle` meta and the ids from the `shell.json` the page carries; the group refuses to
 start on a site whose bundle is not of this tree or not what the site recorded). Then one hundred and
-eighty-two negative controls in each browser, each run on the row that
+eighty-three negative controls in each browser, each run on the row that
 shows it and each of which must fail for its own reason; the script's header names every one and
 why it fails. Three are copies of the visitor's bundle with one line put into its page
 (`live-never-written`, `current-stale`, `binds-not-bound`), `play-never-pressed`, the lanes'
-seven, the Mixer's five, all but two of the Keyboard's eleven of the Pads' and five of the Synth's copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
+seven, the Mixer's six, all but two of the Keyboard's eleven of the Pads' and five of the Synth's copies of the gate's bundle with one line put into the page, `worker-swallows-its-trap` a copy of the gate's
 bundle with one line taken out of its worker script, `midi-sends-nothing` the gate's bundle with
 the stand-in told to send nothing, and the rest the gate's bundle with a setting of its query (the
 files' each by `files-control=` and its name, and the drafts' by `draft-control=`), and the
 site's three the site's page with a change `web-app-site-rows.mjs` makes before its scripts run
 (`--site-control`). Each control runs under the deadline of the group its row is in. A control filed under a group
 the gate does not have is the tooling's failure, and so is a whole run that ran any number of
-controls but one hundred and eighty-two in each browser. How the page saves — by writing where the browser has a save picker,
+controls but one hundred and eighty-three in each browser. How the page saves — by writing where the browser has a save picker,
 by downloading where it has none — is never guessed from the browser's name: the gate's bundle
 publishes it (`data-saves-by`), the probe asks it once before the rows that run by it
 (`--how-the-page-saves` alone prints it), and the gate asks it before the controls, for what
-`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and eighty-two controls
+`binds-not-bound`'s Save writes. It exits 0 only if every row held in both browsers and all one hundred and eighty-three controls
 in each failed as they must; it stops the server however it ends.
 
 While a row is being worked on, a part of the gate can be run alone: `WEB_APP_ONLY_GROUPS` names
