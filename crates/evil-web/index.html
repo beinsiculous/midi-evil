@@ -280,7 +280,8 @@ Mac’s own shortcuts are not designed yet: Control is the command key on every 
       }
     };
     wholeToggle.addEventListener("click", () => showWhole(!currentSection.hasAttribute("data-whole")));
-    // In the capture phase, before the editor's toolkit, which has no use for either key.
+    // In the capture phase, before the editor's toolkit, and no further: a focused dial or fader
+    // takes both keys, and reading about a value is not to change it.
     document.addEventListener("keydown", (event) => {
       const pages = { PageDown: 1, PageUp: -1 }[event.key];
       const inEditor = event.target instanceof Element
@@ -288,6 +289,7 @@ Mac’s own shortcuts are not designed yet: Control is the command key on every 
       if (!pages || !inEditor || !currentSection.hasAttribute("data-whole")) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
+      event.stopPropagation();
       // A line short of a page, so the last line read is still in sight.
       const line = parseFloat(getComputedStyle(current).lineHeight);
       current.scrollTop += pages * Math.max(line, current.clientHeight - line);

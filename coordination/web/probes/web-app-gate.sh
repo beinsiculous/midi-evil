@@ -128,7 +128,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and eighty-two negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and eighty-three negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -310,6 +310,9 @@
 #   fader-page-keys-swallowed
 #                       the page keeps Page Up and Page Down from a focused fader, so it does not
 #                       move ten steps;
+#   description-keys-let-through
+#                       the page lets a key it scrolls the description by go on to the editor, so
+#                       the fader moves as well;
 #   typed-value-swallowed
 #                       the page keeps the digits typed from the fader's field, so its value
 #                       stays;
@@ -430,7 +433,7 @@
 #                       the same as worker-from-the-page, for the live sound's script.
 # The first three and body-scrolled are copies of the visitor's bundle with one line put into the
 # page,
-# play-never-pressed, the lanes' seven, the Mixer's five, the Keyboard's, all but sample-limit-unheld and leaving-unsaid, and the Pads' first eleven copies of the
+# play-never-pressed, the lanes' seven, the Mixer's six, the Keyboard's, all but sample-limit-unheld and leaving-unsaid, and the Pads' first eleven copies of the
 # gate's bundle with one line put into the page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
@@ -450,7 +453,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all three hundred and sixty-four controls (one hundred and eighty-two in each browser) failed as they must.
+# and all three hundred and sixty-six controls (one hundred and eighty-three in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -624,6 +627,7 @@ control frames-held-by-the-nudge '<script>window.addEventListener("keydown", (ev
 control undo-unheard '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!String(text).includes("Undid the last edit.")) descriptor.set.call(live, text); } }); })();</script>' gate
 control fader-page-keys-swallowed '<script>window.addEventListener("keydown", (event) => { if (/^Page(Up|Down)$/.test(event.key) && !event.altKey && /, slider/.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
 control typed-value-swallowed '<script>window.addEventListener("keydown", (event) => { if (event.key === "6" || event.key === "2") { event.preventDefault(); event.stopImmediatePropagation(); } }, true);</script>' gate
+control description-keys-let-through '<script>Event.prototype.stopPropagation = function () {};</script>' gate
 control mixer-sentences-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/(muted|channel \d+ of \d+|is now insert|Added|Removed insert)/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
 control channels-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/, channel \d+(?=, (gain|pan|mute|levels|send))/, "")); } }); })();</script>' gate
 control escape-swallowed-in-a-list '<script>window.addEventListener("keydown", (event) => { if (event.key === "Escape" && /, toggle button/.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
@@ -1204,6 +1208,7 @@ declare -A gate_page_control=(
     [undo-unheard]=yes
     [fader-page-keys-swallowed]=yes
     [typed-value-swallowed]=yes
+    [description-keys-let-through]=yes
     [mixer-sentences-unwritten]=yes
     [channels-named-alike]=yes
     [escape-swallowed-in-a-list]=yes
@@ -1260,7 +1265,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=182
+controls_in_each_browser=183
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1313,6 +1318,8 @@ for browser in $browsers; do
         "FAILED: PageUp: 0 writes, not 1"
     must_fail mixer "$browser" undo-unheard mixer-held-fader-is-one-edit \
         "FAILED: Control+z: 0 writes, not 1"
+    must_fail mixer "$browser" description-keys-let-through mixer-description-scrolls \
+        "FAILED: PageDown: 1 writes, not 0"
     must_fail mixer "$browser" typed-value-swallowed mixer-typed-percent \
         "FAILED: after 62 typed the fader says"
     must_fail mixer "$browser" mixer-sentences-unwritten mixer-mute-and-channels \

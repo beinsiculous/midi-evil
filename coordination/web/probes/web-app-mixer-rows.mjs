@@ -146,6 +146,33 @@ export const MIXER_ROWS = {
     },
   },
 
+  "mixer-description-scrolls": {
+    title: "Page Down and Page Up on a fader with the full description open scroll the description and leave the fader's value alone; closed again, they are the fader's",
+    fixture: "mixer",
+    async run(probe) {
+      await intoTheMixer(probe);
+      await toTheFader(probe);
+      const toggle = () => probe.page.evaluate(() => document.getElementById("midi-evil-whole-toggle").click());
+      const scrolled = () => probe.page.evaluate(() => {
+        const current = document.getElementById("midi-evil-current");
+        return { top: current.scrollTop, over: current.scrollHeight - current.clientHeight, shown: current.clientHeight, says: current.textContent };
+      });
+      // Narrow, and shown a line at a time, so a short description has more to scroll to.
+      await probe.page.evaluate(() => {
+        Object.assign(document.getElementById("midi-evil-current").style, { minHeight: "0", maxHeight: "1.5em", maxWidth: "10em" });
+      });
+      await toggle();
+      const open = await scrolled();
+      probe.check(open.over > 1, `the description has nothing to scroll: ${JSON.stringify(open)}`);
+      await step(probe, "PageDown", `${LEAD_GAIN}, slider, 50 percent`, []);
+      probe.check((await scrolled()).top > 0, "Page Down did not scroll the description");
+      await step(probe, "PageUp", `${LEAD_GAIN}, slider, 50 percent`, []);
+      probe.check((await scrolled()).top === 0, "Page Up did not scroll the description back");
+      await toggle();
+      await step(probe, "PageDown", `${LEAD_GAIN}, slider, 40 percent`, ["40 percent"]);
+    },
+  },
+
   "mixer-typed-percent": {
     title: "62 typed into a fader's field sets 62 percent",
     fixture: "mixer",
