@@ -18,6 +18,7 @@ mod custom_editors;
 mod desktop_midi;
 mod dialogs;
 mod effect_ui;
+mod escape;
 mod file_names;
 mod files_elsewhere;
 #[cfg(test)]
@@ -27,11 +28,11 @@ mod instance;
 mod instruments;
 mod key_help;
 mod keyboard;
-mod keyboard_sound;
 mod lane;
 mod launch;
 mod live_output;
 mod live_player;
+mod live_sound;
 mod midi_input;
 mod midi_ports;
 mod mixer;
@@ -68,14 +69,17 @@ pub use evil_render::RenderProgress;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use files_elsewhere::{
     AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES,
-    IMPORT_TRACK_LIMIT, InspectHandle, Inspected, LIVE_SAMPLE_LIMIT_BYTES, LOADED_LIMIT_BYTES,
-    LOADED_PICK_LIMIT, OPEN_LIMIT_BYTES, PickHandle, Picked, RECOVER_LIMIT_BYTES,
-    RECOVER_LIMIT_FRAMES, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace,
-    SaveTo, SaveWants, SavesBy, project_file_name, unchanged_since_chosen, unchanged_since_written,
+    IMPORT_TRACK_LIMIT, InspectHandle, Inspected, LIVE_BANK_SAMPLE_LIMIT_BYTES,
+    LIVE_SAMPLE_LIMIT_BYTES, LOADED_LIMIT_BYTES, LOADED_PICK_LIMIT, OPEN_LIMIT_BYTES, PickHandle,
+    Picked, RECOVER_LIMIT_BYTES, RECOVER_LIMIT_FRAMES, ReadAnswer, ReadHandle, SaveAnswer,
+    SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy, project_file_name,
+    unchanged_since_chosen, unchanged_since_written,
 };
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
-pub use live_output::{LiveInstrument, LiveOutput, LiveRefusal, LiveState};
+pub use live_output::{
+    LiveInstrument, LiveOutput, LivePads, LiveRefusal, LiveState, PadStrike, RepeatHit,
+};
 pub use midi_ports::{
     MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
 };

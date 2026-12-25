@@ -22,9 +22,33 @@ pub fn project_file_name(name: &str) -> String {
     format!("{}.evil", clean_stem(stem_of(name)))
 }
 
+/// The one extension a drum bank has.
+const BANK_KINDS: [&str; 1] = ["evilkit"];
+
+/// The name a drum bank named `name` is offered under.
+pub fn bank_file_name(name: &str) -> String {
+    format!(
+        "{}.{}",
+        clean_stem(stem_without(name, &BANK_KINDS)),
+        BANK_KINDS[0]
+    )
+}
+
+/// The name a pad named `name` is offered under as a WAV.
+pub fn pad_file_name(name: &str) -> String {
+    if name.trim().is_empty() {
+        return "pad.wav".to_owned();
+    }
+    format!("{}.wav", clean_stem(stem_without(name, &["wav"])))
+}
+
 /// The name without the extension a project is opened or saved under, if it has one.
 fn stem_of(name: &str) -> &str {
-    PROJECT_KINDS
+    stem_without(name, &PROJECT_KINDS)
+}
+
+fn stem_without<'a>(name: &'a str, kinds: &[&str]) -> &'a str {
+    kinds
         .iter()
         .find_map(|kind| {
             let cut = name.len().checked_sub(kind.len() + 1)?;

@@ -3,6 +3,7 @@
 //! cannot play. A note is never spoken as it is played: the sound is the feedback, and speech
 //! would cover it.
 
+use super::live::Words;
 use evil_synth::PerformanceDestination;
 
 use super::PITCH_CLASS_NAMES;
@@ -78,11 +79,12 @@ pub fn audio_not_updated(error: &str) -> String {
     format!("Could not update keyboard audio: {error}")
 }
 
-/// Where an instrument takes a while to come up, for a person who struck a note meanwhile.
-pub const SOUND_IS_LOADING: &str = "Keyboard sound is loading.";
-pub const SOUND_IS_READY: &str = "Keyboard sound is ready.";
-/// A note from a MIDI device is no gesture a browser turns a page's sound on for.
-pub const PRESS_ANY_KEY: &str = "Press any key to turn the sound on.";
+pub const LIVE_SOUND: Words = Words {
+    loading: "Keyboard sound is loading.",
+    ready: "Keyboard sound is ready.",
+    samples_too_large: SAMPLES_TOO_LARGE,
+    refused: sound_refused,
+};
 pub const SAMPLES_TOO_LARGE: &str = "This sound's samples are too large to play from the keyboard \
                                      here. It still plays in the song.";
 /// Under the pads, where the view that saves a patch is not shown.
@@ -90,7 +92,7 @@ pub const NOT_SAVED_WITH_THE_PROJECT: &str =
     "Pads and knob change what you hear now. They are not saved with the project.";
 
 /// A sound the instrument did not take up, for the reason it gave.
-pub fn sound_refused(reason: &str) -> String {
+fn sound_refused(reason: &str) -> String {
     format!("This sound cannot be played from the keyboard here: {reason}")
 }
 

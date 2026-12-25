@@ -37,13 +37,15 @@ impl StudioApp {
             };
             let platform = crate::platform::of(context);
             let keys = KeyTable::of(platform, key_focus, context.os());
-            let letters_play = matches!(self.view(), View::Synth | View::Keyboard)
-                && self.keyboard.letters_play()
-                && key_focus != Focus::Text;
-            if letters_play {
-                keys.with_the_letters(platform)
-            } else {
-                keys
+            match self.view() {
+                _ if key_focus == Focus::Text => keys,
+                View::Synth | View::Keyboard if self.keyboard.letters_play() => {
+                    keys.with_playing_keys(crate::keyboard::playing_keys(platform))
+                }
+                View::Pads if self.beats.letters_play() => {
+                    keys.with_playing_keys(crate::beats::playing_keys())
+                }
+                _ => keys,
             }
         };
         SpokenFrame {

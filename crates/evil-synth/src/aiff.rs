@@ -31,6 +31,18 @@ pub fn read_aiff(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
 /// Decode finite mono/stereo uncompressed AIFF/AIFC audio held in memory, preserving stereo
 /// channels, under the same bounds and with the same messages as [`read_aiff`].
 pub fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio, Error> {
+    let (common, sound) = chunks(bytes)?;
+    decode(common, sound)
+}
+
+/// How many samples, every channel's counted, the file's COMM chunk says it holds.
+pub(crate) fn sample_count(bytes: &[u8]) -> Result<usize, Error> {
+    let (common, _) = chunks(bytes)?;
+    Ok(common.frames * usize::from(common.channels))
+}
+
+/// What the file says of its audio, and the audio's bytes, not yet read.
+fn chunks(bytes: &[u8]) -> Result<(CommonChunk, &[u8]), Error> {
     if bytes.len() < 12 || &bytes[0..4] != b"FORM" {
         return Err(invalid("AIFF audio needs a FORM header"));
     }
@@ -83,7 +95,7 @@ pub fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio, Error> {
     }
     let common = common.ok_or_else(|| Error::InvalidAiff("AIFF needs a COMM chunk".to_owned()))?;
     let sound = sound.ok_or_else(|| Error::InvalidAiff("AIFF needs an SSND chunk".to_owned()))?;
-    decode(common, sound)
+    Ok((common, sound))
 }
 
 /// Read finite mono/stereo uncompressed AIFF/AIFC audio and downmix it to mono.
@@ -421,7 +433,13 @@ pub(crate) mod tests {
             fixture(*b"AIFC", Some(*b"fl64"), 1, 64, 8_000, double),
         ] {
             fs::write(&path, &bytes).unwrap();
-            assert_eq!(decode_aiff(&bytes).unwrap(), read_aiff(&path).unwrap());
+            let audio = decode_aiff(&bytes).unwrap();
+            assert_eq!(audio, read_aiff(&path).unwrap());
+            let channels = if audio.is_stereo() { 2 } else { 1 };
+            assert_eq!(
+                sample_count(&bytes).unwrap(),
+                audio.samples.len() * channels
+            );
         }
     }
 

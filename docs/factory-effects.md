@@ -156,3 +156,18 @@ Plucky Loop's C2/C3/C4 held RMS is 13%/18%/9% low and C5 is 11% high. Its linear
 Chromatic wet/dry regression renders cover every MIDI pitch from 60 through 75 at velocity 110. Gremlins stays within -0.64/+1.48 dB of its dry held level, within 2.55 dB L/R balance, and at or below 0.216 peak; Plucky Loop stays within -0.59/+0.61 dB and within 1.20 dB L/R balance. Regression bounds are automated in `new_factory_delays_avoid_chromatic_level_and_pan_spikes`. These checks reject the earlier high-wet candidates' resonant level spikes and combing; chords and pitch bends remain unmeasured against NanoStudio.
 
 The long references cover C2–C5 at velocity 110, two-second gates, and 120 BPM; additional Falling Down C4 references cover 50/125/250 ms gates. Other pitches, velocities, gates, performance gestures, and tempo-dependent behavior remain unverified.
+
+## Additional original-synthesis SFX and hard-sync presets (2026-12-24)
+
+Eight additional factory presets bring the remaining unported Eden-inspired SFX and single-slave hard-sync voices into `evil-synth` as original deterministic synthesis (zero embedded samples, not claimed sample-equivalent to NanoStudio):
+
+- **`wah-sync` (Wah Sync):** mono single-slave hard-synced saw (`ratio: 2.35`, `dc_block_hz: 16.0`, no unsynced master bleed), resonant 1.55 kHz 12 dB/oct low-pass, beat-synced random-step sync/filter modulation plus slow 0.17 Hz filter drift, and short zero-feedback stereo widening.
+- **`restrain-order` (Restrain Order):** `Ring` modulator pair (`SquareTriangle` / `SawOdd`), beat-synced square pitch jump and sine filter sweep, waveshaper drive, and tempo-synced stereo cross-delay.
+- **`random-cue` (Random Cue):** mono long-glide (`0.45 s`) dual saw with key-reset random-step pitch jumps, free-running 2.88 Hz filter / 1 Hz pitch sines, and stereo cross-delay.
+- **`space-birdies` (Space Birdies):** `Ring2` (fixed-keyboard Osc B) at +2200/+1600 cents with auxiliary pitch/filter envelope, key-reset random-step pitch modulation, and stereo cross-delay.
+- **`seventies-sci-fi` (70s Sci-Fi):** `Ring2` metallic console pair (`FmCrystal` / `Pulse30`) with falling auxiliary pitch sweep, 8.82 Hz vibrato, and resonant short stereo feedback delay.
+- **`gasping` (Gasping):** filtered noise + sub-octave `SawSoft` through a resonant 1.35 kHz band-pass, beat-synced sine filter sweep, waveshaper drive, and short stereo delay.
+- **`ringleader` (Ringleader):** mono glide (`0.18 s`) octave-split `Ring` voice (`Saw` / `Square`), fade-in 8.58 Hz vibrato, beat-synced triangle filter modulation, and stereo cross-delay.
+- **`droid-riser` (Droid Riser):** resonant 24 dB/oct filtered white noise (`Waveform::Noise`, zero pitched oscillator) with a 2.2 s upward filter sweep, 1-beat `SawUp` amplitude and filter-cutoff pumping LFOs, and tempo-synced stereo cross-delay.
+
+`sync-up` (Sync Up) was also updated to a single-slave hard-synced saw (`ratio: 8.5`, `dc_block_hz: 15.0`) so it no longer sums an unsynced master square wave alongside the synced voice. All nine entries pass deterministic multi-pitch, headroom, 44.1 kHz, JSON round-trip, and performance-patchbay corner tests in `crates/evil-synth/src/presets.rs`; per-preset multi-pitch reference captures against NanoStudio WAV exports remain unmeasured.

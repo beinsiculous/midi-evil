@@ -8,15 +8,14 @@ import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./w
 // What the browser build leaves out, as the desktop names each on its control, and the stops only
 // a pointer could drag. A current element beginning with any of these is a removed thing reached.
 const LEFT_OUT = [
-  "SYNTH", "PADS", "Add a Maxwell drum-kit track", "Open Evil Synth",
-  "Open Pads", "Samples", "Modulation",
+  "SYNTH", "Open Evil Synth", "Samples", "Modulation",
   "Relink MIDI…",
 ];
 const DRAGGED_ONLY = ["title bar", "Side panel width", "Automation panel height"];
 
 // What the page's desktop-only list must name: one line for each thing the browser leaves out.
 const DESKTOP_ONLY = [
-  "Level meters that move while the song plays", "The Synth view", "The Pads view",
+  "Level meters that move while the song plays", "The Synth view",
   "Relinking the MIDI file", "Moving a window by its title bar",
   "Resizing the side panel or the Automation panel",
 ];
@@ -24,7 +23,7 @@ const DESKTOP_ONLY = [
 const NOW_SHOWN = [
   "Importing a MIDI file", "Exporting MIDI", "Rendering a WAV", "The export row",
   "Recovering a rhythm from a WAV file", "Rendering track stems and arrangement parts",
-  "Loading sound files", "automation lanes", "The Mixer", "The Keyboard view",
+  "Loading sound files", "automation lanes", "The Mixer", "The Keyboard view", "The Pads view",
 ];
 // Every chord of the browser's table. None is refused: Space and B play in the browser too.
 const BROWSER_CHORDS = [
@@ -138,9 +137,9 @@ export const PAGE_ROWS = {
 
   "absence-walk": {
     group: "absence",
-    // Three views' stops, the Mixer's many among them, take some 150 seconds on a quiet machine.
-    deadlineSeconds: 240,
-    title: "a walk by Tab through every stop of the Song, Notes and Mixer views, the Automation panel, each menu and each window never reaches a removed thing",
+    // Four views' stops, the Mixer's many among them, take some 200 seconds on a quiet machine.
+    deadlineSeconds: 400,
+    title: "a walk by Tab through every stop of the Song, Notes, Mixer and Pads views, the Automation panel, each menu and each window never reaches a removed thing",
     async run(probe) {
       const seen = [];
       await enterTheEditor(probe);
@@ -160,6 +159,9 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "MIXER, toggle button", 150);
       await probe.press("Enter");
       await walk(probe, "the Mixer view", seen);
+      await probe.pressUntil("Tab", "PADS, toggle button", 150);
+      await probe.press("Enter");
+      await walk(probe, "the Pads view", seen);
       await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
       await probe.press("Enter");
       for (const menu of ["Project", "+ Track", "Track actions"]) {
@@ -175,7 +177,7 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Sound: ", 150);
       await probe.press("Enter");
       await walk(probe, "the Keyboard notes and the Sound library windows", seen);
-      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Mixer & FX", "Master gain", "Output levels", "KEYBOARD"]) {
+      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Mixer & FX", "Master gain", "Output levels", "KEYBOARD", "PADS", "Add a Maxwell drum-kit track", "Letter keys play pads"]) {
         probe.check(seen.some((text) => text.startsWith(present)), `the walk never reached ${present}, which must be there`);
       }
     },
@@ -183,21 +185,21 @@ export const PAGE_ROWS = {
 
   "absence-no-way-in": {
     group: "absence",
-    title: "no menu path, chord or button changes the view to a hidden one: adding and selecting a drum track leaves the view where it was",
+    title: "no menu path, chord or button changes the view to a hidden one: adding and selecting a synth track leaves the view where it was",
     async run(probe) {
       await newProjectFromTheMenu(probe);
       for (const view of ["Song,", "Piano roll"]) {
         await probe.pressUntil("Tab", "+ Track, button", 150);
         await probe.press("Enter");
-        await probe.pressUntil("Tab", "Drum track");
+        await probe.pressUntil("Tab", "Synth track");
         const added = await probe.press("Enter");
-        probe.check(added.writes.some((write) => plain(write).includes("a drum track with the Maxwell kit sound")), `the drum track was not added: ${JSON.stringify(added.writes)}`);
+        probe.check(added.writes.some((write) => plain(write).includes(", a synth track with the ")), `the synth track was not added: ${JSON.stringify(added.writes)}`);
         const editor = await probe.pressUntil("Alt+PageDown", view === "Song," ? "Song," : "Piano roll");
-        probe.check(plain(editor.current).startsWith(view), `after adding a drum track the editor is ${editor.current}`);
+        probe.check(plain(editor.current).startsWith(view), `after adding a synth track the editor is ${editor.current}`);
         await probe.pressUntil("Alt+PageUp", "0");
         await probe.press("Enter", "Enter on the selected track");
         const after = await probe.pressUntil("Alt+PageDown", view);
-        probe.check(plain(after.current).startsWith(view), `selecting the drum track changed the editor to ${after.current}`);
+        probe.check(plain(after.current).startsWith(view), `selecting the synth track changed the editor to ${after.current}`);
         if (view === "Song,") await probe.press("Enter", "Enter, into the roll");
       }
     },

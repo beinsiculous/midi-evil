@@ -18,16 +18,23 @@ pub struct PreparedPad {
 }
 
 impl PreparedPad {
+    /// Shares the pad's samples, so that a pad dragged through many settings copies none.
     pub fn new(pad: &KitPad) -> Result<Self, Error> {
         pad.validate()?;
-        Ok(Self {
-            voice: Arc::new(pad.voice.clone()),
+        Ok(Self::of_a_checked_pad(pad.clone()))
+    }
+
+    /// The same of a pad that has been validated where there was time for it: an audio thread has
+    /// none to read every sample again.
+    pub fn of_a_checked_pad(pad: KitPad) -> Self {
+        Self {
+            voice: Arc::new(pad.voice),
             pan: pad.pan,
             muted: pad.muted,
             gate_seconds: pad.gate_seconds,
             choke_group: pad.choke_group,
             bus_sends: pad.bus_sends,
-        })
+        }
     }
 
     pub(crate) fn playback(
@@ -45,6 +52,60 @@ impl PreparedPad {
             velocity,
             gate_override.or(self.gate_seconds),
         )
+    }
+}
+
+/// What plays the pads from one moment on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PadInput {
+    /// The pads held, a bit each: one that was not held before is struck.
+    pub held: u16,
+    /// Of what is struck, and of every repeat.
+    pub velocity: u8,
+    /// Held pads repeat this many times a whole note.
+    pub repeat: Option<u8>,
+    pub tempo: f32,
+}
+
+impl PadInput {
+    /// The inputs that sound each of `strikes`, a slot and its velocity, in its order, and then
+    /// leave `self`, after the input that was `last`. A pad struck while it is held is let go
+    /// first, since the machine strikes only a pad it did not hold; an input that changes
+    /// nothing is left out.
+    pub fn after(
+        self,
+        mut last: Option<Self>,
+        strikes: impl IntoIterator<Item = (usize, u8)>,
+    ) -> Vec<Self> {
+        let mut held = last.map_or(0, |last| last.held);
+        let mut inputs = Vec::new();
+        let mut then = |input: Self| {
+            if last != Some(input) {
+                inputs.push(input);
+                last = Some(input);
+            }
+            input.held
+        };
+        for (slot, velocity) in strikes {
+            let others = held & !(1 << slot);
+            for now_held in [others, others | 1 << slot] {
+                held = then(Self {
+                    held: now_held,
+                    velocity,
+                    ..self
+                });
+            }
+        }
+        then(self);
+        inputs
+    }
+
+    /// The seconds from one repeat of a held pad to the next: none without repeats.
+    pub fn period_seconds(self) -> Option<f64> {
+        self.repeat.map(|repeat| {
+            (240.0 / f64::from(self.tempo) / f64::from(repeat))
+                .max(1.0 / f64::from(DrumMachine::SAMPLE_RATE))
+        })
     }
 }
 
@@ -202,7 +263,66 @@ impl DrumMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DrumPad;
+    use crate::{DrumFilter, DrumPad};
+
+    /// A strike is a rise the machine hears, in the order struck, whatever was held.
+    #[test]
+    fn each_strike_is_let_go_and_struck_again_and_what_is_held_comes_last() {
+        let held = |held, velocity| PadInput {
+            held,
+            velocity,
+            repeat: None,
+            tempo: 120.0,
+        };
+        let inputs = held(0b01, 100).after(Some(held(0b01, 100)), [(0, 90), (1, 80)]);
+        let heard: Vec<_> = inputs.iter().map(|now| (now.held, now.velocity)).collect();
+        assert_eq!(
+            heard,
+            [(0, 90), (0b01, 90), (0b01, 80), (0b11, 80), (0b01, 100)]
+        );
+        assert!(held(1, 100).after(Some(held(1, 100)), []).is_empty());
+    }
+
+    #[test]
+    fn a_change_of_a_pads_settings_copies_none_of_its_samples() {
+        let mut pad = KitPad::new(DrumPad::new_stereo(vec![0.5; 64], vec![0.25; 64], 48_000));
+        for step in 0..4 {
+            pad.voice.tuning_semitones = step as f32;
+            let prepared = PreparedPad::new(&pad).unwrap();
+            assert!(prepared.voice.samples.is_shared_with(&pad.voice.samples));
+            let [prepared, right] =
+                [&prepared.voice, &pad.voice].map(|voice| voice.right_samples.clone().unwrap());
+            assert!(prepared.is_shared_with(&right));
+        }
+    }
+
+    /// What was struck keeps the tuning, the filter, the envelope and the trim it was struck with;
+    /// only the gain, the balance and the sends are the pad's as it is now.
+    #[test]
+    fn a_voice_that_sounds_keeps_the_sound_it_was_struck_with() {
+        let ramp: Vec<f32> = (0..400).map(|frame| frame as f32 / 800.0).collect();
+        let struck = KitPad::new(DrumPad::new(ramp, 48_000));
+        let play = |changed: Option<&KitPad>| {
+            let mut machine = DrumMachine::default();
+            machine.set_pad(0, Some(PreparedPad::new(&struck).unwrap()));
+            machine.set_input(1, 127, None, 120.0).unwrap();
+            let mut frames: Vec<_> = (0..100).map(|_| machine.next_frame()).collect();
+            if let Some(changed) = changed {
+                machine.set_pad(0, Some(PreparedPad::new(changed).unwrap()));
+            }
+            frames.extend((0..200).map(|_| machine.next_frame()));
+            frames
+        };
+        let as_struck = play(None);
+        let mut changed = struck.clone();
+        changed.voice.tuning_semitones = 12.0;
+        changed.voice.filter = Some(DrumFilter::default());
+        changed.voice.envelope.attack_seconds = 1.0;
+        changed.voice.playback_start_frame = 200;
+        assert_eq!(play(Some(&changed)), as_struck);
+        changed.voice.gain = 0.1;
+        assert_ne!(play(Some(&changed)), as_struck);
+    }
 
     fn machine() -> DrumMachine {
         let mut machine = DrumMachine::default();

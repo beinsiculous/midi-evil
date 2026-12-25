@@ -240,6 +240,18 @@ impl FilesElsewhere for PageFiles {
         Box::new(PageRead(state))
     }
 
+    fn hold(&mut self, name: &str, bytes: Vec<u8>) -> HeldFile {
+        let parts = Array::of1(&Uint8Array::from(bytes.as_slice()));
+        // Held for no browser that will not make a `Blob` of bytes, of which there is none: it is
+        // then a file no longer held, and every use of it says so.
+        let number = Blob::new_with_u8_array_sequence(&parts).map_or(0, held_files::hold);
+        HeldFile {
+            number,
+            name: name.to_owned(),
+            size: bytes.len() as u64,
+        }
+    }
+
     fn let_go(&mut self, file: HeldFile) {
         held_files::let_go(file.number);
     }

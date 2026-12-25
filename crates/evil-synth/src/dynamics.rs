@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, quiet::settled};
 use evil_performance::EffectParameter;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,7 +86,8 @@ impl CompressorProcessor {
             self.settings.release_seconds
         };
         let coefficient = 1.0 - (-1.0 / (seconds * sample_rate as f32)).exp();
-        self.reduction_db += coefficient * (target_reduction - self.reduction_db);
+        self.reduction_db =
+            settled(self.reduction_db + coefficient * (target_reduction - self.reduction_db));
         let gain = 10.0_f32.powf((self.reduction_db + self.settings.makeup_gain_db) / 20.0);
         for sample in stereo {
             let wet = *sample * gain;
@@ -109,5 +110,14 @@ mod tests {
         assert!((stereo[0] / stereo[1] - -2.0).abs() < 0.01);
         processor.process(&mut stereo, 48_000);
         assert!(stereo.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn a_compressor_lets_go_whole_and_not_in_numbers_too_small_to_be_quick() {
+        let mut processor = CompressorProcessor::new(&Compressor::default());
+        for frame in 0..20_000 {
+            processor.process(&mut [if frame < 50 { 1.0 } else { 0.0 }; 2], 1_000);
+        }
+        assert_eq!(processor.reduction_db, 0.0);
     }
 }

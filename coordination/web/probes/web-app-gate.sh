@@ -2,14 +2,15 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in sixteen groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in seventeen groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the lanes group, two of whose rows hold keys on a
 # lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the mixer group, one
 # of whose rows walks every stop of the view, WEB_APP_MIXER_TIMEOUT_SECONDS, default 600; the keyboard
-# group, which listens to every row, WEB_APP_KEYBOARD_TIMEOUT_SECONDS, default 1200; the absence
-# group, one of whose rows walks every stop of three, WEB_APP_ABSENCE_TIMEOUT_SECONDS, default 600; the playing group,
+# group, which listens to every row, WEB_APP_KEYBOARD_TIMEOUT_SECONDS, default 1200, and the pads
+# group, which does too and walks three pages, WEB_APP_PADS_TIMEOUT_SECONDS, default 1800; the absence
+# group, one of whose rows walks every stop of four views, WEB_APP_ABSENCE_TIMEOUT_SECONDS, default 900; the playing group,
 # which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
@@ -43,6 +44,12 @@
 #                    through Load files…, read, late, too large and at the limit. On the gate's
 #                    bundle, each row judged by the pitch the tap hears; a browser with no audio
 #                    server refuses it;
+#   pads             the Pads view, played live through the same worklet: the cursor, the letters, a
+#                    roll in a take, in the next one and in a project saved meanwhile, each command
+#                    and its undo, a pad retuned while it sounds, every stop named; and its files: a
+#                    sound loaded, a bank opened, too large, answered late or over an edit, saved
+#                    and linked, saved under a name other tracks use, and a kit not loaded. On the
+#                    gate's bundle; a browser with no audio server refuses it;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
 #                    toolbar, the track panel and the windows, the same way, and the sound bar's
 #                    track list closed by Escape and by a choice;
@@ -113,7 +120,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and forty-six negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and sixty-eight negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -309,9 +316,9 @@
 #   letters-swallowed   the page keeps the letters A to G from the application, so a chord is not heard and a take
 #                       of letters is empty;
 #   letters-switch-swallowed
-#                       the page keeps Space from the letters' switch, so a letter is heard with it off;
+#                       the page keeps Space from the letters' switch, the Keyboard's or the Pads', so a letter is heard with it off;
 #   octave-keys-swallowed
-#                       the page keeps Z and X from the application, so the letters stay where they were;
+#                       the page keeps Z and X from the application, so the letters stay where they were and two pads are not struck;
 #   bend-center-swallowed
 #                       the page keeps Enter from Center, so a bent note stays bent;
 #   pad-keys-swallowed  the page keeps Home from a pad's axis, so the sound stays as bright;
@@ -356,11 +363,46 @@
 #                       the page's thread held for 800 ms as a file it read arrives, so a frame is over the bound;
 #   sample-limit-unheld the most samples a sound may have not held, so an edit over it is taken up;
 #   leaving-unsaid      the application not told that the page was left, so its Sustain stays on;
+#   pads-arrows-swallowed
+#                       the page keeps Right from the pads, so their cursor stays where it was;
+#   repeat-switch-swallowed
+#                       the page keeps Space from Repeat held pads, so a pad held is struck once;
+#   pad-sentences-unwritten
+#                       the live region ignores what a pad's commands say;
+#   pad-undo-swallowed  the page keeps Enter from Undo sample edit, so a cleared pad stays empty;
+#   saves-write-nothing
+#                       what a save writes never reaches its file;
+#   late-repeats-taken-for-new
+#                       a repeat the worklet tells of late is told as struck now, in the take under way;
+#   audio-clock-behind  the audio's clock is read half a second late, so the last strikes of a roll are not yet due;
+#   strikes-wait-for-the-bank
+#                       a strike waits four seconds for the bank sent before it;
+#   crop-strikes-again  the page lets go of Z and strikes it again after Enter on Crop, so it sounds while it is held;
+#   silence-with-each-change
+#                       the pads are silenced with every change of the bank, so a pad retuned stops sounding;
+#   pad-buttons-named-alike
+#                       the current element calls New bank and Lab kit by one name;
+#   pads-sound-uncounted
+#                       a pad's sound is loaded whatever room the bank has for it;
+#   bank-limits-skipped
+#                       a bank is read whatever its bytes and samples;
+#   put-in-whatever-bank-is-shown
+#                       a bank read late is put in the place of the one begun meanwhile;
+#   put-without-looking-again
+#                       a sound read for a pad edited meanwhile is put there unasked;
+#   bank-linked-to-the-selected
+#                       a saved bank is linked to the track selected when it ends;
+#   bank-replaced-without-asking
+#                       an unsaved bank is replaced without the question;
+#   another-tracks-bank-shown
+#                       a track whose kit is not loaded is shown the bank before it;
+#   kit-replaced-for-others-unasked
+#                       a bank is saved over other tracks' kit without the question;
 #   live-worklet-from-the-page
 #                       the same as worker-from-the-page, for the live sound's script.
 # The first three and body-scrolled are copies of the visitor's bundle with one line put into the
 # page,
-# play-never-pressed, the lanes' seven, the Mixer's five and the Keyboard's, all but sample-limit-unheld and leaving-unsaid, copies of the
+# play-never-pressed, the lanes' seven, the Mixer's five, the Keyboard's, all but sample-limit-unheld and leaving-unsaid, and the Pads' first eleven copies of the
 # gate's bundle with one line put into the page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
@@ -380,7 +422,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all two hundred and ninety-two controls (one hundred and forty-six in each browser) failed as they must.
+# and all three hundred and thirty-six controls (one hundred and sixty-eight in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -558,7 +600,7 @@ control mixer-sentences-unwritten '<script>(() => { const live = document.getEle
 control channels-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/, channel \d+(?=, (gain|pan|mute|levels|send))/, "")); } }); })();</script>' gate
 control escape-swallowed-in-a-list '<script>window.addEventListener("keydown", (event) => { if (event.key === "Escape" && /, toggle button/.test(document.getElementById("midi-evil-current").textContent)) event.stopImmediatePropagation(); }, true);</script>' gate
 control letters-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key.length === 1 && "asdfg".includes(event.key) && !event.ctrlKey) event.stopImmediatePropagation(); }, true);</script>' gate
-control letters-switch-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if ((event.key === "Enter" || event.key === " ") && current.startsWith("Letter keys play notes")) event.stopImmediatePropagation(); }, true);</script>' gate
+control letters-switch-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if ((event.key === "Enter" || event.key === " ") && current.startsWith("Letter keys play")) event.stopImmediatePropagation(); }, true);</script>' gate
 control octave-keys-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "x" || event.key === "z") event.stopImmediatePropagation(); }, true);</script>' gate
 control bend-center-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if ((event.key === "Enter" || event.key === " ") && current.startsWith("Center pitch bend")) event.stopImmediatePropagation(); }, true);</script>' gate
 control pad-keys-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Home" && current.startsWith("XY 1 X")) event.stopImmediatePropagation(); }, true);</script>' gate
@@ -582,6 +624,17 @@ control octaves-named-alike '<script>(() => { const current = document.getElemen
 control file-reads-never-end '<script>Blob.prototype.arrayBuffer = () => new Promise(() => {});</script>' gate
 control too-large-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/samples are too large to play|no more memory for this sound/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
 control frames-held-by-a-read '<script>(() => { const read = Blob.prototype.arrayBuffer; Blob.prototype.arrayBuffer = async function () { const bytes = await read.call(this); const until = performance.now() + 800; while (performance.now() < until) {} return bytes; }; })();</script>' gate
+control pads-arrows-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "ArrowRight" && /^Pad \d+, .,/.test(current)) event.stopImmediatePropagation(); }, true);</script>' gate
+control repeat-switch-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === " " && current.startsWith("Repeat held pads")) event.stopImmediatePropagation(); }, true);</script>' gate
+control pad-sentences-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/(is not trimmed|cropped to|normalized|applied to pad|cleared)/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
+control pad-undo-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Enter" && current.startsWith("Undo sample edit")) event.stopImmediatePropagation(); }, true);</script>' gate
+control saves-write-nothing '<script>FileSystemWritableFileStream.prototype.write = async () => {};</script>' gate
+control late-repeats-taken-for-new '<script>(() => { let take = null; const post = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.bytes?.[0] === 7) take = message.bytes.slice(-4); return post.call(this, message, ...rest); }; const Native = AudioWorkletNode; window.AudioWorkletNode = class extends Native { constructor(...given) { super(...given); this.port.addEventListener("message", ({ data, isTrusted }) => { if (isTrusted || data?.kind !== "repeats") return; data.bytes.set(take); data.frame = this.context.currentTime * this.context.sampleRate; }); } }; })();</script>' gate
+control audio-clock-behind '<script>(() => { const clock = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "currentTime"); Object.defineProperty(BaseAudioContext.prototype, "currentTime", { configurable: true, get() { return Math.max(0, clock.get.call(this) - 0.5); } }); })();</script>' gate
+control strikes-wait-for-the-bank '<script>(() => { const post = MessagePort.prototype.postMessage; let until = 0; MessagePort.prototype.postMessage = function (message, ...rest) { const now = performance.now(); if (message?.bytes?.[0] === 6) until = now + 4000; if (message?.bytes?.[0] === 7 && now < until) return void setTimeout(() => post.call(this, message, ...rest), until - now); return post.call(this, message, ...rest); }; })();</script>' gate
+control crop-strikes-again '<script>window.addEventListener("keydown", (event) => { if (event.key !== "Enter" || !document.getElementById("midi-evil-current").textContent.startsWith("Crop to trim")) return; const canvas = document.getElementById("midi-evil-canvas"); for (const [delay, kind] of [[100, "keyup"], [200, "keydown"]]) setTimeout(() => canvas.dispatchEvent(new KeyboardEvent(kind, { key: "z", code: "KeyZ", bubbles: true, cancelable: true })), delay); }, true);</script>' gate
+control silence-with-each-change '<script>(() => { const post = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.bytes?.[0] === 6) post.call(this, { bytes: new Uint8Array([8]), samples: [] }); return post.call(this, message, ...rest); }; })();</script>' gate
+control pad-buttons-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/^Lab kit,/, "New bank,")); } }); })();</script>' gate
 # The gate's bundle with the line that says a trap happened taken out of its worker script.
 cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
 python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
@@ -699,7 +752,8 @@ matrix_timeout=${WEB_APP_MATRIX_TIMEOUT_SECONDS:-420}
 lanes_timeout=${WEB_APP_LANES_TIMEOUT_SECONDS:-600}
 mixer_timeout=${WEB_APP_MIXER_TIMEOUT_SECONDS:-600}
 keyboard_timeout=${WEB_APP_KEYBOARD_TIMEOUT_SECONDS:-1200}
-absence_timeout=${WEB_APP_ABSENCE_TIMEOUT_SECONDS:-600}
+pads_timeout=${WEB_APP_PADS_TIMEOUT_SECONDS:-1800}
+absence_timeout=${WEB_APP_ABSENCE_TIMEOUT_SECONDS:-900}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
@@ -715,6 +769,7 @@ seconds_for() {
         lanes) echo "$lanes_timeout" ;;
         mixer) echo "$mixer_timeout" ;;
         keyboard) echo "$keyboard_timeout" ;;
+        pads) echo "$pads_timeout" ;;
         absence) echo "$absence_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
@@ -754,7 +809,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix lanes mixer keyboard surfaces absence page playing midi worker files recover zip sounds site"
+every_group="keys-and-bridge matrix lanes mixer keyboard pads surfaces absence page playing midi worker files recover zip sounds site"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -1088,6 +1143,14 @@ declare -A gate_query=(
     [gathered-by-mute-alone]=files-control=gathered-by-mute-alone
     [sample-limit-unheld]=live-control=sample-limit-unheld
     [leaving-unsaid]=live-control=leaving-unsaid
+    [pads-sound-uncounted]=files-control=pads-sound-uncounted
+    [bank-limits-skipped]=files-control=bank-limits-skipped
+    [put-in-whatever-bank-is-shown]=files-control=put-in-whatever-bank-is-shown
+    [put-without-looking-again]=files-control=put-without-looking-again
+    [bank-linked-to-the-selected]=files-control=bank-linked-to-the-selected
+    [bank-replaced-without-asking]=files-control=bank-replaced-without-asking
+    [another-tracks-bank-shown]=files-control=another-tracks-bank-shown
+    [kit-replaced-for-others-unasked]=files-control=kit-replaced-for-others-unasked
 )
 
 # The controls that are a copy of the gate's page with one line put into it.
@@ -1129,6 +1192,17 @@ declare -A gate_page_control=(
     [file-reads-never-end]=yes
     [too-large-unwritten]=yes
     [frames-held-by-a-read]=yes
+    [pads-arrows-swallowed]=yes
+    [repeat-switch-swallowed]=yes
+    [pad-sentences-unwritten]=yes
+    [pad-undo-swallowed]=yes
+    [saves-write-nothing]=yes
+    [late-repeats-taken-for-new]=yes
+    [audio-clock-behind]=yes
+    [strikes-wait-for-the-bank]=yes
+    [crop-strikes-again]=yes
+    [silence-with-each-change]=yes
+    [pad-buttons-named-alike]=yes
 )
 
 # The controls that are the site's page with a change web-app-site-rows.mjs makes before its
@@ -1142,7 +1216,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=146
+controls_in_each_browser=168
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1252,7 +1326,7 @@ for browser in $browsers; do
     must_fail keyboard "$browser" press-any-key-unwritten keyboard-suspended-with-midi \
         "FAILED: a MIDI key with the sound off: nothing holding \"Press any key"
     must_fail keyboard "$browser" select-a-synth-unwritten keyboard-drum-track \
-        "FAILED: a drum track chosen: nothing holding \"Select a synth instrument"
+        "FAILED: the Keyboard shown with a drum track in hand: nothing holding \"Select a synth instrument"
     must_fail keyboard "$browser" octaves-named-alike keyboard-walk \
         "FAILED: two stops of the Keyboard are named \"Octave down\""
     must_fail keyboard "$browser" file-reads-never-end keyboard-loaded-patch \
@@ -1269,6 +1343,50 @@ for browser in $browsers; do
         "FAILED: the edit over the limit: nothing holding"
     must_fail keyboard "$browser" leaving-unsaid keyboard-left-between-two-frames \
         "FAILED: S let go after the leaving"
+    must_fail pads "$browser" pads-arrows-swallowed pads-cursor \
+        "FAILED: after ArrowRight the current element says"
+    must_fail pads "$browser" octave-keys-swallowed pads-letters \
+        "FAILED: Z on the tab: the tap heard nothing"
+    must_fail pads "$browser" letters-switch-swallowed pads-switch-off \
+        "FAILED: a letter with the switch off: the tap heard"
+    must_fail pads "$browser" repeat-switch-swallowed pads-roll-in-a-take \
+        "FAILED: a second of sixteenths at 120 left 1 notes in the take"
+    must_fail pads "$browser" second-sound-unsent pads-edit-is-heard \
+        "FAILED: Z on a muted pad: the tap heard"
+    must_fail pads "$browser" pad-sentences-unwritten pads-commands \
+        "FAILED: Crop to trim, button: nothing holding"
+    must_fail pads "$browser" pad-undo-swallowed pads-undo \
+        "FAILED: Undo sample edit, button: nothing holding"
+    must_fail pads "$browser" pads-sound-uncounted pads-load-audio \
+        "nothing holding \"long.wav: this bank has room for"
+    must_fail pads "$browser" saves-write-nothing pads-save-and-link \
+        "FAILED: mine.evilkit does not hold the bank"
+    must_fail pads "$browser" bank-limits-skipped pads-bank-too-large \
+        "nothing holding \"Could not open many.evilkit: it holds more than 2,880,000 samples"
+    must_fail pads "$browser" put-in-whatever-bank-is-shown pads-late-answer \
+        "nothing holding \"mine.evilkit was not opened"
+    must_fail pads "$browser" put-without-looking-again pads-edited-while-loading \
+        "FAILED: the read released after an edit: nothing holding"
+    must_fail pads "$browser" bank-linked-to-the-selected pads-save-then-another-track \
+        "FAILED: the project's kits are"
+    must_fail pads "$browser" late-repeats-taken-for-new pads-two-takes \
+        "FAILED: the second take holds"
+    must_fail pads "$browser" audio-clock-behind pads-save-during-a-roll \
+        "were due when it was saved"
+    must_fail pads "$browser" strikes-wait-for-the-bank pads-tap-while-loading \
+        "FAILED: Z while a bank is on its way: the tap heard nothing"
+    must_fail pads "$browser" crop-strikes-again pads-crop-during-a-roll \
+        "FAILED: after the crop, Z still down: the tap heard"
+    must_fail pads "$browser" bank-replaced-without-asking pads-new-bank-unsaved \
+        "FAILED: New bank, button: nothing holding"
+    must_fail pads "$browser" another-tracks-bank-shown pads-kit-not-loaded \
+        "FAILED: the track chosen: nothing holding"
+    must_fail pads "$browser" kit-replaced-for-others-unasked pads-name-already-used \
+        "FAILED: the save: nothing holding"
+    must_fail pads "$browser" silence-with-each-change pads-drag-a-large-pad \
+        "FAILED: the pad had a gap of"
+    must_fail pads "$browser" pad-buttons-named-alike pads-walk \
+        "FAILED: two stops of the Pads are named \"New bank\""
     must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
     must_fail midi "$browser" midi-sends-nothing a-take \

@@ -91,7 +91,11 @@
 //!   `pattern-read-for-every-part`, `zip-beside-an-unsettled-write`, `events-bound-skipped`,
 //!   `repeats-uncounted`, `tempo-bound-skipped`, `events-left-out-of-the-tempo-work`,
 //!   `take-judged-once`, `tails-uncharged`, `names-slugged-for-every-entry`,
-//!   `archive-counted-without-tails`, `work-uncounted` and `work-term-left-out`; the sound files'
+//!   `archive-counted-without-tails`, `work-uncounted` and `work-term-left-out`; the Pads view's
+//!   `files-control=` the application's `put-without-looking-again`,
+//!   `put-in-whatever-bank-is-shown`, `kit-replaced-for-others-unasked`,
+//!   `bank-linked-to-the-selected`, `bank-replaced-without-asking`, `bank-limits-skipped`,
+//!   `another-tracks-bank-shown` and `pads-sound-uncounted`; the sound files'
 //!   `files-control=` the application's
 //!   `files-sizes-ignored`, `file-counted-once`, `posted-file-left-out`,
 //!   `reference-compared-whole`, `reference-split-on-slash-alone`, `loaded-emptied-at-adoption`,
@@ -192,7 +196,7 @@ const fn hexadecimal(value: u64) -> [u8; 16] {
 }
 
 /// The gate's tracked projects, as the native gate copies them, by name in order.
-const FIXTURES: [(&str, &str); 28] = [
+const FIXTURES: [(&str, &str); 30] = [
     (
         "arrangement",
         include_str!("../../../coordination/web/probes/fixtures/arrangement.evil"),
@@ -264,6 +268,14 @@ const FIXTURES: [(&str, &str); 28] = [
     (
         "pad-and-ten-parts",
         include_str!("../../../coordination/web/probes/fixtures/pad-and-ten-parts.evil"),
+    ),
+    (
+        "pads",
+        include_str!("../../../coordination/web/probes/fixtures/pads.evil"),
+    ),
+    (
+        "pads-kits",
+        include_str!("../../../coordination/web/probes/fixtures/pads-kits.evil"),
     ),
     (
         "quiet-for-a-section",
@@ -673,6 +685,14 @@ fn files_broken(name: &str) -> Option<midi_evil::FilesBroken> {
         "work-uncounted" => FilesBroken::WorkUncounted,
         "work-term-left-out" => FilesBroken::WorkTermLeftOut,
         "archive-counted-without-tails" => FilesBroken::ArchiveCountedWithoutTails,
+        "put-without-looking-again" => FilesBroken::PutWithoutLookingAgain,
+        "put-in-whatever-bank-is-shown" => FilesBroken::PutInWhateverBankIsShown,
+        "kit-replaced-for-others-unasked" => FilesBroken::KitReplacedForOthersUnasked,
+        "bank-linked-to-the-selected" => FilesBroken::BankLinkedToTheSelected,
+        "bank-replaced-without-asking" => FilesBroken::BankReplacedWithoutAsking,
+        "bank-limits-skipped" => FilesBroken::BankLimitsSkipped,
+        "another-tracks-bank-shown" => FilesBroken::AnotherTracksBankShown,
+        "pads-sound-uncounted" => FilesBroken::PadsSoundUncounted,
         _ => return None,
     })
 }
@@ -807,6 +827,15 @@ pub fn each_frame(bridge: &mut Bridge, app: &midi_evil::StudioApp, context: &egu
     let (live, scripts_asked) = crate::live::published_for_the_gate();
     bridge.set_attribute("data-live-sound", live.standing.to_owned());
     bridge.set_attribute("data-live-nodes-made", live.nodes_made.to_string());
+    bridge.set_attribute("data-live-pads", live.pads.standing.to_owned());
+    for (name, count) in [
+        ("data-live-pads-kits-sent", live.pads.kits_sent),
+        ("data-live-pads-samples-sent", live.pads.samples_sent),
+        ("data-live-pads-inputs-sent", live.pads.inputs_sent),
+        ("data-live-pads-repeats-heard", live.pads.repeats_heard),
+    ] {
+        bridge.set_attribute(name, count.to_string());
+    }
     bridge.set_attribute("data-live-scripts-asked", scripts_asked.to_string());
     let (kept_places, abandoned_writes) = crate::files::kept_and_abandoned();
     bridge.set_attribute("data-kept-places", kept_places.to_string());

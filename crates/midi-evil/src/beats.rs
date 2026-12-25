@@ -1,41 +1,51 @@
 //! Maxwell's pad instrument with portable banks and song-instrument linking.
+//!
+//! The pads are one custom-painted stop whose cursor chooses the pad the other controls edit;
+//! `cursor` knows its keys, `holds` what each source holds and strikes, `sound_controls` draws the
+//! controls beside the pads, `bank` does their commands and `undo` takes the last one back; `edits`
+//! counts what was changed, and `absent` is the view while its track's bank is not here to show.
 use std::path::PathBuf;
 
-use eframe::egui::{self, Key, Rect, RichText, TextureHandle, vec2};
-use evil_beats::{DrumFilter, DrumKit, DrumPad, PAD_COUNT, SampleDirection};
+use eframe::egui::{self, Key, RichText, Stroke, TextureHandle, vec2};
+use evil_beats::{DrumKit, PAD_COUNT, PadInput};
 use evil_synth::InsertEffect;
 use web_time::Instant;
 
+mod absent;
 mod bank;
+pub mod cursor;
 mod drawing;
-use drawing::{paint_pad, waveform};
+mod edits;
+pub mod holds;
+mod keys;
+mod sound_controls;
+mod undo;
+use absent::NoBank;
+use cursor::PadCommand;
+use drawing::{pad_at, pad_rect, paint_pad};
+pub use edits::BankState;
+use edits::Edits;
+use holds::{PadHolds, Strike};
+use keys::KEYS;
+use sound_controls::Heard;
+use undo::SampleUndo;
 
 use crate::{
-    beats_player::BeatsPlayer,
-    controls::{ListItems, ShowList},
+    accessibility::Accessible,
+    announcer::Announcer,
     dialogs::Dialogs,
-    effect_ui::{self, EffectType},
+    escape::FocusBefore,
+    live_output::{LiveOutput, LivePads, LiveRefusal, LiveState, PadStrike, RepeatHit},
+    live_sound::{LiveSound, StruckBy},
+    regions::{self, Region},
+    speech::pads as speech,
     theme,
 };
 
-const KEYS: [(Key, &str); PAD_COUNT] = [
-    (Key::Z, "Z"),
-    (Key::X, "X"),
-    (Key::C, "C"),
-    (Key::V, "V"),
-    (Key::A, "A"),
-    (Key::S, "S"),
-    (Key::D, "D"),
-    (Key::F, "F"),
-    (Key::Q, "Q"),
-    (Key::W, "W"),
-    (Key::E, "E"),
-    (Key::R, "R"),
-    (Key::Num1, "1"),
-    (Key::Num2, "2"),
-    (Key::Num3, "3"),
-    (Key::Num4, "4"),
-];
+/// The keys that play the pads, for the keyboard notes.
+pub fn playing_keys() -> impl Iterator<Item = Key> {
+    KEYS.iter().map(|&(key, _)| key)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -58,32 +68,22 @@ enum Action {
     Clear,
 }
 
-struct SampleUndo {
-    slot: usize,
-    samples: Vec<f32>,
-    right_samples: Option<Vec<f32>>,
-    playback_start_frame: usize,
-    playback_end_frame: Option<usize>,
-    label: &'static str,
-}
-
-impl SampleUndo {
-    fn capture(slot: usize, pad: &DrumPad, label: &'static str) -> Self {
-        Self {
-            slot,
-            samples: pad.samples.clone(),
-            right_samples: pad.right_samples.clone(),
-            playback_start_frame: pad.playback_start_frame,
-            playback_end_frame: pad.playback_end_frame,
-            label,
-        }
-    }
-
-    fn restore(self, pad: &mut DrumPad) {
-        pad.samples = self.samples;
-        pad.right_samples = self.right_samples;
-        pad.playback_start_frame = self.playback_start_frame;
-        pad.playback_end_frame = self.playback_end_frame;
+impl Action {
+    /// The application's command this is: Save everywhere, since it links the bank, and every one
+    /// that asks for a file or replaces the bank where files are kept `elsewhere`.
+    fn of_the_application(self, elsewhere: bool) -> Option<BankCommand> {
+        let command = match self {
+            Self::Save => return Some(BankCommand::Save),
+            Self::New => BankCommand::New,
+            Self::Starter => BankCommand::LabKit,
+            Self::Open => BankCommand::Open,
+            Self::Import => BankCommand::LoadPad,
+            Self::Export => BankCommand::SavePad,
+            Self::Crop | Self::Normalize | Self::ApplyEffect | Self::UndoSample | Self::Clear => {
+                return None;
+            }
+        };
+        elsewhere.then_some(command)
     }
 }
 
@@ -94,24 +94,69 @@ pub struct PadHit {
     pub at: Instant,
 }
 
+impl From<RepeatHit> for PadHit {
+    fn from(RepeatHit { slot, velocity, at }: RepeatHit) -> Self {
+        Self { slot, velocity, at }
+    }
+}
+
+/// A command that asks for a file, or replaces the bank: the application's own to do, since it
+/// alone asks its questions and links a bank to a track. Where files come from a file system the
+/// view does all but `Save` itself, with a dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BankCommand {
+    New,
+    LabKit,
+    Open,
+    Save,
+    LoadPad,
+    SavePad,
+    /// Load files…, for a track whose bank is not loaded.
+    LoadFiles,
+}
+
 pub struct BeatsPage {
     kit: DrumKit,
     path: Option<PathBuf>,
+    /// The bank's name when it took its file's: renamed since, it is offered under its own.
+    name_at_its_path: String,
     saved_path: Option<PathBuf>,
     track_index: Option<usize>,
-    dirty: bool,
+    edits: Edits,
+    banks_taken_up: u64,
+    /// Set for a bank taken up from its track and for any that was let go of; one begun or opened
+    /// here stays.
+    gives_way: bool,
+    /// The most samples the pads may hold in all, where there is such a limit.
+    sample_limit: Option<usize>,
+    /// Why there is no bank to show, while there is none.
+    no_bank: Option<NoBank>,
+    /// What takes the focus once it is drawn.
+    focus_next: Option<FocusNext>,
     selected: usize,
     page: Page,
     velocity: u8,
     repeat: bool,
     rate: u8,
-    held: u16,
-    midi_held: u16,
-    midi_velocity: u8,
-    blocked: u16,
+    /// Whether the letters, the digits and Escape are the pads'. Kept for the visit, whatever
+    /// bank is taken up.
+    letters_play: bool,
+    holds: PadHolds,
     last_hit: [f64; PAD_COUNT],
-    player: Option<BeatsPlayer>,
-    message: String,
+    /// Whether anything was struck that Silence all has not stopped, sounding yet or not.
+    struck_since_silence: bool,
+    /// The pads as egui knows them, once drawn.
+    pub widget_id: Option<egui::Id>,
+    had_focus: bool,
+    /// The pad the pads' cursor is on: what their accessible name says and Enter plays. While
+    /// they have the focus only a move takes it elsewhere, since a changed name is spoken and a
+    /// strike is not; without it, it is on the chosen pad.
+    cursor_slot: usize,
+    focus_before: FocusBefore,
+    player: Option<Box<dyn LivePads>>,
+    live_sound: LiveSound,
+    /// What a take is still to be given: the last repeats of a player since let go.
+    waiting_hits: Vec<PadHit>,
     badge: TextureHandle,
     peaks: [Vec<f32>; PAD_COUNT],
     sample_undo: Option<SampleUndo>,
@@ -119,41 +164,90 @@ pub struct BeatsPage {
     tempo_bpm: f32,
 }
 
+/// What one drawing of the view is given besides its state.
+pub struct Surroundings<'a> {
+    pub tempo: f32,
+    pub dialogs: &'a mut dyn Dialogs,
+    pub announcer: &'a mut Announcer,
+    /// A menu, a list or a window is up, and Escape is its own.
+    pub behind_a_popup: bool,
+    /// What plays the pads.
+    pub output: &'a mut dyn LiveOutput,
+}
+
+/// What one drawing of the view did.
+pub struct Outcome {
+    /// For a take to record.
+    pub hits: Vec<PadHit>,
+    /// What its commands say.
+    pub said: Option<String>,
+    /// What the application is asked to do.
+    pub asked: Option<BankCommand>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusNext {
+    Pads,
+    BankName,
+}
+
 pub struct BeatsDraft {
     kit: DrumKit,
     path: Option<PathBuf>,
+    name_at_its_path: String,
+    edits: Edits,
     selected: usize,
     sample_undo: Option<SampleUndo>,
 }
 
+impl BeatsDraft {
+    pub fn state(&self) -> BankState {
+        self.edits.state()
+    }
+
+    /// Whether it is unsaved still once a bank was written as it was at `written`.
+    pub fn unsaved_after(&mut self, written: BankState, file_name: &str, name: &str) -> bool {
+        if self.edits.state().bank == written.bank {
+            self.edits.written(written);
+            self.path = Some(PathBuf::from(file_name));
+            name.clone_into(&mut self.name_at_its_path);
+        }
+        self.edits.unsaved()
+    }
+}
+
 impl BeatsPage {
     pub fn new(context: &egui::Context) -> Self {
-        let (kit, message) = match evil_beats::maxwell_kit() {
-            Ok(kit) => (
-                kit,
-                "Original synthesized percussion / ready to play".into(),
-            ),
-            Err(e) => (DrumKit::empty("Untitled Kit"), e.to_string()),
-        };
+        let kit = evil_beats::maxwell_kit().unwrap_or_else(|_| DrumKit::empty("Untitled Kit"));
         let peaks = kit_peaks(&kit);
         Self {
             kit,
             path: None,
+            name_at_its_path: String::new(),
             saved_path: None,
             track_index: None,
-            dirty: false,
+            edits: Edits::of_bank(0),
+            banks_taken_up: 0,
+            gives_way: false,
+            sample_limit: None,
+            no_bank: None,
+            focus_next: None,
             selected: 0,
             page: Page::Play,
             velocity: 100,
             repeat: false,
             rate: 16,
-            held: 0,
-            midi_held: 0,
-            midi_velocity: 100,
-            blocked: 0,
+            letters_play: true,
+            holds: PadHolds::default(),
             last_hit: [f64::NEG_INFINITY; PAD_COUNT],
+            struck_since_silence: false,
+            widget_id: None,
+            had_focus: false,
+            cursor_slot: 0,
+            focus_before: FocusBefore::default(),
             player: None,
-            message,
+            live_sound: LiveSound::saying(&speech::LIVE_SOUND),
+            waiting_hits: Vec::new(),
             badge: crate::art::load_beats(context),
             peaks,
             sample_undo: None,
@@ -163,57 +257,122 @@ impl BeatsPage {
     }
 
     pub fn stop(&mut self) {
-        self.player = None;
-        self.blocked |= self.held;
-        self.held = 0;
-        self.midi_held = 0;
+        if let Some(mut player) = self.player.take() {
+            self.waiting_hits
+                .extend(player.finish_the_take().into_iter().map(PadHit::from));
+            self.live_sound.another_sound();
+        }
+        self.holds.silence();
+        self.struck_since_silence = false;
+    }
+
+    /// The last hits of a take that ends now: every repeat due until this moment.
+    pub fn finish_the_take(&mut self) -> Vec<PadHit> {
+        let mut hits = std::mem::take(&mut self.waiting_hits);
+        if let Some(player) = &mut self.player {
+            hits.extend(player.finish_the_take().into_iter().map(PadHit::from));
+        }
+        hits
+    }
+
+    /// The front end silenced what sounds because the page was left, and the focus may be back
+    /// since: what was held then is let go.
+    pub fn page_was_left(&mut self) {
+        self.silence();
+    }
+
+    /// Whether the letters and digits are the pads' while the view is shown.
+    pub fn letters_play(&self) -> bool {
+        self.letters_play && self.no_bank.is_none()
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
-        self.dirty
+        self.edits.unsaved()
+    }
+
+    /// Which bank is in hand, and how often it was edited.
+    pub fn state(&self) -> BankState {
+        self.edits.state()
+    }
+
+    /// How often `slot` of the bank in hand was edited.
+    pub fn pad_edits(&self, slot: usize) -> u64 {
+        self.edits.of_the_pad(slot)
     }
 
     pub fn discard_draft(&mut self) {
         self.stop();
-        self.dirty = false;
+        self.gives_way = true;
+        self.edits.keep_all();
+    }
+
+    /// The bank in hand is no longer its track's: what was begun with it finds another here, though
+    /// nothing takes its place until the view is drawn.
+    pub fn let_the_bank_go(&mut self) {
+        self.discard_draft();
+        self.another_bank();
     }
 
     pub fn take_draft(&mut self) -> Option<BeatsDraft> {
         self.stop();
-        if !self.dirty {
+        if !self.edits.unsaved() {
             return None;
         }
-        self.dirty = false;
-        Some(BeatsDraft {
+        let draft = BeatsDraft {
             kit: std::mem::replace(&mut self.kit, DrumKit::empty("Untitled Kit")),
             path: self.path.take(),
+            name_at_its_path: std::mem::take(&mut self.name_at_its_path),
+            edits: self.edits,
             selected: self.selected,
             sample_undo: self.sample_undo.take(),
-        })
+        };
+        self.another_bank();
+        Some(draft)
     }
 
     pub fn restore_draft(&mut self, draft: BeatsDraft, track_index: usize) {
         self.load_instrument(draft.kit, draft.path, track_index);
-        self.selected = draft.selected;
+        self.choose(draft.selected);
         self.sample_undo = draft.sample_undo;
-        self.dirty = true;
+        self.name_at_its_path = draft.name_at_its_path;
+        self.edits = draft.edits;
     }
 
     pub fn relink_track(&mut self, track_index: usize) {
         self.track_index = Some(track_index);
     }
 
+    /// Whether the bank in hand gives way to its track's own kit, once that is another file. What
+    /// is unsaved never does.
+    pub fn gives_way(&self) -> bool {
+        self.gives_way && !self.has_unsaved_changes()
+    }
+
     pub fn load_instrument(&mut self, kit: DrumKit, path: Option<PathBuf>, track_index: usize) {
         self.stop();
-        self.kit = kit;
-        self.path = path;
+        self.gives_way = true;
         self.saved_path = None;
         self.track_index = Some(track_index);
-        self.dirty = false;
-        self.selected = 0;
-        self.sample_undo = None;
-        self.message = format!("Linked to song track {:02}", track_index + 1);
+        self.take_up(kit, path);
         self.peaks = kit_peaks(&self.kit);
+    }
+
+    /// Puts a bank in the place of the one in hand, with nothing of it to save.
+    fn take_up(&mut self, kit: DrumKit, path: Option<PathBuf>) {
+        self.name_at_its_path.clone_from(&kit.name);
+        self.kit = kit;
+        self.path = path;
+        self.choose(0);
+        self.sample_undo = None;
+        self.another_bank();
+        if self.no_bank.take().is_some_and(|no_bank| no_bank.had_focus) {
+            self.focus_next = Some(FocusNext::Pads);
+        }
+    }
+
+    fn another_bank(&mut self) {
+        self.banks_taken_up += 1;
+        self.edits = Edits::of_bank(self.banks_taken_up);
     }
 
     pub fn clear_instrument_link(&mut self) {
@@ -221,45 +380,159 @@ impl BeatsPage {
         self.saved_path = None;
     }
 
-    pub fn take_saved_bank(&mut self) -> Option<(usize, PathBuf)> {
+    /// The bank saved and not yet linked, and the track it is of, if any.
+    pub fn take_saved_bank(&mut self) -> Option<(Option<usize>, PathBuf)> {
         let path = self.saved_path.take()?;
-        self.track_index.map(|track| (track, path))
+        Some((self.track_index, path))
     }
 
     pub fn midi_input(&mut self, slot: u8, on: bool, velocity: u8) {
-        let mask = 1_u16 << slot.min(15);
+        let slot = usize::from(slot).min(PAD_COUNT - 1);
         if on {
-            self.midi_held |= mask;
-            self.midi_velocity = velocity;
-            self.selected = usize::from(slot.min(15));
+            self.holds.device_pressed(slot, velocity);
         } else {
-            self.midi_held &= !mask;
+            self.holds.device_released(slot);
         }
     }
 
-    pub fn save(&mut self, dialogs: &mut dyn Dialogs) {
-        self.action(Action::Save, dialogs);
+    /// Asks where to save the bank and saves it. What is returned says why it was not; a bank
+    /// saved waits for `take_saved_bank`, and is spoken of once it is linked.
+    pub fn save(&mut self, dialogs: &mut dyn Dialogs) -> Option<String> {
+        self.action(Action::Save, dialogs)
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        tempo: f32,
-        dialogs: &mut dyn Dialogs,
-        allow_bank_save: bool,
-    ) -> Vec<PadHit> {
+    fn describe(&self, slot: usize) -> String {
+        let pad = self.kit.pads[slot].as_ref();
+        speech::pad_name(
+            slot,
+            KEYS[slot].1,
+            pad.map(|pad| (pad.voice.name.as_str(), pad.muted)),
+        )
+    }
+
+    /// Chooses a pad and puts the cursor on it.
+    fn choose(&mut self, slot: usize) {
+        self.selected = slot;
+        self.cursor_slot = slot;
+    }
+
+    /// The pad the cursor is on, as the status line shows it.
+    pub fn pad_under_the_cursor(&self) -> String {
+        self.describe(self.cursor_slot)
+    }
+
+    /// One of the cursor's keys. A move strikes nothing.
+    pub fn cursor_key(&mut self, command: PadCommand, announcer: &mut Announcer) {
+        if command == PadCommand::Play {
+            self.holds.enter_pressed(self.cursor_slot, self.velocity);
+            return;
+        }
+        match cursor::moved(self.cursor_slot, command) {
+            Ok(slot) => self.choose(slot),
+            Err(edge) => {
+                self.choose(self.cursor_slot);
+                announcer.announce(speech::edge_reached(edge));
+            }
+        }
+    }
+
+    /// Draws the view, plays what was struck, and does what its controls ask.
+    pub fn show(&mut self, ui: &mut egui::Ui, surroundings: Surroundings<'_>) -> Outcome {
+        if self.no_bank.is_some() {
+            return self.show_no_bank(ui);
+        }
+        let Surroundings {
+            tempo,
+            dialogs,
+            announcer,
+            behind_a_popup,
+            output,
+        } = surroundings;
         self.tempo_bpm = tempo;
-        let mut hits = Vec::new();
-        let wall_now = Instant::now();
-        let now = ui.input(|i| i.time);
-        let accepts =
-            !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.focused && !i.modifiers.any());
-        let mut panic = ui.input(|i| !i.focused || (accepts && i.key_pressed(Key::Escape)));
-        let mut action = None;
-        let mut pad_changed = false;
-        let mut bus_changed = false;
-        let edited_slot = self.selected;
+        self.sample_limit = crate::platform::of(ui.ctx())
+            .keeps_files_elsewhere()
+            .then_some(crate::files_elsewhere::BANK_SAMPLE_LIMIT);
+        let mut heard = Heard::default();
+        let escaped = self.letters_play
+            && ui.input(|input| {
+                input.focused && !input.modifiers.any() && input.key_pressed(Key::Escape)
+            })
+            && self
+                .focus_before
+                .escape_is_the_instruments(ui, behind_a_popup);
+        let silence_asked = self.header(ui);
+        self.show_the_sound(ui, &mut heard.said);
+        ui.add_space(6.0);
+        let body_height = (ui.available_height() - 32.0).max(290.0);
+        let left_width = if ui.available_width() < 1050.0 {
+            220.0
+        } else {
+            260.0
+        };
+        let grid_size = vec2(ui.available_width() - left_width - 16.0, body_height);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(left_width, body_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(left_width);
+                    self.sound_controls(ui, body_height, &mut heard);
+                },
+            );
+            ui.add_space(8.0);
+            self.pads(ui, grid_size, announcer, heard.action.is_some());
+        });
+        ui.add_space(5.0);
+        theme::label(
+            ui,
+            if self.letters_play {
+                "Z X C V / A S D F / Q W E R / 1 2 3 4"
+            } else {
+                speech::LETTERS_ARE_OFF
+            },
+        );
+        // A window that loses the focus hears no key let go.
+        if escaped || silence_asked || !ui.input(|input| input.focused) {
+            let was_heard = self.silence();
+            if silence_asked || (escaped && was_heard) {
+                heard.said.push(speech::SILENCED.to_owned());
+            }
+        }
+        let hits = self.sound(output, &mut heard.said);
+        if let Some(action) = heard.action {
+            let elsewhere = crate::platform::of(ui.ctx()).keeps_files_elsewhere();
+            match action.of_the_application(elsewhere) {
+                Some(command) => heard.asked = Some(command),
+                None => heard.said.extend(self.action(action, dialogs)),
+            }
+        }
+        if self
+            .focus_next
+            .take_if(|next| *next == FocusNext::Pads)
+            .is_some()
+            && let Some(pads) = self.widget_id
+        {
+            ui.memory_mut(|memory| memory.request_focus(pads));
+        }
+        self.focus_before.remember(ui);
+        Outcome {
+            hits,
+            said: (!heard.said.is_empty()).then(|| heard.said.join(" ")),
+            asked: heard.asked,
+        }
+    }
+
+    /// The switch, first since what follows it is played from anywhere, the pages and Silence
+    /// all, which it says was pressed.
+    fn header(&mut self, ui: &mut egui::Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
+            crate::controls::switch(
+                ui,
+                "pads-letters",
+                &mut self.letters_play,
+                "LETTER KEYS",
+                speech::LETTER_KEYS_PLAY,
+            );
             ui.label(
                 RichText::new("EVIL BEATS")
                     .size(23.0)
@@ -268,351 +541,319 @@ impl BeatsPage {
             );
             theme::label(ui, "DR. MAXWELL'S RHYTHM LAB");
             ui.separator();
-            for (page, label) in [
-                (Page::Play, "PLAY"),
-                (Page::Edit, "EDIT PAD"),
-                (Page::Mix, "OUTPUT"),
+            for (page, text, name) in [
+                (Page::Play, "PLAY", speech::PLAY_PAGE),
+                (Page::Edit, "EDIT PAD", speech::EDIT_PAGE),
+                (Page::Mix, "OUTPUT", speech::OUTPUT_PAGE),
             ] {
-                #[expect(clippy::disallowed_methods, reason = "a page tab, not a list's item")]
-                ui.selectable_value(&mut self.page, page, label);
-            }
-            panic |= ui.button("Silence all / Esc").clicked();
-        });
-        ui.add_space(6.0);
-        let body_height = (ui.available_height() - 32.0).max(290.0);
-        let left_width = if ui.available_width() < 1050.0 {
-            220.0
-        } else {
-            260.0
-        };
-        let grid_width = ui.available_width() - left_width - 16.0;
-        let mut desired = self.midi_held;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(left_width, body_height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(left_width);
-                egui::ScrollArea::vertical().id_salt("beats-controls").max_height(body_height).auto_shrink([false,false]).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let width = if body_height < 500.0 { 105.0 } else { 150.0 };
-                        ui.image((self.badge.id(), vec2(width, width * 0.6)));
-                    });
-                    let bank_label = match (self.track_index, self.dirty) {
-                        (Some(track), true) => format!("BANK / TRACK {:02} / UNSAVED", track + 1),
-                        (Some(track), false) => format!("BANK / TRACK {:02}", track + 1),
-                        (None, true) => "BANK / UNSAVED CHANGES".to_owned(),
-                        (None, false) => "BANK".to_owned(),
-                    };
-                    theme::label(ui, bank_label);
-                    self.dirty |= ui.text_edit_singleline(&mut self.kit.name).changed();
-                    ui.horizontal(|ui| {
-                        if ui.button("Open bank").clicked() { action = Some(Action::Open); }
-                        if ui.add_enabled(allow_bank_save, egui::Button::new("Save bank")).clicked() { action = Some(Action::Save); }
-                    });
-                    if self.page == Page::Play {
-                        ui.horizontal(|ui| {
-                            if ui.button("New bank").clicked() { action = Some(Action::New); }
-                            if ui.button("Lab kit").clicked() { action = Some(Action::Starter); }
-                        });
-                        ui.add_space(8.0);
-                        theme::section(ui, "AUTO BEAT", theme::RED, |ui| {
-                            crate::controls::switch(ui, "pad-repeat", &mut self.repeat, "REPEAT", "Repeat held pads");
-                            ui.label(RichText::new(format!("{tempo:.1} BPM / song tempo")).small().color(theme::MUTED));
-                            for row in [[1,2], [4,8], [16,32]] {
-                                ui.horizontal(|ui| {
-                                    let width = (ui.available_width() - 8.0) / 2.0;
-                                    for rate in row {
-                                        if ui.add_sized([width, if body_height < 500.0 { 28.0 } else { 40.0 }], egui::Button::new(format!("1/{rate}")).selected(self.rate == rate)).clicked() { self.rate = rate; }
-                                    }
-                                });
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.add(egui::Slider::new(&mut self.velocity,1..=127).text("Velocity"));
-                        self.dirty |= ui.add(egui::Slider::new(&mut self.kit.gain,0.0..=1.0).text("Output")).changed();
-                        ui.label(RichText::new("Hold a pad for rolls.\nRight-click a pad to edit its sound.").small().color(theme::MUTED));
-                    } else {
-                        ui.add_space(8.0);
-                        theme::label(ui, format!("PAD {:02} / {}", self.selected + 1, if self.page == Page::Edit { "SOUND" } else { "STEREO OUTPUT" }));
-                        if let Some(pad) = &mut self.kit.pads[self.selected] {
-                            if self.page == Page::Edit {
-                                self.dirty |= ui.text_edit_singleline(&mut pad.voice.name).changed();
-                                waveform(ui, &self.peaks[self.selected], 54.0, theme::track_color(self.selected / 4));
-                                let channels = if pad.voice.is_stereo() { "stereo" } else { "mono" };
-                                ui.label(RichText::new(format!("{:.2} s / {} Hz / {}", pad.voice.samples.len() as f32 / pad.voice.sample_rate as f32, pad.voice.sample_rate, channels)).small().color(theme::MUTED));
-                                let frame_count = pad.voice.samples.len();
-                                let mut trim_start = pad.voice.playback_start_frame;
-                                let mut trim_end = pad.voice.playback_range().end;
-                                let trim_changed = ui.horizontal(|ui| {
-                                    let start_changed = ui.add(egui::DragValue::new(&mut trim_start).range(0..=frame_count - 1).prefix("Trim ")).changed();
-                                    let end_changed = ui.add(egui::DragValue::new(&mut trim_end).range(1..=frame_count).prefix("to ")).changed();
-                                    start_changed || end_changed
-                                }).inner;
-                                if trim_changed {
-                                    trim_start = trim_start.min(frame_count - 1);
-                                    trim_end = trim_end.clamp(trim_start + 1, frame_count);
-                                    pad.voice.playback_start_frame = trim_start;
-                                    pad.voice.playback_end_frame = (trim_end < frame_count).then_some(trim_end);
-                                    pad_changed = true;
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.label("Direction");
-                                    egui::ComboBox::from_id_salt("pad-direction")
-                                        .selected_text(match pad.voice.direction { SampleDirection::Forward => "Forward", SampleDirection::Reverse => "Reverse" })
-                                        .show_list(ui, "Direction", "Directions", |ui| {
-                                            pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Forward, "Forward").changed();
-                                            pad_changed |= ui.list_value(&mut pad.voice.direction, SampleDirection::Reverse, "Reverse").changed();
-                                        });
-                                });
-                                if crate::controls::switch(ui, ("pad-loop", self.track_index, self.selected), &mut pad.voice.loop_enabled, "LOOP", "Loop trimmed range").changed() {
-                                    if pad.voice.loop_enabled && pad.gate_seconds.is_none() {
-                                        pad.gate_seconds = Some(1.0);
-                                    }
-                                    pad_changed = true;
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.label("Choke");
-                                    egui::ComboBox::from_id_salt("pad-choke")
-                                        .selected_text(if pad.choke_group == 0 { "Off".to_owned() } else { format!("Group {}", pad.choke_group) })
-                                        .show_list(ui, "Choke", "Choke groups", |ui| {
-                                            for (group, label) in [(0, "Off"), (1, "Group 1"), (2, "Group 2")] {
-                                                pad_changed |= ui.list_value(&mut pad.choke_group, group, label).changed();
-                                            }
-                                        });
-                                });
-                                pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.tuning_semitones,-48.0..=48.0).text("Tune / st")).changed();
-                                pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.envelope.attack_seconds,0.0..=60.0).logarithmic(true).smallest_positive(0.001).text("Attack / s")).changed();
-                                pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.envelope.decay_seconds,0.0..=60.0).logarithmic(true).smallest_positive(0.001).text("Decay / s")).changed();
-                                pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.envelope.sustain_level,0.0..=1.0).text("Sustain")).changed();
-                                let mut gated = pad.gate_seconds.is_some() || pad.voice.loop_enabled;
-                                let gate_label = if pad.voice.loop_enabled { "Loop gate (required)" } else { "Timed gate" };
-                                if ui.add_enabled(!pad.voice.loop_enabled, egui::Checkbox::new(&mut gated, gate_label)).changed() { pad.gate_seconds = gated.then_some(0.1); pad_changed = true; }
-                                if let Some(gate) = &mut pad.gate_seconds {
-                                    pad_changed |= ui.add(egui::Slider::new(gate,0.001..=30.0).logarithmic(true).clamping(egui::SliderClamping::Edits).text("Gate / s")).changed();
-                                    pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.envelope.release_seconds,0.0..=60.0).logarithmic(true).smallest_positive(0.001).text("Release / s")).changed();
-                                }
-                                pad_changed |= filter_controls(ui, &mut pad.voice.filter, "pad-filter");
-                            }
-                            pad_changed |= ui.add(egui::Slider::new(&mut pad.voice.gain,0.0..=1.0).text("Pad gain")).changed();
-                            if self.page == Page::Mix {
-                                ui.label(&pad.voice.name);
-                                pad_changed |= ui.add(egui::Slider::new(&mut pad.pan,-1.0..=1.0).text("Pan")).changed();
-                                pad_changed |= crate::controls::switch(ui, ("pad-mute", self.track_index, self.selected), &mut pad.muted, "MUTE", "Mute pad").changed();
-                                for (index, send) in pad.bus_sends.iter_mut().enumerate() {
-                                    pad_changed |= ui.add(egui::Slider::new(send,0.0..=1.0).text(format!("Bus {} send", index + 1))).changed();
-                                }
-                                ui.separator();
-                                theme::label(ui,"BANK OUTPUT");
-                                self.dirty |= ui.add(egui::Slider::new(&mut self.kit.gain,0.0..=1.0).text("Master")).changed();
-                                ui.label(RichText::new("Stereo / default audio device").small().color(theme::MUTED));
-                                ui.separator();
-                                theme::label(ui,"TRG BUSES");
-                                for (index, bus) in self.kit.buses.iter_mut().enumerate() {
-                                    theme::label(ui,format!("BUS {}",index + 1));
-                                    bus_changed |= ui.add(egui::Slider::new(&mut bus.gain,0.0..=1.0).text("Gain")).changed();
-                                    bus_changed |= ui.add(egui::Slider::new(&mut bus.pan,-1.0..=1.0).text("Pan")).changed();
-                                    bus_changed |= crate::controls::switch(ui, ("bus-mute", self.track_index, index), &mut bus.muted, "MUTE", &format!("Bus {} mute", index + 1)).changed();
-                                    bus_changed |= filter_controls(ui,&mut bus.filter,&format!("bus-filter-{index}"));
-                                }
-                            }
-                        } else {
-                            ui.label("Empty pad. Load a WAV or AIFF to give it a voice.");
-                        }
-                        if self.page == Page::Edit {
-                            ui.horizontal(|ui| {
-                                if ui.button("Load WAV/AIFF").clicked() { action = Some(Action::Import); }
-                                if ui.add_enabled(self.kit.pads[self.selected].is_some(), egui::Button::new("Save WAV")).clicked() { action = Some(Action::Export); }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                let has_pad = self.kit.pads[self.selected].is_some();
-                                if ui.add_enabled(has_pad, egui::Button::new("Crop to trim")).clicked() { action = Some(Action::Crop); }
-                                if ui.add_enabled(has_pad, egui::Button::new("Normalize")).clicked() { action = Some(Action::Normalize); }
-                                if let Some(undo) = &self.sample_undo
-                                    && ui.button(format!("Undo {} / pad {:02}", undo.label, undo.slot + 1)).clicked()
-                                {
-                                    action = Some(Action::UndoSample);
-                                }
-                            });
-                            theme::label(ui, "SAMPLE EFFECT / DESTRUCTIVE");
-                            egui::ComboBox::from_id_salt("pad-sample-effect")
-                                .selected_text(EffectType::of(&self.sample_effect).label())
-                                .show_list(ui, "Sample effect", "Sample effects", |ui| {
-                                    for kind in EffectType::ALL {
-                                        if ui.list_label(false, kind.label()).clicked() {
-                                            self.sample_effect = kind.default_effect();
-                                        }
-                                    }
-                                });
-                            crate::controls::owner(ui, ("pad-effect", self.track_index, self.selected), |ui| effect_ui::effect_controls(ui, &mut self.sample_effect, crate::speech::mixer::EffectPlace::Pad { pad: self.selected }));
-                            if ui.add_enabled(self.kit.pads[self.selected].is_some(), egui::Button::new("Apply effect to sample")).clicked() {
-                                action = Some(Action::ApplyEffect);
-                            }
-                            ui.label(RichText::new("Effect tails are kept; trim and playback modes are preserved. One-step undo is available.").small().color(theme::MUTED));
-                            if ui.add_enabled(self.kit.pads[self.selected].is_some(), egui::Button::new("Clear pad")).clicked() { action = Some(Action::Clear); }
-                        }
-                    }
-                });
-            });
-            ui.add_space(8.0);
-            let size = vec2((grid_width - 30.0)/4.0, (body_height - 30.0)/4.0);
-            ui.vertical(|ui| {
-                let origin = ui.cursor().min;
-                let grid = Rect::from_min_size(origin, vec2(grid_width,body_height));
-                let mouse = ui.input(|i| i.focused && i.pointer.primary_down()
-                    && i.pointer.press_origin().is_some_and(|p| grid.contains(p)));
-                for row in (0..4).rev() {
-                    ui.horizontal(|ui| {
-                        for column in 0..4 {
-                            let slot = row * 4 + column;
-                            let key_down = accepts && ui.input(|i| i.key_down(KEYS[slot].0));
-                            let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
-                            let pointer_down = mouse && ui.input(|i| i.pointer.interact_pos().is_some_and(|p| response.rect.contains(p)));
-                            let down = key_down || pointer_down;
-                            if down { desired |= 1 << slot; }
-                            if down && self.held & (1 << slot) == 0 && self.blocked & (1 << slot) == 0 {
-                                self.selected = slot;
-                                self.last_hit[slot] = now;
-                                if self.midi_held & (1 << slot) == 0 {
-                                    hits.push(PadHit {
-                                        slot: slot as u8,
-                                        velocity: self.velocity,
-                                        at: wall_now,
-                                    });
-                                }
-                            }
-                            if response.secondary_clicked() || response.double_clicked() {
-                                self.selected = slot;
-                                self.page = Page::Edit;
-                            }
-                            let lit = self.blocked & (1 << slot) == 0 && (down || now - self.last_hit[slot] < 0.13);
-                            paint_pad(&painter,response.rect,slot,self.kit.pads[slot].as_ref(),&self.peaks[slot],self.selected == slot,lit);
-                        }
-                    });
-                    if row > 0 { ui.add_space(3.0); }
-                }
-            });
-        });
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            theme::label(ui, "Z X C V / A S D F / Q W E R / 1 2 3 4");
-            ui.label(RichText::new(&self.message).small().color(theme::MUTED));
-        });
-        self.blocked &= desired;
-        if panic {
-            self.blocked |= desired;
-            desired = 0;
-            if let Some(player) = &mut self.player {
-                player.stop();
-            }
-        } else {
-            desired &= !self.blocked;
-        }
-        if pad_changed {
-            self.dirty = true;
-            if let Some(player) = &self.player
-                && let Err(e) = player.update_pad(&self.kit, edited_slot)
-            {
-                self.message = e;
-            }
-        }
-        if bus_changed {
-            self.dirty = true;
-            if let Some(player) = &self.player
-                && let Err(e) = player.update_buses(&self.kit)
-            {
-                self.message = e;
-            }
-        }
-        if desired != 0 && self.player.is_none() {
-            match BeatsPlayer::new(&self.kit) {
-                Ok(player) => self.player = Some(player),
-                Err(e) => {
-                    self.message = format!("Audio unavailable: {e}");
-                    self.blocked |= desired;
-                    desired = 0;
+                let button = egui::Button::new(text).selected(self.page == page);
+                if ui.add(button).named(name).clicked() {
+                    self.page = page;
                 }
             }
+            ui.button(speech::SILENCE_ALL)
+                .on_hover_text(speech::SILENCE_HINT)
+                .clicked()
+        })
+        .inner
+    }
+
+    /// The four by four, one stop with a cursor. It is drawn after the controls, so a digit typed
+    /// into a field that has just come into sight is known for the field's.
+    fn pads(
+        &mut self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        announcer: &mut Announcer,
+        an_action_waits: bool,
+    ) {
+        let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
+        let grid = response.rect;
+        self.widget_id = Some(response.id);
+        crate::custom_editors::register(ui.ctx(), response.id);
+        regions::prefer_stop(ui.ctx(), Region::Editor, response.id);
+        let pointed_at = ui
+            .input(|input| input.pointer.interact_pos())
+            .and_then(|position| pad_at(grid, position));
+        let pressed =
+            response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_down());
+        if response.clicked_by(egui::PointerButton::Primary)
+            || (pressed && ui.input(|input| input.pointer.primary_pressed()))
+        {
+            response.request_focus();
         }
-        if let Some(player) = &mut self.player {
-            player.input(
-                desired,
-                if self.midi_held != 0 {
-                    self.midi_velocity
-                } else {
-                    self.velocity
-                },
-                self.repeat.then_some(self.rate),
-                tempo,
-                self.kit.gain,
+        if response.has_focus() {
+            // Without the filter an arrow moves the focus off the pads; Tab stays egui's.
+            let arrows = egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
+        } else if self.had_focus {
+            announcer.focus_lost();
+        }
+        if !response.has_focus() || !ui.input(|input| input.key_down(PadCommand::Play.key())) {
+            self.holds.enter_released();
+        }
+        self.had_focus = response.has_focus();
+        self.hear_the_letters(ui);
+        let velocity = self.velocity;
+        let presses = ui.input(|input| {
+            input.num_accesskit_action_requests(response.id, egui::accesskit::Action::Click)
+        });
+        for _ in 0..presses {
+            self.holds.enter_pressed(self.cursor_slot, velocity);
+            self.holds.enter_released();
+        }
+        let tapped = response.clicked_by(egui::PointerButton::Primary)
+            && ui.input(|input| input.pointer.primary_pressed());
+        if tapped {
+            // Down and up in one frame.
+            self.holds.pointer_on(pointed_at, velocity);
+        }
+        self.holds
+            .pointer_on(pointed_at.filter(|_| pressed), velocity);
+
+        let now = ui.input(|input| input.time);
+        // The controls stay on their pad while one is being moved or typed in, or was pressed.
+        let may_choose = !an_action_waits
+            && !self.focus_before.a_field_has_the_keys(ui)
+            && !a_control_is_being_moved(ui, &response);
+        for strike in self.holds.strikes() {
+            self.last_hit[strike.slot] = now;
+            if may_choose {
+                self.selected = strike.slot;
+            }
+        }
+        if (pressed || tapped)
+            && let Some(slot) = pointed_at
+        {
+            // The pointer takes the cursor with it, as it does the roll's.
+            self.choose(slot);
+        }
+        if (response.secondary_clicked() || response.double_clicked())
+            && let Some(slot) = pointed_at
+        {
+            self.choose(slot);
+            self.page = Page::Edit;
+        }
+
+        let held = self.holds.held();
+        for slot in 0..PAD_COUNT {
+            let lit = held & (1 << slot) != 0 || now - self.last_hit[slot] < 0.13;
+            paint_pad(
+                &painter,
+                pad_rect(grid, slot),
+                slot,
+                self.kit.pads[slot].as_ref(),
+                &self.peaks[slot],
+                self.selected == slot,
+                lit,
             );
         }
-        self.held = desired;
-        if !panic && let Some(player) = &self.player {
-            hits.extend(player.repeated_hits().into_iter().map(|hit| PadHit {
-                slot: hit.slot,
-                velocity: hit.velocity,
-                at: hit.at,
-            }));
+        if response.has_focus() {
+            let outline = Stroke::new(2.0, theme::IVORY);
+            for (rect, radius) in [(grid, 0.0), (pad_rect(grid, self.cursor_slot), 5.0)] {
+                painter.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
+            }
+        } else {
+            self.cursor_slot = self.selected;
         }
-        if let Some(action) = action {
-            self.action(action, dialogs);
+        let name = announcer.focused_name(response.id, self.pad_under_the_cursor());
+        let description = crate::key_help::editor_description(
+            crate::key_help::Surface::Pads,
+            crate::speech::platform_command_key(),
+            crate::platform::of(ui.ctx()),
+        );
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(egui::accesskit::Role::Canvas);
+            node.set_label(name);
+            node.set_description(description);
+        });
+    }
+
+    /// The letters and digits pressed and let go this frame, in the order they came. They play
+    /// wherever the focus is while the switch is on, but in a field being typed in or with a
+    /// modifier held.
+    fn hear_the_letters(&mut self, ui: &egui::Ui) {
+        let play = self.letters_play && !self.focus_before.a_field_has_the_keys(ui);
+        let slot_of = |key: Key| KEYS.iter().position(|(played, _)| *played == key);
+        let velocity = self.velocity;
+        let down = ui.input(|input| {
+            for event in &input.events {
+                let egui::Event::Key {
+                    key,
+                    pressed,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    continue;
+                };
+                let Some(slot) = slot_of(*key) else {
+                    continue;
+                };
+                if !pressed {
+                    self.holds.letter_released(slot);
+                } else if play && !repeat && !modifiers.any() {
+                    self.holds.letter_pressed(slot, velocity);
+                }
+            }
+            (0..PAD_COUNT)
+                .filter(|&slot| input.key_down(KEYS[slot].0))
+                .fold(0, |down, slot| down | 1 << slot)
+        });
+        self.holds.keep_letters(if play { down } else { 0 });
+    }
+
+    /// Why nothing is heard, above the controls for as long as it lasts, and Retry where a player
+    /// that comes up by itself has ended.
+    fn show_the_sound(&mut self, ui: &mut egui::Ui, said: &mut Vec<String>) {
+        let Some(why) = self.live_sound.why_silent().map(str::to_owned) else {
+            // The controls after it keep their names for egui, and so the focus.
+            ui.skip_ahead_auto_ids(1);
+            return;
+        };
+        ui.scope(|ui| {
+            ui.colored_label(theme::RED, why);
+            if self.live_sound.has_failed()
+                && ui
+                    .button(crate::speech::keyboard::RETRY_INSTRUMENT)
+                    .clicked()
+            {
+                said.push(self.live_sound.retry().to_owned());
+                // The Retry that had the focus goes.
+                if let Some(pads) = self.widget_id {
+                    ui.memory_mut(|memory| memory.request_focus(pads));
+                }
+            }
+        });
+    }
+
+    /// Stops every pad and lets every source's hold go, and says whether there was any to hear
+    /// since it was last done.
+    fn silence(&mut self) -> bool {
+        self.holds.silence();
+        if let Some(player) = &mut self.player {
+            player.silence();
         }
+        self.last_hit = [f64::NEG_INFINITY; PAD_COUNT];
+        std::mem::take(&mut self.struck_since_silence)
+    }
+
+    /// Brings the player the bank as it is now, sounds this frame's strikes and what is held, and
+    /// gives the hits a take records: what sounded, but for a device's own strikes, which it is
+    /// given as the device sent them.
+    fn sound(&mut self, output: &mut dyn LiveOutput, said: &mut Vec<String>) -> Vec<PadHit> {
+        let at = Instant::now();
+        let strikes = self.holds.take_strikes();
+        self.struck_since_silence |= !strikes.is_empty();
+        let struck = if strikes.iter().any(|strike| !strike.by_the_device) {
+            Some(StruckBy::ThisPage)
+        } else {
+            (!strikes.is_empty()).then_some(StruckBy::MidiDevice)
+        };
+        let mut hits = std::mem::take(&mut self.waiting_hits);
+        let state = match self.player_for(output, !strikes.is_empty()) {
+            Ok(state) => state,
+            Err(sentence) => {
+                if output.starts_with_the_view() {
+                    self.live_sound.failed(sentence.clone());
+                }
+                said.push(sentence);
+                self.player = None;
+                // What is held is not struck late by a device that comes back.
+                self.holds.silence();
+                return hits;
+            }
+        };
+        said.extend(self.live_sound.follow(state.as_ref(), struck));
+        let Some(player) = &mut self.player else {
+            return hits;
+        };
+        if let Err(error) = player.update(&self.kit) {
+            said.push(speech::audio_not_updated(&error));
+        }
+        if let Some(refused) = player.take_refused_change() {
+            said.push(match refused {
+                LiveRefusal::SamplesTooLarge => speech::LIVE_SOUND.samples_too_large.to_owned(),
+                LiveRefusal::Because(reason) => speech::audio_not_updated(&reason),
+            });
+        }
+        if state == Some(LiveState::Ready) {
+            let to_sound: Vec<_> = strikes
+                .iter()
+                .map(|&Strike { slot, velocity, .. }| PadStrike { slot, velocity })
+                .collect();
+            player.play(
+                &to_sound,
+                PadInput {
+                    held: self.holds.held(),
+                    velocity: self.holds.repeat_velocity(self.velocity),
+                    repeat: self.repeat.then_some(self.rate),
+                    tempo: self.tempo_bpm,
+                },
+            );
+            hits.extend(
+                strikes
+                    .iter()
+                    .filter(|strike| !strike.by_the_device)
+                    .map(|strike| PadHit {
+                        slot: strike.slot as u8,
+                        velocity: strike.velocity,
+                        at,
+                    }),
+            );
+        } else {
+            // What was pressed meanwhile, or held as it fell asleep, does not sound late: it is
+            // pressed again.
+            player.silence();
+            self.holds.silence();
+        }
+        hits.extend(player.repeated_hits().into_iter().map(PadHit::from));
         hits
+    }
+
+    /// Starts a player if there is none and one is wanted: with the view where one takes a while
+    /// to come up, and at the first strike elsewhere. Gives its state, none when there is none, or
+    /// says why there can be none.
+    fn player_for(
+        &mut self,
+        output: &mut dyn LiveOutput,
+        is_struck: bool,
+    ) -> Result<Option<LiveState>, String> {
+        let wanted = if output.starts_with_the_view() {
+            !self.live_sound.has_failed()
+        } else {
+            is_struck
+        };
+        if self.player.is_none() && wanted {
+            let started = output.start_pads(&self.kit);
+            self.player = Some(started.map_err(|error| speech::audio_not_started(&error))?);
+        }
+        match self.player.as_ref().map(|player| player.state()) {
+            Some(LiveState::Failed(reason)) => Err(speech::audio_not_started(&reason)),
+            state => Ok(state),
+        }
     }
 }
 
-fn filter_controls(ui: &mut egui::Ui, filter: &mut Option<DrumFilter>, id: &str) -> bool {
-    ui.push_id(id, |ui| {
-        let mut changed = false;
-        let mut enabled = filter.is_some();
-        if crate::controls::switch(ui, ("drum-filter", id), &mut enabled, "FILTER", "Filter")
-            .changed()
-        {
-            *filter = enabled.then(DrumFilter::default);
-            changed = true;
-        }
-        if let Some(settings) = filter {
-            ui.horizontal_wrapped(|ui| {
-                changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut settings.cutoff_hz)
-                            .range(1.0..=96_000.0)
-                            .prefix("Cutoff Hz "),
-                    )
-                    .changed();
-                changed |= ui
-                    .add(egui::Slider::new(&mut settings.resonance, 0.0..=1.0).text("Resonance"))
-                    .changed();
-            });
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("mode")
-                    .selected_text(match settings.mode {
-                        evil_synth::FilterMode::LowPass => "Low-pass",
-                        evil_synth::FilterMode::BandPass => "Band-pass",
-                        evil_synth::FilterMode::HighPass => "High-pass",
-                    })
-                    .show_list(ui, "Filter mode", "Filter modes", |ui| {
-                        for (mode, label) in [
-                            (evil_synth::FilterMode::LowPass, "Low-pass"),
-                            (evil_synth::FilterMode::BandPass, "Band-pass"),
-                            (evil_synth::FilterMode::HighPass, "High-pass"),
-                        ] {
-                            changed |= ui.list_value(&mut settings.mode, mode, label).changed();
-                        }
-                    });
-                egui::ComboBox::from_id_salt("slope")
-                    .selected_text(format!("{} dB/oct", settings.stages * 6))
-                    .show_list(ui, "Filter slope", "Filter slopes", |ui| {
-                        changed |= ui
-                            .list_value(&mut settings.stages, 2, "12 dB/oct")
-                            .changed();
-                        changed |= ui
-                            .list_value(&mut settings.stages, 4, "24 dB/oct")
-                            .changed();
-                    });
-            });
-        }
-        changed
-    })
-    .inner
+/// Whether the pointer, or a key held on a parameter, is moving a control other than the pads.
+fn a_control_is_being_moved(ui: &egui::Ui, pads: &egui::Response) -> bool {
+    let pointer_elsewhere =
+        ui.input(|input| input.pointer.any_down()) && !pads.is_pointer_button_down_on();
+    let on_a_parameter = ui
+        .memory(|memory| memory.focused())
+        .is_some_and(|focused| crate::custom_editors::was_parameter(ui.ctx(), focused));
+    pointer_elsewhere
+        || (on_a_parameter
+            && ui.input(|input| {
+                crate::controls::PARAMETER_KEYS
+                    .iter()
+                    .any(|(_, key, _)| input.key_down(*key))
+            }))
 }
 
 fn kit_peaks(kit: &DrumKit) -> [Vec<f32>; PAD_COUNT] {
@@ -642,14 +883,17 @@ fn kit_peaks(kit: &DrumKit) -> [Vec<f32>; PAD_COUNT] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests;
+
+#[cfg(test)]
+mod kept_edits {
     #[test]
     fn parked_kit_preserves_edits_and_relinks_to_a_moved_track() {
         let context = eframe::egui::Context::default();
         let mut page = super::BeatsPage::new(&context);
         page.kit.name = "Custom kit".into();
         page.kit.gain = 0.37;
-        page.dirty = true;
+        page.edits.bank_edited();
         let draft = page.take_draft().unwrap();
         assert!(!page.has_unsaved_changes());
         page.restore_draft(draft, 4);
@@ -659,7 +903,8 @@ mod tests {
         assert!(page.has_unsaved_changes());
     }
 
-    use super::*;
+    use super::{undo::SoundBefore, *};
+    use evil_beats::{DrumPad, SampleDirection};
 
     #[test]
     fn sample_undo_restores_audio_and_trim_without_reverting_other_controls() {
@@ -667,7 +912,7 @@ mod tests {
         pad.playback_start_frame = 1;
         pad.playback_end_frame = Some(3);
         let original_samples = pad.samples.clone();
-        let undo = SampleUndo::capture(4, &pad, "crop");
+        let undo = SoundBefore::capture(&pad);
         pad.crop_to_playback_range().unwrap();
         pad.normalize().unwrap();
         pad.apply_effect(
@@ -682,7 +927,6 @@ mod tests {
         pad.direction = SampleDirection::Reverse;
         pad.gain = 0.25;
 
-        assert_eq!(undo.slot, 4);
         undo.restore(&mut pad);
         assert_eq!(pad.samples, original_samples);
         assert_eq!(pad.playback_range(), 1..3);
@@ -698,7 +942,7 @@ mod tests {
         stereo_pad.playback_end_frame = Some(3);
         let original_left = stereo_pad.samples.clone();
         let original_right = stereo_pad.right_samples.clone();
-        let undo = SampleUndo::capture(2, &stereo_pad, "crop");
+        let undo = SoundBefore::capture(&stereo_pad);
         assert!(stereo_pad.crop_to_playback_range().unwrap());
         assert!(stereo_pad.normalize().unwrap());
         assert_ne!(stereo_pad.samples, original_left);

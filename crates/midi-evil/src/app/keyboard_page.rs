@@ -278,7 +278,7 @@ impl StudioApp {
     fn follow_the_sound(
         &mut self,
         state: Option<&LiveState>,
-        struck: Option<crate::keyboard_sound::StruckBy>,
+        struck: Option<crate::live_sound::StruckBy>,
     ) {
         if let Some(said) = self.keyboard_sound.follow(state, struck) {
             self.report(said);

@@ -22,6 +22,10 @@ use crate::render_elsewhere::{
     FileHandle, FileMade, FileNotMade, Made, RenderRequest, ZipBatch, ZipOrder, ZipRefusal,
 };
 use crate::speech::files::{MadeFigures, Making};
+use evil_beats::StrikeWav;
+
+use super::banks::OfThePads;
+use crate::files_elsewhere::InspectHandle;
 
 /// Half the slower browser's measured rate of writing and closing the largest WAV the estimate
 /// allows: a held body's write is given a second more for each of these.
@@ -40,6 +44,9 @@ pub(in crate::app) enum FileToMake {
     SectionWav,
     StemsZip,
     PartsZip,
+    /// The Pads view's bank, and one strike of a pad: made on the page, not by the worker.
+    Bank,
+    PadWav,
 }
 
 impl FileToMake {
@@ -49,6 +56,7 @@ impl FileToMake {
             Self::Wav | Self::SectionWav => Making::Wav,
             Self::StemsZip => Making::Zip(ZipBatch::Stems),
             Self::PartsZip => Making::Zip(ZipBatch::Parts),
+            Self::Bank | Self::PadWav => Making::OfThePads,
         }
     }
 
@@ -57,11 +65,11 @@ impl FileToMake {
         match self {
             Self::StemsZip => Some(ZipBatch::Stems),
             Self::PartsZip => Some(ZipBatch::Parts),
-            Self::Midi | Self::Wav | Self::SectionWav => None,
+            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav => None,
         }
     }
 
-    /// The name offered, as the desktop offers it.
+    /// The name offered, as the desktop offers it; the Pads view offers names of its own.
     fn offered(self) -> &'static str {
         match self {
             Self::Midi => "Untitled.mid",
@@ -69,13 +77,16 @@ impl FileToMake {
             Self::SectionWav => "Section.wav",
             Self::StemsZip => "Stems.zip",
             Self::PartsZip => "Parts.zip",
+            Self::Bank => "Untitled.evilkit",
+            Self::PadWav => "pad.wav",
         }
     }
 
     fn kind(self) -> FileKind {
         match self {
             Self::Midi => FileKind::Midi,
-            Self::Wav | Self::SectionWav => FileKind::Wav,
+            Self::Wav | Self::SectionWav | Self::PadWav => FileKind::Wav,
+            Self::Bank => FileKind::Kit,
             Self::StemsZip | Self::PartsZip => FileKind::Zip,
         }
     }
@@ -84,6 +95,7 @@ impl FileToMake {
         match self {
             Self::Midi => NOTHING_EXPORTED,
             Self::Wav | Self::SectionWav | Self::StemsZip | Self::PartsZip => NOTHING_RENDERED,
+            Self::Bank | Self::PadWav => NOT_SAVED,
         }
     }
 
@@ -91,7 +103,9 @@ impl FileToMake {
     fn write_mebibytes_a_second(self) -> u64 {
         match self {
             Self::StemsZip | Self::PartsZip => ZIP_WRITE_MEBIBYTES_A_SECOND,
-            Self::Midi | Self::Wav | Self::SectionWav => WRITE_MEBIBYTES_A_SECOND,
+            Self::Midi | Self::Wav | Self::SectionWav | Self::Bank | Self::PadWav => {
+                WRITE_MEBIBYTES_A_SECOND
+            }
         }
     }
 
@@ -110,17 +124,18 @@ impl FileToMake {
 /// A file being made, from its command until it ends.
 pub(in crate::app) struct MakingFile {
     to_make: FileToMake,
-    /// What the worker is asked to make, and for a zip what its command ordered.
-    made: FileMade,
     /// The name offered, until the place reports the file's own.
-    name: String,
+    pub(super) name: String,
     place: Option<Box<dyn SaveHandle>>,
-    /// The request, gathered in the command's frame, until the place is ready for the file.
-    request: Option<RenderRequest>,
+    /// The request, gathered in the command's frame, until the place is ready for the file, and
+    /// what the worker is asked to make of it, with what a zip's command ordered.
+    request: Option<(RenderRequest, FileMade)>,
+    /// What is made here and not by the worker, as it was at its command.
+    pub(super) of_the_pads: Option<OfThePads>,
     /// A file the request's own bytes made too much, refused in this sentence once its place is
     /// ready, since the picker the command opened cannot be closed.
     refused_once_placed: Option<String>,
-    stage: Stage,
+    pub(super) stage: Stage,
     /// How the page saved when the command was given: a change by the time the place is ready is
     /// a picker that refused on a framed page, said before the stage's own sentence.
     saves_by_at_the_command: SavesBy,
@@ -129,10 +144,10 @@ pub(in crate::app) struct MakingFile {
     /// empty.
     may_be_left_empty: bool,
     figures: MadeFigures,
-    file: Option<HeldFile>,
+    pub(super) file: Option<HeldFile>,
 }
 
-enum Stage {
+pub(super) enum Stage {
     /// The place is being chosen; once chosen, looked at, which the machine's deadline bounds.
     Placing {
         chosen_at: Option<Instant>,
@@ -148,6 +163,18 @@ enum Stage {
         size: u64,
     },
     AskingReplace,
+    /// A bank's chosen name is the kit of other tracks, and the question whether to replace it for
+    /// them is open.
+    AskingTheName,
+    /// A pad's strike, rendered here a piece a frame.
+    InPieces(Box<StrikeWav>),
+    /// A bank was downloaded, and the question whether it was kept is open.
+    AskingKept,
+    /// The written bank is inspected, as a loaded file is.
+    Inspecting {
+        handle: Box<dyn InspectHandle>,
+        since: Instant,
+    },
 }
 
 impl MakingFile {
@@ -155,7 +182,7 @@ impl MakingFile {
     pub(super) fn waits_for(&self, number: u64) -> bool {
         self.request
             .as_ref()
-            .is_some_and(|request| request.sends_held(number))
+            .is_some_and(|(request, _)| request.sends_held(number))
     }
 
     /// What to say of this file's render at intervals, while the worker renders it.
@@ -172,13 +199,29 @@ impl MakingFile {
     /// The refusal of a file command while this is under way.
     pub(super) fn refusal(&self) -> String {
         match self.stage {
-            Stage::Placing { .. } => said::choosing_where(&self.name),
+            Stage::Placing { .. } | Stage::AskingTheName => said::choosing_where(&self.name),
             Stage::Making { ref handle } => self
                 .to_make
                 .making()
                 .still_making(&self.name, handle.progress()),
-            Stage::Writing { .. } | Stage::AskingReplace => said::still_writing(&self.name),
+            Stage::InPieces(_) => said::still_saving(&self.name),
+            Stage::Writing { .. }
+            | Stage::AskingReplace
+            | Stage::AskingKept
+            | Stage::Inspecting { .. } => said::still_writing(&self.name),
         }
+    }
+
+    /// Gives the made file to its place, to compare and write.
+    pub(super) fn write(&mut self, file: HeldFile) {
+        self.stage = Stage::Writing {
+            since: Instant::now(),
+            size: file.size,
+        };
+        if let Some(place) = self.place.as_mut() {
+            place.give(SaveBody::Held(file.clone()));
+        }
+        self.file = Some(file);
     }
 }
 
@@ -255,15 +298,7 @@ impl StudioApp {
         self.files.pick = None;
         let saves_by_at_the_command = self.files.saves_by();
         let name = to_make.offered().to_owned();
-        // The open project's own file may be chosen by a picker that offers every file, and a
-        // made file written there would replace the project while the document says saved.
-        let to = match self.files.kept_place {
-            Some(place) if !self.files_broken(Broken::MadeOverTheProject) => {
-                SaveTo::AskApartFrom(place)
-            }
-            _ => SaveTo::Ask,
-        };
-        let place = self.files.seam.save(to, &name, to_make.kind());
+        let place = self.ask_for_a_place(to_make, &name);
         let given = self.files.loaded();
         let gathered = match (to_make, &zip) {
             (FileToMake::Midi, _) => crate::render_elsewhere::gather_for_an_export(
@@ -314,19 +349,57 @@ impl StudioApp {
             None if to_make == FileToMake::Midi => FileMade::Midi,
             None => FileMade::Wav,
         };
-        self.files.operation = Some(Operation::MakeFile(MakingFile {
+        self.files.operation = Some(Operation::MakeFile(Box::new(MakingFile {
             to_make,
-            made,
             name,
             place: Some(place),
             refused_once_placed: too_much.then(|| crate::speech::TOO_MUCH_TO_RENDER.to_owned()),
-            request: (!too_much).then_some(request),
+            request: (!too_much).then_some((request, made)),
+            of_the_pads: None,
             stage: Stage::Placing { chosen_at: None },
             saves_by_at_the_command,
             may_be_left_empty: false,
             figures: MadeFigures::default(),
             file: None,
-        }));
+        })));
+    }
+
+    /// Asks for a made file's place, apart from the open project's own file: that may be chosen by a
+    /// picker that offers every file, and a made file written there would replace the project while
+    /// the document says saved.
+    fn ask_for_a_place(&mut self, to_make: FileToMake, name: &str) -> Box<dyn SaveHandle> {
+        let to = match self.files.kept_place {
+            Some(place) if !self.files_broken(Broken::MadeOverTheProject) => {
+                SaveTo::AskApartFrom(place)
+            }
+            _ => SaveTo::Ask,
+        };
+        self.files.seam.save(to, name, to_make.kind())
+    }
+
+    /// Asks for the place of a file the Pads view makes on the page, in its command's frame.
+    pub(super) fn place_a_file_of_the_pads(
+        &mut self,
+        to_make: FileToMake,
+        name: String,
+        what: OfThePads,
+    ) {
+        self.files.pick = None;
+        let saves_by_at_the_command = self.files.saves_by();
+        let place = self.ask_for_a_place(to_make, &name);
+        self.files.operation = Some(Operation::MakeFile(Box::new(MakingFile {
+            to_make,
+            name,
+            place: Some(place),
+            request: None,
+            of_the_pads: Some(what),
+            refused_once_placed: None,
+            stage: Stage::Placing { chosen_at: None },
+            saves_by_at_the_command,
+            may_be_left_empty: false,
+            figures: MadeFigures::default(),
+            file: None,
+        })));
     }
 
     /// What a zip of `batch` orders, and its estimate to judge its request by once it is
@@ -395,7 +468,7 @@ impl StudioApp {
         Ok((order, estimate))
     }
 
-    fn making_mut(&mut self) -> Option<&mut MakingFile> {
+    pub(super) fn making_mut(&mut self) -> Option<&mut MakingFile> {
         match &mut self.files.operation {
             Some(Operation::MakeFile(making)) => Some(making),
             _ => None,
@@ -406,10 +479,7 @@ impl StudioApp {
     pub(in crate::app) fn making_a_file_in_the_worker(&self) -> bool {
         matches!(
             &self.files.operation,
-            Some(Operation::MakeFile(MakingFile {
-                stage: Stage::Making { .. },
-                ..
-            }))
+            Some(Operation::MakeFile(making)) if matches!(making.stage, Stage::Making { .. })
         )
     }
 
@@ -421,6 +491,8 @@ impl StudioApp {
         recording: bool,
     ) -> Option<String> {
         match &self.files.operation {
+            // The pads' files start no worker and take nothing of the transport's.
+            Some(Operation::MakeFile(making)) if making.of_the_pads.is_some() => None,
             Some(Operation::MakeFile(making)) => match making.stage {
                 Stage::Placing { .. } => Some(said::choosing_where(&making.name)),
                 Stage::Making { .. } if recording => Some(making.refusal()),
@@ -480,6 +552,12 @@ impl StudioApp {
                         self.end_the_made_file(said::a_projects_name(&name), false);
                         return;
                     }
+                    if making.to_make == FileToMake::Bank && !FileKind::Kit.names(&name) {
+                        // A bank under another name could never be loaded again.
+                        let sentence = crate::speech::pads::not_named_as_a_bank(&name);
+                        self.end_the_made_file(sentence, false);
+                        return;
+                    }
                     making.name = name;
                     making.may_be_left_empty = true;
                     *chosen_at = Some(Instant::now());
@@ -523,7 +601,17 @@ impl StudioApp {
                     self.abandon_the_made_files_write();
                 }
             }
-            Stage::AskingReplace => {}
+            Stage::InPieces(_) => self.render_a_piece_of_the_pad(),
+            Stage::Inspecting { handle, since } => {
+                let answer = match handle.answer() {
+                    None if since.elapsed() < deadline => return,
+                    answer => answer,
+                };
+                self.the_saved_bank_is_inspected(
+                    answer.unwrap_or_else(|| Err("the browser did not check it in time".into())),
+                );
+            }
+            Stage::AskingReplace | Stage::AskingTheName | Stage::AskingKept => {}
         }
     }
 
@@ -542,10 +630,7 @@ impl StudioApp {
                 let request = making.request.take();
                 let to_make = making.to_make;
                 let refused = making.refused_once_placed.take();
-                let mut made = making.made;
-                if let (FileMade::Zip(order), Some(time_now)) = (&mut made, time_now) {
-                    order.modified = time_now;
-                }
+                let of_the_pads = making.of_the_pads.is_some();
                 if picker_refused {
                     self.report(said::PICKER_REFUSED);
                 }
@@ -553,9 +638,16 @@ impl StudioApp {
                     self.end_the_made_file(sentence, true);
                     return;
                 }
-                let Some(request) = request else {
+                if of_the_pads {
+                    self.a_place_for_the_pads();
+                    return;
+                }
+                let Some((request, mut made)) = request else {
                     return;
                 };
+                if let (FileMade::Zip(order), Some(time_now)) = (&mut made, time_now) {
+                    order.modified = time_now;
+                }
                 let handle = self.render_elsewhere.begin_file(request, made);
                 if let Some(making) = self.making_mut() {
                     making.stage = Stage::Making { handle };
@@ -597,17 +689,10 @@ impl StudioApp {
             entries_made: made.entries_made,
             entries_skipped: made.entries_skipped,
         };
-        making.stage = Stage::Writing {
-            since: Instant::now(),
-            size: made.file.size,
-        };
-        if let Some(place) = making.place.as_mut() {
-            if broken {
-                place.replace();
-            }
-            place.give(SaveBody::Held(made.file.clone()));
+        if broken && let Some(place) = making.place.as_mut() {
+            place.replace();
         }
-        making.file = Some(made.file);
+        making.write(made.file);
     }
 
     /// The Replace question's answer for a made file: Yes writes over the file another changed;
@@ -646,7 +731,15 @@ impl StudioApp {
                 let Some(making) = self.making_mut() else {
                     return;
                 };
+                if making.of_the_pads.is_some() {
+                    self.a_file_of_the_pads_is_written(name, false);
+                    return;
+                }
                 (making_kind.written(&name, &making.figures), false)
+            }
+            SaveAnswer::Downloaded { name, .. } if making.of_the_pads.is_some() => {
+                self.a_file_of_the_pads_is_written(name, true);
+                return;
             }
             SaveAnswer::Downloaded { name, .. } => {
                 (making_kind.downloading(&name, &making.figures), false)
@@ -690,7 +783,7 @@ impl StudioApp {
     /// Says how the file ended — with that its place may have been left empty, where `say_empty`
     /// and the place is one a picker gave that nothing else accounts for — then ends it wherever
     /// it has got to: its place dropped, its worker ended, its file let go.
-    fn end_the_made_file(&mut self, sentence: String, say_empty: bool) {
+    pub(super) fn end_the_made_file(&mut self, sentence: String, say_empty: bool) {
         let Some(Operation::MakeFile(mut making)) = self.files.operation.take() else {
             return;
         };

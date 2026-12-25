@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, quiet::settled};
 use evil_performance::EffectParameter;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,8 +59,8 @@ impl Comb {
 
     fn process(&mut self, input: f32) -> f32 {
         let delayed = self.line[self.position];
-        self.damped += self.damping_alpha * (delayed - self.damped);
-        self.line[self.position] = input + self.damped * self.feedback;
+        self.damped = settled(self.damped + self.damping_alpha * (delayed - self.damped));
+        self.line[self.position] = settled(input + self.damped * self.feedback);
         self.position = (self.position + 1) % self.line.len();
         delayed
     }
@@ -82,7 +82,7 @@ impl AllPass {
     fn process(&mut self, input: f32) -> f32 {
         let delayed = self.line[self.position];
         let output = delayed - input;
-        self.line[self.position] = input + delayed * 0.5;
+        self.line[self.position] = settled(input + delayed * 0.5);
         self.position = (self.position + 1) % self.line.len();
         output
     }
@@ -175,5 +175,21 @@ mod tests {
         assert!(output[31..].iter().any(|frame| frame[0].abs() > 0.001));
         assert!(output[31..].iter().any(|frame| frame[1].abs() > 0.001));
         assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn a_reverb_ends_in_silence_and_not_in_numbers_too_small_to_be_quick() {
+        let mut processor = ReverbProcessor::new(&Reverb::default(), 1_000);
+        for frame in 0..20_000 {
+            processor.process(&mut [if frame < 50 { 0.5 } else { 0.0 }; 2]);
+        }
+        let combs = processor.combs.iter().flatten();
+        let all_pass = processor.all_pass.iter().flatten();
+        assert!(
+            combs
+                .flat_map(|comb| comb.line.iter().chain([&comb.damped]))
+                .chain(all_pass.flat_map(|all_pass| &all_pass.line))
+                .all(|value| *value == 0.0)
+        );
     }
 }

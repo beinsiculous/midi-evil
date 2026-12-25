@@ -549,34 +549,31 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
-        // Master square plus fifth-transposed hard-synced saw with sweeping aux sync-ratio,
-        // resonant tracked LPF, drive saturation, and stereo cross-delay.
+        // Single-slave hard-synced saw tuned into the upper formant range without
+        // an unsynced master oscillator, shaped by a resonant tracked LPF and swell.
         "sync-up" => Patch {
             name: "Sync Up".to_owned(),
             duration_seconds: 0.85,
-            gain: 0.45,
+            gain: 0.52,
             send_gains: [0.15, 0.10],
             midi_program: Some(81),
             glide_seconds: 0.065,
             oscillator_mode: OscillatorMode::Sync,
-            oscillators: vec![
-                detuned_osc(Waveform::Square, 0.52, 0.0),
-                detuned_osc(Waveform::Saw, 0.80, 700.0),
-            ],
+            oscillators: vec![detuned_osc(Waveform::Saw, 0.86, 0.0)],
             sync: Some(OscillatorSync {
-                ratio: 3.8,
+                ratio: 8.5,
                 modulation_octaves: true,
                 dc_block_hz: 15.0,
             }),
             envelope: Envelope {
-                attack_seconds: 0.24,
+                attack_seconds: 0.16,
                 decay_seconds: 0.65,
                 sustain_level: 0.78,
                 release_seconds: 0.45,
             },
             filter: Some(Filter {
                 mode: FilterMode::LowPass,
-                cutoff_hz: 2_600.0,
+                cutoff_hz: 3_200.0,
                 envelope_amount: 1.4,
                 resonance: 0.30,
                 stages: 2,
@@ -596,38 +593,38 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
                     sustain_level: 0.35,
                     release_seconds: 0.45,
                 },
-                sync_ratio_depth: 0.45,
+                sync_ratio_depth: 0.35,
                 ..AuxEnvelope::default()
             }),
             lfo: Some(Lfo {
-                rate_hz: 16.0,
-                beats_per_cycle: Some(0.125),
+                rate_hz: 8.0,
+                beats_per_cycle: Some(0.25),
                 phase_sync: LfoPhaseSync::Beat,
-                destination: LfoDestination::Pitch,
-                waveform: LfoWaveform::SawDown,
-                depth_cents: 12.0,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::Sine,
+                sync_ratio_depth: 0.22,
                 ..Lfo::default()
             }),
             modulation: vec![Lfo {
                 rate_hz: 4.0,
                 beats_per_cycle: Some(0.5),
                 phase_sync: LfoPhaseSync::Beat,
-                destination: LfoDestination::SyncRatio,
+                destination: LfoDestination::FilterCutoff,
                 waveform: LfoWaveform::RandomStep,
-                sync_ratio_depth: 0.35,
+                filter_cutoff_depth: 0.45,
                 ..Lfo::default()
             }],
             waveshaper: Some(Waveshaper {
                 drive: 2.2,
                 contour: 0.0,
-                level: 0.42,
+                level: 0.52,
             }),
             delay: Some(Delay {
-                time_seconds: 0.25,
-                beats_per_cycle: Some(0.5),
-                maximum_time_seconds: Some(0.5),
-                feedback: 0.35,
-                mix: 0.35,
+                time_seconds: 0.375,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.38,
+                mix: 0.36,
                 mode: DelayMode::StereoCross,
                 right_time_ratio: 0.75,
                 tail_seconds: 5.0,
@@ -638,6 +635,91 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
                 0.55,
                 (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
                 (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 0.25),
+                (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        // Single-slave mono hard-sync lead/bass so no unsynced master wave bleeds into the wah sweep.
+        "wah-sync" => Patch {
+            name: "Wah Sync".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.46,
+            send_gains: [0.04, 0.0],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.03,
+            velocity_filter_octaves: 1.4,
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![detuned_osc(Waveform::Saw, 0.85, 4.0)],
+            sync: Some(OscillatorSync {
+                ratio: 2.35,
+                modulation_octaves: true,
+                dc_block_hz: 16.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.26,
+                sustain_level: 0.52,
+                release_seconds: 0.08,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_550.0,
+                envelope_amount: 1.45,
+                resonance: 0.44,
+                stages: 2,
+                key_tracking: true,
+                key_tracking_ratio: 0.50,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.22,
+                sustain_level: 0.36,
+                release_seconds: 0.10,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 8.0,
+                beats_per_cycle: Some(0.25),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::RandomStep,
+                sync_ratio_depth: 1.15,
+                ..Lfo::default()
+            }),
+            modulation: vec![
+                Lfo {
+                    rate_hz: 8.0,
+                    beats_per_cycle: Some(0.25),
+                    phase_sync: LfoPhaseSync::Beat,
+                    destination: LfoDestination::FilterCutoff,
+                    waveform: LfoWaveform::RandomStep,
+                    filter_cutoff_depth: 0.55,
+                    ..Lfo::default()
+                },
+                Lfo {
+                    rate_hz: 0.17,
+                    phase_sync: LfoPhaseSync::Off,
+                    destination: LfoDestination::FilterCutoff,
+                    waveform: LfoWaveform::Sine,
+                    filter_cutoff_depth: 0.25,
+                    ..Lfo::default()
+                },
+            ],
+            delay: Some(Delay {
+                time_seconds: 0.018,
+                feedback: 0.0,
+                mix: 0.16,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 0.1,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.45,
+                (PerformanceDestination::OscSyncRatio, 2.0),
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
                 (PerformanceDestination::Send1, 0.5),
             ),
             ..Patch::default()

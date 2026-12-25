@@ -10,6 +10,14 @@ pub fn loaded_and_assigned(count: usize) -> String {
     format!("Loaded {count} user instrument(s); Previous / Next cycles your library")
 }
 
+/// The same where the track's bank is unsaved, which nothing asked about.
+pub fn loaded_beside_an_unsaved_bank(count: usize) -> String {
+    format!(
+        "{}. The track keeps its unsaved bank",
+        loaded_into_the_library(count)
+    )
+}
+
 /// `count` sounds loaded, and none assigned: the track's sound could not be, or may no longer be,
 /// replaced.
 pub fn loaded_into_the_library(count: usize) -> String {

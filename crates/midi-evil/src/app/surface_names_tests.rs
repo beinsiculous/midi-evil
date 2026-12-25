@@ -332,18 +332,18 @@ fn every_combo_box_of_the_pads_pages_is_named() {
     let mut harness = Harness::new(project);
     harness.app.select_view(View::Pads);
     settle(&mut harness);
-    harness.click("EDIT PAD");
+    harness.click("Edit pad page");
     settle(&mut harness);
-    harness.click("Filter");
+    harness.click("Pad 1, filter");
     settle(&mut harness);
     assert_combo_boxes(
         &harness,
         "Pads, EDIT PAD",
         &[
-            "Direction",
-            "Choke",
-            "Filter mode",
-            "Filter slope",
+            "Pad 1, direction",
+            "Pad 1, choke group",
+            "Pad 1, filter mode",
+            "Pad 1, filter slope",
             "Sample effect",
         ],
     );

@@ -1,4 +1,6 @@
+use super::bank_loss::LosesTheBank;
 use super::*;
+use crate::beats::BankState;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -10,6 +12,27 @@ pub(super) struct SoundDrafts {
 }
 
 impl SoundDrafts {
+    /// The instrument of the bank in the Pads view: the selected drum track's.
+    pub(super) fn kit_owner(&self) -> Option<usize> {
+        self.kit_owner
+    }
+
+    pub(super) fn parks(&self, instrument: usize) -> bool {
+        self.synths.contains_key(&instrument) || self.kits.contains_key(&instrument)
+    }
+
+    pub(super) fn forget(&mut self, instrument: usize) {
+        self.synths.remove(&instrument);
+        self.kits.remove(&instrument);
+    }
+
+    /// A bank kept for its track was written as it was at `written`: with no edit since, its file
+    /// is all of it, and it is kept no longer.
+    pub(super) fn bank_written(&mut self, written: BankState, file_name: &str, name: &str) {
+        self.kits
+            .retain(|_, draft| draft.unsaved_after(written, file_name, name));
+    }
+
     #[cfg(test)]
     pub(super) fn keeps_no_synth(&self) -> bool {
         self.synths.is_empty()
@@ -96,10 +119,20 @@ impl StudioApp {
     }
 
     pub(super) fn has_sound_drafts(&self) -> bool {
-        self.has_a_synth_draft()
-            || self.beats.has_unsaved_changes()
-            || (self.saves_patches() && !self.drafts.synths.is_empty())
-            || !self.drafts.kits.is_empty()
+        self.has_synth_drafts() || self.beats.has_unsaved_changes() || !self.drafts.kits.is_empty()
+    }
+
+    pub(super) fn has_synth_drafts(&self) -> bool {
+        self.has_a_synth_draft() || (self.saves_patches() && !self.drafts.synths.is_empty())
+    }
+
+    /// Every bank not saved: the one in the view, and each kept for its track.
+    pub(super) fn unsaved_banks(&self) -> Vec<BankState> {
+        let shown = self.beats.has_unsaved_changes().then(|| self.beats.state());
+        shown
+            .into_iter()
+            .chain(self.drafts.kits.values().map(|draft| draft.state()))
+            .collect()
     }
 
     pub(super) fn clear_all_sound_drafts(&mut self) {
@@ -107,7 +140,11 @@ impl StudioApp {
         self.drafts = SoundDrafts::default();
     }
 
-    pub(super) fn confirm_history_change(&mut self) -> bool {
+    /// Whether `change`, an undo or a redo, may discard the unsaved drafts.
+    pub(super) fn confirm_history_change(&mut self, change: LosesTheBank) -> bool {
+        if self.platform().keeps_files_elsewhere() {
+            return self.may_lose_the_bank(change);
+        }
         if !self.has_sound_drafts() {
             return true;
         }

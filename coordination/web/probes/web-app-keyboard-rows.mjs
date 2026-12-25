@@ -74,7 +74,7 @@ async function untilStanding(probe, standing, milliseconds = READY_MILLISECONDS)
 
 // Reads until a write holds `text`, pressing nothing: what fails or comes up must be said by
 // itself. Every write is returned.
-async function untilSaid(probe, text, label, milliseconds = READY_MILLISECONDS, already = []) {
+export async function untilSaid(probe, text, label, milliseconds = READY_MILLISECONDS, already = []) {
   const writes = already.map(plain);
   const until = Date.now() + milliseconds;
   while (!writes.some((write) => write.includes(text)) && Date.now() < until) {
@@ -99,7 +99,7 @@ async function intoTheKeyboard(probe) {
 
 // Forwards: from the KEYBOARD tab the list is a few stops on, and a start held for a row is given
 // ten seconds.
-async function chooseTheTrack(probe, item) {
+export async function chooseTheTrack(probe, item) {
   await probe.pressUntil("Tab", `${TRACKS}, combo box`, 90);
   return closeTheList(probe, TRACKS, item, "Enter");
 }
@@ -109,17 +109,17 @@ const DRUM_TRACK = "03  Drums";
 
 // The take ended by the button Record left the focus on, which Tab would only come round to after
 // every other stop.
-async function endTheTake(probe) {
+export async function endTheTake(probe) {
   probe.check(plain(probe.last.current).startsWith("Stop take, toggle button"), `during the take the focus is on ${probe.last.current}`);
   return (await probe.press("Enter", "Enter on Stop take")).writes.map(plain);
 }
 
-async function strike(probe, key) {
+export async function strike(probe, key) {
   await probe.page.keyboard.down(key);
   await probe.settle(0);
 }
 
-async function letGo(probe, key) {
+export async function letGo(probe, key) {
   await probe.page.keyboard.up(key);
   await probe.settle(0);
 }
@@ -171,7 +171,7 @@ async function expectHeardAt(probe, pitch, label) {
 }
 
 // Silence, once what was let go has died away.
-async function expectSilent(probe, label) {
+export async function expectSilent(probe, label) {
   await wait(500);
   const since = await pageNow(probe);
   await wait(800);
@@ -323,6 +323,8 @@ export const KEYBOARD_ROWS = {
       probe.expectWrites(await probe.read(), [], "a chord struck and let go");
       const { constructed, processors } = await onThePage(probe, () => ({ constructed: window.midiEvilAudio.constructed, processors: window.midiEvilAudio.liveProcessors }));
       probe.check(constructed === 1 && processors === 1, `${constructed} contexts and ${processors} processors, not one of each`);
+      const kitsSent = await onThePage(probe, () => document.getElementById("midi-evil-canvas").dataset.livePadsKitsSent);
+      probe.check(kitsSent === "0", `the keyboard's sound was counted as ${kitsSent} of the pads' banks`);
     },
   },
 
@@ -785,12 +787,14 @@ export const KEYBOARD_ROWS = {
   },
 
   "keyboard-drum-track": {
-    title: "a drum track in hand: the view says to select a synth and its letters are silent; back on a synth they play",
+    title: "a drum track chosen goes to the pads; the Keyboard shown with it in hand says to select a synth and its letters are silent; back on a synth they play",
     fixture: "keyboard",
     async run(probe) {
       await intoTheKeyboard(probe);
-      const chosen = await chooseTheTrack(probe, DRUM_TRACK);
-      await untilSaid(probe, SELECT_A_SYNTH, "a drum track chosen", 2000, chosen.writes);
+      await chooseTheTrack(probe, DRUM_TRACK);
+      await probe.pressUntil("Shift+Tab", "PADS, toggle button, pressed", 90);
+      const shown = await showTheKeyboard(probe);
+      await untilSaid(probe, SELECT_A_SYNTH, "the Keyboard shown with a drum track in hand", 2000, shown.writes);
       await expectASilent(probe, "A on a drum track");
       await chooseTheTrack(probe, LEAD_TRACK);
       await untilStanding(probe, "ready");

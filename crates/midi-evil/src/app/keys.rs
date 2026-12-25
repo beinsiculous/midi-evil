@@ -2,12 +2,13 @@
 //! focused editor when that editor takes the chord and to the application's commands when not,
 //! and is consumed by whoever handled it. Running the global commands first and the editors
 //! after would turn Delete then Control+Z, arriving in one frame, into an undo then a delete.
-//! The application's editors are the piano roll, the arranger and the automation lane; the lane
-//! is shown only below the roll.
+//! The application's editors are the piano roll, the arranger, the automation lane and the pads;
+//! the lane is shown only below the roll.
 
 use super::*;
 use crate::announcer::Announcer;
 use crate::arranger::edits::SongCommand;
+use crate::beats::cursor::PadCommand;
 use crate::key_help::AppCommand;
 use crate::lane::{self, LaneEditor, ShownLane, edits::LaneCommand};
 use crate::piano_roll::{
@@ -52,6 +53,10 @@ impl StudioApp {
             .editor
             .widget_id
             .filter(|_| self.lane_shown() && !behind_a_popup);
+        let mut pads = self
+            .beats
+            .widget_id
+            .filter(|_| self.view() == View::Pads && !behind_a_popup);
         // A field whose edit ended keeps its place without egui's focus, and Tab moves on from
         // it: the Tab is taken here, before egui walks from nothing to the first control.
         let tab = events.iter().position(|event| {
@@ -75,17 +80,15 @@ impl StudioApp {
             });
         }
         let mut focused = context.memory(|memory| memory.focused());
-        let editor_focused = |focused: Option<egui::Id>, editors: [Option<egui::Id>; 3]| {
+        let editor_focused = |focused: Option<egui::Id>, editors: [Option<egui::Id>; 4]| {
             focused.is_some() && editors.contains(&focused)
         };
         let parameter_focused = |focused: Option<egui::Id>| {
             focused.is_some_and(|widget| crate::custom_editors::was_parameter(context, widget))
         };
-        self.end_gesture_unless_held_in(
-            focused.filter(|_| {
-                editor_focused(focused, [roll, song, lane]) || parameter_focused(focused)
-            }),
-        );
+        self.end_gesture_unless_held_in(focused.filter(|_| {
+            editor_focused(focused, [roll, song, lane, pads]) || parameter_focused(focused)
+        }));
         if roll.is_some() && focused.is_none() && self.roll.had_focus && self.roll_has_cursor() {
             // egui drops focus on Escape before any widget runs; with a cursor, Escape is the
             // roll's, and it clears the cursor instead.
@@ -140,9 +143,11 @@ impl StudioApp {
             let roll_focused = roll.is_some() && focused == roll;
             let song_focused = song.is_some() && focused == song;
             let lane_focused = lane.is_some() && focused == lane;
+            let pads_focused = pads.is_some() && focused == pads;
             let roll_command = RollCommand::from_key(key, modifiers).filter(|_| roll_focused);
             let song_command = SongCommand::from_key(key, modifiers).filter(|_| song_focused);
             let lane_command = LaneCommand::from_key(key, modifiers).filter(|_| lane_focused);
+            let pad_command = PadCommand::from_key(key, modifiers).filter(|_| pads_focused);
             let parameter_command = crate::controls::parameter_key(key, modifiers)
                 .filter(|_| parameter_focused(focused));
             self.track_gesture(
@@ -165,7 +170,7 @@ impl StudioApp {
                     continue;
                 }
                 // Focus leaves at the end of the frame; nothing after the Tab is the editor's.
-                if roll_focused || song_focused || lane_focused {
+                if roll_focused || song_focused || lane_focused || pads_focused {
                     focused = None;
                 }
                 continue;
@@ -214,6 +219,15 @@ impl StudioApp {
                 handled[position] = true;
                 continue;
             }
+            if let Some(command) = pad_command {
+                if !repeat || command.repeats_when_held() {
+                    self.beats.cursor_key(command, &mut self.announcer);
+                    self.status = self.beats.pad_under_the_cursor();
+                    last_focus_move_was_an_editors |= moves_egui_focus(key, modifiers);
+                }
+                handled[position] = true;
+                continue;
+            }
             if !repeat {
                 // Space is the transport's unless the focused widget acts on Space itself: a
                 // button or a checkbox does; the application's own editors do not.
@@ -221,6 +235,7 @@ impl StudioApp {
                     roll_focused
                         || song_focused
                         || lane_focused
+                        || pads_focused
                         || crate::custom_editors::was_registered(context, widget)
                 });
                 let showing =
@@ -244,6 +259,9 @@ impl StudioApp {
                 }
                 if handled[position] && (self.view() != view || self.project.tracks.is_empty()) {
                     song = None;
+                }
+                if handled[position] && self.view() != view {
+                    pads = None;
                 }
                 if handled[position] {
                     focused = context.memory(|memory| memory.focused());

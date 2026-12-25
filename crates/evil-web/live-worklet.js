@@ -1,13 +1,14 @@
 // MIDI Evil's live sound, in the browser's audio thread. The page registers this script once with
 // its audio context, as live-worklet.js?<its release>, and makes one node of it with the compiled
-// module of crates/evil-live-worklet, the workstation's own synth, which this script instantiates:
+// module of crates/evil-live-worklet, the workstation's own synth and pads, which this script instantiates:
 // a module needs nothing from here, and an audio worklet's scope can fetch nothing.
 //
 // It imports nothing and only registers a class, so there is nothing in evaluating it that a second
 // try could cure, and a page never has to register it twice.
 //
 // It says up, with this script's release and the module's; answers each numbered message with
-// whether its sound was taken, and why not; and says failed when it stops for a reason of its own.
+// whether its sound was taken, and why not; tells of the pads' own repeats with the context's frame
+// their block began at; and says failed when it stops for a reason of its own.
 // What the page posts it is bytes both sides of crates/evil-live-worklet read, with the sampled
 // audio beside them as arrays, or end, after which the browser may drop the node.
 
@@ -41,7 +42,7 @@ registerProcessor(
       });
     }
 
-    // Lets go of the synth and its memory, and of the node at the next block.
+    // Lets go of the instruments and their memory, and of the node at the next block.
     end() {
       this.playing = false;
       this.waiting = [];
@@ -99,6 +100,11 @@ registerProcessor(
       wasm.live_render();
       left.set(new Float32Array(wasm.memory.buffer, wasm.live_left(), block));
       right.set(new Float32Array(wasm.memory.buffer, wasm.live_right(), block));
+      const told = wasm.live_repeats_length();
+      if (told !== 0) {
+        const bytes = this.read(wasm.live_repeats(), told);
+        this.port.postMessage({ kind: "repeats", frame: currentFrame, bytes });
+      }
       return true;
     }
   },
