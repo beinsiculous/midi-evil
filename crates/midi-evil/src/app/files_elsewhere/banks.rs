@@ -15,8 +15,9 @@ use web_time::Instant;
 
 use super::making::Stage;
 use super::patch_reading::LoadedFileReading;
+use super::patches::SavedPatch;
 use super::*;
-use crate::app::bank_loss::LosesTheBank;
+use crate::app::draft_loss::LosesADraft;
 use crate::beats::{BankCommand, BankState};
 use crate::files_elsewhere::{BANK_LIMIT_BYTES, BANK_SAMPLE_LIMIT, Inspected};
 use crate::instruments::{Sound, SoundKind};
@@ -51,7 +52,7 @@ impl ReadFor {
     pub(super) fn reading(self) -> Reading {
         match self {
             Self::Bank => Reading::Bank,
-            Self::Pad { .. } => Reading::PadSound,
+            Self::Pad { .. } => Reading::Sound,
         }
     }
 
@@ -93,8 +94,9 @@ impl ReadingForPads {
     }
 }
 
-/// What the Pads view makes on the page, for a place asked for as any made file's is.
-pub(super) enum OfThePads {
+/// What the Pads and Synth views make on the page, for a place asked for as any made file's is.
+pub(super) enum MadeHere {
+    Patch(Box<SavedPatch>),
     Bank {
         begun: BegunWith,
         /// The kit its instrument named then: a link never replaces one chosen since.
@@ -174,10 +176,10 @@ impl StudioApp {
 
     pub(in crate::app) fn replace_the_bank(&mut self, command: BankCommand) {
         let loses = match command {
-            BankCommand::LabKit => LosesTheBank::LabKit,
-            _ => LosesTheBank::NewBank,
+            BankCommand::LabKit => LosesADraft::LabKit,
+            _ => LosesADraft::NewBank,
         };
-        if !self.may_lose_the_bank(loses) {
+        if !self.may_lose_a_draft(loses) {
             return;
         }
         self.kit_loaded.reading = None;
@@ -190,7 +192,7 @@ impl StudioApp {
 
     /// Open bank: the question over unsaved changes, then a pick.
     pub(in crate::app) fn open_a_bank(&mut self) {
-        if self.refused_by_an_operation() || !self.may_lose_the_bank(LosesTheBank::OpenBank) {
+        if self.refused_by_an_operation() || !self.may_lose_a_draft(LosesADraft::OpenBank) {
             return;
         }
         self.pick_for_the_pads(ReadFor::Bank);
@@ -207,7 +209,7 @@ impl StudioApp {
         });
     }
 
-    fn refused_by_an_operation(&mut self) -> bool {
+    pub(super) fn refused_by_an_operation(&mut self) -> bool {
         let Some(operation) = &self.files.operation else {
             return false;
         };
@@ -331,7 +333,7 @@ impl StudioApp {
                         evil_beats::Error::TooManySamples { .. } => {
                             pads_said::no_room_for(name, room, BANK_SAMPLE_LIMIT)
                         }
-                        error => Reading::PadSound.could_not(name, &error.to_string()),
+                        error => Reading::Sound.could_not(name, &error.to_string()),
                     })
             }
         }
@@ -392,6 +394,9 @@ impl StudioApp {
 
     /// The answer about a place edited while its file was read.
     pub(in crate::app) fn replace_what_changed_answered(&mut self, reply: Reply) {
+        if self.replace_in_the_draft_answered(reply) {
+            return;
+        }
         let Some(Operation::ForPads(ReadingForPads {
             name,
             read_for,
@@ -434,41 +439,45 @@ impl StudioApp {
         let begun = self.begun_now();
         let named_then = begun
             .instrument
-            .and_then(|index| self.kit_named_by(index))
+            .and_then(|index| self.sound_named_by(index, SourceKind::Kit))
             .map(str::to_owned);
-        let of_the_pads = OfThePads::Bank {
+        let made_here = MadeHere::Bank {
             begun,
             named_then,
             instrument_replaced: false,
             kit: Box::new(self.beats.bank()),
         };
-        self.place_a_file_of_the_pads(FileToMake::Bank, name, of_the_pads);
+        self.place_a_file_made_here(FileToMake::Bank, name, made_here);
     }
 
-    fn kit_named_by(&self, instrument: usize) -> Option<&str> {
-        match &self.project.instruments.get(instrument)?.source {
-            InstrumentSource::DrumKit { kit, .. } => Some(kit),
-            InstrumentSource::Synth { .. } => None,
-        }
+    /// The sound of `kind` an instrument names.
+    pub(super) fn sound_named_by(&self, instrument: usize, kind: SourceKind) -> Option<&str> {
+        let source = &self.project.instruments.get(instrument)?.source;
+        let (names, reference) = evil_render::instrument_reference(source);
+        (names == kind).then_some(reference)
     }
 
     /// An edit, and not an undo or a redo, was made of a project that had `before` instruments.
-    /// Only an undo takes an instrument away, so one added under the number of the bank being
-    /// saved is another instrument.
+    /// Only an undo takes an instrument away, so one added under the number of the bank or the
+    /// patch being saved is another instrument.
     pub(in crate::app) fn instruments_were_added_after(&mut self, before: usize) {
         let now = self.project.instruments.len();
-        if let Some(OfThePads::Bank {
-            begun,
-            instrument_replaced,
-            ..
-        }) = self
+        match self
             .making_mut()
-            .and_then(|making| making.of_the_pads.as_mut())
-            && begun
-                .instrument
-                .is_some_and(|index| (before..now).contains(&index))
+            .and_then(|making| making.made_here.as_mut())
         {
-            *instrument_replaced = true;
+            Some(MadeHere::Bank {
+                begun,
+                instrument_replaced,
+                ..
+            }) if begun
+                .instrument
+                .is_some_and(|index| (before..now).contains(&index)) =>
+            {
+                *instrument_replaced = true;
+            }
+            Some(MadeHere::Patch(saved)) => saved.instruments_were_added(before, now),
+            _ => {}
         }
     }
 
@@ -487,73 +496,109 @@ impl StudioApp {
         match made {
             Err(sentence) => self.report(sentence),
             Ok(made) => {
-                let OfThePads::Pad { name, .. } = &made else {
+                let MadeHere::Pad { name, .. } = &made else {
                     return;
                 };
                 let name = crate::files_elsewhere::pad_file_name(name);
-                self.place_a_file_of_the_pads(FileToMake::PadWav, name, made);
+                self.place_a_file_made_here(FileToMake::PadWav, name, made);
             }
         }
     }
 
-    /// The place is known: a bank is written, after the question where its name is other tracks'
-    /// kit, and a pad's strike begins to be rendered.
-    pub(super) fn a_place_for_the_pads(&mut self) {
+    /// The place is known: a bank or a patch is written, after the question where its name is other
+    /// tracks' sound, and a pad's strike begins to be rendered.
+    pub(super) fn a_place_for_what_is_made_here(&mut self) {
+        let document = self.document;
         let Some(making) = self.making_mut() else {
             return;
         };
         let name = making.name.clone();
-        match &mut making.of_the_pads {
-            Some(OfThePads::Pad { strike, .. }) => {
+        match &mut making.made_here {
+            Some(MadeHere::Pad { strike, .. }) => {
                 if let Some(strike) = strike.take() {
                     making.stage = Stage::InPieces(strike);
                     self.request_frame();
                 }
             }
-            Some(OfThePads::Bank { begun, .. }) => {
-                let begun = *begun;
-                let others = self.others_with_the_kit(&name, begun);
-                if others.is_empty() || self.files_broken(Broken::KitReplacedForOthersUnasked) {
-                    self.write_the_bank();
-                    return;
-                }
-                let others: Vec<&str> = others.iter().map(String::as_str).collect();
-                let question = pads_said::also_the_kit_of(&name, &others);
-                if let Some(making) = self.making_mut() {
-                    making.stage = Stage::AskingTheName;
-                }
-                self.ask(
-                    Asking::ReplaceTheKitOfOthers,
-                    pads_said::KIT_IN_USE_TITLE,
-                    question,
-                );
+            Some(MadeHere::Bank { begun, .. }) => {
+                let own = (begun.document == document)
+                    .then_some(begun.instrument)
+                    .flatten();
+                self.write_unless_others_use_it(SourceKind::Kit, &name, own);
+            }
+            Some(MadeHere::Patch(saved)) => {
+                let own = saved.own_instrument(document);
+                self.write_unless_others_use_it(SourceKind::Patch, &name, own);
             }
             None => {}
         }
     }
 
-    /// The tracks, but those of the bank's own instrument, whose kit is the loaded file `name`.
-    fn others_with_the_kit(&self, name: &str, begun: BegunWith) -> Vec<String> {
-        let own = (begun.document == self.document)
-            .then_some(begun.instrument)
-            .flatten();
+    /// Writes the bank or the patch, or asks first where tracks but those of its `own` instrument
+    /// play the loaded file it would replace.
+    fn write_unless_others_use_it(&mut self, kind: SourceKind, name: &str, own: Option<usize>) {
+        let others = self.others_with_the_sound(kind, name, own);
+        if others.is_empty() || self.files_broken(Broken::KitReplacedForOthersUnasked) {
+            self.write_the_bank_or_the_patch();
+            return;
+        }
+        let others: Vec<&str> = others.iter().map(String::as_str).collect();
+        let (title, question) = match kind {
+            SourceKind::Kit => (
+                pads_said::KIT_IN_USE_TITLE,
+                pads_said::also_the_kit_of(name, &others),
+            ),
+            SourceKind::Patch => (
+                crate::speech::synth::SOUND_IN_USE_TITLE,
+                crate::speech::synth::also_the_sound_of(name, &others),
+            ),
+        };
+        if let Some(making) = self.making_mut() {
+            making.stage = Stage::AskingTheName;
+        }
+        self.ask(Asking::ReplaceTheSoundOfOthers, title, question);
+    }
+
+    fn write_the_bank_or_the_patch(&mut self) {
+        let is_a_patch = self
+            .making_mut()
+            .is_some_and(|making| matches!(making.made_here, Some(MadeHere::Patch(_))));
+        if is_a_patch {
+            self.write_the_patch();
+        } else {
+            self.write_the_bank();
+        }
+    }
+
+    /// The tracks, but those of the `own` instrument, whose sound is the loaded file `name`.
+    fn others_with_the_sound(
+        &self,
+        kind: SourceKind,
+        name: &str,
+        own: Option<usize>,
+    ) -> Vec<String> {
         self.project
             .tracks
             .iter()
             .filter(|track| Some(track.instrument) != own)
             .filter(|track| {
-                self.project
-                    .instruments
-                    .get(track.instrument)
-                    .is_some_and(|instrument| is_the_kit(&instrument.source, name))
+                self.sound_named_by(track.instrument, kind)
+                    .is_some_and(|reference| names_the_file(kind, reference, name))
             })
             .map(|track| track.name.clone())
             .collect()
     }
 
-    pub(in crate::app) fn kit_of_others_answered(&mut self, reply: Reply) {
+    pub(in crate::app) fn sound_of_others_answered(&mut self, reply: Reply) {
+        let is_a_patch = self
+            .making_mut()
+            .is_some_and(|making| matches!(making.made_here, Some(MadeHere::Patch(_))));
         match reply {
-            Reply::Yes => self.write_the_bank(),
+            Reply::Yes => self.write_the_bank_or_the_patch(),
+            Reply::No if is_a_patch => {
+                let kept = crate::speech::synth::DUPLICATE_THE_PATCH;
+                self.end_the_made_file(kept.to_owned(), true);
+            }
             Reply::No => {
                 self.end_the_made_file(pads_said::NAME_THE_BANK.to_owned(), true);
                 self.beats.focus_the_name();
@@ -569,7 +614,7 @@ impl StudioApp {
         let Some(making) = self.making_mut() else {
             return;
         };
-        let Some(OfThePads::Bank { kit, .. }) = &making.of_the_pads else {
+        let Some(MadeHere::Bank { kit, .. }) = &making.made_here else {
             return;
         };
         let name = making.name.clone();
@@ -581,7 +626,7 @@ impl StudioApp {
         }
     }
 
-    fn write_what_was_made(&mut self, bytes: Vec<u8>) {
+    pub(super) fn write_what_was_made(&mut self, bytes: Vec<u8>) {
         let Some(name) = self.making_mut().map(|making| making.name.clone()) else {
             return;
         };
@@ -619,13 +664,13 @@ impl StudioApp {
     }
 
     /// A file of the pads was written, or handed to the browser to download.
-    pub(super) fn a_file_of_the_pads_is_written(&mut self, file_name: String, downloaded: bool) {
+    pub(super) fn a_file_made_here_is_written(&mut self, file_name: String, downloaded: bool) {
         let Some(making) = self.making_mut() else {
             return;
         };
         making.name = file_name.clone();
-        match &making.of_the_pads {
-            Some(OfThePads::Pad { slot, name, .. }) => {
+        match &making.made_here {
+            Some(MadeHere::Pad { slot, name, .. }) => {
                 let sentence = if downloaded {
                     pads_said::pad_downloading(*slot, name, &file_name)
                 } else {
@@ -633,7 +678,7 @@ impl StudioApp {
                 };
                 self.end_the_made_file(sentence, false);
             }
-            Some(OfThePads::Bank { .. }) if downloaded => {
+            Some(MadeHere::Bank { .. } | MadeHere::Patch(_)) if downloaded => {
                 making.stage = Stage::AskingKept;
                 self.ask(
                     Asking::WasTheDownloadKept,
@@ -641,13 +686,13 @@ impl StudioApp {
                     said::was_it_kept(&file_name),
                 );
             }
-            _ => self.inspect_the_saved_bank(),
+            _ => self.inspect_what_was_made_here(),
         }
     }
 
-    pub(super) fn bank_kept_answered(&mut self, reply: Reply) {
+    pub(super) fn what_was_made_here_was_kept(&mut self, reply: Reply) {
         match reply {
-            Reply::Yes => self.inspect_the_saved_bank(),
+            Reply::Yes => self.inspect_what_was_made_here(),
             Reply::No => {
                 let Some(name) = self.making_mut().map(|making| making.name.clone()) else {
                     return;
@@ -657,18 +702,24 @@ impl StudioApp {
         }
     }
 
-    /// The saved bank inspected as a loaded file is, for what a render needs to know of it.
-    fn inspect_the_saved_bank(&mut self) {
+    /// The saved bank or patch inspected as a loaded file is, for what a render needs to know of
+    /// it. A patch's draft is saved already, whatever the inspection finds.
+    fn inspect_what_was_made_here(&mut self) {
+        self.the_patch_is_written();
         let Some(making) = self.making_mut() else {
             return;
         };
         let name = making.name.clone();
+        let kind = match making.made_here {
+            Some(MadeHere::Patch(_)) => SourceKind::Patch,
+            _ => SourceKind::Kit,
+        };
         let Some(file) = &mut making.file else {
             return;
         };
         file.name = name;
         let file = file.clone();
-        let handle = self.files.seam.inspect(&file, SourceKind::Kit);
+        let handle = self.files.seam.inspect(&file, kind);
         if let Some(making) = self.making_mut() {
             making.stage = Stage::Inspecting {
                 handle,
@@ -681,22 +732,30 @@ impl StudioApp {
     /// The saved bank, inspected, among the visit's loaded sounds, and linked to the instrument it
     /// was begun for, if that is still there and still names the kit it did. The bank is saved if
     /// it was not edited since, wherever it is by now.
-    pub(super) fn the_saved_bank_is_inspected(&mut self, answer: Result<Inspected, String>) {
+    pub(super) fn what_was_made_here_is_inspected(&mut self, answer: Result<Inspected, String>) {
         // What this frame did to the instruments is known before the link is judged.
         self.record_pending_edit();
         let Some(making) = self.making_mut() else {
             return;
         };
         let name = making.name.clone();
+        if let Some(MadeHere::Patch(_)) = making.made_here {
+            if let (Some(file), Some(MadeHere::Patch(saved))) =
+                (making.file.take(), making.made_here.take())
+            {
+                self.the_saved_patch_is_inspected(*saved, file, answer);
+            }
+            return;
+        }
         let (
             Some(file),
-            Some(OfThePads::Bank {
+            Some(MadeHere::Bank {
                 begun,
                 named_then,
                 instrument_replaced,
                 kit,
             }),
-        ) = (making.file.take(), making.of_the_pads.take())
+        ) = (making.file.take(), making.made_here.take())
         else {
             return;
         };
@@ -754,31 +813,28 @@ impl StudioApp {
         } else {
             begun.instrument
         };
-        let Some(index) = instrument else {
-            return Linked::NoTrack;
+        let index = match self.instrument_to_link(
+            SourceKind::Kit,
+            begun.document,
+            instrument,
+            // The gate's control links whatever the instrument names by now.
+            if to_the_selected {
+                instrument.and_then(|index| self.sound_named_by(index, SourceKind::Kit))
+            } else {
+                named_then
+            },
+            name,
+        ) {
+            Ok(index) => index,
+            Err(why) => return why,
         };
-        if begun.document != self.document
-            || !self
-                .project
-                .tracks
-                .iter()
-                .any(|track| track.instrument == index)
-        {
-            return Linked::TrackGone;
-        }
-        let source = self
-            .project
-            .instruments
-            .get_mut(index)
-            .map(|found| &mut found.source);
-        let Some(InstrumentSource::DrumKit { kit, .. }) = source else {
+        let Some(Instrument {
+            source: InstrumentSource::DrumKit { kit, .. },
+            ..
+        }) = self.project.instruments.get_mut(index)
+        else {
             return Linked::TrackGone;
         };
-        // One chosen since that names this very file plays it already.
-        let names_this_file = !is_built_in(SourceKind::Kit, kit) && last_component(kit) == name;
-        if !to_the_selected && named_then != Some(kit.as_str()) && !names_this_file {
-            return Linked::AnotherSound;
-        }
         // A reference the file already satisfies is kept, so a project keeps naming its folder.
         if last_component(kit) != name {
             name.clone_into(kit);
@@ -800,6 +856,33 @@ impl StudioApp {
             };
         }
         Linked::Yes
+    }
+
+    /// The instrument a saved file is linked to: the one it was begun for, where a track of the same
+    /// document still plays it and it still names what it did, or this very file.
+    pub(super) fn instrument_to_link(
+        &self,
+        kind: SourceKind,
+        document: u64,
+        instrument: Option<usize>,
+        named_then: Option<&str>,
+        name: &str,
+    ) -> Result<usize, Linked> {
+        let index = instrument.ok_or(Linked::NoTrack)?;
+        let played = self
+            .project
+            .tracks
+            .iter()
+            .any(|track| track.instrument == index);
+        if document != self.document || !played {
+            return Err(Linked::TrackGone);
+        }
+        let names_now = self.sound_named_by(index, kind).ok_or(Linked::TrackGone)?;
+        // One chosen since that names this very file plays it already.
+        if named_then != Some(names_now) && !names_the_file(kind, names_now, name) {
+            return Err(Linked::AnotherSound);
+        }
+        Ok(index)
     }
 
     /// The bank of a drum track whose kit is a file: read from what the visit loaded, and none
@@ -891,28 +974,24 @@ impl StudioApp {
     }
 }
 
-enum Linked {
+pub(super) enum Linked {
     Yes,
     /// The bank was begun for no drum track.
     NoTrack,
     TrackGone,
-    /// Its instrument names another kit than when the save was begun.
+    /// Its instrument names another sound than when the save was begun.
     AnotherSound,
 }
 
-/// Whether an instrument's kit is the loaded file `name`: a built-in kit has no file.
-fn is_the_kit(source: &InstrumentSource, name: &str) -> bool {
-    matches!(
-        source,
-        InstrumentSource::DrumKit { kit, .. }
-            if !is_built_in(SourceKind::Kit, kit) && last_component(kit) == name
-    )
+/// Whether a reference is to the loaded file `name`: a built-in sound has no file.
+fn names_the_file(kind: SourceKind, reference: &str, name: &str) -> bool {
+    !is_built_in(kind, reference) && last_component(reference) == name
 }
 
-fn a_strike(slot: usize, pad: &KitPad) -> Result<OfThePads, String> {
+fn a_strike(slot: usize, pad: &KitPad) -> Result<MadeHere, String> {
     let name = pad.voice.name.clone();
     match StrikeWav::new(pad) {
-        Ok(strike) => Ok(OfThePads::Pad {
+        Ok(strike) => Ok(MadeHere::Pad {
             slot,
             name,
             strike: Some(Box::new(strike)),
@@ -922,7 +1001,7 @@ fn a_strike(slot: usize, pad: &KitPad) -> Result<OfThePads, String> {
 }
 
 /// The bytes read, if they are the whole of the file picked.
-fn whole(
+pub(super) fn whole(
     reading: Reading,
     answer: ReadAnswer,
     name: &str,

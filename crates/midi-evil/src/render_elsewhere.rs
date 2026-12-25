@@ -29,6 +29,10 @@ pub trait RenderElsewhere {
     /// Lets go of a held sound that will not be played.
     fn let_go(&mut self, sound: HeldSound);
 
+    /// The samples of a held sound, in the application's own memory from now on: it is held no
+    /// longer. `None` where it was let go already.
+    fn take(&mut self, sound: HeldSound) -> Option<evil_synth::StereoSound>;
+
     /// Begins making a file of `made` from `request`, elsewhere, and gives back what to ask of it.
     /// The file it answers with is held among the front end's files, and let go through
     /// `FilesElsewhere::let_go`.
@@ -338,6 +342,10 @@ impl RenderElsewhere for () {
     }
 
     fn let_go(&mut self, _sound: HeldSound) {}
+
+    fn take(&mut self, _: HeldSound) -> Option<evil_synth::StereoSound> {
+        None
+    }
 
     fn begin_file(&mut self, _request: RenderRequest, _made: FileMade) -> Box<dyn FileHandle> {
         FailedFile::boxed(could_not_load())

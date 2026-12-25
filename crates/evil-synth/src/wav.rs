@@ -46,7 +46,64 @@ pub fn read_wav(path: impl AsRef<Path>) -> Result<DecodedAudio, Error> {
 /// Decode finite mono/stereo PCM or float WAV audio held in memory, preserving stereo channels,
 /// under the same bounds and with the same messages as [`read_wav`].
 pub fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, Error> {
-    decode_wav_from(WavReader::new(Cursor::new(bytes))?)
+    let reader = WavReader::new(Cursor::new(bytes))?;
+    refuse_from_the_header(&reader)?;
+    let (spec, count) = (reader.spec(), reader.len() as usize);
+    let start = reader.into_inner().position() as usize;
+    match samples_at_once(bytes, start, spec, count) {
+        Some(samples) => decoded(samples, spec),
+        None => decode_wav_from(WavReader::new(Cursor::new(bytes))?),
+    }
+}
+
+/// The samples of a whole WAV in memory, whose audio starts at `start`. The reader asks for each
+/// sample by itself, and a page would be held for a second by a long one. `None` where the audio is
+/// cut short or of a width the reader is to refuse.
+fn samples_at_once(bytes: &[u8], start: usize, spec: WavSpec, count: usize) -> Option<Vec<f32>> {
+    // The length of the audio stands before it, and the reader does not say how wide a sample is.
+    let length = u32::from_le_bytes(*bytes.get(..start)?.last_chunk::<4>()?) as usize;
+    let audio = bytes.get(start..start.checked_add(length)?)?;
+    let scale = 2.0_f32.powi(i32::from(spec.bits_per_sample) - 1);
+    Some(
+        match (
+            spec.sample_format,
+            length.checked_div(count)?,
+            spec.bits_per_sample,
+        ) {
+            (SampleFormat::Float, 4, 32) => {
+                let samples = audio.as_chunks::<4>().0.iter();
+                samples.map(|sample| f32::from_le_bytes(*sample)).collect()
+            }
+            (SampleFormat::Int, 1, 8) => {
+                let samples = audio.iter();
+                samples
+                    .map(|sample| (f32::from(*sample) - 128.0) / scale)
+                    .collect()
+            }
+            (SampleFormat::Int, 2, 16) => {
+                let samples = audio.as_chunks::<2>().0.iter();
+                samples
+                    .map(|sample| f32::from(i16::from_le_bytes(*sample)) / scale)
+                    .collect()
+            }
+            (SampleFormat::Int, 3, 24) => {
+                let samples = audio.as_chunks::<3>().0.iter();
+                samples
+                    .map(|&[low, middle, high]| {
+                        // Shifted down again with its sign.
+                        (i32::from_le_bytes([0, low, middle, high]) >> 8) as f32 / scale
+                    })
+                    .collect()
+            }
+            (SampleFormat::Int, 4, 32) => {
+                let samples = audio.as_chunks::<4>().0.iter();
+                samples
+                    .map(|sample| i32::from_le_bytes(*sample) as f32 / scale)
+                    .collect()
+            }
+            _ => return None,
+        },
+    )
 }
 
 /// How many samples, every channel's counted, a WAV's header says it holds.
@@ -54,9 +111,8 @@ pub(crate) fn sample_count(bytes: &[u8]) -> Result<usize, Error> {
     Ok(WavReader::new(Cursor::new(bytes))?.len() as usize)
 }
 
-/// The WAV rules, once for a file and for bytes. The length is refused from the header, before a
-/// sample is read.
-pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<DecodedAudio, Error> {
+/// The WAV rules a header answers for, asked before a sample is read.
+fn refuse_from_the_header(reader: &WavReader<impl Read>) -> Result<(), Error> {
     let spec = reader.spec();
     if !(1..=2).contains(&spec.channels) || !(8_000..=192_000).contains(&spec.sample_rate) {
         return Err(Error::InvalidWav(
@@ -68,6 +124,13 @@ pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<Decode
             "WAV instrument sources can be at most 30 seconds long".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// The WAV rules, once for a file and for bytes.
+pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<DecodedAudio, Error> {
+    refuse_from_the_header(&reader)?;
+    let spec = reader.spec();
     let samples: Vec<f32> = match spec.sample_format {
         SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>()?,
         SampleFormat::Int => {
@@ -78,6 +141,10 @@ pub(crate) fn decode_wav_from(mut reader: WavReader<impl Read>) -> Result<Decode
                 .collect::<Result<_, _>>()?
         }
     };
+    decoded(samples, spec)
+}
+
+fn decoded(samples: Vec<f32>, spec: WavSpec) -> Result<DecodedAudio, Error> {
     deinterleave_audio(samples, spec.channels, spec.sample_rate)
         .map_err(|message| Error::InvalidWav(format!("WAV {message}")))
 }
@@ -519,6 +586,19 @@ pub(crate) mod tests {
             let from_bytes = super::decode_wav(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(from_bytes, from_path, "{name}");
             assert_eq!(from_bytes.is_stereo(), channels == 2, "{name}");
+            let bytes = std::fs::read(&path).unwrap();
+            let reader = hound::WavReader::new(std::io::Cursor::new(&bytes)).unwrap();
+            let (spec, count) = (reader.spec(), reader.len() as usize);
+            let start = reader.into_inner().position() as usize;
+            let at_once = super::samples_at_once(&bytes, start, spec, count);
+            assert!(at_once.is_some(), "{name} is read a sample at a time");
+            let cut_short = &bytes[..bytes.len() - 1];
+            std::fs::write(&path, cut_short).unwrap();
+            assert_eq!(
+                super::decode_wav(cut_short).unwrap_err().to_string(),
+                super::read_wav(&path).unwrap_err().to_string(),
+                "{name}, cut short"
+            );
         }
     }
 

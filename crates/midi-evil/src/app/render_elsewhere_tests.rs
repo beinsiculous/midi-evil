@@ -43,6 +43,10 @@ pub(super) struct Worker {
 pub(super) struct Seam {
     workers: Vec<Rc<RefCell<Worker>>>,
     let_go: Vec<HeldSound>,
+    /// What each held sound the application takes the samples of comes to, by its number, and the
+    /// numbers taken.
+    samples: std::collections::BTreeMap<u64, evil_synth::StereoSound>,
+    taken: Vec<u64>,
 }
 
 /// A seam the test plays the page's part for: each request a worker, which says what the test
@@ -77,6 +81,18 @@ impl ScriptedWorkers {
             .extend([ready(), WorkerEvent::Started, WorkerEvent::Answer]);
     }
 
+    /// The last worker answers with a sound the page holds under `number`.
+    pub(super) fn answer_with(&self, number: u64, sound: evil_synth::StereoSound) {
+        let frames = sound.left.len() as u64;
+        self.0.borrow_mut().samples.insert(number, sound);
+        self.answer(Ok(held(number, frames)));
+    }
+
+    /// The numbers of the held sounds the application took the samples of.
+    pub(super) fn taken(&self) -> Vec<u64> {
+        self.0.borrow().taken.clone()
+    }
+
     fn let_go(&self) -> Vec<HeldSound> {
         self.0.borrow().let_go.clone()
     }
@@ -102,6 +118,12 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedWorkers {
 
     fn let_go(&mut self, sound: HeldSound) {
         self.0.borrow_mut().let_go.push(sound);
+    }
+
+    fn take(&mut self, sound: HeldSound) -> Option<evil_synth::StereoSound> {
+        let mut seam = self.0.borrow_mut();
+        seam.taken.push(sound.number);
+        seam.samples.remove(&sound.number)
     }
 
     fn begin_file(
@@ -611,17 +633,26 @@ fn a_render_queued_behind_a_cancel_counts_its_ten_seconds_from_its_own_start() {
 }
 
 #[test]
-fn a_held_sound_is_let_go_when_resample_refuses_it_and_when_its_play_fails() {
+fn a_held_sound_too_long_for_a_sample_or_whose_play_fails_is_let_go() {
     let (mut harness, workers, output) = elsewhere(three_notes());
     harness.app.start_render(PendingRender::Resample {
-        track_index: 0,
+        into: Box::new(ResampleFor::draft(&mut PatchLab::new_preset(0))),
         start_tick: 0,
         end_tick: Some(480),
     });
-    workers.answer(Ok(held(11, 480)));
+    let too_long = 30 * 48_000 + 1;
+    workers.answer(Ok(held(11, too_long)));
     frame(&mut harness);
-    assert_eq!(harness.app.status, speech::RESAMPLING_NOT_IN_THE_BROWSER);
-    assert_eq!(workers.let_go(), [held(11, 480).sound.held().unwrap()]);
+    assert!(
+        harness.app.status.contains("A sample holds 30."),
+        "{}",
+        harness.app.status
+    );
+    assert_eq!(workers.let_go(), [held(11, too_long).sound.held().unwrap()]);
+    assert!(
+        workers.0.borrow().taken.is_empty(),
+        "copied before it was judged"
+    );
 
     output.0.borrow_mut().refusal = Some("the page has no audio yet".to_owned());
     space(&mut harness);
@@ -633,7 +664,7 @@ fn a_held_sound_is_let_go_when_resample_refuses_it_and_when_its_play_fails() {
     assert_eq!(
         workers.let_go(),
         [
-            held(11, 480).sound.held().unwrap(),
+            held(11, too_long).sound.held().unwrap(),
             held(12, 480).sound.held().unwrap()
         ]
     );
@@ -1506,35 +1537,6 @@ fn record_on_a_project_now_too_much_cancels_the_render_in_flight() {
             .song_capture()
             .contains("playing false, recording true. Phase recording.")
     );
-}
-
-#[test]
-fn resampling_a_section_is_refused_in_the_browser_before_anything_is_gathered_or_rendered() {
-    let (mut harness, workers, output) = elsewhere(three_notes());
-    space(&mut harness);
-    output.set(PreviewStart::Started);
-    workers.answer(Ok(held(1, 480)));
-    frame(&mut harness);
-    assert_eq!(phase(&harness), PlayingState::Playing);
-    harness.app.resample_section(0);
-    let mut said = frame(&mut harness);
-    said.extend(frame(&mut harness));
-    assert_eq!(said, [speech::RESAMPLING_NOT_IN_THE_BROWSER]);
-    assert_eq!(workers.count(), 1, "the refusal began a render");
-    assert!(harness.app.render_job.is_none());
-    assert_eq!(
-        phase(&harness),
-        PlayingState::Playing,
-        "the preview stopped"
-    );
-
-    let mut desktop = Harness::new(three_notes());
-    desktop.app.resample_section(0);
-    assert!(
-        desktop.app.render_job.is_some(),
-        "the desktop resamples as before"
-    );
-    desktop.app.stop_preview();
 }
 
 /// A hundred thousand parts of a two-thousand-note pattern on one track, each a sixteenth that

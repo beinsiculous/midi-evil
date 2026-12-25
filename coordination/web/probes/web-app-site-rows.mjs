@@ -649,13 +649,13 @@ export const SITE_ROWS = {
       await fromTheHeading(probe);
       await probe.press("Tab", "Tab to the notes' button");
       await probe.press("Tab", "Tab into the editor");
-      for (let count = 0; count < 12; count += 1) {
-        const state = await probe.press("Tab");
-        const text = plain(state.current);
-        if (/^SYNTH\b/.test(text)) probe.fail(`?shows=desktop drew ${text.split(",")[0]} in the site's bundle`);
-      }
       const named = await probe.pressUntil("Tab", "Project name");
       probe.check(plain(named.current).endsWith("text field, Untitled"), `?fixture=twins opened a project in the site's bundle: ${named.current}`);
+      // Past the side panel, whose edge only the desktop draws.
+      for (let count = 0; count < 60; count += 1) {
+        const text = plain((await probe.press("Tab")).current);
+        if (text.startsWith("Side panel width")) probe.fail(`?shows=desktop drew ${text} in the site's bundle`);
+      }
       const { base } = await probe.page.evaluate(readTheSite);
       const carried = await probe.page.evaluate(
         async ([address, markers]) => {

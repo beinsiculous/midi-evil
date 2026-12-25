@@ -2,15 +2,16 @@
 # The web gate for the application's own bundles: serves the visitor's bundle scripts/build_wasm.sh
 # left in target/web/dist/ and the gate's, which scripts/build_wasm.sh --gate left in
 # target/web/dist-gate/, and has web-app-probe.mjs run every row, each in a fresh page, in
-# headless Chromium, then headless Firefox. The rows run in seventeen groups, each with a deadline of
+# headless Chromium, then headless Firefox. The rows run in eighteen groups, each with a deadline of
 # its own in each browser (WEB_APP_GROUP_TIMEOUT_SECONDS, default 300; the matrix group, whose
 # R-12 walks every stop of the sound library's synth sounds there and back,
 # WEB_APP_MATRIX_TIMEOUT_SECONDS, default 420; the lanes group, two of whose rows hold keys on a
 # lane of twenty thousand points, WEB_APP_LANES_TIMEOUT_SECONDS, default 600; the mixer group, one
 # of whose rows walks every stop of the view, WEB_APP_MIXER_TIMEOUT_SECONDS, default 600; the keyboard
 # group, which listens to every row, WEB_APP_KEYBOARD_TIMEOUT_SECONDS, default 1200, and the pads
-# group, which does too and walks three pages, WEB_APP_PADS_TIMEOUT_SECONDS, default 1800; the absence
-# group, one of whose rows walks every stop of four views, WEB_APP_ABSENCE_TIMEOUT_SECONDS, default 900; the playing group,
+# group, which does too and walks three pages, WEB_APP_PADS_TIMEOUT_SECONDS, default 1800; the synth
+# group, which does too and walks five, WEB_APP_SYNTH_TIMEOUT_SECONDS, default 1800; the absence
+# group, one of whose rows walks every stop of five views, WEB_APP_ABSENCE_TIMEOUT_SECONDS, default 1200; the playing group,
 # which listens to whole songs,
 # WEB_APP_PLAYING_TIMEOUT_SECONDS, default 900; the midi group, which records takes,
 # WEB_APP_MIDI_TIMEOUT_SECONDS, default 1200; the worker group, which renders the longest songs the
@@ -50,6 +51,12 @@
 #                    sound loaded, a bank opened, too large, answered late or over an edit, saved
 #                    and linked, saved under a name other tracks use, and a kit not loaded. On the
 #                    gate's bundle; a browser with no audio server refuses it;
+#   synth            the Synth view, heard through the same worklet: an edit, which sends none of
+#                    the patch's samples, adding and removing, Compare, Reset and its undo, every
+#                    stop of five pages named; sounds loaded into an oscillator and a key zone, to
+#                    past what a draft may hold; a patch saved, given to its track and opened again;
+#                    a section resampled, refused for its length and answered late; and no
+#                    microphone. On the gate's bundle; a browser with no audio server refuses it;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
 #                    toolbar, the track panel and the windows, the same way, and the sound bar's
 #                    track list closed by Escape and by a choice;
@@ -120,7 +127,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and sixty-eight negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and seventy-nine negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -130,7 +137,7 @@
 #   body-scrolled       the page's body, and not its document, scrolls by twelve pixels under a key,
 #                       so the row that says the page never scrolls fails;
 #   shows-desktop       the gate's bundle drawing what the desktop draws, on which the absence
-#                       walk must find the Synth view's tab;
+#                       walk must find the side panel's edge, and the Samples page's the microphone;
 #   play-never-pressed  the page keeps Space from the application, so Play is never pressed and
 #                       the row that expects sound hears nothing;
 #   midi-sends-nothing  the MIDI stand-in's inputs send nothing, so the take row's take is
@@ -382,6 +389,21 @@
 #                       the pads are silenced with every change of the bank, so a pad retuned stops sounding;
 #   pad-buttons-named-alike
 #                       the current element calls New bank and Lab kit by one name;
+#   synth-buttons-named-alike
+#                       Osc B's level said as Osc A's, so two stops of the Synth view have one name;
+#   synth-sentences-unwritten
+#                       what is said of an addition is not written, so adding an LFO says nothing;
+#   compare-swallowed   the page keeps Enter from Compare, so nothing is compared;
+#   undo-reset-swallowed
+#                       the page keeps Enter from Undo reset, so a reset stays;
+#   drafts-samples-uncounted
+#                       a draft may hold any amount of samples, so the third long sound is taken;
+#   section-let-go-untaken
+#                       a rendered section's sound let go before it is taken, so there is none to put
+#                       in the patch;
+#   section-length-judged-once-rendered
+#                       a section's length judged only once it is rendered, so one too long is
+#                       rendered first;
 #   pads-sound-uncounted
 #                       a pad's sound is loaded whatever room the bank has for it;
 #   bank-limits-skipped
@@ -422,7 +444,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all three hundred and thirty-six controls (one hundred and sixty-eight in each browser) failed as they must.
+# and all three hundred and fifty-eight controls (one hundred and seventy-nine in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -635,6 +657,10 @@ control strikes-wait-for-the-bank '<script>(() => { const post = MessagePort.pro
 control crop-strikes-again '<script>window.addEventListener("keydown", (event) => { if (event.key !== "Enter" || !document.getElementById("midi-evil-current").textContent.startsWith("Crop to trim")) return; const canvas = document.getElementById("midi-evil-canvas"); for (const [delay, kind] of [[100, "keyup"], [200, "keydown"]]) setTimeout(() => canvas.dispatchEvent(new KeyboardEvent(kind, { key: "z", code: "KeyZ", bubbles: true, cancelable: true })), delay); }, true);</script>' gate
 control silence-with-each-change '<script>(() => { const post = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.bytes?.[0] === 6) post.call(this, { bytes: new Uint8Array([8]), samples: [] }); return post.call(this, message, ...rest); }; })();</script>' gate
 control pad-buttons-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/^Lab kit,/, "New bank,")); } }); })();</script>' gate
+control synth-buttons-named-alike '<script>(() => { const current = document.getElementById("midi-evil-current"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(current, "textContent", { get() { return descriptor.get.call(current); }, set(text) { descriptor.set.call(current, String(text).replace(/^Osc B level,/, "Osc A level,")); } }); })();</script>' gate
+control synth-sentences-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/Added LFO/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
+control compare-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Enter" && current.startsWith("Compare")) event.stopImmediatePropagation(); }, true);</script>' gate
+control undo-reset-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Enter" && current.startsWith("Undo reset")) event.stopImmediatePropagation(); }, true);</script>' gate
 # The gate's bundle with the line that says a trap happened taken out of its worker script.
 cp -r -- "$runtime/gate" "$runtime/worker-swallows-its-trap"
 python3 - "$runtime/worker-swallows-its-trap/worker.js" <<'PYTHON'
@@ -753,7 +779,8 @@ lanes_timeout=${WEB_APP_LANES_TIMEOUT_SECONDS:-600}
 mixer_timeout=${WEB_APP_MIXER_TIMEOUT_SECONDS:-600}
 keyboard_timeout=${WEB_APP_KEYBOARD_TIMEOUT_SECONDS:-1200}
 pads_timeout=${WEB_APP_PADS_TIMEOUT_SECONDS:-1800}
-absence_timeout=${WEB_APP_ABSENCE_TIMEOUT_SECONDS:-900}
+synth_timeout=${WEB_APP_SYNTH_TIMEOUT_SECONDS:-1800}
+absence_timeout=${WEB_APP_ABSENCE_TIMEOUT_SECONDS:-1200}
 playing_timeout=${WEB_APP_PLAYING_TIMEOUT_SECONDS:-900}
 midi_timeout=${WEB_APP_MIDI_TIMEOUT_SECONDS:-1200}
 worker_timeout=${WEB_APP_WORKER_TIMEOUT_SECONDS:-2400}
@@ -770,6 +797,7 @@ seconds_for() {
         mixer) echo "$mixer_timeout" ;;
         keyboard) echo "$keyboard_timeout" ;;
         pads) echo "$pads_timeout" ;;
+        synth) echo "$synth_timeout" ;;
         absence) echo "$absence_timeout" ;;
         playing) echo "$playing_timeout" ;;
         midi) echo "$midi_timeout" ;;
@@ -809,7 +837,7 @@ stop_for_tooling() {
     exit 2
 }
 
-every_group="keys-and-bridge matrix lanes mixer keyboard pads surfaces absence page playing midi worker files recover zip sounds site"
+every_group="keys-and-bridge matrix lanes mixer keyboard pads synth surfaces absence page playing midi worker files recover zip sounds site"
 groups=${WEB_APP_ONLY_GROUPS:-$every_group}
 browsers=${WEB_APP_ONLY_BROWSERS:-chromium firefox}
 for group in $groups; do
@@ -1151,6 +1179,9 @@ declare -A gate_query=(
     [bank-replaced-without-asking]=files-control=bank-replaced-without-asking
     [another-tracks-bank-shown]=files-control=another-tracks-bank-shown
     [kit-replaced-for-others-unasked]=files-control=kit-replaced-for-others-unasked
+    [drafts-samples-uncounted]=files-control=drafts-samples-uncounted
+    [section-let-go-untaken]=files-control=section-let-go-untaken
+    [section-length-judged-once-rendered]=files-control=section-length-judged-once-rendered
 )
 
 # The controls that are a copy of the gate's page with one line put into it.
@@ -1203,6 +1234,10 @@ declare -A gate_page_control=(
     [crop-strikes-again]=yes
     [silence-with-each-change]=yes
     [pad-buttons-named-alike]=yes
+    [synth-buttons-named-alike]=yes
+    [synth-sentences-unwritten]=yes
+    [compare-swallowed]=yes
+    [undo-reset-swallowed]=yes
 )
 
 # The controls that are the site's page with a change web-app-site-rows.mjs makes before its
@@ -1216,7 +1251,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=168
+controls_in_each_browser=179
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1247,7 +1282,7 @@ for browser in $browsers; do
     must_fail page "$browser" body-scrolled page-order \
         "FAILED: the document or the body scrolled to 0,0,0,0,0,12"
     must_fail absence "$browser" shows-desktop absence-walk \
-        "FAILED: the walk reached SYNTH, which the browser leaves out"
+        "FAILED: the walk reached Side panel width, which the browser leaves out"
     must_fail lanes "$browser" lane-passed-by-tab lane-reach-by-tab \
         "FAILED: Tab never reached a control beginning \"Automation lane, Pitch bend, 3 points\""
     must_fail lanes "$browser" buttons-heard-as-nothing lane-buttons-without-chords \
@@ -1336,7 +1371,7 @@ for browser in $browsers; do
     must_fail keyboard "$browser" too-large-unwritten keyboard-loaded-too-long-for-its-notes \
         "FAILED: a loaded patch with no room for its notes: nothing holding \"This sound"
     must_fail keyboard "$browser" frames-held-by-a-read keyboard-loaded-at-the-limit \
-        "FAILED: a frame took"
+        "FAILED: at-the-limit.json: a frame took"
     must_fail keyboard "$browser" frames-held-by-a-read keyboard-loaded-with-many-samples \
         "FAILED: a frame took"
     must_fail keyboard "$browser" sample-limit-unheld keyboard-samples-too-large \
@@ -1387,6 +1422,28 @@ for browser in $browsers; do
         "FAILED: the pad had a gap of"
     must_fail pads "$browser" pad-buttons-named-alike pads-walk \
         "FAILED: two stops of the Pads are named \"New bank\""
+    must_fail synth "$browser" synth-buttons-named-alike synth-walk \
+        "FAILED: two stops of the Synth view are named \"Osc A level\""
+    must_fail synth "$browser" second-sound-unsent synth-edit-is-heard \
+        "FAILED: the live sound is"
+    must_fail synth "$browser" synth-sentences-unwritten synth-add-and-remove \
+        "FAILED: Add LFO, button: nothing holding"
+    must_fail synth "$browser" compare-swallowed synth-compare \
+        "FAILED: Compare, toggle button: nothing holding"
+    must_fail synth "$browser" undo-reset-swallowed synth-reset-undo \
+        "FAILED: Undo reset, button: nothing holding"
+    must_fail synth "$browser" drafts-samples-uncounted synth-samples \
+        "FAILED: Load a sample into zone 3, button, given a file: nothing holding"
+    must_fail synth "$browser" saves-write-nothing synth-open-and-save \
+        "FAILED: the file has 0 zones"
+    must_fail synth "$browser" section-let-go-untaken synth-resample \
+        "FAILED: the section resampled: nothing holding"
+    must_fail synth "$browser" section-length-judged-once-rendered synth-resample-too-long \
+        "FAILED: it began:"
+    must_fail synth "$browser" put-without-looking-again synth-resample-edited-meanwhile \
+        "FAILED: the section rendered over a loaded sound: nothing holding"
+    must_fail synth "$browser" shows-desktop synth-no-microphone \
+        "FAILED: the walk reached Record microphone into Osc A, which the browser leaves out"
     must_fail playing "$browser" play-never-pressed play-by-space \
         "FAILED: Space, to play: the tap heard nothing"
     must_fail midi "$browser" midi-sends-nothing a-take \

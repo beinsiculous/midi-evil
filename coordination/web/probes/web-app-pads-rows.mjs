@@ -161,18 +161,20 @@ async function savedBank(probe, name) {
   }
 }
 
-// A tone of `seconds`, in 16 bits at 48,000, as the file of `kind`: a WAV's little ends first, an
-// AIFF's big ones.
-function tone(kind, seconds, { channels = 1, hertz = 440 } = {}) {
-  const frames = Math.round(seconds * 48000);
+// A tone of `seconds`, in 16 bits, as the file of `kind`: a WAV's little ends first, an AIFF's big
+// ones. An AIFF is at 48,000.
+// `unlike`: the right channel is half as loud, so that neither can be held for the other.
+export function tone(kind, seconds, { channels = 1, hertz = 440, rate = 48000, unlike = false } = {}) {
+  const frames = Math.round(seconds * rate);
   const samples = Buffer.alloc(frames * channels * 2);
   const wav = kind === "wav";
   for (let frame = 0; frame < frames; frame += 1) {
-    const value = Math.round(16000 * Math.sin((2 * Math.PI * hertz * frame) / 48000));
+    const value = Math.round(16000 * Math.sin((2 * Math.PI * hertz * frame) / rate));
     for (let channel = 0; channel < channels; channel += 1) {
       const at = (frame * channels + channel) * 2;
-      if (wav) samples.writeInt16LE(value, at);
-      else samples.writeInt16BE(value, at);
+      const level = unlike && channel === 1 ? Math.trunc(value / 2) : value;
+      if (wav) samples.writeInt16LE(level, at);
+      else samples.writeInt16BE(level, at);
     }
   }
   const words = (...parts) => Buffer.concat(parts.map((part) => (typeof part === "string" ? Buffer.from(part, "latin1") : part)));
@@ -183,7 +185,7 @@ function tone(kind, seconds, { channels = 1, hertz = 440 } = {}) {
     return room;
   };
   if (wav) {
-    const form = words(number(1, 2), number(channels, 2), number(48000, 4), number(96000 * channels, 4), number(2 * channels, 2), number(16, 2));
+    const form = words(number(1, 2), number(channels, 2), number(rate, 4), number(2 * rate * channels, 4), number(2 * channels, 2), number(16, 2));
     return words("RIFF", number(36 + samples.length, 4), "WAVEfmt ", number(16, 4), form, "data", number(samples.length, 4), samples);
   }
   // 48,000 as the 80-bit number an AIFF's rate is.

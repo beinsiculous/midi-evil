@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{SampleDirection, SampleOscillator, SampleZone, wavetable};
+use crate::{PartIdentity, SampleDirection, SampleOscillator, SampleZone, wavetable};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -202,6 +202,8 @@ pub struct Oscillator {
     /// Optional multi-sample keyboard mapping. Legacy `sample` audio is one full-keyboard zone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sample_zones: Vec<SampleZone>,
+    #[serde(skip)]
+    pub identity: PartIdentity,
 }
 
 impl Default for Oscillator {
@@ -215,6 +217,7 @@ impl Default for Oscillator {
             pulse_width: 0.5,
             sample: None,
             sample_zones: Vec::new(),
+            identity: PartIdentity::default(),
         }
     }
 }

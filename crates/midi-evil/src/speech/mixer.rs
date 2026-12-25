@@ -102,20 +102,20 @@ pub enum EffectPlace {
     Send { bus: usize, effect: EffectType },
     /// The Pads view's sample effect for the selected pad, counted from 0.
     Pad { pad: usize },
-    /// The Synth view's own waveshaper and delay, which it names under their own headings.
-    Patch,
+    /// The Synth view's own waveshaper or delay, of which it has one each.
+    Patch { effect: EffectType },
 }
 
 impl EffectPlace {
-    /// "Insert 2, Delay", "Send A, Reverb", "Pad 3 effect"; nothing for the Synth view's own.
-    fn words(self) -> Option<String> {
+    /// "Insert 2, Delay", "Send A, Reverb", "Pad 3 effect", "Delay" for the Synth view's own.
+    fn words(self) -> String {
         match self {
-            Self::Insert { slot, effect } => Some(insert_place(slot, effect)),
+            Self::Insert { slot, effect } => insert_place(slot, effect),
             Self::Send { bus, effect } => {
-                Some(format!("Send {}, {}", send_letter(bus), effect.label()))
+                format!("Send {}, {}", send_letter(bus), effect.label())
             }
-            Self::Pad { pad } => Some(format!("Pad {} effect", pad + 1)),
-            Self::Patch => None,
+            Self::Pad { pad } => format!("Pad {} effect", pad + 1),
+            Self::Patch { effect } => effect.label().to_owned(),
         }
     }
 
@@ -125,7 +125,7 @@ impl EffectPlace {
             Self::Insert { slot, .. } => Some(format!("Insert {}", slot + 1)),
             Self::Send { bus, .. } => Some(format!("Send {}", send_letter(bus))),
             Self::Pad { pad } => Some(format!("Pad {}", pad + 1)),
-            Self::Patch => None,
+            Self::Patch { .. } => None,
         }
     }
 }
@@ -191,16 +191,19 @@ fn effect_control_words(control: EffectControl) -> &'static str {
 }
 
 /// "Insert 2, Delay, wet mix", "Send A, Reverb, room size", "Pad 3 effect, wet mix"; in the Synth
-/// view, under the effect's own heading, "Wet mix". An insert's or a send's delay mode list is
-/// its "mode", since its place already says Delay.
+/// view "Delay wet mix". An insert's or a send's delay mode list is its "mode", since its place
+/// already says Delay, and so are the time and the cycle of the Synth view's.
 pub fn effect_control_name(place: EffectPlace, control: EffectControl) -> String {
     let words = match (place, control) {
         (EffectPlace::Insert { .. } | EffectPlace::Send { .. }, EffectControl::DelayMode) => "mode",
         _ => effect_control_words(control),
     };
-    match place.words() {
-        Some(place) => format!("{place}, {words}"),
-        None => capitalised(words),
+    let place_words = place.words();
+    match place {
+        EffectPlace::Patch { .. } => {
+            format!("{place_words} {}", words.trim_start_matches("delay "))
+        }
+        _ => format!("{place_words}, {words}"),
     }
 }
 
@@ -223,13 +226,6 @@ pub fn delay_mode_name(mode: DelayMode) -> &'static str {
 
 /// The caption shown beside a delay's mode list.
 pub const DELAY_MODE_CAPTION: &str = "Delay mode";
-
-fn capitalised(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
-}
 
 /// How a channel strip's controls name their channel: by the track's name, and by its channel's
 /// number too where the name alone could mean another control of the view.

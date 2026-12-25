@@ -49,62 +49,62 @@ impl StudioApp {
             });
         });
         ui.separator();
-        let rack = egui::ScrollArea::vertical()
-            .id_salt("track-rack")
-            .max_height((ui.available_height() * 0.4).max(90.0))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for index in 0..self.project.tracks.len() {
-                    let track = &self.project.tracks[index];
-                    let instrument = &self.project.instruments[track.instrument];
-                    let source = crate::instruments::Sound::from_source(
-                        &instrument.source,
-                        self.sound_base(),
-                    )
-                    .name;
-                    let selected = self.roll.selected_track == index;
-                    let response = ui.add_sized(
-                        [ui.available_width(), 43.0],
-                        egui::Button::new(
-                            RichText::new(format!(
-                                "{:02}   {}{}",
-                                index + 1,
-                                track.name,
-                                if track.muted { "  [M]" } else { "" }
-                            ))
-                            .color(if selected {
-                                theme::IVORY
-                            } else {
-                                theme::TEXT
-                            }),
-                        )
-                        .selected(selected)
-                        .stroke(egui::Stroke::new(
-                            1.0,
+        let rack =
+            egui::ScrollArea::vertical()
+                .id_salt("track-rack")
+                .max_height((ui.available_height() * 0.4).max(90.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    accessibility::following_the_focus(ui, |ui| {
+                        for index in 0..self.project.tracks.len() {
+                            let track = &self.project.tracks[index];
+                            let instrument = &self.project.instruments[track.instrument];
+                            let source = crate::instruments::Sound::from_source(
+                                &instrument.source,
+                                self.sound_base(),
+                            )
+                            .name;
+                            let selected = self.roll.selected_track == index;
+                            let response =
+                                ui.add_sized(
+                                    [ui.available_width(), 43.0],
+                                    egui::Button::new(
+                                        RichText::new(format!(
+                                            "{:02}   {}{}",
+                                            index + 1,
+                                            track.name,
+                                            if track.muted { "  [M]" } else { "" }
+                                        ))
+                                        .color(if selected { theme::IVORY } else { theme::TEXT }),
+                                    )
+                                    .selected(selected)
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        if selected {
+                                            theme::track_color(index)
+                                        } else {
+                                            theme::BORDER
+                                        },
+                                    )),
+                                );
                             if selected {
-                                theme::track_color(index)
-                            } else {
-                                theme::BORDER
-                            },
-                        )),
-                    );
-                    if selected {
-                        regions::prefer_stop(ui.ctx(), Region::SidePanel, response.id);
-                    }
-                    if response.clicked() {
-                        self.select_sound_track(index);
-                    }
-                    if response.double_clicked() {
-                        self.select_sound_track(index);
-                        self.select_view(View::Notes);
-                    }
-                    response.on_hover_text(format!(
-                        "{} · {} notes",
-                        source,
-                        self.project.tracks[index].notes.len()
-                    ));
-                }
-            });
+                                regions::prefer_stop(ui.ctx(), Region::SidePanel, response.id);
+                            }
+                            if response.clicked() {
+                                self.select_sound_track(index);
+                            }
+                            if response.double_clicked() {
+                                self.select_sound_track(index);
+                                self.select_view(View::Notes);
+                            }
+                            response.on_hover_text(format!(
+                                "{} · {} notes",
+                                source,
+                                self.project.tracks[index].notes.len()
+                            ));
+                        }
+                    });
+                });
         accessibility::name_scroll_bars(ui.ctx(), rack.id, "Track rack");
         if !self.project.tracks.is_empty() {
             let actions = ui.horizontal(|ui| {

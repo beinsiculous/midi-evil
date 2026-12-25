@@ -32,8 +32,12 @@ impl PatchInHand {
         *self = Self::default();
     }
 
-    pub(super) fn is_from_a_loaded_file(&self) -> bool {
-        self.file.is_some()
+    /// The patch in hand is of this file, read already.
+    pub(super) fn hold(&mut self, file: Option<u64>) {
+        *self = Self {
+            file,
+            ..Self::default()
+        };
     }
 }
 
@@ -92,6 +96,7 @@ impl StudioApp {
     /// cannot play.
     pub(super) fn leave_the_keyboard(&mut self) {
         self.stop_keyboard();
+        self.keyboard.is_left();
         self.no_synth_said_for = None;
     }
 
@@ -118,8 +123,15 @@ impl StudioApp {
         self.no_synth_said_for = None;
         let file = self.loaded_patch_file(&source);
         let binding = (index, source);
-        // A file loaded, forgotten or replaced since is another sound under the same name.
-        let same_file = self.keyboard_patch.file == file.as_ref().map(|file| file.number);
+        // A file loaded, forgotten or replaced since is another sound under the same name. A draft
+        // with something to lose stays in hand all the same: only the commands that ask first take
+        // it away.
+        let stays = self.platform().keeps_files_elsewhere()
+            && self
+                .patch_lab
+                .as_ref()
+                .is_some_and(|lab| lab.track_index == index && lab.is_worth_keeping());
+        let same_file = stays || self.keyboard_patch.file == file.as_ref().map(|file| file.number);
         if self.keyboard_binding.as_ref() != Some(&binding) || !same_file {
             let source_changed = self
                 .keyboard_binding
@@ -129,13 +141,11 @@ impl StudioApp {
             self.end_the_instrument();
             self.keyboard_sound.another_sound();
             let retrying = self.keyboard_error.take().is_some();
-            if source_changed
-                || retrying
-                || self
-                    .patch_lab
-                    .as_ref()
-                    .is_none_or(|lab| lab.track_index != index)
-            {
+            let not_in_hand = self
+                .patch_lab
+                .as_ref()
+                .is_none_or(|lab| lab.track_index != index);
+            if !stays && (source_changed || retrying || not_in_hand) {
                 let view = self.view();
                 self.keyboard_patch.let_go();
                 if let Some(file) = file {
@@ -155,7 +165,8 @@ impl StudioApp {
         self.take_up_the_loaded_patch();
         if self.keyboard_patch.reading.is_some() {
             self.show_the_sound(ui);
-            self.compact_keyboard(ui);
+            let unplayed = self.compact_keyboard(ui);
+            self.hear_the_compact_keyboard(ui, unplayed);
             let made = self.keyboard.take_made();
             let struck = self.keyboard.struck_by(&made);
             self.record_made(&made, false);
@@ -232,7 +243,9 @@ impl StudioApp {
                     .as_ref()
                     .map(|(_, source)| source.clone())
                     .unwrap_or_default();
-                self.patch_lab = Some(PatchLab::new(patch, file_name, self.roll.selected_track));
+                let mut lab = PatchLab::new(patch, file_name, self.roll.selected_track);
+                lab.loaded_from = self.keyboard_patch.file;
+                self.patch_lab = Some(lab);
             }
             Err(sentence) => {
                 self.keyboard_error = Some(sentence.clone());
@@ -314,6 +327,7 @@ impl StudioApp {
             .instrument_for_track(index)
             .unwrap()
             .pitch_bend_range_semitones;
+        let behind_a_question = self.question_holds_the_application();
         let said = keyboard::show(
             ui,
             &mut lab.patch,
@@ -323,6 +337,7 @@ impl StudioApp {
             Surroundings {
                 announcer: &mut self.announcer,
                 behind_a_popup: self.frame_began_behind_a_popup,
+                behind_a_question,
             },
         );
         if let Some(said) = said {
@@ -332,18 +347,27 @@ impl StudioApp {
         self.patch_lab = Some(lab);
     }
 
-    /// The keyboard under the Synth view, whose notes are played once the patch above it has been
-    /// edited.
-    pub(super) fn compact_keyboard(&mut self, ui: &mut egui::Ui) {
-        let said = keyboard::show_compact(
+    /// The keyboard under the Synth view, drawn before the patch above it, for
+    /// [`Self::hear_the_compact_keyboard`] once that is drawn too.
+    pub(super) fn compact_keyboard(&mut self, ui: &mut egui::Ui) -> keyboard::Unplayed {
+        let behind_a_question = self.question_holds_the_application();
+        keyboard::show_compact(
             ui,
             &mut self.keyboard,
             Surroundings {
                 announcer: &mut self.announcer,
                 behind_a_popup: self.frame_began_behind_a_popup,
+                behind_a_question,
             },
-        );
-        if let Some(said) = said {
+        )
+    }
+
+    pub(super) fn hear_the_compact_keyboard(
+        &mut self,
+        ui: &egui::Ui,
+        unplayed: keyboard::Unplayed,
+    ) {
+        if let Some(said) = unplayed.play(ui, &mut self.keyboard) {
             self.report(said);
         }
     }

@@ -10,7 +10,8 @@ use web_time::Instant;
 
 use super::{FilesKeptElsewhere, last_component};
 use crate::files_elsewhere::{
-    HeldFile, LIVE_PATCH_LIMIT_BYTES, LIVE_SAMPLE_LIMIT_BYTES, ReadAnswer, ReadHandle,
+    HeldFile, LIVE_NUMBERS_LIMIT_BYTES, LIVE_PATCH_LIMIT_BYTES, LIVE_SAMPLE_LIMIT_BYTES,
+    ReadAnswer, ReadHandle,
 };
 use crate::speech;
 
@@ -75,10 +76,72 @@ impl PatchReading {
 }
 
 fn parsed(bytes: &[u8]) -> Result<Patch, String> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|error| speech::keyboard::patch_not_loaded(&error.to_string()))?;
-    Patch::from_json_within(text, LIVE_SAMPLE_LIMIT_BYTES).map_err(|error| match error {
-        evil_synth::Error::SamplesTooLarge => speech::keyboard::SAMPLES_TOO_LARGE.to_owned(),
-        error => speech::keyboard::patch_not_loaded(&error.to_string()),
+    patch_in(bytes).map_err(|unread| match unread {
+        Unread::TooManyNumbers | Unread::TooManySamples => {
+            speech::keyboard::SAMPLES_TOO_LARGE.to_owned()
+        }
+        Unread::Because(cause) => speech::keyboard::patch_not_loaded(&cause),
     })
+}
+
+/// Why a patch's file is not read here.
+pub(super) enum Unread {
+    /// Its samples are written as numbers, and are more than a frame has time to parse.
+    TooManyNumbers,
+    /// It holds more sampled audio than may be played live.
+    TooManySamples,
+    Because(String),
+}
+
+/// The patch a file's bytes hold.
+pub(super) fn patch_in(bytes: &[u8]) -> Result<Patch, Unread> {
+    let text = std::str::from_utf8(bytes).map_err(|error| Unread::Because(error.to_string()))?;
+    if text.len() as u64 > LIVE_NUMBERS_LIMIT_BYTES
+        && bytes_outside_strings(text) as u64 > LIVE_NUMBERS_LIMIT_BYTES
+    {
+        return Err(Unread::TooManyNumbers);
+    }
+    Patch::from_json_within(text, LIVE_SAMPLE_LIMIT_BYTES).map_err(|error| match error {
+        evil_synth::Error::SamplesTooLarge => Unread::TooManySamples,
+        error => Unread::Because(error.to_string()),
+    })
+}
+
+/// How much of a JSON text is numbers, names' quotes and what is between them: all that takes long
+/// to parse. Written audio is strings.
+fn bytes_outside_strings(text: &str) -> usize {
+    let mut rest = text;
+    let mut outside = 0;
+    while let Some(opens) = rest.find('"') {
+        outside += opens + 1;
+        rest = &rest[opens + 1..];
+        loop {
+            let Some(quote) = rest.find('"') else {
+                return outside;
+            };
+            let escapes = rest.as_bytes()[..quote]
+                .iter()
+                .rev()
+                .take_while(|byte| **byte == b'\\')
+                .count();
+            rest = &rest[quote + 1..];
+            if escapes.is_multiple_of(2) {
+                break;
+            }
+        }
+    }
+    outside + rest.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bytes_outside_strings;
+
+    #[test]
+    fn a_texts_strings_are_not_counted_whatever_is_escaped_in_them() {
+        assert_eq!(bytes_outside_strings("[1,2]"), 5);
+        assert_eq!(bytes_outside_strings(r#"["abc",2]"#), 5);
+        assert_eq!(bytes_outside_strings(r#"["a\"b\\",2]"#), 5);
+        assert_eq!(bytes_outside_strings(r#"["open"#), 2);
+    }
 }

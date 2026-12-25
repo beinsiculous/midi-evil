@@ -444,9 +444,11 @@ impl StudioApp {
 mod tests {
     use super::*;
     use crate::app::PreviewedRange;
+    use crate::app::ResampleFor;
     use crate::app::harness::control::Control;
     use crate::app::question::Asking;
     use crate::app::test_harness::*;
+    use crate::patch_lab::PatchLab;
     use eframe::egui;
 
     fn ask(harness: &mut Harness, request: &str) -> Value {
@@ -763,7 +765,7 @@ mod tests {
     fn a_resample_is_neither_called_playback_nor_cancelled() {
         let mut harness = two_tracks();
         harness.app.start_render(PendingRender::Resample {
-            track_index: 0,
+            into: Box::new(ResampleFor::draft(&mut PatchLab::new_preset(0))),
             start_tick: 0,
             end_tick: None,
         });

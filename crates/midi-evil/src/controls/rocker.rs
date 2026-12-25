@@ -16,7 +16,17 @@ pub fn switch(
         .layout_no_wrap(caption.into(), FontId::proportional(11.0), theme::TEXT);
     let (_, rect) = ui.allocate_space(vec2((text.size().x + 67.0).max(90.0), 30.0));
     let mut response = ui.interact(rect, super::parameter_id(ui, id), Sense::click());
-    if response.clicked() && ui.is_enabled() {
+    let unavailable = super::why_unavailable(ui.ctx());
+    let opacity = ui.opacity();
+    if unavailable.is_some() {
+        ui.multiply_opacity(ui.visuals().disabled_alpha());
+    }
+    if response.clicked()
+        && let Some(reason) = unavailable
+    {
+        response.request_focus();
+        super::refuse(ui.ctx(), reason);
+    } else if response.clicked() && ui.is_enabled() {
         response.request_focus();
         *value = !*value;
         response.mark_changed();
@@ -74,6 +84,12 @@ pub fn switch(
                 egui::StrokeKind::Inside,
             );
         }
+    }
+    ui.set_opacity(opacity);
+    if let Some(reason) = unavailable {
+        let response = response.on_hover_text(crate::speech::unavailable_reason(reason));
+        super::describe(ui.ctx(), response.id, reason);
+        return response;
     }
     response.on_hover_text(name)
 }

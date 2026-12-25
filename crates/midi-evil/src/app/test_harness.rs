@@ -295,6 +295,13 @@ impl crate::render_elsewhere::RenderElsewhere for WorkerInThisProcess {
 
     fn let_go(&mut self, _sound: crate::preview_output::HeldSound) {}
 
+    fn take(
+        &mut self,
+        _sound: crate::preview_output::HeldSound,
+    ) -> Option<evil_synth::StereoSound> {
+        None
+    }
+
     /// The file made by the worker's own work, through the wire both ways, on a thread; its bytes
     /// kept by this thread under the held file's number, as the page holds the file.
     fn begin_file(
@@ -879,6 +886,13 @@ impl crate::render_elsewhere::RenderElsewhere for ScriptedMaker {
     }
 
     fn let_go(&mut self, _sound: crate::preview_output::HeldSound) {}
+
+    fn take(
+        &mut self,
+        _sound: crate::preview_output::HeldSound,
+    ) -> Option<evil_synth::StereoSound> {
+        None
+    }
 
     fn begin_file(
         &mut self,

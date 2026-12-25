@@ -21,7 +21,7 @@
 //
 // The rows are in web-app-rows.mjs, the matrix's in web-app-matrix-rows.mjs, the automation
 // lanes' in web-app-lane-rows.mjs, the Mixer's in web-app-mixer-rows.mjs, the Keyboard's in
-// web-app-keyboard-rows.mjs, the Pads' in web-app-pads-rows.mjs, the sound's in web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
+// web-app-keyboard-rows.mjs, the Pads' in web-app-pads-rows.mjs, the Synth's in web-app-synth-rows.mjs, the sound's in web-app-playing-rows.mjs, the MIDI input's in web-app-midi-rows.mjs and Recover rhythm from
 // WAV's in web-app-recover-rows.mjs, every one with the
 // audio tap of web-app-audio-tap.mjs installed before the page's own scripts, so whatever a row
 // plays is heard by the gate and by nobody else; a row of the midi group has the stand-in of
@@ -58,6 +58,7 @@ import { createRequire } from "node:module";
 import { installAudioTap } from "./web-app-audio-tap.mjs";
 import { KEYBOARD_ROWS } from "./web-app-keyboard-rows.mjs";
 import { PADS_ROWS } from "./web-app-pads-rows.mjs";
+import { SYNTH_ROWS } from "./web-app-synth-rows.mjs";
 import { LANE_ROWS } from "./web-app-lane-rows.mjs";
 import { MATRIX_ROWS } from "./web-app-matrix-rows.mjs";
 import { MIXER_ROWS } from "./web-app-mixer-rows.mjs";
@@ -84,6 +85,7 @@ const ROWS = Object.fromEntries(
     ...Object.entries(MIXER_ROWS).map(([name, row]) => [name, { group: "mixer", bundle: "gate", ...row }]),
     ...Object.entries(KEYBOARD_ROWS).map(([name, row]) => [name, { group: "keyboard", bundle: "gate", ...row }]),
     ...Object.entries(PADS_ROWS).map(([name, row]) => [name, { group: "pads", bundle: "gate", ...row }]),
+    ...Object.entries(SYNTH_ROWS).map(([name, row]) => [name, { group: "synth", bundle: "gate", ...row }]),
     ...Object.entries(PLAYING_ROWS).map(([name, row]) => [name, { group: "playing", bundle: "gate", ...row }]),
     ...Object.entries(MIDI_ROWS).map(([name, row]) => [name, { group: "midi", bundle: "gate", ...row }]),
     ...Object.entries(WORKER_ROWS).map(([name, row]) => [name, { group: "worker", bundle: "gate", ...row }]),
@@ -452,7 +454,7 @@ class Probe {
   // comes round again into it, as the next Tab would in a browser with a window around the page
   // (headless Firefox has none, and leaves the focus where it went): by the sentinel on the side
   // it would enter from, whatever stands between it and the top or the end of the page.
-  async pressUntil(chord, text, most = 60) {
+  async pressUntil(chord, text, most = 90) {
     for (let count = 0; count < most; count += 1) {
       let state = await this.press(chord);
       if (plain(state.current).startsWith(text)) return state;
@@ -682,7 +684,7 @@ async function main() {
   // Before any row that plays or listens: the tap hears an oscillator and nothing without one,
   // and the browser has an audio server to play to — without one, Firefox's context never starts,
   // and the rows are refused, not failed.
-  if (names.some((name) => ["page", "mixer", "keyboard", "pads", "playing", "midi", "worker", "files", "recover", "zip", "sounds", "site"].includes(ROWS[name].group))) {
+  if (names.some((name) => ["page", "mixer", "keyboard", "pads", "synth", "playing", "midi", "worker", "files", "recover", "zip", "sounds", "site"].includes(ROWS[name].group))) {
     await preflightTheTap(engine, settings, (line) => console.log(line), ToolingFailure);
   }
   // A row through the machine's own MIDI Through port on a machine that has none is not run,

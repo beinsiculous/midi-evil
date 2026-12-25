@@ -244,6 +244,11 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
             Face::Wheel { height } => (56.0, height + 26.0, vec2(WHEEL_WIDTH, height)),
         };
         let enabled = ui.is_enabled();
+        let unavailable = super::why_unavailable(ui.ctx());
+        let opacity = ui.opacity();
+        if unavailable.is_some() {
+            ui.multiply_opacity(ui.visuals().disabled_alpha());
+        }
         // Steps start from the value as it reads, so a hundred of them end where counting by
         // hand would and not a rounding away from it.
         let as_read = shown(&*self.value, 1.0);
@@ -348,6 +353,9 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                         if distance != 0.0 {
                             if fine {
                                 drag.value += distance * self.step * 0.1;
+                            } else if steps_along_the_way {
+                                drag.value =
+                                    way.value_at(way.fraction(drag.value) + distance / 200.0);
                             } else if logarithmic {
                                 drag.value = (drag.value.max(minimum).ln()
                                     + distance / 200.0 * (maximum / minimum).ln())
@@ -370,6 +378,12 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                         candidate = candidate.round();
                     }
                     *self.value = Number::from_f64(candidate);
+                }
+                if let Some(reason) = unavailable
+                    && self.value.to_f64() != original
+                {
+                    *self.value = Number::from_f64(original);
+                    super::refuse_a_change(ui.ctx(), id, reason);
                 }
                 if self.value.to_f64() != original {
                     response.mark_changed();
@@ -408,7 +422,11 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                     });
                 }
                 if typed != before_typing {
-                    *self.value = Number::from_f64(typed / scale);
+                    if let Some(reason) = unavailable {
+                        super::refuse_a_change(ui.ctx(), readout.id, reason);
+                    } else {
+                        *self.value = Number::from_f64(typed / scale);
+                    }
                 }
                 self.describe(ui, id, &response, enabled, scale);
                 // Given here, or egui would describe both with the hover text: the name again,
@@ -424,6 +442,9 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                     ui.ctx().accesskit_node_builder(control, |node| {
                         node.set_description(description.as_str());
                     });
+                    if let Some(reason) = unavailable {
+                        super::describe(ui.ctx(), control, reason);
+                    }
                 }
                 let mut response = if readout.has_focus() || readout.lost_focus() {
                     readout.union(response)
@@ -438,6 +459,7 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 response
             },
         );
+        ui.set_opacity(opacity);
         inner.inner.on_hover_text(match face {
             Face::Dial { .. } => speech::dial_hint(self.name),
             Face::Fader | Face::Rail { .. } => speech::fader_hint(self.name),

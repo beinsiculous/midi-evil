@@ -80,7 +80,20 @@ impl Refusable {
     /// stop, looks as a disabled one does, is described as unavailable with its reason, and does
     /// nothing when activated but say the reason again.
     pub fn add(ui: &mut egui::Ui, refused: Option<Unavailable>, widget: impl egui::Widget) -> Self {
-        Self::add_with(ui, refused, |ui, enabled| ui.add_enabled(enabled, widget))
+        Self::add_with(ui, refused, false, |ui, enabled| {
+            ui.add_enabled(enabled, widget)
+        })
+    }
+
+    /// The same, kept a Tab stop on the desktop too.
+    pub fn add_reachable(
+        ui: &mut egui::Ui,
+        refused: Option<Unavailable>,
+        widget: impl egui::Widget,
+    ) -> Self {
+        Self::add_with(ui, refused, true, |ui, enabled| {
+            ui.add_enabled(enabled, widget)
+        })
     }
 
     /// The same, at exactly this size, as `Ui::add_sized` lays a widget out.
@@ -90,7 +103,7 @@ impl Refusable {
         refused: Option<Unavailable>,
         widget: impl egui::Widget,
     ) -> Self {
-        Self::add_with(ui, refused, |ui, enabled| {
+        Self::add_with(ui, refused, false, |ui, enabled| {
             if enabled {
                 ui.add_sized(size, widget)
             } else {
@@ -104,10 +117,11 @@ impl Refusable {
     fn add_with(
         ui: &mut egui::Ui,
         refused: Option<Unavailable>,
+        everywhere: bool,
         add: impl FnOnce(&mut egui::Ui, bool) -> egui::Response,
     ) -> Self {
         let reachable = refused.is_some()
-            && crate::platform::of(ui.ctx()).keeps_unavailable_controls_reachable();
+            && (everywhere || crate::platform::of(ui.ctx()).keeps_unavailable_controls_reachable());
         let response = match refused {
             Some(reason) if reachable => {
                 // Faded as `add_enabled` fades a disabled widget, without a scope of its own,

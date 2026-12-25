@@ -1295,17 +1295,15 @@ mod tests {
             .unwrap();
         project.instruments[0].pan = -0.75;
         let rendered = render_project_range(&project, Path::new("."), 0, Some(480)).unwrap();
+        let right = rendered.sound.right.clone();
         let sample =
-            evil_synth::SampleOscillator::from_stereo("Resampled bar", &rendered.sound).unwrap();
+            evil_synth::SampleOscillator::from_stereo("Resampled bar", rendered.sound).unwrap();
         assert_eq!(sample.name, "Resampled bar");
         assert_eq!(sample.sample_rate, project.sample_rate);
         assert_eq!(sample.samples.len(), 24_000);
-        assert_eq!(
-            sample.right_samples.as_deref(),
-            Some(rendered.sound.right.as_slice())
-        );
+        assert_eq!(sample.right_samples.as_deref(), Some(right.as_slice()));
         assert!(sample.is_stereo());
-        assert_ne!(*sample.samples, *rendered.sound.right);
+        assert_ne!(*sample.samples, *right);
         assert!(sample.samples.iter().any(|sample| sample.abs() > 0.001));
         sample.validate().unwrap();
     }

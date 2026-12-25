@@ -71,7 +71,7 @@ impl StudioApp {
                 let choices = self.sound_choices(current.kind);
                 let list = egui::ScrollArea::vertical().id_salt("sound-list")
                     .max_height(320.0).auto_shrink([false, false])
-                    .show(ui, |ui| {
+                    .show(ui, |ui| crate::accessibility::following_the_focus(ui, |ui| {
                         if choices.is_empty() {
                             ui.label("No matching sounds. Clear the search or load an instrument file.");
                         }
@@ -102,7 +102,7 @@ impl StudioApp {
                                 }
                             }
                         }
-                    });
+                    }));
                 crate::accessibility::name_scroll_bars(ui.ctx(), list.id, "Sound list");
                 ui.separator();
                 ui.label("Select a sound to assign it. Previous / Next follows this search and collection.");

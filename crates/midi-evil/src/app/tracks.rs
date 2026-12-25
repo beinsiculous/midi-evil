@@ -1,13 +1,13 @@
 //! The track list's commands — add a synth or a drum track, duplicate, move, delete, rename and
 //! mute — each refused at the command boundary during a take and each reporting what it did.
 
-use super::bank_loss::LosesTheBank;
+use super::draft_loss::LosesADraft;
 use super::*;
 use crate::speech;
 
 impl StudioApp {
     pub(super) fn remove_selected_track(&mut self) {
-        if !self.can_replace_sound(LosesTheBank::DeleteTrack) {
+        if !self.can_replace_sound(LosesADraft::DeleteTrack) {
             return;
         }
         let index = self.roll.selected_track;

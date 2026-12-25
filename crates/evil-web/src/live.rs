@@ -87,6 +87,10 @@ pub fn leave_the_leaving_unsaid_for_the_gate() {
 pub struct Published {
     pub standing: &'static str,
     pub nodes_made: u32,
+    /// How often the keyboard's sound crossed since the page was opened, and how many arrays of
+    /// samples did, which cross only when they change.
+    pub sounds_sent: u32,
+    pub sound_samples_sent: u32,
     pub pads: PublishedPads,
 }
 
@@ -111,6 +115,8 @@ thread_local! {
         Cell::new(Published {
             standing: "none",
             nodes_made: 0,
+            sounds_sent: 0,
+            sound_samples_sent: 0,
             pads: PublishedPads {
                 standing: "none",
                 kits_sent: 0,
@@ -135,18 +141,24 @@ fn publish(change: impl FnOnce(&mut Published)) {
     PUBLISHED.set(published);
 }
 
-/// Counts a message that is the pads', by what it is: whatever road it was sent by.
+/// Counts a sound, and a message that is the pads', by what it is: whatever road it was sent by.
 #[cfg(feature = "gate")]
-fn count_the_pads(sent: &Outgoing) {
+fn count_what_crosses(sent: &Outgoing) {
     let Ok(message) = wire::decode(&sent.bytes) else {
         return;
     };
-    publish(|Published { pads, .. }| match message {
-        wire::Message::Kit(_) => {
-            pads.kits_sent += 1;
-            pads.samples_sent += sent.samples.len() as u32;
+    publish(|published| match message {
+        wire::Message::Sound(_) => {
+            published.sounds_sent += 1;
+            published.sound_samples_sent += sent.samples.len() as u32;
         }
-        wire::Message::PadInput { .. } | wire::Message::SilencePads => pads.inputs_sent += 1,
+        wire::Message::Kit(_) => {
+            published.pads.kits_sent += 1;
+            published.pads.samples_sent += sent.samples.len() as u32;
+        }
+        wire::Message::PadInput { .. } | wire::Message::SilencePads => {
+            published.pads.inputs_sent += 1;
+        }
         _ => {}
     });
 }
@@ -576,7 +588,7 @@ impl Live {
                 log::error!("the live sound's message: {}", describe(&error));
             }
             #[cfg(feature = "gate")]
-            count_the_pads(&message);
+            count_what_crosses(&message);
         }
     }
 

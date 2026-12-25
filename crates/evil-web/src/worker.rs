@@ -79,6 +79,10 @@ impl midi_evil::RenderElsewhere for PageWorkers {
         held::let_go(sound.number);
     }
 
+    fn take(&mut self, sound: HeldSound) -> Option<midi_evil::StereoSound> {
+        held::take_samples(sound.number, sound.sample_rate)
+    }
+
     fn begin_file(&mut self, request: RenderRequest, made: FileMade) -> Box<dyn FileHandle> {
         if !made_zips::control_is("last-download-kept") {
             held_files::let_go_of_the_last_download();
