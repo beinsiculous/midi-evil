@@ -987,26 +987,26 @@ fn the_browser_hears_a_dials_unit_in_its_value() {
 }
 
 #[test]
-fn the_browser_draws_the_last_renders_levels_and_no_meter_that_would_never_move() {
-    let shows = |platform, text: &str| {
+fn the_browser_draws_the_moving_meters_and_the_last_renders_levels_as_the_desktop_does() {
+    use crate::platform::Platform;
+    for platform in [Platform::Desktop, Platform::Browser] {
         let mut harness = shown_in_the_mixer(one_track());
         crate::platform::install(&harness.context, platform);
         rendered_now(&mut harness);
         harness.run(vec![]);
-        harness
-            .nodes()
-            .iter()
-            .any(|node| node.label() == Some(text) || node.value() == Some(text))
-    };
-    use crate::platform::Platform;
-    assert!(shows(Platform::Desktop, "OUTPUT METERS"));
-    assert!(!shows(Platform::Browser, "OUTPUT METERS"));
-    for platform in [Platform::Desktop, Platform::Browser] {
-        assert!(
-            shows(platform, "LAST RENDER · PRE-SATURATOR"),
-            "{platform:?}"
-        );
-        assert!(shows(platform, "NO CLIPPING"), "{platform:?}");
+        for text in [
+            "OUTPUT METERS",
+            "LAST RENDER · PRE-SATURATOR",
+            "NO CLIPPING",
+        ] {
+            assert!(
+                harness
+                    .nodes()
+                    .iter()
+                    .any(|node| node.label() == Some(text) || node.value() == Some(text)),
+                "{platform:?} shows no {text}"
+            );
+        }
     }
 }
 

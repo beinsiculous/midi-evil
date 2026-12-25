@@ -40,6 +40,7 @@ use crate::describe;
 use crate::held::{self, Channels, SpentWorker};
 use crate::held_files::{self, Outliving};
 use crate::made_zips::{self, PrivateZip};
+use crate::meters::ChannelMeasures;
 
 /// How long a worker has to say it is ready once it is made, and to say it has started once it
 /// is sent its request. Once started it has no deadline: a slow machine is not a broken one.
@@ -1400,8 +1401,7 @@ impl From<RenderError> for Unanswered {
     }
 }
 
-/// The answer read: a render's sound held where it arrived and its meters' blocks let go, since
-/// no surface the browser shows reads them; a made file held as the `Blob` it arrived as, once it
+/// The answer read: a render's sound held where it arrived, its channels' measures with it; a made file held as the `Blob` it arrived as, once it
 /// is the size the form says; a draft, or the limit it was refused at; an inspection; or the
 /// failure the work returned.
 fn read_answer(arrays: AnswerArrays) -> Result<Answered, Unanswered> {
@@ -1416,9 +1416,11 @@ fn read_answer(arrays: AnswerArrays) -> Result<Answered, Unanswered> {
     crate::gate::heard_worker_memory(decoded.worker_memory_bytes);
     match decoded.form {
         wire::AnswerForm::Rendered(rendered) => {
+            let measures = ChannelMeasures::new(arrays.meter_blocks, block_counts(&rendered));
             let number = held::hold(Channels {
                 left: arrays.left,
                 right: arrays.right,
+                measures,
                 spent_worker: None,
             });
             Ok(Answered::Rendered(held_success(rendered, number)))
@@ -1519,7 +1521,16 @@ fn made(figures: wire::MadeFigures, size: u64, number: u64) -> Made {
     }
 }
 
-/// A render's success whose sound is held under `number`, its meters without their blocks.
+/// Each channel's track and how many of the measures sent beside a render are its, in order.
+pub fn block_counts(rendered: &wire::RenderedForm) -> impl Iterator<Item = (usize, usize)> + '_ {
+    rendered
+        .channel_meters
+        .iter()
+        .map(|meter| (meter.channel, meter.block_count))
+}
+
+/// A render's success whose sound is held under `number`, its meters without their blocks, which
+/// are held with the sound.
 pub fn held_success(rendered: wire::RenderedForm, number: u64) -> RenderSuccess {
     let wire::RenderedForm {
         sample_rate,

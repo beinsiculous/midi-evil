@@ -33,7 +33,7 @@ The batches that bring an **X** back: **W3** gave the MIDI input announced state
 back; **W5b** gives
 the browser its file dialogs, saves and downloads; **W4** renders and recovers in a worker. The
 Automation panel came back with A-2 and the gate's lanes group, the Mixer with the gate's
-mixer group, but for its live level meters, which the page's audio does not measure yet, and the
+mixer group, its live level meters included, and the
 Keyboard with the gate's keyboard group and a live sound of its own, an audio worklet, and the
 Pads with the gate's pads group, the same worklet and files of their own, and the Synth view with
 the gate's synth group, all but its microphone, which a page may not record here yet. The stops only a pointer can drag are not brought

@@ -34,8 +34,9 @@
 #                    held on a lane of twenty thousand points with its frames timed, on the
 #                    gate's bundle;
 #   mixer            the Mixer view: the native gate's Mixer rows, every stop of the view named and
-#                    no two alike, each kind of list closed by Escape and by a choice, and the last
-#                    render's levels after the song is heard, on the gate's bundle. It plays
+#                    no two alike, each kind of list closed by Escape and by a choice, the last
+#                    render's levels after the song is heard, and the bars that move while it
+#                    plays, held against what is heard, on the gate's bundle. It plays
 #                    through the tap, so a browser with no audio server refuses it;
 #   keyboard         the Keyboard view, played live through the page's audio worklet: letters, the
 #                    octave, the bend, the pads and the knob, a MIDI device and a letter on one
@@ -127,7 +128,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and seventy-nine negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and eighty-two negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -318,6 +319,11 @@
 #   channels-named-alike
 #                       the current element without the channel's number, so the two tracks of one
 #                       name give the walk two stops named alike;
+#   bars-painted-empty  every bar of the Mixer is painted empty, whatever it is asked to show;
+#   bars-kept-after-stop
+#                       a bar goes on painting the last width it had for four frames, so the first
+#                       frames after Stop still show it;
+#   bars-read-slowly    each reading of the meters takes twice a frame's bound;
 #   escape-swallowed-in-a-list
 #                       the page keeps Escape from an open list, which then stays open;
 #   letters-swallowed   the page keeps the letters A to G from the application, so a chord is not heard and a take
@@ -444,7 +450,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all three hundred and fifty-eight controls (one hundred and seventy-nine in each browser) failed as they must.
+# and all three hundred and sixty-four controls (one hundred and eighty-two in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -1171,6 +1177,9 @@ declare -A gate_query=(
     [gathered-by-mute-alone]=files-control=gathered-by-mute-alone
     [sample-limit-unheld]=live-control=sample-limit-unheld
     [leaving-unsaid]=live-control=leaving-unsaid
+    [bars-painted-empty]=bars-control=bars-painted-empty
+    [bars-kept-after-stop]=bars-control=bars-kept-after-stop
+    [bars-read-slowly]=bars-control=bars-read-slowly
     [pads-sound-uncounted]=files-control=pads-sound-uncounted
     [bank-limits-skipped]=files-control=bank-limits-skipped
     [put-in-whatever-bank-is-shown]=files-control=put-in-whatever-bank-is-shown
@@ -1251,7 +1260,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=179
+controls_in_each_browser=182
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1316,6 +1325,12 @@ for browser in $browsers; do
         "FAILED: after Escape on 96000 Hz the current element says"
     must_fail mixer "$browser" play-never-pressed mixer-levels \
         "FAILED: the transport never read playing"
+    must_fail mixer "$browser" bars-painted-empty mixer-bars-move \
+        "FAILED: the output, bar 1 never moves"
+    must_fail mixer "$browser" bars-kept-after-stop mixer-bars-stop \
+        "frames still painted a bar"
+    must_fail mixer "$browser" bars-read-slowly mixer-bars-cost \
+        "ms while the bars moved"
     must_fail keyboard "$browser" letters-swallowed keyboard-letters-are-heard \
         "FAILED: the chord: the tap heard nothing"
     must_fail keyboard "$browser" letters-swallowed keyboard-take \

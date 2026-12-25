@@ -19,10 +19,14 @@ use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::Worker;
 use web_sys::js_sys::Float32Array;
 
+use crate::meters::ChannelMeasures;
+
 /// A held sound's two channels, planar, as the worker transferred them.
 pub struct Channels {
     pub left: Float32Array,
     pub right: Float32Array,
+    /// What the render measured of each channel, for the meters that move while it plays.
+    pub measures: ChannelMeasures,
     /// The worker that transferred them, terminated as they are dropped unless it is left to
     /// `end_once_settled`; none when no worker did.
     pub spent_worker: Option<SpentWorker>,
@@ -128,6 +132,7 @@ pub fn take_samples(number: u64, sample_rate: u32) -> Option<midi_evil::StereoSo
         left,
         right,
         spent_worker,
+        measures: _,
     } = take(number)?;
     drop(spent_worker);
     Some(midi_evil::StereoSound {

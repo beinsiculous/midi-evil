@@ -39,9 +39,6 @@ pub enum Shown {
     View(View),
     /// The Notes view's Automation panel, its toggle, and the side panel's Automation button.
     Automation,
-    /// The Mixer's bars that move while the song plays; the last render's levels are read without
-    /// them.
-    LiveLevelMeters,
     /// Import MIDI, in the Project menu and in the About window.
     ImportMidi,
     RecoverRhythmFromWav,
@@ -66,10 +63,9 @@ pub enum Shown {
 }
 
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
-/// its line: the controls that need a file, a device or a measure a page does not give this build,
-/// and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 5] = [
-    Shown::LiveLevelMeters,
+/// its line: the controls that need a file or a device a page does not give this build, and
+/// the stops only a pointer can drag.
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 4] = [
     Shown::Microphone,
     Shown::RelinkMidi,
     Shown::MovingWindows,
