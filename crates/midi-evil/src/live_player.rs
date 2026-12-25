@@ -6,7 +6,8 @@ use std::time::Duration;
 use evil_synth::{LiveControls, LiveSynth, PERFORMANCE_SOURCE_COUNT, Patch};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
-use crate::keyboard::NoteEvent;
+use crate::live_output::{LiveInstrument, LiveOutput, LiveState};
+use crate::note_sources::NoteEvent;
 
 enum Command {
     Note(NoteEvent),
@@ -16,7 +17,20 @@ enum Command {
     Patch(Box<Patch>),
 }
 
-pub struct LivePlayer {
+/// Plays through the default audio device.
+pub struct DeviceLiveOutput;
+
+impl LiveOutput for DeviceLiveOutput {
+    fn start(
+        &mut self,
+        patch: &Patch,
+        controls: &LiveControls,
+    ) -> Result<Box<dyn LiveInstrument>, String> {
+        Ok(Box::new(LivePlayer::new(patch.clone(), controls.clone())?))
+    }
+}
+
+struct LivePlayer {
     _stream: MixerDeviceSink,
     _player: Player,
     sender: Sender<Command>,
@@ -27,7 +41,7 @@ pub struct LivePlayer {
 }
 
 impl LivePlayer {
-    pub fn new(patch: Patch, controls: LiveControls) -> Result<Self, String> {
+    fn new(patch: Patch, controls: LiveControls) -> Result<Self, String> {
         let performance_values = controls
             .performance_values
             .unwrap_or_else(|| patch.effective_performance_values());
@@ -56,12 +70,19 @@ impl LivePlayer {
             patch,
         })
     }
+}
 
-    pub fn sample_rate(&self) -> u32 {
+impl LiveInstrument for LivePlayer {
+    /// The device was opened as the player was made.
+    fn state(&self) -> LiveState {
+        LiveState::Ready
+    }
+
+    fn sample_rate(&self) -> u32 {
         self.patch.sample_rate
     }
 
-    pub fn update_performance_only(
+    fn update_performance_only(
         &mut self,
         values: [f32; PERFORMANCE_SOURCE_COUNT],
         controls: LiveControls,
@@ -93,7 +114,7 @@ impl LivePlayer {
         Ok(())
     }
 
-    pub fn update(
+    fn update(
         &mut self,
         patch: &Patch,
         controls: LiveControls,
@@ -148,6 +169,9 @@ impl Iterator for LiveSource {
                     }
                     Ok(Command::Note(NoteEvent::Off(pitch))) => self.synth.note_off(pitch),
                     Ok(Command::Note(NoteEvent::Panic)) => self.synth.all_notes_off(),
+                    Ok(Command::Note(NoteEvent::ReleaseSustained(pitch))) => {
+                        self.synth.release_sustained(pitch);
+                    }
                     Ok(Command::Sustain(sustain)) => self.synth.set_sustain(sustain),
                     Ok(Command::PerformanceValues(values)) => {
                         let _ = self.synth.set_performance_values(values);
@@ -245,5 +269,45 @@ mod tests {
         let active: Vec<f32> = source.by_ref().take(512).collect();
         let baseline: Vec<f32> = reference.by_ref().take(512).collect();
         assert_ne!(active, baseline);
+    }
+
+    #[test]
+    fn letting_go_one_sustained_pitch_leaves_the_others_and_the_sustain() {
+        let patch = Patch {
+            sample_rate: 8_000,
+            ..Patch::default()
+        };
+        let (sender, receiver) = mpsc::channel();
+        let mut source = LiveSource {
+            synth: LiveSynth::new(patch).unwrap(),
+            receiver,
+            right: None,
+            frame: 0,
+        };
+        let mut voices_after = |commands: Vec<Command>| {
+            for command in commands {
+                sender.send(command).unwrap();
+            }
+            // Two seconds, past the end of the release.
+            for _ in 0..32_000 {
+                source.next();
+            }
+            source.synth.voice_count()
+        };
+        let note = |event| Command::Note(event);
+        let struck_and_let_go = [60, 64]
+            .into_iter()
+            .flat_map(|pitch| [note(NoteEvent::On(pitch, 100)), note(NoteEvent::Off(pitch))]);
+        assert_eq!(
+            voices_after(
+                std::iter::once(Command::Sustain(true))
+                    .chain(struck_and_let_go)
+                    .collect()
+            ),
+            2,
+            "the sustain holds both"
+        );
+        assert_eq!(voices_after(vec![note(NoteEvent::ReleaseSustained(64))]), 1);
+        assert_eq!(voices_after(vec![Command::Sustain(false)]), 0);
     }
 }

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the native screen-reader gate's mechanical half for W-A1 (plan § W-A1a, § W-A1b and
 # § W-A1c): the refusal rows first, then W0's whole sequence, the transport's step included, and
-# its five edges, then R-1 to R-22 and the automation lanes' L-1 to L-6, then the record's nine
-# steps, the per-surface sequences and a row for each announced command that needs no dialog,
+# its five edges, then R-1 to R-22, the lanes' L-1 to L-6, the Mixer's and the Keyboard's, then
+# the record's nine steps, the per-surface sequences and a row for each announced command that needs no dialog,
 # every sequence in a fresh application through run-probe.sh, and prints the transcript. Every
 # step a row names carries an expectation, so a run that exits 0 is a run in which each key did
 # what the row says. What keys cannot show from outside — which of two identical notes a Delete
@@ -480,19 +480,20 @@ run_with tempo "R-21: with the readout focused, change the tempo and read; a new
     --key ctrl+s --key ctrl+n --expect-same-name \
     --key Enter --expect "Transport, stopped, tempo 120 beats per minute" --expect-region Toolbar
 
-run "R-22: a disabled button says why, and says nothing once enabled (toolbar, side panel, Notes view)" \
+run "R-22: a disabled button says why, and no longer says it once enabled (toolbar, side panel, Notes view)" \
     --expect-node-description "Undo|Nothing to undo." \
     --expect-node-description "Redo|Nothing to redo." \
     --press "PIANO ROLL" --expect-node-description "Earlier|Select a note first." \
     --expect-node-description "Delete|Select a note first." \
     "${reach_roll[@]}" --key Right --expect "Piano roll, C 5" \
-    --expect-node-description "Earlier|" --expect-node-description "Delete|" \
-    --key ctrl+Right --expect-node-description "Undo|" \
+    --expect-node-description "Earlier|!Select a note first." \
+    --expect-node-description "Delete|!Select a note first." \
+    --key ctrl+Right --expect-node-description "Undo|!Nothing to undo." \
     --press "Record" --expect-node-description "Add a synth track|Not while recording." \
     --expect-node-description "Track actions|Not while recording." \
     --expect-node-description "Next sound|Not while recording." \
-    --press "Stop take" --expect-node-description "Add a synth track|" \
-    --expect-node-description "Next sound|"
+    --press "Stop take" --expect-node-description "Add a synth track|!Not while recording." \
+    --expect-node-description "Next sound|!Not while recording."
 
 run "R-22 on the Song view: a selected part's buttons while recording and after" \
     --press "+ Pattern part" --expect-node-description "Delete part|" \
@@ -506,6 +507,197 @@ run "The instrument list: Alt+Right and Alt+Left announce the sound a track now 
     --key F6 --key alt+Right --expect-announcement " 8 of $synth_sounds synth sounds" \
     --expect-node "Sound: " --expect-same-name \
     --key alt+Left --expect-announcement "Lead, 7 of $synth_sounds synth sounds"
+
+################ the Mixer
+# On fixtures/mixer.evil: two tracks named Lead and one named Master, so every strip's controls say
+# their channel; the first Lead's instrument holds two Delays and a Bitcrush, and its track automates
+# the Bitcrush, which the automation follows. A fader's number is all AT-SPI gives of its value: the words with its unit
+# ("62 percent") reach the browser alone, and the crate's app/mixer_tests.rs hold them, an
+# Increment action, and every name and sentence below, frame by frame.
+to_mixer=(--press "MIXER")
+lead_gain="Lead, channel 1, gain"
+
+run_with mixer "Mixer 1: F6 lands on the selected channel's name; the fader by Up, Down, Page Up, Home and End, and a value set" \
+    "${to_mixer[@]}" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "Lead, channel 1, show inserts" --expect-region Editor \
+    --expect-node "$lead_gain" --expect-node "Lead, channel 2, gain" \
+    --expect-node "Master, channel 3, gain" --expect-node "Master gain" \
+    --focus "$lead_gain" --expect-value 50 \
+    --key Up --expect "$lead_gain" --expect-value 51 \
+    --key Down --expect-value 50 \
+    --key Page_Up --expect-value 60 \
+    --key Home --expect-value 0 \
+    --key End --expect-value 100 \
+    --set-value "$lead_gain:62" --expect-value 62
+
+run_with mixer "Mixer 2: Up held on the fader is one edit, which one Control+Z takes back" \
+    "${to_mixer[@]}" --focus "$lead_gain" --expect-value 50 --expect-description "In percent." \
+    --hold Up:5 --expect-value 56 \
+    --key ctrl+z --expect-value 50 --expect-announcement "Undid the last edit."
+
+run_with mixer "Mixer 3: 62 typed into the fader's field is 62 percent" \
+    "${to_mixer[@]}" --focus "$lead_gain, value" \
+    --key 6 --key 2 --key Enter \
+    --focus "$lead_gain" --expect-value 62
+
+run_with mixer "Mixer 4: mute, a channel chosen, and a channel refused while recording" \
+    "${to_mixer[@]}" \
+    --press "Lead, channel 1, mute" --expect-announcement "Lead muted." \
+    --press "Lead, channel 2, show inserts" \
+    --expect-announcement "Lead, channel 2 of 3. No inserts." \
+    --press "Lead, channel 1, show inserts" \
+    --expect-announcement "Lead, channel 1 of 3. 3 inserts." \
+    --press "Record" \
+    --press "Master, channel 3, show inserts" --expect-announcement "Not while recording." \
+    --press "Stop take"
+
+run_with mixer "Mixer 5: move, add and remove inserts; focus and the sentence each time, the fourth addition, the empty list" \
+    "${to_mixer[@]}" \
+    --press "Move insert 2, Delay, earlier" --expect "Move insert 1, Delay, later" \
+    --expect-announcement "Delay is now insert 1 of 3." \
+    --press "Move insert 2, Delay, later" --expect "Move insert 3, Delay, earlier" \
+    --expect-announcement "Delay is now insert 3 of 3." \
+    --expect-node-description "Move insert 3, Delay, later|Already the last insert." \
+    --press "Add insert" --expect-node "Insert effects" --press "Reverb" \
+    --expect-announcement "Added Reverb as insert 4 of 4." --expect "Insert 4, Reverb, shown" \
+    --expect-disabled "Add insert" \
+    --expect-node-description "Add insert|All four insert slots are in use." \
+    --press "Remove insert 4, Reverb" --expect "Remove insert 3, Delay" \
+    --expect-announcement "Removed insert 4, Reverb. 3 inserts left." \
+    --expect-enabled "Add insert" \
+    --press "Remove insert 3, Delay" --expect "Remove insert 2, Bitcrush" \
+    --expect-announcement "Removed insert 3, Delay. 2 inserts left." \
+    --press "Remove insert 2, Bitcrush" --expect "Remove insert 1, Delay" \
+    --expect-announcement "Removed insert 2, Bitcrush. 1 insert left. Its automation stays and drives nothing." \
+    --press "Remove insert 1, Delay" --expect "Add insert" \
+    --expect-announcement "Removed insert 1, Delay. No inserts left."
+
+run_with mixer "Mixer 6: a fold says it is hidden and Tab walks past what it hides" \
+    "${to_mixer[@]}" \
+    --press "Insert 1, Delay, shown" --expect-node "Insert 1, Delay, hidden" \
+    --focus "Insert 1, Delay, hidden" --key Tab --expect "Insert 2, Delay, shown"
+
+run_with mixer "Mixer 7: a send's effect chosen by a press is said, and focus stays on its list" \
+    "${to_mixer[@]}" \
+    --press "Send A effect" --expect-node "Send A effects" --press "Reverb" \
+    --expect "Send A effect" --expect-announcement "Send A effect: Reverb." \
+    --expect-node "Send A, Reverb, room size"
+
+run_with mixer "Mixer 8: a levels button read on focus and read again when pressed" \
+    "${to_mixer[@]}" \
+    --focus "Lead, channel 1, levels" --expect "Nothing played yet." \
+    --expect-description "Enter reads the levels again" \
+    --key Enter --expect-announcement "Nothing played yet." \
+    --press "Output levels" --expect-announcement "Nothing played yet."
+
+run_with mixer "Mixer 9: each list's name and its open list's; nothing unnamed" \
+    "${to_mixer[@]}" \
+    --press "Sample rate" --expect-node "Sample rates" --key Escape --expect "Sample rate" \
+    --press "Insert 1, Delay, mode" --expect-node "Insert 1 delay modes" --key Escape \
+    --expect "Insert 1, Delay, mode" \
+    --press "Send B effect" --expect-node "Send B effects" --key Escape --expect "Send B effect" \
+    --expect-all-named
+
+################ the Keyboard
+# On fixtures/three-notes.evil, one synth track. No row presses a letter: it would open the audio
+# device, and a machine without one would fail the row for that. What a held letter sounds, what a
+# MIDI device adds to it, and the wheel under a pointer are held by the crate's note_sources.rs,
+# keyboard/tests.rs and app/keyboard_page/tests.rs. As the Mixer's, a value is a bare number here;
+# its words ("plus 0.20 semitones") are those tests' too.
+to_keyboard=(--press "KEYBOARD")
+piano="Piano: C3 to B5. Holding nothing. Sustain off."
+
+run_with three-notes "Keyboard 1: F6 lands on the piano, which reads what is held and reads it again when pressed" \
+    "${to_keyboard[@]}" \
+    --key F6 --expect-region Toolbar --key F6 --expect-region "Side panel" \
+    --key F6 --expect "$piano" --expect-region Editor \
+    --expect-description "Enter reads what is held again" \
+    --key Enter --expect-announcement "$piano" --expect-same-name
+
+run_with three-notes "Keyboard 2: the octave by its buttons and by Z and X, said each time, and each end" \
+    "${to_keyboard[@]}" --focus "Octave up" \
+    --key Enter --expect-announcement "C4 to B6." --expect "Octave up" \
+    --key x --expect-announcement "C5 to B7." \
+    --key x --expect-announcement "C6 to B8." \
+    --key Enter --expect-announcement "Already the highest octave." --expect-enabled "Octave up" \
+    --key z --expect-announcement "C5 to B7." \
+    --press "Octave down" --expect-announcement "C4 to B6." \
+    --press "Octave down" --expect-announcement "C3 to B5." \
+    --press "Octave down" --expect-announcement "C2 to B4." \
+    --press "Octave down" --expect-announcement "C1 to B3." \
+    --press "Octave down" --expect-announcement "C0 to B2." \
+    --press "Octave down" --expect-announcement "C minus 1 to B1." \
+    --press "Octave down" --expect-announcement "Already the lowest octave."
+
+run_with three-notes "Keyboard 3: with the switch off no key of the piano's does anything, Escape included" \
+    "${to_keyboard[@]}" --press "Sustain" --press "Letter keys play notes" --focus "Velocity" \
+    --key x --expect-announcement-count "C4 to B6.:0" \
+    --key a --expect-announcement-count "keyboard audio:0" \
+    --key Escape --expect-announcement-count "All notes off.:0" \
+    --press "Letter keys play notes" --focus "Velocity" \
+    --key x --expect-announcement "C4 to B6." \
+    --key Escape --expect-announcement "All notes off."
+
+run_with three-notes "Keyboard 4: velocity and the bend by the parameter's keys; a bend set from keys stays until Center" \
+    "${to_keyboard[@]}" --focus "Velocity" --expect-value 100 \
+    --key Up --expect-value 101 --key Page_Down --expect-value 91 \
+    --key Home --expect-value 1 --key End --expect-value 127 \
+    --set-value "Velocity:64" --expect-value 64 \
+    --focus "Pitch bend" --expect-value 0 \
+    --expect-description "In percent. 100 is plus 2.00 semitones." \
+    --key Page_Up --expect-value 10 --pause 0.5 --expect-value 10 \
+    --key Home --expect-value -100 \
+    --press "Center pitch bend" --expect-announcement "Pitch bend centered." \
+    --focus "Pitch bend" --expect-value 0
+
+run_with three-notes "Keyboard 5: each pad axis and the knob, a control of its own, with what it moves; the Centers" \
+    "${to_keyboard[@]}" --focus "XY 1 X, Filter cutoff" --expect-value 50 \
+    --expect-description "In percent. 100 is plus 3.00 octaves." \
+    --key Right --expect-value 52 --key Page_Up --expect-value 72 \
+    --focus "XY 1 Y, Filter resonance" --expect-value 50 --key End --expect-value 100 \
+    --press "Center XY 1" --expect-announcement "XY 1 centered." \
+    --focus "XY 1 X, Filter cutoff" --expect-value 50 \
+    --focus "XY 2 X, Delay time (seconds)" --expect-description "Inactive: enable delay." \
+    --key Down --expect-value 48 \
+    --focus "XY 2 Y, Delay mix" --key Home --expect-value 0 \
+    --press "Center XY 2" --expect-announcement "XY 2 centered." \
+    --focus "Performance knob" --key End --expect-value 100 \
+    --press "Center performance knob" --expect-announcement "Performance knob centered." \
+    --focus "Performance knob" --expect-value 50
+
+run_with three-notes "Keyboard 6: Escape and All notes off are one act; Escape says it only when there was something to stop, and keeps the focus" \
+    "${to_keyboard[@]}" --press "Sustain" --focus "Performance knob" \
+    --key Escape --expect-announcement "All notes off." --expect "Performance knob" \
+    --key Escape --expect-announcement-count "All notes off.:0" --expect "Performance knob" \
+    --press "All notes off" --expect-announcement "All notes off." \
+    --expect-node "$piano"
+
+run_with large-kit "Keyboard 7: a drum track says why the view cannot play, and again when asked" \
+    "${to_keyboard[@]}" \
+    --expect-announcement "Select a synth instrument to edit and play it." \
+    --focus "Select a synth instrument to edit and play it." --key Enter \
+    --expect-announcement "Select a synth instrument to edit and play it."
+
+run_with missing-patch "Keyboard 8: a patch that will not load is said, and Retry says what came of it" \
+    "${to_keyboard[@]}" --expect-announcement "Could not load synth patch: " \
+    --focus "Retry instrument" \
+    --key Enter --expect-announcement "Could not load synth patch: " --expect "Retry instrument"
+
+run_with three-notes "Keyboard 9: Tab from the switch, the view's first control; nothing unnamed" \
+    "${to_keyboard[@]}" --expect-all-named --focus "Letter keys play notes" \
+    --key Tab --expect "Edit / save synth patch" --key Tab --expect "Octave down" \
+    --key Tab --expect "Octave up" --key Tab --expect "Velocity" --key Tab --expect "Velocity, value" \
+    --key Tab --expect "Sustain" --key Tab --expect "All notes off" --key Tab --expect "Pitch bend" \
+    --key Tab --expect "Pitch bend, value" --key Tab --expect "Center pitch bend" \
+    --key Tab --expect "XY 1 X, Filter cutoff"
+
+run_with three-notes "Keyboard 10: the keyboard under the Synth view has the same switch and controls" \
+    --press "SYNTH" --focus "Letter keys play notes" --key Tab --expect "Octave down" \
+    --key x --expect-announcement "C4 to B6." \
+    --focus "Velocity" --expect-value 100 --key Up --expect-value 101 \
+    --press "Letter keys play notes" "${to_keyboard[@]}" --focus "Velocity" --expect-value 101 \
+    --key x --expect-announcement-count "C5 to B7.:0"
 
 ################ the arranger, the track panel, the files and the record's nine steps
 # Without set -e a missing or broken file would leave failed at 0 and these rows unrun, so the

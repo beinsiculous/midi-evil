@@ -35,7 +35,16 @@ impl StudioApp {
             } else {
                 Focus::Elsewhere
             };
-            KeyTable::of(crate::platform::of(context), key_focus, context.os())
+            let platform = crate::platform::of(context);
+            let keys = KeyTable::of(platform, key_focus, context.os());
+            let letters_play = matches!(self.view(), View::Synth | View::Keyboard)
+                && self.keyboard.letters_play()
+                && key_focus != Focus::Text;
+            if letters_play {
+                keys.with_the_letters(platform)
+            } else {
+                keys
+            }
         };
         SpokenFrame {
             focused: words.focused,
@@ -48,6 +57,7 @@ impl StudioApp {
             last_stop,
             // A save not yet ended, its question included, is work the page must not let go; so
             // is a file being made, though the document is no less saved for it.
+            input_waiting: !self.carried_input.is_empty(),
             unsaved: self.dirty
                 || self.recorder.is_some()
                 || self.has_sound_drafts()

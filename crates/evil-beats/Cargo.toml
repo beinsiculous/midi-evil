@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 include.workspace = true
 description = "Sample-pad drum kits, voices, and deterministic stereo rendering for MIDI Evil"
 readme = "README.md"
@@ -18,5 +17,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"

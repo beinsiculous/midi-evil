@@ -385,7 +385,7 @@ mod tests {
             if flip {
                 on = !on;
             }
-            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 let toggle = ui.checkbox(&mut on, label).id;
                 ui.memory_mut(|memory| memory.request_focus(toggle));
                 front_end.end_frame(ui.ctx(), false, false);
@@ -405,7 +405,7 @@ mod tests {
         let mut level = 5.0;
         let mut slider = egui::Id::NULL;
         for _ in 0..2 {
-            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            let _ = crate::headless_frame::run(&context, egui::RawInput::default(), |ui| {
                 slider = ui
                     .add(egui::Slider::new(&mut level, 0.0..=10.0).show_value(false))
                     .id;

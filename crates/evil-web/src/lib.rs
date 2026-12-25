@@ -12,6 +12,7 @@ mod gate;
 mod held;
 mod held_files;
 mod keyboard;
+mod live;
 mod made_zips;
 mod midi;
 mod settle;
@@ -20,6 +21,7 @@ mod start;
 mod worker;
 
 use std::rc::Rc;
+use std::task::Poll;
 
 use wasm_bindgen::{JsCast, prelude::*};
 
@@ -108,10 +110,13 @@ async fn start_on_canvas() -> Result<(), JsValue> {
     let bundle_base = document
         .query_selector(BUNDLE_META)?
         .and_then(|meta| meta.get_attribute("content"));
-    worker::set_script_address(midi_evil::worker_script_address(
-        bundle_base.as_deref(),
-        BUILD_IDENTITY,
-    )?);
+    let address =
+        |file: &str| midi_evil::bundle_file_address(bundle_base.as_deref(), file, BUILD_IDENTITY);
+    worker::set_script_address(address("worker.js")?);
+    live::set_addresses(
+        address("live-worklet.js")?,
+        address("evil_live_worklet.wasm")?,
+    );
     if start::given_up(&canvas) {
         return Ok(());
     }
@@ -125,41 +130,79 @@ async fn start_on_canvas() -> Result<(), JsValue> {
     let gate_canvas = canvas.clone();
     // The runner's event handlers hold their own references to it, so it keeps running after
     // this handle is dropped.
-    eframe::WebRunner::new()
-        .start(
-            canvas,
-            eframe::WebOptions::default(),
-            Box::new(move |creation| {
-                // eframe has made its text entry by now, and has not yet focused it.
-                bridge
-                    .adopt_text_entry(&document)
-                    .map_err(|error| format!("{error:?}"))?;
-                // The frame's own accessibility tree is what the page is told from; with no
-                // adapter attached, eframe builds none unless asked.
-                creation.egui_ctx.enable_accesskit();
-                #[cfg(not(feature = "gate"))]
-                made_zips::ask_and_sweep_at_start();
-                #[cfg(not(feature = "gate"))]
-                let app = midi_evil::StudioApp::new(
-                    creation,
-                    midi_evil::LaunchOptions::default(),
-                    None,
-                    Box::new(()),
-                    Box::new(audio::PageOutput(creation.egui_ctx.clone())),
-                    Box::new(midi::PageMidi::new()),
-                    Box::new(worker::PageWorkers(creation.egui_ctx.clone())),
-                )
-                .keeping_files_elsewhere(Box::new(files::PageFiles::new(
-                    creation.egui_ctx.clone(),
-                    files::StandIns::default(),
-                )));
-                #[cfg(feature = "gate")]
-                let app = gate::application(creation, &gate_canvas)
-                    .map_err(|error| format!("{error:?}"))?;
-                Ok(Box::new(shell::Shell::new(app, bridge, shared)))
-            }),
-        )
-        .await
+    let page_canvas = canvas.clone();
+    let runner = eframe::WebRunner::new();
+    let start = runner.start(
+        canvas,
+        eframe::WebOptions::default(),
+        Box::new(move |creation| {
+            // eframe has made its text entry by now, and focuses it again only for a field.
+            bridge
+                .adopt_text_entry()
+                .map_err(|error| format!("{error:?}"))?;
+            // The frame's own accessibility tree is what the page is told from; with no
+            // adapter attached, eframe builds none unless asked.
+            creation.egui_ctx.enable_accesskit();
+            #[cfg(not(feature = "gate"))]
+            made_zips::ask_and_sweep_at_start();
+            #[cfg(not(feature = "gate"))]
+            let app = midi_evil::StudioApp::new(
+                creation,
+                midi_evil::LaunchOptions::default(),
+                None,
+                Box::new(()),
+                Box::new(audio::PageOutput(creation.egui_ctx.clone())),
+                Box::new(midi::PageMidi::new()),
+                Box::new(worker::PageWorkers(creation.egui_ctx.clone())),
+            )
+            .keeping_files_elsewhere(Box::new(files::PageFiles::new(
+                creation.egui_ctx.clone(),
+                files::StandIns::default(),
+            )));
+            #[cfg(feature = "gate")]
+            let app =
+                gate::application(creation, &gate_canvas).map_err(|error| format!("{error:?}"))?;
+            let app = app.playing_live_through(Box::new(live::PageLiveOutput::new(
+                creation.egui_ctx.clone(),
+            )));
+            Ok(Box::new(shell::Shell::new(app, bridge, shared)))
+        }),
+    );
+    keeping_the_pages_focus(&page_canvas, start).await
+}
+
+/// Waits for `start`, whose first step can take no focus.
+///
+/// eframe focuses its text entry as it makes it, beside the canvas and long before the
+/// application exists: a visitor reading the page's notes would be moved off them, and one who had
+/// not pressed a key yet would enter the editor without passing them. Taking the focus away again
+/// is not enough, because a browser's next Tab starts from the element that last had it. So for
+/// that step alone the canvas stands in an inert element, in which nothing can be focused.
+async fn keeping_the_pages_focus<Output>(
+    canvas: &web_sys::Node,
+    start: impl Future<Output = Result<Output, JsValue>>,
+) -> Result<Output, JsValue> {
+    let mut start = std::pin::pin!(start);
+    let page = canvas.owner_document().ok_or("the canvas has no page")?;
+    let parent = canvas
+        .parent_node()
+        .ok_or("the canvas is not in the page")?;
+    let inert = page.create_element("div")?;
+    inert.set_attribute("inert", "")?;
+    // It lays nothing out, so what is in it is measured where the page has it.
+    inert.set_attribute("style", "display: contents")?;
+    parent.insert_before(&inert, Some(canvas))?;
+    inert.append_child(canvas)?;
+    let first_step =
+        std::future::poll_fn(|context| Poll::Ready(start.as_mut().poll(context))).await;
+    while let Some(child) = inert.first_child() {
+        parent.insert_before(&child, Some(&inert))?;
+    }
+    inert.remove();
+    match first_step {
+        Poll::Ready(started) => started,
+        Poll::Pending => start.await,
+    }
 }
 
 /// Ends every render still running and lets go of a held sound and the last download when the

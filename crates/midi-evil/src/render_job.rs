@@ -1618,7 +1618,11 @@ mod tests {
         assert_eq!(reader.spec().channels, 2);
         let samples: Vec<i16> = reader.samples::<i16>().collect::<Result<_, _>>().unwrap();
         assert!(
-            samples.chunks_exact(2).any(|frame| frame[0] != frame[1]),
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|[left, right]| left != right),
             "{} was downmixed",
             path.display()
         );

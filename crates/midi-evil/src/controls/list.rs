@@ -33,7 +33,7 @@ pub trait ShowList {
     ) -> InnerResponse<Option<R>>;
 }
 
-impl ShowList for egui::ComboBox {
+impl ShowList for egui::ComboBox<'_> {
     fn show_list<R>(
         self,
         ui: &mut Ui,

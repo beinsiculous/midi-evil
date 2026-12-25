@@ -1,6 +1,6 @@
 use crate::theme;
 use eframe::egui::{
-    self, Align2, FontId, Rect, Response, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align2, FontId, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 /// A checkbox with a short caption and a descriptive spoken name.
@@ -21,8 +21,7 @@ pub fn switch(
         *value = !*value;
         response.mark_changed();
     }
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, name));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *value, name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let socket = Rect::from_min_size(rect.min + vec2(1.0, 3.0), vec2(53.0, 24.0));

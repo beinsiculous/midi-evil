@@ -43,9 +43,9 @@ impl RecordingBuffer {
                 let frame_count = self.interleaved.len() / 2;
                 let mut left = Vec::with_capacity(frame_count);
                 let mut right = Vec::with_capacity(frame_count);
-                for frame in self.interleaved.chunks_exact(2) {
-                    left.push(frame[0]);
-                    right.push(frame[1]);
+                for &[left_sample, right_sample] in self.interleaved.as_chunks::<2>().0 {
+                    left.push(left_sample);
+                    right.push(right_sample);
                 }
                 SampleOscillator::new_stereo(left, right, self.sample_rate)
             }
@@ -162,8 +162,8 @@ mod tests {
         buffer.push_interleaved(&[0.5, 0.25, -0.5, 0.25]);
         let sample = buffer.finish().unwrap();
         assert_eq!(sample.name, "Microphone");
-        assert_eq!(sample.samples, vec![0.5, -0.5]);
-        assert_eq!(sample.right_samples, Some(vec![0.25, 0.25]));
+        assert_eq!(sample.samples, vec![0.5, -0.5].into());
+        assert_eq!(sample.right_samples, Some(vec![0.25, 0.25].into()));
         assert!(sample.is_stereo());
         assert_eq!(sample.sample_rate, 8_000);
 

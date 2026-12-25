@@ -3,6 +3,7 @@ members = [
     "crates/evil-beats",
     "crates/evil-exports",
     "crates/evil-imports",
+    "crates/evil-live-worklet",
     "crates/evil-synth",
     "crates/evil-performance",
     "crates/evil-project",
@@ -20,7 +21,6 @@ edition = "2024"
 authors = ["MIDI Evil contributors"]
 license = "MIT"
 repository = "https://github.com/beinsiculous/midi-evil"
-homepage = "https://github.com/beinsiculous/midi-evil"
 include = ["src/**", "examples/**", "Cargo.toml", "README.md", "LICENSE"]
 
 # The browser bundle's build. Without `inherits = "release"` a custom profile starts from `dev`,

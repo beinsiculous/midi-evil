@@ -541,6 +541,8 @@ fn a_final_repeat_arriving_with_its_release_stays_in_the_holds_one_entry() {
 fn an_undo_that_takes_away_the_rolls_track_leaves_the_next_key_nothing_to_edit() {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
     harness.click("Track actions");
+    // A new window or list is measured for one frame before it is there to be pressed.
+    harness.run(vec![]);
     harness.click("Duplicate track");
     harness.focus_roll();
     assert_eq!(harness.app.roll.selected_track, 1);

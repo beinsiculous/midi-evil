@@ -5,7 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 include.workspace = true
 description = "Shared stereo project rendering and scoped WAV exports for MIDI Evil"
 readme = "README.md"

@@ -171,11 +171,32 @@ impl StudioApp {
     /// The mute box was toggled.
     pub(super) fn track_mute_toggled(&mut self, index: usize) {
         let track = &self.project.tracks[index];
-        let text = format!(
-            "{} {}.",
-            track.name,
-            if track.muted { "muted" } else { "unmuted" }
-        );
-        self.report(text);
+        self.report(crate::speech::mixer::mute_changed(&track.name, track.muted));
+    }
+
+    /// What a Mixer command asks of the application: a channel chosen, which may be refused,
+    /// a mute toggled, a sentence, or a refusal's reason.
+    pub(super) fn mixer_outcome(&mut self, outcome: crate::mixer::MixerOutcome) {
+        if let Some(index) = outcome.chosen_channel
+            && self.select_sound_track(index)
+        {
+            let track = &self.project.tracks[index];
+            let inserts = self.project.instruments[track.instrument].inserts.len();
+            self.report(crate::speech::mixer::channel_chosen(
+                &track.name,
+                index + 1,
+                self.project.tracks.len(),
+                inserts,
+            ));
+        }
+        if let Some(index) = outcome.mute_toggled {
+            self.track_mute_toggled(index);
+        }
+        if let Some(sentence) = outcome.said {
+            self.report(sentence);
+        }
+        if let Some(reason) = outcome.refusal {
+            self.report(reason);
+        }
     }
 }

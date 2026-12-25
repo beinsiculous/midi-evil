@@ -353,7 +353,7 @@ impl StudioApp {
 /// The readout's widget, the same whatever the toolbar around it holds, so focus stays on it
 /// through a new or opened project.
 pub(super) fn readout_id() -> egui::Id {
-    egui::Id::new("transport-readout")
+    egui::Id::unique("transport-readout")
 }
 
 #[cfg(test)]

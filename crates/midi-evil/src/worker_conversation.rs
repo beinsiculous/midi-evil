@@ -37,19 +37,24 @@ pub fn inspection_deadline(machine: Duration, size: u64) -> Duration {
         + Duration::from_secs(size.div_ceil(INSPECT_MEBIBYTES_A_SECOND * 1_048_576))
 }
 
-/// Where the page's render worker script is, with this release in its query so a cache holding
-/// another release's script is never asked for this one. A worker's address is resolved against
+/// Where a file of the page's bundle that is not loaded with the page is — the render worker's
+/// script, the live sound's script and its module — with this release in its query so a cache
+/// holding another release's file is never asked for this one. A worker's address is resolved against
 /// the page's document, not against the bundle, so a page that loads its bundle from another
 /// directory names that directory, as an address ending in `/`; a page that names none, or an
 /// empty one, has its bundle beside it. Any other address is refused with the reason, which the
 /// start says.
-pub fn worker_script_address(bundle_base: Option<&str>, identity: &str) -> Result<String, String> {
+pub fn bundle_file_address(
+    bundle_base: Option<&str>,
+    file: &str,
+    identity: &str,
+) -> Result<String, String> {
     let base = match bundle_base {
         None | Some("") => "./",
         Some(base) if base.ends_with('/') => base,
         Some(base) => return Err(crate::speech::bundle_base_without_slash(base)),
     };
-    Ok(format!("{base}worker.js?{identity}"))
+    Ok(format!("{base}{file}?{identity}"))
 }
 
 /// Something the page heard from or about its worker.
@@ -359,7 +364,7 @@ mod tests {
     fn a_page_that_names_no_bundle_or_an_empty_one_finds_its_worker_beside_it() {
         for named in [None, Some("")] {
             assert_eq!(
-                worker_script_address(named, PAGE).unwrap(),
+                bundle_file_address(named, "worker.js", PAGE).unwrap(),
                 "./worker.js?midi-evil-build-page"
             );
         }
@@ -368,14 +373,14 @@ mod tests {
     #[test]
     fn a_page_that_names_its_bundle_finds_its_worker_there() {
         assert_eq!(
-            worker_script_address(Some("/midi-evil/v1/"), PAGE).unwrap(),
+            bundle_file_address(Some("/midi-evil/v1/"), "worker.js", PAGE).unwrap(),
             "/midi-evil/v1/worker.js?midi-evil-build-page"
         );
     }
 
     #[test]
     fn a_bundle_named_without_its_slash_is_refused_in_words() {
-        let refused = worker_script_address(Some("/midi-evil/v1"), PAGE).unwrap_err();
+        let refused = bundle_file_address(Some("/midi-evil/v1"), "worker.js", PAGE).unwrap_err();
         assert_eq!(
             refused,
             "the bundle address the page names, /midi-evil/v1, does not end in a slash"

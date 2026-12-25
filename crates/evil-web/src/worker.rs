@@ -54,7 +54,7 @@ thread_local! {
     static SCRIPT_ADDRESS: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// Settles where every worker of this page is made from; `midi_evil::worker_script_address`
+/// Settles where every worker of this page is made from; `midi_evil::bundle_file_address`
 /// makes it from what the page names.
 pub fn set_script_address(address: String) {
     SCRIPT_ADDRESS.set(address);

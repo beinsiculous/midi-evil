@@ -61,6 +61,22 @@ impl StudioApp {
         self.hold_loaded(kind, held, inspected);
     }
 
+    /// Edits the patch in the keyboard's hands as the Synth view would, adding a silent sample of
+    /// `frames` frames to it, for a row about an edit too large to play.
+    pub fn edit_the_live_patch_for_the_gate(&mut self, frames: usize) {
+        let Some(lab) = &self.patch_lab else {
+            return;
+        };
+        let mut patch = lab.patch.clone();
+        let sample = evil_synth::SampleOscillator::new(vec![0.0; frames], patch.sample_rate);
+        patch.oscillators.push(evil_synth::Oscillator {
+            waveform: evil_synth::Waveform::Sample,
+            sample: Some(sample),
+            ..Default::default()
+        });
+        self.play_the_compact_keyboard(&patch);
+    }
+
     /// How many sound files are loaded, for a row to read.
     pub fn loaded_files_for_the_gate(&self) -> usize {
         self.files.loaded().len()

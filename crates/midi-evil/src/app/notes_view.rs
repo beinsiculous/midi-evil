@@ -183,8 +183,8 @@ impl StudioApp {
                 });
             });
         crate::accessibility::name_resize_handle(
-            ui.ctx(),
-            egui::Id::new("automation"),
+            ui,
+            "automation",
             "Automation panel height, dragged with a pointer",
         );
     }

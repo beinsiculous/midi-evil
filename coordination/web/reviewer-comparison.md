@@ -243,6 +243,33 @@ credential configured"). Deepseek stood in, as the `roles` skill allows.
 | 108 | the Automation panel, A-2, two repositories (code) | codex | 0 | 0 | 0 | 0 | none; a static read from the base checkout, its sandbox would not start in a worktree outside the working set | — |
 | 108 | the Automation panel, A-2, two repositories (code) | deepseek | 3 | 3 | 0 | 0 | Start composing still named three regions after the fourth arrived, and a gate row pinned the wrong sentence | a frame row that judged frames after the key's release and passed Firefox by 3 ms |
 | 109 | the Automation panel, A-2, the final whole diff (code) | codex | 0 | 0 | 0 | 0 | none | — |
+| 110 | the Mixer, draft 1 (plan) | codex | 5 | 5 | 0 | 0 | remapping automation for a moved insert has no one owner in a shared pattern | the control focus returns to is removed by the fourth addition |
+| 110 | the Mixer, draft 1 (plan) | deepseek | 12 | 12 | 0 | 0 | the last render's levels do reach the browser, which the planner had denied | one taken in part, against a ruling: the fold stays, as a button |
+| 111 | the Mixer, draft 3 (plan) | codex | 5 | 5 | 0 | 0 | a parameter's key runs after the frame's later commands | a last render's levels read for another channel after a track edit |
+| 112 | the Mixer, M-1 (code) | codex | 4 | 4 | 0 | 0 | Up, Undo, Up in one frame runs out of order | a click on the fader's rail does nothing |
+| 112 | the Mixer, M-1 (code) | deepseek | 5 | 5 | 0 | 0 | a render begun before a track edit clears the mark that its levels are stale | two key tables disagree on modifiers |
+| 113 | the Mixer, M-1, the whole diff (code) | codex | 4 | 4 | 0 | 0 | twin tracks reordered keep each other's readings | undo sends focus to a disabled list |
+| 114 | the Mixer, the port's amendment (plan) | codex | 3 | 3 | 0 | 0 | all three were of the plan's text and already answered in the code it could not see | its Up, Save, Up had no test |
+| 116 | the Mixer, the port and the browser half, the whole diff (code) | codex | 3 | 3 | 0 | 0 | six steps of a hundredth do not store 0.56, so the native gate's own row would have failed | a drag's last move lost when it arrives with the release |
+| 116 | the Mixer, the port and the browser half, the whole diff (code) | deepseek | 6 | 6 | 0 | 0 | a pointer moving beside a held key carries input over without end | the gate's count of controls was one short before this batch |
+| 118 | the Mixer, the final whole diff (code) | codex | 2 | 2 | 0 | 0 | a levels button is named by its place under the meters, so the render it waits for takes the focus away | two keys in one frame pass the range's end between them |
+| 115 | the Keyboard, draft 1 (plan) | deepseek | 10 | 10 | 0 | 0 | notes held from MIDI were not in the set of held notes | asked that every render be equal across builds; equal within one build is what holds |
+| 117 | the Keyboard, draft 2 (plan) | codex | 4 | 4 | 0 | 0 | a note's start copies the whole patch, samples and all | one pitch held by two sources is let go by the first |
+| 119 | the Keyboard, draft 3 (plan) | kimi | 8 | 8 | 0 | 0 | the draft would have dropped the mask Escape leaves, which the code has today | taken in part: silence already clears the view's sustain |
+| 120 | the Pads, draft 1 (plan) | codex | 7 | 7 | 0 | 0 | a save that ends late marks another track's bank saved | a late repeat falls into the next take |
+| 121 | the Keyboard, draft 5 (plan) | codex | 6 | 6 | 0 | 0 | a registration that lands after its limit has no owner | a track refused its sound would play the last track's |
+| 122 | the Pads, draft 2 (plan) | kimi | 10 | 10 | 0 | 0 | the leave to discard is blind to bank edits, since no draft can exist in a browser today | in a page every yes-or-no dialog answers no |
+| 123 | the Synth, draft 1 (plan) | codex | 5 | 5 | 0 | 0 | a file read for a zone lands by index after the zones have moved | a picture's name alone is never read in the browser |
+| 124 | live meters, draft 1 (plan) | kimi | 7 | 7 | 0 | 0 | a track moved while the song plays wears another track's bars, on the desktop too | the held sound is dropped as playing starts, and the meters with it |
+| 125 | the Synth, draft 2 (plan) | kimi | 9 | 9 | 0 | 0 | a resampled patch is written as text, again for each zone, past what the browser can open | a clean draft left while its file is read is replaced by a twin that takes the answer |
+| 126 | live meters, draft 2 (plan) | codex | 2 | 2 | 0 | 0 | a loop shorter than a frame's gap turns unseen | the last part block's peak is never read |
+| 127 | the Mixer on eframe 0.38, the whole diff (code) | codex | 2 | 2 | 0 | 0 | a key that is not a dial's pulls a saved value into the dial's range | input carried to the next frame is not guarded when the page is left |
+| 128 | the Mixer on the landed upgrade, the whole diff (code) | codex | 2 | 2 | 0 | 0 | after Shift+Tab the focus is asked for a frame before egui moves it, so a save runs ahead of an Up | a fader's rail waited for the release |
+| 129 | the Mixer, the final whole diff (code) | codex | 2 | 2 | 0 | 0 | text typed in the frame of a Shift+Tab lands beside the field's old value and not over it | the unit left a dial's name, and a desktop screen reader is given its value as a bare number |
+| 130 | the Mixer, the whole diff again (code) | codex | 2 | 2 | 0 | 0 | a hidden window is given its input again, and what was carried went in front of it | a press and a release three points on were two undo entries |
+| 131 | the Mixer, the final whole diff (code) | codex | 1 | 1 | 0 | 0 | a new field broke the build with the harness feature, which no default check compiles; the crate upgrade had broken it too | — |
+| 132 | the Mixer, the final whole diff (code) | codex | 0 | 0 | 0 | 0 | none; a static read | — |
+| 133 | the Mixer, the whole diff with the gate's new time limits (code) | codex | 0 | 0 | 0 | 0 | none; a static read | — |
 
 Totals so far (through W-A1a; W-A1b's nineteen findings and W-A1c's twenty are in the rows above): codex 47 findings, 44 real, two refuted (a lockfile left out of a diff) and one
 the planner's own excerpt; deepseek 178 findings, 158 real, thirteen refuted, the rest rebutted on

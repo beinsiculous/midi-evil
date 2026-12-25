@@ -19,11 +19,25 @@ use crate::speech;
 
 impl StudioApp {
     pub(super) fn dispatch_keys(&mut self, context: &egui::Context) {
+        self.frame_began_behind_a_popup = self.popup_or_window_open(context);
         let events = context.input(|input| input.events.clone());
+        if !self.carried_input.is_empty() {
+            // The input this frame's input was cut short of waits for the next frame.
+            context.request_repaint();
+        }
         if self.question_holds_the_application() {
             let taken = self.question_keys(context, &events);
             take_from_the_frame(context, &taken);
             return;
+        }
+        if events.iter().any(is_parameter_key)
+            && context
+                .memory(|memory| memory.focused())
+                .is_some_and(|widget| crate::custom_editors::was_parameter(context, widget))
+        {
+            // The control's arrows are its own from its first frame, before it has told egui so:
+            // a control Tab reached in the frame before would otherwise lose focus to an arrow.
+            context.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
         // A menu, a combo box's list or a window owns Escape and the arrows while it is up.
         let behind_a_popup = self.popup_or_window_open(context);
@@ -64,8 +78,13 @@ impl StudioApp {
         let editor_focused = |focused: Option<egui::Id>, editors: [Option<egui::Id>; 3]| {
             focused.is_some() && editors.contains(&focused)
         };
+        let parameter_focused = |focused: Option<egui::Id>| {
+            focused.is_some_and(|widget| crate::custom_editors::was_parameter(context, widget))
+        };
         self.end_gesture_unless_held_in(
-            focused.filter(|_| editor_focused(focused, [roll, song, lane])),
+            focused.filter(|_| {
+                editor_focused(focused, [roll, song, lane]) || parameter_focused(focused)
+            }),
         );
         if roll.is_some() && focused.is_none() && self.roll.had_focus && self.roll_has_cursor() {
             // egui drops focus on Escape before any widget runs; with a cursor, Escape is the
@@ -124,6 +143,8 @@ impl StudioApp {
             let roll_command = RollCommand::from_key(key, modifiers).filter(|_| roll_focused);
             let song_command = SongCommand::from_key(key, modifiers).filter(|_| song_focused);
             let lane_command = LaneCommand::from_key(key, modifiers).filter(|_| lane_focused);
+            let parameter_command = crate::controls::parameter_key(key, modifiers)
+                .filter(|_| parameter_focused(focused));
             self.track_gesture(
                 key,
                 modifiers,
@@ -134,6 +155,7 @@ impl StudioApp {
                     roll_command.is_some_and(RollCommand::repeats_when_held)
                         || song_command.is_some_and(SongCommand::repeats_when_held)
                         || lane_command.is_some_and(LaneCommand::repeats_when_held)
+                        || parameter_command.is_some()
                 }),
             );
             if key == egui::Key::Tab && (modifiers.is_none() || modifiers.shift_only()) {
@@ -234,6 +256,90 @@ impl StudioApp {
             // could claim them; on the frame focus arrives its focus-lock filter is not in force.
             context.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
+    }
+
+    /// Puts the input the last frame carried in front of this frame's own; then ends the frame
+    /// where a rule below says, carrying the rest, untouched and in order, to the next frame,
+    /// where the ordinary dispatch meets it. It is done before egui reads the input, so nothing
+    /// it carries is read twice.
+    ///
+    /// A frame ends after a key that moves the focus — Tab, Shift+Tab or a region chord —
+    /// since egui moves the focus only once a frame is over: a key after it is then the control
+    /// the focus moved to, as it would be were the keys pressed slower.
+    ///
+    /// And a focused dial or fader takes its keys while it is drawn, after the key dispatch has
+    /// run every other key of the frame. So where its keys and any other input meet in one
+    /// frame, the frame ends there: an Undo after an Up then undoes the Up, and a typed field
+    /// keeps its own Undo. A key let go in the frame that also holds its press or its last
+    /// repeat is let go in the next, so that repeat is drawn as part of the hold; and what
+    /// follows a release waits too, so two taps are two edits.
+    pub(super) fn take_up_carried_input(
+        &mut self,
+        context: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
+        // While the window is hidden no pass is run, and the input this last let through comes
+        // again, ahead of what is new: what was carried belongs behind it.
+        let pass = context.cumulative_pass_nr();
+        let (last_pass, let_through) = std::mem::replace(&mut self.input_let_through, (pass, 0));
+        let kept = if pass == last_pass {
+            let_through.min(raw_input.events.len())
+        } else {
+            0
+        };
+        let carried = std::mem::take(&mut self.carried_input);
+        raw_input.events.splice(kept..kept, carried);
+        if std::mem::take(&mut self.focus_was_moved_back) && pass != last_pass {
+            // egui moves the focus back only as this frame begins, and a field readies its text
+            // for typing over in the frame it gains the focus: this frame takes no input.
+            self.carried_input = std::mem::take(&mut raw_input.events);
+            return;
+        }
+        let events = &raw_input.events;
+        let platform = crate::platform::of(context);
+        let after_a_focus_move = events
+            .iter()
+            .position(|event| moves_the_focus(event, platform))
+            .map(|position| position + 1);
+        let parameter_focused = context
+            .memory(|memory| memory.focused())
+            .is_some_and(|widget| crate::custom_editors::was_parameter(context, widget));
+        let where_the_controls_keys_meet_other_input =
+            events.first().filter(|_| parameter_focused).and_then(|_| {
+                // What does nothing of itself — the pointer passing over, a key let go — cuts
+                // no frame, or a moving pointer beside a held key would carry more each frame
+                // than the frame before it.
+                let mut acting = events
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, event)| is_parameter_key(event) || acts(event));
+                let (_, first) = acting.next()?;
+                let first_is_the_controls = is_parameter_key(first);
+                acting
+                    .find(|(_, event)| is_parameter_key(event) != first_is_the_controls)
+                    .map(|(position, _)| position)
+            });
+        let around_a_release = events
+            .iter()
+            .position(is_parameter_release)
+            .filter(|_| parameter_focused)
+            .map(|release| if release == 0 { 1 } else { release });
+        let end = [
+            after_a_focus_move,
+            where_the_controls_keys_meet_other_input,
+            around_a_release,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        if let Some(end) = end.filter(|end| *end < raw_input.events.len()) {
+            self.carried_input = raw_input.events.split_off(end);
+        }
+        self.input_let_through = (pass, raw_input.events.len());
+        self.focus_was_moved_back = raw_input.events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. }
+                if modifiers.shift_only())
+        });
     }
 
     /// A menu or a combo box's list (both kept open in egui's memory), or one of the
@@ -420,4 +526,49 @@ fn moves_egui_focus(key: egui::Key, modifiers: egui::Modifiers) -> bool {
         Key::Tab => modifiers.is_none() || modifiers.shift_only(),
         _ => false,
     }
+}
+
+/// Whether `event` is a key a focused dial or fader takes, pressed, repeated or released.
+fn is_parameter_key(event: &egui::Event) -> bool {
+    matches!(event, egui::Event::Key { key, modifiers, .. }
+        if crate::controls::parameter_key(*key, *modifiers).is_some())
+}
+
+/// Whether `event` is input that can change something: a key pressed, text, the clipboard, a
+/// pointer's button, or an action from assistive technology.
+fn acts(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key { pressed: true, .. }
+            | egui::Event::Text(_)
+            | egui::Event::Copy
+            | egui::Event::Cut
+            | egui::Event::Paste(_)
+            | egui::Event::PointerButton { .. }
+            | egui::Event::AccessKitActionRequest(_)
+    )
+}
+
+/// Whether `event` lets go of one of a dial's or a fader's keys.
+fn is_parameter_release(event: &egui::Event) -> bool {
+    matches!(event, egui::Event::Key { pressed: false, .. }) && is_parameter_key(event)
+}
+
+/// Whether `event` is the press of a key that moves the focus: Tab and Shift+Tab, as egui reads
+/// them, and the region chords.
+fn moves_the_focus(event: &egui::Event, platform: crate::platform::Platform) -> bool {
+    let egui::Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    let tab = *key == egui::Key::Tab && (!modifiers.any() || modifiers.shift_only());
+    tab || matches!(
+        AppCommand::from_press(*key, *modifiers, platform),
+        Some(AppCommand::NextRegion | AppCommand::PreviousRegion)
+    )
 }

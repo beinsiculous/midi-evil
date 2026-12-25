@@ -28,6 +28,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --manifest-path compat/Cargo.toml --workspace --all-targets -- -D warnings
 ```
 
+No default check builds the F8 harness. After a crate upgrade, or a change to what the harness uses, run its own:
+
+```bash
+cargo test -p midi-evil --features harness
+cargo clippy -p midi-evil --features harness --all-targets -- -D warnings
+```
+
 Format changes before committing:
 
 ```bash
@@ -100,6 +107,7 @@ cargo run --manifest-path compat/Cargo.toml -p oracle -- project render song.evi
 | `evil-synth` | Oscillators, pitch sweeps, ADSR envelopes, filters, deterministic noise, polyphony, stereo mixing, and WAV writing. |
 | `evil-beats` | Original sample-pad and TRG-style drum voices with tuning, velocity, gate/release envelopes, overlapping-hit rendering, portable kits, and deterministic offline stereo kit rendering. Independent of NanoStudio compatibility code. |
 | `evil-render` | Shared native-project renderer and instrument loader used by both CLI and GUI. Resolves synth presets, relative JSON patches, and drum kits, then produces a stereo mix. |
+| `evil-live-worklet` | The Keyboard view's live sound in the browser: the page's record of its one instrument, the wire format, and the import-free module that plays `evil-synth`'s live synth on the audio thread. Names no browser API, so page and worklet are tested together natively; `evil-web` holds the browser's side. |
 | `evil-porting` | Private NanoStudio compatibility: reverse-engineered `Package.prj` / `Package.sng` parsing and serialization, safe `.nsp` archive handling, timeline expansion, and compatibility MIDI conversion. Treat this as a porting/validation oracle, not the native architecture. |
 
 ### Main data flow

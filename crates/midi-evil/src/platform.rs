@@ -39,6 +39,9 @@ pub enum Shown {
     View(View),
     /// The Notes view's Automation panel, its toggle, and the side panel's Automation button.
     Automation,
+    /// The Mixer's bars that move while the song plays; the last render's levels are read without
+    /// them.
+    LiveLevelMeters,
     /// Import MIDI, in the Project menu and in the About window.
     ImportMidi,
     RecoverRhythmFromWav,
@@ -61,12 +64,11 @@ pub enum Shown {
 }
 
 /// What the browser build leaves out, each until the batch that gives it its own gate removes
-/// its line: the views that have no keyboard model yet, the controls that need a file, a device
-/// or a renderer a page does not give this build, and the stops only a pointer can drag.
-const LEFT_OUT_OF_THE_BROWSER: [Shown; 7] = [
-    Shown::View(View::Mixer),
+/// its line: the views that have no keyboard model yet, the controls that need a file, a device,
+/// a renderer or a measure a page does not give this build, and the stops only a pointer can drag.
+const LEFT_OUT_OF_THE_BROWSER: [Shown; 6] = [
+    Shown::LiveLevelMeters,
     Shown::View(View::Synth),
-    Shown::View(View::Keyboard),
     Shown::View(View::Pads),
     Shown::RelinkMidi,
     Shown::MovingWindows,
@@ -218,6 +220,19 @@ impl Platform {
     /// outcome and then each change as it comes, and nothing there is run twice.
     pub fn pairs_an_outcome_with_the_controls_it_changed(self) -> bool {
         self == Self::Browser
+    }
+
+    /// Whether what a control's value is said to be reaches a screen reader in words, "62
+    /// percent", and not as a bare number.
+    pub fn says_values_in_words(self) -> bool {
+        self == Self::Browser
+    }
+
+    /// Whether the apostrophe is one of the keyboard's letters, its eighteenth and highest. A
+    /// browser may keep the key for itself — Firefox opens Quick Find on it — and a page that
+    /// swallowed it would take that from a person who wants it.
+    pub fn plays_the_apostrophe(self) -> bool {
+        self == Self::Desktop
     }
 
     /// Whether a text field that an Enter or an Escape ended keeps its place. On the desktop
@@ -684,11 +699,11 @@ fn last_sounding_tick(facts: &SongFacts, track: &Track, end_tick: u64) -> Option
 }
 
 fn memory_id() -> egui::Id {
-    egui::Id::new("platform")
+    egui::Id::unique("platform")
 }
 
 fn shown_memory_id() -> egui::Id {
-    egui::Id::new("platform-shown")
+    egui::Id::unique("platform-shown")
 }
 
 /// Records which build this is, for every later frame of this context.

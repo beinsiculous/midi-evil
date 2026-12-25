@@ -44,6 +44,59 @@ impl LiveControls {
             performance_values: patch.performance.as_ref().map(|patchbay| patchbay.values),
         }
     }
+
+    /// Whether [`LiveSynth::set_controls`] takes these for a patch at `sample_rate`, asked where
+    /// no synth is at hand: a page asks before it sends them to one on another thread.
+    pub fn validate(&self, sample_rate: u32) -> Result<(), Error> {
+        self.validate_controls()?;
+        self.validate_inserts_of_the_patch(sample_rate)
+    }
+
+    fn validate_controls(&self) -> Result<(), Error> {
+        if !self.bend.is_finite()
+            || !(-1.0..=1.0).contains(&self.bend)
+            || !self.bend_range_semitones.is_finite()
+            || self.bend_range_semitones <= 0.0
+            || self.bend_range_semitones > 24.0
+            || !self.gain.is_finite()
+            || !(0.0..=1.0).contains(&self.gain)
+            || !self.pan.is_finite()
+            || !(-1.0..=1.0).contains(&self.pan)
+            || !self.tempo_bpm.is_finite()
+            || self.tempo_bpm <= 0.0
+            || !self.song_beat.is_finite()
+            || self.song_beat < 0.0
+        {
+            return Err(Error::InvalidPatch(
+                "invalid live performance controls".to_owned(),
+            ));
+        }
+        if self.inserts.len() > INSERT_LIMIT {
+            return Err(Error::InvalidPatch(
+                "a live channel supports at most four inserts".to_owned(),
+            ));
+        }
+        for effect in &self.inserts {
+            effect.validate()?;
+        }
+        if let Some(values) = &self.performance_values {
+            validate_values(values)?;
+        }
+        Ok(())
+    }
+
+    /// The filter, waveshaper and delay, as the patch that carries them is validated, without
+    /// that patch and its samples being copied.
+    fn validate_inserts_of_the_patch(&self, sample_rate: u32) -> Result<(), Error> {
+        Patch {
+            sample_rate,
+            filter: self.filter.clone(),
+            waveshaper: self.waveshaper.clone(),
+            delay: self.delay.clone(),
+            ..Patch::default()
+        }
+        .validate()
+    }
 }
 
 struct Voice {
@@ -209,40 +262,12 @@ impl LiveSynth {
     }
 
     pub fn set_controls(&mut self, controls: LiveControls) -> Result<(), Error> {
-        if !controls.bend.is_finite()
-            || !(-1.0..=1.0).contains(&controls.bend)
-            || !controls.bend_range_semitones.is_finite()
-            || controls.bend_range_semitones <= 0.0
-            || controls.bend_range_semitones > 24.0
-            || !controls.gain.is_finite()
-            || !(0.0..=1.0).contains(&controls.gain)
-            || !controls.pan.is_finite()
-            || !(-1.0..=1.0).contains(&controls.pan)
-            || !controls.tempo_bpm.is_finite()
-            || controls.tempo_bpm <= 0.0
-            || !controls.song_beat.is_finite()
-            || controls.song_beat < 0.0
-        {
-            return Err(Error::InvalidPatch(
-                "invalid live performance controls".to_owned(),
-            ));
-        }
-        if controls.inserts.len() > INSERT_LIMIT {
-            return Err(Error::InvalidPatch(
-                "a live channel supports at most four inserts".to_owned(),
-            ));
-        }
-        for effect in &controls.inserts {
-            effect.validate()?;
-        }
+        controls.validate_controls()?;
         let next_beat = if controls.song_beat != self.controls.song_beat {
             controls.song_beat
         } else {
             self.current_beat()
         };
-        if let Some(values) = controls.performance_values {
-            validate_values(&values)?;
-        }
         let next_performance_values = controls
             .performance_values
             .unwrap_or(self.performance_values);
@@ -251,18 +276,10 @@ impl LiveSynth {
         let delay_changed = controls.delay != self.controls.delay;
         let performance_changed = next_performance_values != self.performance_values;
         if filter_changed || waveshaper_changed || delay_changed {
-            // Only validate updated fields without cloning the whole sample patch.
-            let candidate = Patch {
-                sample_rate: self.patch.sample_rate,
-                filter: controls.filter.clone(),
-                waveshaper: controls.waveshaper.clone(),
-                delay: controls.delay.clone(),
-                ..Patch::default()
-            };
-            candidate.validate()?;
-            self.patch.filter.clone_from(&candidate.filter);
-            self.patch.waveshaper.clone_from(&candidate.waveshaper);
-            self.patch.delay.clone_from(&candidate.delay);
+            controls.validate_inserts_of_the_patch(self.patch.sample_rate)?;
+            self.patch.filter.clone_from(&controls.filter);
+            self.patch.waveshaper.clone_from(&controls.waveshaper);
+            self.patch.delay.clone_from(&controls.delay);
         }
         if filter_changed || performance_changed {
             self.performance_values = next_performance_values;
@@ -440,6 +457,16 @@ impl LiveSynth {
         }
     }
 
+    /// Lets this pitch go if only the sustain still holds it. The sustain stays as it is, and so
+    /// does every other pitch, and this one while its key is down.
+    pub fn release_sustained(&mut self, pitch: u8) {
+        for voice in &mut self.voices {
+            if voice.pitch == pitch && !voice.held {
+                voice.release();
+            }
+        }
+    }
+
     pub fn all_notes_off(&mut self) {
         self.voices.clear();
         self.sustain = false;
@@ -581,6 +608,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_note_shares_its_samples_audio_and_copies_none_of_it() {
+        let mut patch = Patch::default();
+        patch.oscillators[0].waveform = Waveform::Sample;
+        patch.oscillators[0].sample = Some(crate::SampleOscillator::new_stereo(
+            vec![0.25; 64],
+            vec![0.5; 64],
+            patch.sample_rate,
+        ));
+        let mut synth = LiveSynth::new(patch).unwrap();
+        for pitch in [60, 64, 67] {
+            synth.note_on(pitch, 100).unwrap();
+        }
+        let channels = |patch: &Patch| {
+            let sample = patch.oscillators[0].sample.as_ref().unwrap();
+            (
+                sample.samples.as_ptr(),
+                sample.right_samples.as_ref().unwrap().as_ptr(),
+            )
+        };
+        assert_eq!(synth.voices.len(), 3);
+        for voice in &synth.voices {
+            assert_eq!(channels(&voice.patch), channels(&synth.patch));
+        }
+    }
+
+    #[test]
     fn pitched_filter_applies_the_key_tracking_ratio() {
         let filter = Filter {
             cutoff_hz: 1_000.0,
@@ -657,6 +710,43 @@ mod tests {
         }
         synth.all_notes_off();
         assert!((0..1000).all(|_| synth.next_frame() == [0.0; 2]));
+    }
+
+    #[test]
+    fn one_sustained_pitch_is_let_go_and_the_sustain_holds_the_rest() {
+        let mut synth = LiveSynth::new(crate::preset("lead").unwrap()).unwrap();
+        let mut sounding_after_a_second = |change: &dyn Fn(&mut LiveSynth)| {
+            change(&mut synth);
+            for _ in 0..48_000 {
+                synth.next_frame();
+            }
+            let mut pitches: Vec<_> = synth.voices.iter().map(|voice| voice.pitch).collect();
+            pitches.sort_unstable();
+            pitches
+        };
+        let sustained = sounding_after_a_second(&|synth| {
+            synth.set_sustain(true);
+            for pitch in [60, 64, 67] {
+                synth.note_on(pitch, 100).unwrap();
+            }
+            synth.note_off(60);
+            synth.note_off(64);
+        });
+        assert_eq!(sustained, [60, 64, 67]);
+        assert_eq!(
+            sounding_after_a_second(&|synth| synth.release_sustained(60)),
+            [64, 67]
+        );
+        assert_eq!(
+            sounding_after_a_second(&|synth| synth.release_sustained(67)),
+            [64, 67],
+            "its key is still down"
+        );
+        assert_eq!(
+            sounding_after_a_second(&|synth| synth.note_off(67)),
+            [64, 67],
+            "the sustain is still on"
+        );
     }
 
     #[test]
@@ -1755,7 +1845,7 @@ mod tests {
         let sample_rate = patch.sample_rate;
         let mut dc = DcBlocker::default();
         let mut live = LiveSynth::new(patch).unwrap();
-        for frame in 0..dry.samples.len() {
+        for (frame, dry_sample) in dry.samples.iter().enumerate() {
             for note in notes {
                 let end = ((note.start_seconds + note.duration_seconds)
                     * f64::from(live.sample_rate()))
@@ -1770,7 +1860,7 @@ mod tests {
                     live.note_on(note.pitch, note.velocity).unwrap();
                 }
             }
-            let expected = (dry.samples[frame] * 0.8 * std::f32::consts::FRAC_1_SQRT_2).tanh();
+            let expected = (dry_sample * 0.8 * std::f32::consts::FRAC_1_SQRT_2).tanh();
             let expected = if uses_output_dc_block {
                 dc.process(expected, sample_rate)
             } else {

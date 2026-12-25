@@ -69,10 +69,12 @@ fn every_focusable_control_on_the_shown_surfaces_is_named() {
     harness.app.roll.select_part(0, Some(0));
     harness.run(vec![]);
     harness.run(vec![]);
-    assert!(
+    assert_eq!(
         harness
-            .node_of(egui::Id::new("tracks").with("__resize"))
-            .is_some()
+            .node("Side panel width, dragged with a pointer")
+            .1
+            .role(),
+        accesskit::Role::Splitter
     );
     assert_eq!(
         focusable_nodes_without_a_name(&harness),
@@ -154,9 +156,9 @@ fn every_disabled_button_on_the_shown_surfaces_says_why_and_loses_it_when_enable
         "Track actions",
         "Next sound",
     ] {
-        assert_eq!(
-            description(&harness, label),
-            None,
+        assert_ne!(
+            description(&harness, label).as_deref(),
+            Some("Not while recording."),
             "{label} once the take stops"
         );
     }
@@ -175,9 +177,12 @@ fn every_disabled_button_on_the_shown_surfaces_says_why_and_loses_it_when_enable
     harness.run(vec![press(egui::Key::ArrowRight, CONTROL)]);
     harness.run(vec![]);
     for label in ["Earlier", "Delete", "Undo"] {
-        assert_eq!(
-            description(&harness, label),
-            None,
+        // An enabled button may still describe itself, by its tooltip; only the refusal must go.
+        assert!(
+            !matches!(
+                description(&harness, label).as_deref(),
+                Some("Select a note first." | "Nothing to undo.")
+            ),
             "{label} once it can act"
         );
     }
@@ -306,7 +311,7 @@ fn every_combo_box_of_the_mixer_and_its_effects_is_named() {
             "Add insert",
             "Send A effect",
             "Send B effect",
-            "Delay mode",
+            "Send A, Delay, mode",
         ],
     );
     harness.click("Add insert");

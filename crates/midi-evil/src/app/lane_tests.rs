@@ -945,11 +945,12 @@ fn every_lane_kinds_controls_are_named() {
             .map(|node| format!("{:?} with value {:?}", node.role(), node.value()))
             .collect();
         assert_eq!(unnamed, Vec::<String>::new(), "{lane:?}");
-        assert!(
+        assert_eq!(
             harness
-                .node_of(egui::Id::new("automation").with("__resize"))
-                .and_then(|node| node.label().map(str::to_owned))
-                .is_some_and(|name| name == "Automation panel height, dragged with a pointer"),
+                .node("Automation panel height, dragged with a pointer")
+                .1
+                .role(),
+            accesskit::Role::Splitter,
             "{lane:?}"
         );
     }
@@ -1624,11 +1625,14 @@ fn tab_passes_the_editor_and_the_note_inspector_before_the_automation_panel() {
 #[test]
 fn the_roll_gives_the_automation_panel_its_room_when_it_opens_and_takes_it_back() {
     let mut harness = lane_harness(&[bend(0, 0)]);
+    // The panel's handle lies along its top edge.
     let panel_top = |harness: &Harness| {
-        egui::PanelState::load(&harness.context, egui::Id::new("automation"))
-            .unwrap()
-            .outer_rect
-            .top()
+        let handle = harness
+            .node("Automation panel height, dragged with a pointer")
+            .1
+            .bounds()
+            .unwrap();
+        ((handle.y0 + handle.y1) / 2.0) as f32
     };
     let visible_bottom = |harness: &Harness| {
         harness

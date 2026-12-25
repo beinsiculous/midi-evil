@@ -357,7 +357,7 @@ impl StudioApp {
         let behind_the_question = self.question_holds_the_application();
         egui::Window::new("Dr. Maxwell's studio")
             .enabled(!behind_the_question)
-            .id(egui::Id::new("about"))
+            .id(egui::Id::unique("about"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -391,7 +391,7 @@ impl StudioApp {
                 });
             });
         // Anchored, the window draws no title bar to drag; named all the same, should it ever.
-        crate::accessibility::name_window_title_bar(context, egui::Id::new("about"), "About");
+        crate::accessibility::name_window_title_bar(context, egui::Id::unique("about"), "About");
         if start {
             self.show_about = false;
             self.select_view(View::Notes);
@@ -454,7 +454,7 @@ impl StudioApp {
         let behind_the_question = self.question_holds_the_application();
         egui::Window::new("Keyboard notes")
             .enabled(!behind_the_question)
-            .id(egui::Id::new("keyboard-notes"))
+            .id(egui::Id::unique("keyboard-notes"))
             .movable(platform::shows(context, Shown::MovingWindows))
             .open(&mut self.show_key_help)
             .default_width(520.0)
@@ -475,7 +475,7 @@ impl StudioApp {
             });
         crate::accessibility::name_window_title_bar(
             context,
-            egui::Id::new("keyboard-notes"),
+            egui::Id::unique("keyboard-notes"),
             "Keyboard notes",
         );
     }

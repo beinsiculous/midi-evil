@@ -20,18 +20,23 @@ mod dialogs;
 mod effect_ui;
 mod file_names;
 mod files_elsewhere;
+#[cfg(test)]
+mod headless_frame;
 mod history;
 mod instance;
 mod instruments;
 mod key_help;
 mod keyboard;
+mod keyboard_sound;
 mod lane;
 mod launch;
+mod live_output;
 mod live_player;
 mod midi_input;
 mod midi_ports;
 mod mixer;
 mod mixer_automation;
+mod note_sources;
 mod patch_lab;
 mod piano_roll;
 mod platform;
@@ -63,16 +68,18 @@ pub use evil_render::RenderProgress;
 pub use evil_synth::{ChannelMeter, StereoSound};
 pub use files_elsewhere::{
     AbandonedWrite, FileKind, FileStamp, FilesElsewhere, HeldFile, IMPORT_LIMIT_BYTES,
-    IMPORT_TRACK_LIMIT, InspectHandle, Inspected, LOADED_LIMIT_BYTES, LOADED_PICK_LIMIT,
-    OPEN_LIMIT_BYTES, PickHandle, Picked, RECOVER_LIMIT_BYTES, RECOVER_LIMIT_FRAMES, ReadAnswer,
-    ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy,
-    project_file_name, unchanged_since_chosen, unchanged_since_written,
+    IMPORT_TRACK_LIMIT, InspectHandle, Inspected, LIVE_SAMPLE_LIMIT_BYTES, LOADED_LIMIT_BYTES,
+    LOADED_PICK_LIMIT, OPEN_LIMIT_BYTES, PickHandle, Picked, RECOVER_LIMIT_BYTES,
+    RECOVER_LIMIT_FRAMES, ReadAnswer, ReadHandle, SaveAnswer, SaveBody, SaveHandle, SavePlace,
+    SaveTo, SaveWants, SavesBy, project_file_name, unchanged_since_chosen, unchanged_since_written,
 };
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
+pub use live_output::{LiveInstrument, LiveOutput, LiveRefusal, LiveState};
 pub use midi_ports::{
     MidiConnection, MidiConnectionState, MidiMessageHandler, MidiPort, MidiPorts, MidiStanding,
 };
+pub use note_sources::NoteEvent;
 pub use preview_output::{
     HeldSound, MeterSnapshot, PlayingPreview, PreviewOutput, PreviewSound, PreviewStart,
 };
@@ -83,6 +90,7 @@ pub use render_elsewhere::{
 };
 pub use render_job::{RenderError, RenderStage, RenderSuccess};
 pub use speech::files::zip_not_taken;
+pub use speech::keyboard::LiveFailure;
 pub use speech::recovery::{draft_too_large, draft_worker_failure, recording_too_long};
 pub use speech::sounds::{INSPECTION_UNREAD, loaded_file_unread};
 pub use speech::{
@@ -91,7 +99,7 @@ pub use speech::{
 pub use spoken::{FocusedControl, Happened, KeyTable, SpokenFrame};
 pub use worker_conversation::inspection_deadline;
 pub use worker_conversation::{
-    WorkerConversation, WorkerEvent, WorkerStep, read_deadline, worker_script_address,
+    WorkerConversation, WorkerEvent, WorkerStep, bundle_file_address, read_deadline,
 };
 
 /// The desktop application: reads the command line, hands the launch to a running copy when

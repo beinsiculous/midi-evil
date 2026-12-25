@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Syncs MIDI Evil's browser bundle, as scripts/build_wasm.sh left it in target/web/dist/, into a
-# checkout of the site as the candidate public/midi-evil/<vN>/: the five files the page loads —
-# the glue, the wasm, the worker's script, glue and wasm — and the shell, cut from the bundle's
-# own index.html, which the site places on its page instead of that file:
+# checkout of the site as the candidate public/midi-evil/<vN>/: the seven files the page loads —
+# the glue, the wasm, the worker's script, glue and wasm, and the live sound's script and wasm —
+# and the shell, cut from the bundle's own index.html, which the site places on its page instead
+# of that file:
 #
 #   shell.html  everything between the page's two shell markers: the notes' button and the
 #               notes, the sentinels, the canvas, the current element, the live region, Leave the
@@ -49,7 +50,7 @@ source "$repository/scripts/lib/gate-markers.sh"
 bundle=${MIDI_EVIL_WEB_BUNDLE:-$repository/target/web/dist}
 # What scripts/build_wasm.sh leaves, the page first; every other file is synced as it is.
 bundle_files=(index.html evil_web.js evil_web_bg.wasm worker.js evil_render_worker.js
-    evil_render_worker_bg.wasm)
+    evil_render_worker_bg.wasm live-worklet.js evil_live_worklet.wasm)
 
 usage() {
     echo "usage: scripts/sync_web_bundle.sh <vN> <site checkout> [--replace]" >&2
@@ -190,11 +191,17 @@ done
 flock -u 9
 exec 9>&-
 
-identity=$(sed -n 's/^const RELEASE = "\(midi-evil-build-[0-9a-f]*\)";$/\1/p' "$staging/worker.js")
+stamped_identity() {
+    sed -n 's/^const RELEASE = "\(midi-evil-build-[0-9a-f]*\)";$/\1/p' "$staging/$1"
+}
+identity=$(stamped_identity worker.js)
 if [ -z "$identity" ]; then
     refuse "the bundle's worker.js carries no build identity"
 fi
-for wasm in evil_web_bg.wasm evil_render_worker_bg.wasm; do
+if [ "$(stamped_identity live-worklet.js)" != "$identity" ]; then
+    refuse "the bundle's files do not all carry one build identity: live-worklet.js is not $identity"
+fi
+for wasm in evil_web_bg.wasm evil_render_worker_bg.wasm evil_live_worklet.wasm; do
     if ! grep -a -q -F -- "$identity" "$staging/$wasm"; then
         refuse "the bundle's files do not all carry one build identity: $wasm is not $identity"
     fi
@@ -202,8 +209,8 @@ done
 if [ "$identity" != "$tree_identity" ]; then
     refuse "the bundle was built from another tree ($identity, not $tree_identity); run scripts/build_wasm.sh"
 fi
-if grep -a -q -F -- "$gate_marker" "$staging/evil_web_bg.wasm" ||
-    grep -a -q -F -- "$worker_gate_marker" "$staging/evil_render_worker_bg.wasm"; then
+# Either marker in any of them: the live sound's files have none of their own to look for.
+if grep -a -q -F -e "$gate_marker" -e "$worker_gate_marker" -- "$staging"/*.wasm "$staging"/*.js; then
     refuse "the bundle is the gate's, which no visitor is given; run scripts/build_wasm.sh"
 fi
 

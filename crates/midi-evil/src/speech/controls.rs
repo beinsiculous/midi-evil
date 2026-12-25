@@ -13,7 +13,8 @@ use crate::platform::Platform;
 pub fn role_word(node: &Node) -> &'static str {
     match node.role() {
         Role::Button if node.toggled().is_some() => "toggle button",
-        Role::Button => "button",
+        // egui's header over a part that opens and closes, which is pressed as a button is.
+        Role::Button | Role::DisclosureTriangle => "button",
         Role::CheckBox => "check box",
         Role::RadioButton => "radio button",
         Role::ComboBox => "combo box",
@@ -47,6 +48,9 @@ pub fn state_words(node: &Node, menu_open: bool) -> Vec<&'static str> {
     }
     if node.is_selected() == Some(true) {
         words.push("selected");
+    }
+    if let (Role::DisclosureTriangle, Some(expanded)) = (node.role(), node.is_expanded()) {
+        words.push(if expanded { "expanded" } else { "collapsed" });
     }
     if menu_open {
         words.push("menu open");

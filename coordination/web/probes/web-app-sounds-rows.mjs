@@ -1275,7 +1275,7 @@ Object.assign(ROWS, {
     async run(probe) {
       await expectFixture(probe, "missing-patch", 1);
       await openTheLibrary(probe);
-      await probe.pressUntil("Tab", "Search sounds or file paths", 20);
+      await probe.pressUntil("Tab", "Search sounds or file paths");
       await probe.page.keyboard.type("Reactor Wobble");
       await closeTheLibrary(probe);
       await probe.pressUntil("Shift+Tab", "Next sound, button", 40);

@@ -110,12 +110,12 @@ pub(crate) fn deinterleave_audio(
             let frame_count = samples.len() / 2;
             let mut left = Vec::with_capacity(frame_count);
             let mut right = Vec::with_capacity(frame_count);
-            for frame in samples.chunks_exact(2) {
-                if !frame[0].is_finite() || !frame[1].is_finite() {
+            for &[left_sample, right_sample] in samples.as_chunks::<2>().0 {
+                if !left_sample.is_finite() || !right_sample.is_finite() {
                     return Err("samples must be nonempty and finite");
                 }
-                left.push(frame[0]);
-                right.push(frame[1]);
+                left.push(left_sample);
+                right.push(right_sample);
             }
             Ok(DecodedAudio {
                 samples: left,

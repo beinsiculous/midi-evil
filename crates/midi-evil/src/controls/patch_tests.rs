@@ -51,13 +51,13 @@ fn sample_loop_switch_preserves_direction_reset_and_envelope_owners_are_separate
         show_shape(ui, &mut patch);
         show_motion(ui, &mut patch);
     });
-    let amplitude = frames.node("amplitude envelope attack (s)");
-    let filter = frames.node("filter envelope attack (s)");
-    let auxiliary = frames.node("auxiliary 1 envelope attack (s)");
+    let amplitude = frames.node("amplitude envelope attack");
+    let filter = frames.node("filter envelope attack");
+    let auxiliary = frames.node("auxiliary 1 envelope attack");
     assert_ne!(amplitude, filter);
     assert_ne!(filter, auxiliary);
     let edit = frames.action(
-        "filter envelope attack (s)",
+        "filter envelope attack",
         Action::SetValue,
         Some(ActionData::NumericValue(0.123)),
     );

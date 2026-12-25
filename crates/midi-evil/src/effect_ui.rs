@@ -1,4 +1,5 @@
-use crate::controls::{self, Knob, ListItems, ShowList};
+use crate::controls::{self, Knob, ListItems, ShowList, Unit};
+use crate::speech::mixer::{self as speech, EffectControl, EffectPlace};
 use eframe::egui::{ComboBox, Ui};
 use evil_synth::{
     Bitcrush, Chorus, Compressor, Delay, DelayMode, Equalizer, Flanger, InsertEffect, Reverb,
@@ -29,6 +30,7 @@ impl EffectType {
         Self::Reverb,
     ];
 
+    /// The effect's name, as its lists show it and every control's name says it.
     pub fn label(self) -> &'static str {
         match self {
             Self::Waveshaper => "Waveshaper",
@@ -69,17 +71,20 @@ impl EffectType {
     }
 }
 
+/// A list of every effect and none, named `name`, whose open list is named `menu`. Says
+/// whether the effect changed.
 pub fn optional_effect_selector(
     ui: &mut Ui,
     id: &'static str,
-    name: &str,
     effect: &mut Option<InsertEffect>,
-) {
+    name: &str,
+    menu: &str,
+) -> bool {
     let mut selected = effect.as_ref().map(EffectType::of);
     ComboBox::from_id_salt(id)
-        .selected_text(selected.map_or("None", EffectType::label))
-        .show_list(ui, name, "Effects", |ui| {
-            ui.list_value(&mut selected, None, "None");
+        .selected_text(selected.map_or(speech::NO_EFFECT, EffectType::label))
+        .show_list(ui, name, menu, |ui| {
+            ui.list_value(&mut selected, None, speech::NO_EFFECT);
             for kind in EffectType::ALL {
                 ui.list_value(&mut selected, Some(kind), kind.label());
             }
@@ -87,29 +92,39 @@ pub fn optional_effect_selector(
     let selected_type = effect.as_ref().map(EffectType::of);
     if selected != selected_type {
         *effect = selected.map(EffectType::default_effect);
+        return true;
     }
+    false
 }
 
-pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
+/// An effect's controls, named for `place`, where they are drawn.
+pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect, place: EffectPlace) {
+    let name = |control| speech::effect_control_name(place, control);
     controls::owner(ui, EffectType::of(effect).label(), |ui| match effect {
-        InsertEffect::Waveshaper(effect) => waveshaper_controls(ui, effect),
-        InsertEffect::Delay(effect) => delay_controls(ui, effect),
+        InsertEffect::Waveshaper(effect) => waveshaper_controls(ui, effect, place),
+        InsertEffect::Delay(effect) => delay_controls(ui, effect, place),
         InsertEffect::Bitcrush(effect) => {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Knob::new(&mut effect.bits, 1..=16, "bits", "BITS", "Bits"));
+                ui.add(Knob::new(
+                    &mut effect.bits,
+                    1..=16,
+                    "bits",
+                    "BITS",
+                    &name(EffectControl::Bits),
+                ));
                 ui.add(Knob::new(
                     &mut effect.downsample,
                     1..=64,
                     "downsample",
                     "DOWNSAMPLE",
-                    "Downsample",
+                    &name(EffectControl::Downsample),
                 ));
                 ui.add(Knob::new(
                     &mut effect.mix,
                     0.0..=1.0,
                     "mix",
                     "MIX",
-                    "Wet mix",
+                    &name(EffectControl::WetMix),
                 ));
             });
         }
@@ -121,9 +136,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         -24.0..=24.0,
                         "low_gain_db",
                         "LOW",
-                        "Low gain",
+                        &name(EffectControl::LowGain),
                     )
-                    .unit("dB")
+                    .unit(Unit::Decibels)
                     .step(0.1),
                 );
                 ui.add(
@@ -132,9 +147,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         -24.0..=24.0,
                         "mid_gain_db",
                         "MID",
-                        "Mid gain",
+                        &name(EffectControl::MidGain),
                     )
-                    .unit("dB")
+                    .unit(Unit::Decibels)
                     .step(0.1),
                 );
                 ui.add(
@@ -143,9 +158,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         -24.0..=24.0,
                         "high_gain_db",
                         "HIGH",
-                        "High gain",
+                        &name(EffectControl::HighGain),
                     )
-                    .unit("dB")
+                    .unit(Unit::Decibels)
                     .step(0.1),
                 );
                 ui.add(Knob::new(
@@ -153,7 +168,7 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                     0.0..=1.0,
                     "mix",
                     "MIX",
-                    "Wet mix",
+                    &name(EffectControl::WetMix),
                 ));
             });
         }
@@ -165,13 +180,20 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         -60.0..=0.0,
                         "threshold_db",
                         "THRESHOLD",
-                        "Threshold",
+                        &name(EffectControl::Threshold),
                     )
-                    .unit("dB")
+                    .unit(Unit::Decibels)
                     .step(0.1),
                 );
                 ui.add(
-                    Knob::new(&mut effect.ratio, 1.0..=20.0, "ratio", "RATIO", "Ratio").step(0.1),
+                    Knob::new(
+                        &mut effect.ratio,
+                        1.0..=20.0,
+                        "ratio",
+                        "RATIO",
+                        &name(EffectControl::Ratio),
+                    )
+                    .step(0.1),
                 );
                 ui.add(
                     Knob::new(
@@ -179,9 +201,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         -12.0..=24.0,
                         "makeup_gain_db",
                         "MAKEUP",
-                        "Makeup gain",
+                        &name(EffectControl::MakeupGain),
                     )
-                    .unit("dB")
+                    .unit(Unit::Decibels)
                     .step(0.1),
                 );
                 ui.add(Knob::new(
@@ -189,7 +211,7 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                     0.0..=1.0,
                     "mix",
                     "MIX",
-                    "Wet mix",
+                    &name(EffectControl::WetMix),
                 ));
             });
             ui.horizontal_wrapped(|ui| {
@@ -199,9 +221,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         0.000_1..=1.0,
                         "attack",
                         "ATTACK",
-                        "Compressor attack",
+                        &name(EffectControl::CompressorAttack),
                     )
-                    .unit("s")
+                    .unit(Unit::Seconds)
                     .step(0.0001)
                     .logarithmic(),
                 );
@@ -211,9 +233,9 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                         0.001..=2.0,
                         "release",
                         "RELEASE",
-                        "Compressor release",
+                        &name(EffectControl::CompressorRelease),
                     )
-                    .unit("s")
+                    .unit(Unit::Seconds)
                     .step(0.001)
                     .logarithmic(),
                 );
@@ -221,6 +243,7 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
         }
         InsertEffect::Chorus(effect) => modulation_controls(
             ui,
+            place,
             &mut effect.rate_hz,
             &mut effect.depth_seconds,
             &mut effect.delay_seconds,
@@ -229,6 +252,7 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
         ),
         InsertEffect::Flanger(effect) => modulation_controls(
             ui,
+            place,
             &mut effect.rate_hz,
             &mut effect.depth_seconds,
             &mut effect.delay_seconds,
@@ -242,58 +266,83 @@ pub fn effect_controls(ui: &mut Ui, effect: &mut InsertEffect) {
                     0.0..=1.0,
                     "room_size",
                     "ROOM",
-                    "Room size",
+                    &name(EffectControl::RoomSize),
                 ));
                 ui.add(Knob::new(
                     &mut effect.damping,
                     0.0..=1.0,
                     "damping",
                     "DAMPING",
-                    "Damping",
+                    &name(EffectControl::Damping),
                 ));
                 ui.add(Knob::new(
                     &mut effect.mix,
                     0.0..=1.0,
                     "mix",
                     "MIX",
-                    "Wet mix",
+                    &name(EffectControl::WetMix),
                 ));
             });
         }
     });
 }
 
-pub fn waveshaper_controls(ui: &mut Ui, effect: &mut Waveshaper) {
+pub fn waveshaper_controls(ui: &mut Ui, effect: &mut Waveshaper, place: EffectPlace) {
+    let name = |control| speech::effect_control_name(place, control);
     ui.horizontal_wrapped(|ui| {
-        ui.add(Knob::new(&mut effect.drive, 1.0..=32.0, "drive", "DRIVE", "Drive").step(0.1));
+        ui.add(
+            Knob::new(
+                &mut effect.drive,
+                1.0..=32.0,
+                "drive",
+                "DRIVE",
+                &name(EffectControl::Drive),
+            )
+            .step(0.1),
+        );
         ui.add(Knob::new(
             &mut effect.contour,
             -1.0..=1.0,
             "contour",
             "CONTOUR",
-            "Contour",
+            &name(EffectControl::Contour),
         ));
         ui.add(Knob::new(
             &mut effect.level,
             0.0..=1.0,
             "level",
             "LEVEL",
-            "Level",
+            &name(EffectControl::Level),
         ));
     });
 }
 
-pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
+pub fn delay_controls(ui: &mut Ui, effect: &mut Delay, place: EffectPlace) {
+    let name = |control| speech::effect_control_name(place, control);
     let mut beat_sync = effect.beats_per_cycle.is_some();
-    if controls::switch(ui, "delay-beat-sync", &mut beat_sync, "SYNC", "Beat sync").changed() {
+    if controls::switch(
+        ui,
+        "delay-beat-sync",
+        &mut beat_sync,
+        "SYNC",
+        &name(EffectControl::BeatSync),
+    )
+    .changed()
+    {
         effect.beats_per_cycle = beat_sync.then_some(1.0);
     }
     ui.horizontal_wrapped(|ui| {
         if let Some(beats) = &mut effect.beats_per_cycle {
             ui.add(
-                Knob::new(beats, 0.001..=64.0, "delay-beats", "BEATS", "Delay cycle")
-                    .unit("beats")
-                    .step(0.125),
+                Knob::new(
+                    beats,
+                    0.001..=64.0,
+                    "delay-beats",
+                    "BEATS",
+                    &name(EffectControl::DelayCycle),
+                )
+                .unit(Unit::Beats)
+                .step(0.125),
             );
         }
         ui.add_enabled(
@@ -303,9 +352,9 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
                 0.001..=2.0,
                 "delay-time",
                 "TIME",
-                "Delay time",
+                &name(EffectControl::DelayTime),
             )
-            .unit("s")
+            .unit(Unit::Seconds)
             .step(0.001)
             .logarithmic(),
         );
@@ -314,52 +363,64 @@ pub fn delay_controls(ui: &mut Ui, effect: &mut Delay) {
             0.0..=0.95,
             "feedback",
             "FEEDBACK",
-            "Feedback",
+            &name(EffectControl::Feedback),
         ));
         ui.add(Knob::new(
             &mut effect.mix,
             0.0..=1.0,
             "mix",
             "MIX",
-            "Wet mix",
+            &name(EffectControl::WetMix),
         ));
     });
-    ComboBox::from_label("Delay mode")
-        .selected_text(match effect.mode {
-            DelayMode::Mono => "Mono / dual mono",
-            DelayMode::StereoCross => "Stereo cross",
-            DelayMode::PingPong => "Ping-pong",
-        })
-        .show_list(ui, "Delay mode", "Delay modes", |ui| {
-            ui.list_value(&mut effect.mode, DelayMode::Mono, "Mono / dual mono");
-            ui.list_value(&mut effect.mode, DelayMode::StereoCross, "Stereo cross");
-            ui.list_value(&mut effect.mode, DelayMode::PingPong, "Ping-pong");
-        });
+    ui.horizontal(|ui| {
+        ui.label(speech::DELAY_MODE_CAPTION);
+        ComboBox::from_id_salt("delay-mode")
+            .selected_text(speech::delay_mode_name(effect.mode))
+            .show_list(
+                ui,
+                &name(EffectControl::DelayMode),
+                &speech::delay_modes_menu(place),
+                |ui| {
+                    for mode in [DelayMode::Mono, DelayMode::StereoCross, DelayMode::PingPong] {
+                        ui.list_value(&mut effect.mode, mode, speech::delay_mode_name(mode));
+                    }
+                },
+            );
+    });
     if effect.mode != DelayMode::Mono {
         ui.add(Knob::new(
             &mut effect.right_time_ratio,
             0.05..=1.0,
             "right_time_ratio",
             "RATIO",
-            "Right time ratio",
+            &name(EffectControl::RightTimeRatio),
         ));
     }
 }
 
 fn modulation_controls(
     ui: &mut Ui,
+    place: EffectPlace,
     rate_hz: &mut f32,
     depth_seconds: &mut f32,
     delay_seconds: &mut f32,
     feedback: &mut f32,
     mix: &mut f32,
 ) {
+    let name = |control| speech::effect_control_name(place, control);
     ui.horizontal_wrapped(|ui| {
         ui.add(
-            Knob::new(rate_hz, 0.01..=20.0, "rate_hz", "RATE", "Modulation rate")
-                .unit("Hz")
-                .step(0.01)
-                .logarithmic(),
+            Knob::new(
+                rate_hz,
+                0.01..=20.0,
+                "rate_hz",
+                "RATE",
+                &name(EffectControl::ModulationRate),
+            )
+            .unit(Unit::Hertz)
+            .step(0.01)
+            .logarithmic(),
         );
         ui.add(
             Knob::new(
@@ -367,9 +428,9 @@ fn modulation_controls(
                 0.0..=0.03,
                 "depth_seconds",
                 "DEPTH",
-                "Modulation depth",
+                &name(EffectControl::ModulationDepth),
             )
-            .unit("s")
+            .unit(Unit::Seconds)
             .step(0.0001),
         );
         ui.add(
@@ -378,9 +439,9 @@ fn modulation_controls(
                 0.001..=0.1,
                 "delay_seconds",
                 "DELAY",
-                "Modulation delay",
+                &name(EffectControl::ModulationDelay),
             )
-            .unit("s")
+            .unit(Unit::Seconds)
             .step(0.0001),
         );
         ui.add(Knob::new(
@@ -388,9 +449,15 @@ fn modulation_controls(
             0.0..=0.95,
             "feedback",
             "FEEDBACK",
-            "Feedback",
+            &name(EffectControl::Feedback),
         ));
-        ui.add(Knob::new(mix, 0.0..=1.0, "mix", "MIX", "Wet mix"));
+        ui.add(Knob::new(
+            mix,
+            0.0..=1.0,
+            "mix",
+            "MIX",
+            &name(EffectControl::WetMix),
+        ));
     });
 }
 

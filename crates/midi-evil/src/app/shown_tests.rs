@@ -7,17 +7,15 @@ use super::test_harness::*;
 use super::*;
 
 /// The names of what the browser leaves out, as the desktop draws them.
-const LEFT_OUT: [&str; 11] = [
-    "MIXER",
+const LEFT_OUT: [&str; 9] = [
     "SYNTH",
-    "KEYBOARD",
     "PADS",
     "Add a Maxwell drum-kit track",
     "Open Evil Synth",
     "Open Pads",
     "Samples",
     "Modulation",
-    "Mixer & FX",
+    "Edit / save synth patch",
     "Relink MIDI…",
 ];
 
@@ -37,7 +35,7 @@ fn drum_and_synth_project() -> Project {
     project
 }
 
-/// Every name in the tree, across the Song and Notes views, the Project menu, the About window,
+/// Every name in the tree, across the Song, Notes, Mixer and Keyboard views, the Project menu, the About window,
 /// the Keyboard notes, the sound library and the export row, with a note under the cursor and a
 /// drum track and a synth track each selected in turn.
 fn every_name(harness: &mut Harness) -> Vec<String> {
@@ -57,7 +55,7 @@ fn every_name(harness: &mut Harness) -> Vec<String> {
     harness.app.show_automation = true;
     for track in [0, 1] {
         harness.app.select_sound_track(track);
-        for view in [View::Song, View::Notes] {
+        for view in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
             harness.app.select_view(view);
             collect(harness);
         }
@@ -116,6 +114,12 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Previous point",
         "Next point",
         "Add point",
+        "MIXER",
+        "KEYBOARD",
+        "Letter keys play notes",
+        "Mixer & FX",
+        "Drums gain",
+        "Output levels: Nothing played yet.",
     ] {
         assert!(
             drawn.iter().any(|drawn| drawn == name),
@@ -126,9 +130,9 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
 
 #[test]
 fn in_the_browser_a_request_for_a_view_it_leaves_out_stays_where_it_is_by_every_command() {
-    let hidden = [View::Mixer, View::Synth, View::Keyboard, View::Pads];
+    let hidden = [View::Synth, View::Pads];
     let mut harness = browser(drum_and_synth_project());
-    for start in [View::Song, View::Notes] {
+    for start in [View::Song, View::Notes, View::Mixer, View::Keyboard] {
         assert!(harness.app.select_view(start));
         for view in hidden {
             assert!(!harness.app.select_view(view), "{view:?} from {start:?}");
@@ -163,31 +167,40 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
     // widgets. egui makes a title bar's widget only for a window that moves or collapses, and a
     // panel's handle only while it resizes.
     let title_bars = [
-        egui::Id::new("keyboard-notes").with("__title_click"),
-        egui::Id::new("sound-library").with("__title_click"),
-    ];
-    let handle = egui::Id::new("tracks").with("__resize");
-    let automation_handle = egui::Id::new("automation").with("__resize");
-    let stops = |harness: &mut Harness| {
+        egui::Id::unique("keyboard-notes").with("__title_click"),
+        egui::Id::unique("sound-library").with("__title_click"),
+    ]
+    .map(|title_bar| title_bar.accesskit_id());
+    let show_them = |harness: &mut Harness| {
         harness.app.show_key_help = true;
         harness.app.sounds.open = true;
         harness.app.show_automation = true;
         harness.app.select_view(View::Notes);
         harness.run(vec![]);
         harness.run(vec![]);
-        let focusable = |stop: &egui::Id| {
-            harness.context.viewport(|viewport| {
-                viewport
-                    .this_pass
-                    .widgets
-                    .get(*stop)
-                    .is_some_and(|rect| rect.sense.is_focusable())
-            })
-        };
-        let in_order: Vec<egui::Id> = title_bars
+    };
+    let mut desktop = Harness::new(three_notes());
+    show_them(&mut desktop);
+    // The desktop's handles, found by name there. The browser draws the same panels in the same
+    // place, so a handle it kept would have the same id, named or not.
+    let handle = desktop.node("Side panel width, dragged with a pointer").0;
+    let automation_handle = desktop
+        .node("Automation panel height, dragged with a pointer")
+        .0;
+    let stops = |harness: &Harness| {
+        let focusable: Vec<egui::accesskit::NodeId> = harness.context.viewport(|viewport| {
+            let widgets = &viewport.this_pass.widgets;
+            widgets
+                .layers()
+                .flat_map(|(_, layer)| layer)
+                .filter(|widget| widget.sense.is_focusable())
+                .map(|widget| widget.id.accesskit_id())
+                .collect()
+        });
+        let in_order: Vec<egui::accesskit::NodeId> = title_bars
             .into_iter()
             .chain([handle, automation_handle])
-            .filter(focusable)
+            .filter(|stop| focusable.contains(stop))
             .collect();
         let named: Vec<String> = harness
             .nodes()
@@ -201,8 +214,7 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
             .collect();
         (in_order, named)
     };
-    let mut desktop = Harness::new(three_notes());
-    let (in_order, named) = stops(&mut desktop);
+    let (in_order, named) = stops(&desktop);
     for (stop, what) in title_bars
         .into_iter()
         .zip([
@@ -235,5 +247,6 @@ fn in_the_browser_no_window_moves_and_no_panel_resizes() {
             .any(|name| name.starts_with("Automation panel height"))
     );
     let mut harness = browser(three_notes());
-    assert_eq!(stops(&mut harness), (Vec::new(), Vec::new()));
+    show_them(&mut harness);
+    assert_eq!(stops(&harness), (Vec::new(), Vec::new()));
 }
