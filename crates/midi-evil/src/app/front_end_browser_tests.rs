@@ -120,6 +120,24 @@ fn in_the_browser_play_is_a_stop_that_plays_and_undo_says_why_it_does_nothing() 
 }
 
 #[test]
+fn in_the_browser_play_answers_a_second_finger() {
+    use crate::fingers::{FingerPhase, feed};
+    let mut harness = browser(three_notes());
+    harness.run(vec![]);
+    let bounds = harness.node("PLAY").1.bounds().unwrap();
+    let play = egui::pos2(
+        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    );
+    let fingers = feed(&harness.context);
+    fingers.finger(1, FingerPhase::Pressed, egui::pos2(600.0, 500.0));
+    fingers.finger(2, FingerPhase::Pressed, play);
+    fingers.finger(2, FingerPhase::Lifted, play);
+    harness.run(vec![]);
+    assert!(harness.transport_started_then_stopped());
+}
+
+#[test]
 fn in_the_browser_b_moves_where_playback_starts() {
     let mut harness = browser(three_notes());
     harness.app.select_view(View::Song);

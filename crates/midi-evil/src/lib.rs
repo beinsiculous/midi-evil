@@ -21,6 +21,7 @@ mod effect_ui;
 mod escape;
 mod file_names;
 mod files_elsewhere;
+mod fingers;
 #[cfg(test)]
 mod headless_frame;
 mod history;
@@ -76,6 +77,7 @@ pub use files_elsewhere::{
     SaveBody, SaveHandle, SavePlace, SaveTo, SaveWants, SavesBy, project_file_name,
     unchanged_since_chosen, unchanged_since_written,
 };
+pub use fingers::{FingerFeed, FingerPhase, feed as finger_feed};
 pub use instance::SingleInstance;
 pub use launch::LaunchOptions;
 pub use live_output::{

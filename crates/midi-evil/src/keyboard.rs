@@ -11,11 +11,16 @@ use eframe::egui::{
 use evil_synth::{Patch, PerformanceRoute, PerformanceSource};
 use web_time::Instant;
 
+mod touched;
+
+use touched::TouchedKeys;
+
 use crate::{
     accessibility::Accessible,
     announcer::Announcer,
     controls::{self, Knob, Rail, Unit, Wheel, WheelPointer},
     escape::FocusBefore,
+    fingers,
     live_sound::StruckBy,
     note_sources::{NoteEvent, NoteSources},
     platform::Platform,
@@ -133,6 +138,7 @@ pub struct KeyboardState {
     bend: f32,
     pointer_on_the_wheel: PointerOnTheWheel,
     base: u8,
+    touched: TouchedKeys,
     /// Whether the letters, Z, X and Escape are the keyboard's. Kept for the visit, whatever
     /// else is reset.
     letters_play: bool,
@@ -162,6 +168,7 @@ impl Default for KeyboardState {
             bend: 0.0,
             pointer_on_the_wheel: PointerOnTheWheel::Away,
             base: 48,
+            touched: TouchedKeys::default(),
             letters_play: true,
             sources: NoteSources::default(),
             made: Vec::new(),
@@ -227,6 +234,7 @@ impl KeyboardState {
     #[must_use = "a take is given what came to rest while a keyboard is shown"]
     pub fn reset(&mut self) -> Vec<(Made, Instant)> {
         self.sources = NoteSources::default();
+        self.touched.let_go();
         self.made.clear();
         self.pointer_on_the_wheel = PointerOnTheWheel::Away;
         let now = Instant::now();
@@ -297,6 +305,7 @@ impl KeyboardState {
         for (made, _) in made {
             if let Made::Note(NoteEvent::On(pitch, _)) = *made {
                 self.sources.was_not_heard(pitch);
+                self.touched.was_not_heard(pitch);
             }
         }
     }
@@ -310,6 +319,7 @@ impl KeyboardState {
     fn silence_at(&mut self, at: Instant) -> bool {
         let was_heard = self.is_heard();
         self.sources.silence();
+        self.touched.let_go();
         self.lift_the_sustain(at);
         self.center_the_bend(at);
         self.make(vec![NoteEvent::Panic], at);
@@ -607,7 +617,7 @@ fn hear_the_letters(ui: &egui::Ui, state: &mut KeyboardState, heard: &mut Heard)
 fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mut Heard) {
     theme::label(ui, "OCTAVE");
     // At an end the button stays enabled, since a disabled one is no stop, and says so.
-    if ui.button("−").named(speech::OCTAVE_DOWN).clicked() {
+    if fingers::pressed(&ui.button("−").named(speech::OCTAVE_DOWN)) {
         heard.said.push(state.octave(false));
     }
     ui.monospace(format!(
@@ -615,7 +625,7 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mu
         i16::from(state.base) / 12 - 1,
         i16::from(state.base) / 12 + 1
     ));
-    if ui.button("+").named(speech::OCTAVE_UP).clicked() {
+    if fingers::pressed(&ui.button("+").named(speech::OCTAVE_UP)) {
         heard.said.push(state.octave(true));
     }
     ui.add(Rail::new(
@@ -627,23 +637,28 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mu
         190.0,
     ));
     let mut sustain = state.sustain;
-    if controls::switch(
+    let switch = controls::switch(
         ui,
         "keyboard-sustain",
         &mut sustain,
         "SUSTAIN",
         speech::SUSTAIN,
     )
-    .on_hover_text("Hold released notes until sustain is turned off")
-    .changed()
-    {
-        state.sustain_to(sustain, MovedBy::View, Instant::now());
+    .on_hover_text("Hold released notes until sustain is turned off");
+    let switched = if fingers::of(ui.ctx()).lead() {
+        fingers::presses(&switch) % 2 == 1
+    } else {
+        switch.changed()
+    };
+    if switched {
+        state.sustain_to(!state.sustain, MovedBy::View, Instant::now());
+        ui.ctx().request_repaint();
     }
-    heard.all_notes_off |= ui
-        .button("All notes off")
-        .named(speech::ALL_NOTES_OFF)
-        .on_hover_text("Escape · clear held notes and delay tails")
-        .clicked();
+    heard.all_notes_off |= fingers::pressed(
+        &ui.button("All notes off")
+            .named(speech::ALL_NOTES_OFF)
+            .on_hover_text("Escape · clear held notes and delay tails"),
+    );
 }
 
 fn key_hint(ui: &mut egui::Ui, state: &KeyboardState) {
@@ -706,15 +721,32 @@ fn piano(
     let geometry = key_geometry(response.rect.shrink(2.0), state.base);
     let mut pointer = BTreeSet::new();
     let window_focused = ui.input(|input| input.focused);
+    let fingers = crate::fingers::of(ui.ctx());
     if window_focused
+        && !fingers.lead()
         && response.is_pointer_button_down_on()
         && ui.input(|input| input.pointer.primary_down())
         && let Some(position) = ui.input(|input| input.pointer.interact_pos())
-        && let Some(pitch) = key_at(&geometry, position)
+        && let Some((_, pitch)) = key_at(&geometry, position)
     {
         pointer.insert(pitch);
     }
-    let notes = state.sources.hold(&heard.letters, &pointer, state.velocity);
+    state.touched.drawn_at(response.rect);
+    // Behind a question it plays nothing, and a finger that stays down through one lifts first.
+    if fingers.all_gone() || !ui.is_enabled() {
+        state.touched.let_go();
+    }
+    let visible = response.rect.intersect(painter.clip_rect());
+    for change in fingers.changes() {
+        let came_down_here = ui.is_enabled() && change.began_on(response, visible);
+        state
+            .touched
+            .change(change, came_down_here, key_at(&geometry, change.at));
+    }
+    let touched = state.touched.held(ui.input(|input| input.time));
+    let notes = state
+        .sources
+        .hold(&heard.letters, &pointer, &touched, state.velocity);
     // A window that loses the focus hears no key let go.
     let focus_lost =
         std::mem::replace(&mut state.window_was_focused, window_focused) && !window_focused;
@@ -727,6 +759,7 @@ fn piano(
         ui.ctx().request_repaint();
     } else if std::mem::take(&mut state.strikes_nothing_this_frame) {
         state.sources.silence();
+        state.touched.let_go();
     } else {
         state.make(notes, Instant::now());
     }
@@ -1257,11 +1290,13 @@ fn key_geometry(rect: Rect, base: u8) -> Vec<PianoKey> {
     keys
 }
 
-fn key_at(keys: &[PianoKey], position: Pos2) -> Option<u8> {
+/// The key under `position`: its place among those drawn, and its pitch.
+fn key_at(keys: &[PianoKey], position: Pos2) -> Option<(usize, u8)> {
     keys.iter()
         .rev()
-        .find(|key| key.rect.contains(position))
-        .map(|key| key.pitch)
+        .enumerate()
+        .find(|(_, key)| key.rect.contains(position))
+        .map(|(place, key)| (place, key.pitch))
 }
 
 fn draw_key(

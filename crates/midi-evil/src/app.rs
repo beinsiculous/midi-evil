@@ -1800,6 +1800,7 @@ impl eframe::App for StudioApp {
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let previous_base = self.patch_base().to_path_buf();
+        crate::fingers::begin_frame(root.ctx());
         self.begin_project_frame();
         // Poll background renders, audio completion and incoming launch requests while idle.
         root.ctx()

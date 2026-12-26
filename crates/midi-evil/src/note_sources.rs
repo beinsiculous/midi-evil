@@ -1,8 +1,8 @@
-//! Which pitches the keyboard's three sources hold, and the notes their union makes. The letter
-//! keys, the pointer and a MIDI device each keep the pitches they hold; a note is sent when a
-//! pitch joins the union and let go when it leaves, so letting one source go never cuts a note
-//! another still holds, and a second source pressing a sounding pitch does not strike it again.
-//! The device pressing again what it holds itself does: that is a new attack.
+//! Which pitches the keyboard's four sources hold, and the notes their union makes. The letter
+//! keys, the pointer, the fingers and a MIDI device each keep the pitches they hold; a note is
+//! sent when a pitch joins the union and let go when it leaves, so letting one source go never
+//! cuts a note another still holds, and a second source pressing a sounding pitch does not strike
+//! it again. The device pressing again what it holds itself does: that is a new attack.
 
 use std::collections::BTreeSet;
 
@@ -46,10 +46,13 @@ impl Held {
 pub struct NoteSources {
     letters: Held,
     pointer: Held,
+    /// Never masked: whoever tells of the fingers leaves out one that was silenced, so that a
+    /// fresh finger on its key is heard.
+    fingers: BTreeSet<u8>,
     /// One source, since one device is connected at a time and its messages carry no channel
     /// here: two channels holding one pitch are one hold.
     midi: Held,
-    /// What the device struck and no letter or pointer has held since: whatever still sounds of
+    /// What the device struck and no letter, pointer or finger has held since: whatever still sounds of
     /// it once its keys are let go is the device's own, left under the sustain.
     struck_by_midi: BTreeSet<u8>,
 }
@@ -59,34 +62,42 @@ impl NoteSources {
     pub fn sounding(&self) -> BTreeSet<u8> {
         [&self.letters, &self.pointer, &self.midi]
             .into_iter()
-            .flat_map(|source| source.sounding.iter().copied())
+            .flat_map(|source| &source.sounding)
+            .chain(&self.fingers)
+            .copied()
             .collect()
     }
 
-    /// The letters and the pointer now hold exactly these pitches. A pitch one of them takes
-    /// over from the other goes on.
+    /// The letters, the pointer and the fingers now hold exactly these pitches. A pitch one of
+    /// them takes over from another goes on.
     pub fn hold(
         &mut self,
         letters: &BTreeSet<u8>,
         pointer: &BTreeSet<u8>,
+        fingers: &BTreeSet<u8>,
         velocity: u8,
     ) -> Vec<NoteEvent> {
         let notes = self.changed_by(velocity, |sources| {
             sources.letters.hold(letters);
             sources.pointer.hold(pointer);
+            sources.fingers.clone_from(fingers);
         });
         let Self {
             letters,
             pointer,
+            fingers,
             struck_by_midi,
             ..
         } = self;
-        struck_by_midi
-            .retain(|pitch| !letters.sounding.contains(pitch) && !pointer.sounding.contains(pitch));
+        struck_by_midi.retain(|pitch| {
+            !letters.sounding.contains(pitch)
+                && !pointer.sounding.contains(pitch)
+                && !fingers.contains(pitch)
+        });
         notes
     }
 
-    /// Whether the device struck this pitch, and no letter or pointer has held it since.
+    /// Whether the device struck this pitch, and no letter, pointer or finger has held it since.
     pub fn is_the_devices(&self, pitch: u8) -> bool {
         self.struck_by_midi.contains(&pitch)
     }
@@ -97,8 +108,9 @@ impl NoteSources {
         if self.midi.masked.contains(&pitch) {
             return Vec::new();
         }
-        let held_here =
-            self.letters.sounding.contains(&pitch) || self.pointer.sounding.contains(&pitch);
+        let held_here = self.letters.sounding.contains(&pitch)
+            || self.pointer.sounding.contains(&pitch)
+            || self.fingers.contains(&pitch);
         if !held_here {
             self.struck_by_midi.insert(pitch);
         }
@@ -130,6 +142,7 @@ impl NoteSources {
         for source in [&mut self.letters, &mut self.pointer, &mut self.midi] {
             source.mask();
         }
+        self.fingers.clear();
         self.struck_by_midi.clear();
     }
 
@@ -139,6 +152,7 @@ impl NoteSources {
         for source in [&mut self.letters, &mut self.pointer, &mut self.midi] {
             source.mask_one(pitch);
         }
+        self.fingers.remove(&pitch);
         self.struck_by_midi.remove(&pitch);
     }
 
@@ -166,7 +180,7 @@ mod tests {
 
     /// The letters hold these pitches and the pointer none.
     fn letters<const COUNT: usize>(sources: &mut NoteSources, held: [u8; COUNT]) -> Vec<NoteEvent> {
-        sources.hold(&pitches(held), &pitches([]), 100)
+        sources.hold(&pitches(held), &pitches([]), &pitches([]), 100)
     }
 
     #[test]
@@ -235,8 +249,8 @@ mod tests {
         sources.midi_released(62);
         letters(&mut sources, []);
         sources.midi_pressed(64, 80);
-        sources.hold(&pitches([]), &pitches([64]), 100);
-        sources.hold(&pitches([]), &pitches([]), 100);
+        sources.hold(&pitches([]), &pitches([64]), &pitches([]), 100);
+        sources.hold(&pitches([]), &pitches([]), &pitches([]), 100);
         // Struck here, joined by the device.
         letters(&mut sources, [65]);
         sources.midi_pressed(65, 80);
@@ -271,24 +285,30 @@ mod tests {
     fn a_pitch_the_pointer_takes_over_from_a_letter_goes_on() {
         let mut sources = NoteSources::default();
         letters(&mut sources, [60]);
-        assert!(sources.hold(&pitches([]), &pitches([60]), 100).is_empty());
+        assert!(
+            sources
+                .hold(&pitches([]), &pitches([60]), &pitches([]), 100)
+                .is_empty()
+        );
         assert_eq!(sources.sounding(), pitches([60]));
     }
 
     #[test]
     fn a_silenced_pitch_waits_for_each_source_that_held_it_to_let_go() {
         let mut sources = NoteSources::default();
-        sources.hold(&pitches([60]), &pitches([62]), 100);
+        sources.hold(&pitches([60]), &pitches([62]), &pitches([]), 100);
         sources.midi_pressed(64, 80);
         sources.silence();
         assert!(sources.sounding().is_empty());
         assert!(
-            sources.hold(&pitches([60]), &pitches([62]), 100).is_empty(),
+            sources
+                .hold(&pitches([60]), &pitches([62]), &pitches([]), 100)
+                .is_empty(),
             "still held, so not struck again"
         );
         assert!(sources.midi_pressed(64, 80).is_empty());
         assert_eq!(
-            sources.hold(&pitches([60, 62]), &pitches([]), 100),
+            sources.hold(&pitches([60, 62]), &pitches([]), &pitches([]), 100),
             [On(62, 100)],
             "a pitch silenced under the pointer is the letters' to strike"
         );

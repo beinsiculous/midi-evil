@@ -128,7 +128,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and eighty-four negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and eighty-six negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -380,6 +380,7 @@
 #   sample-limit-unheld the most samples a sound may have not held, so an edit over it is taken up;
 #   leaving-unsaid      the application not told that the page was left, so its Sustain stays on;
 #   lift-unheard        the page is not told that a finger lifts, so its sound stays suspended;
+#   one-finger-only     the page is told of the first finger alone, on the Pads and on the Keyboard, a control each;
 #   pads-arrows-swallowed
 #                       the page keeps Right from the pads, so their cursor stays where it was;
 #   repeat-switch-swallowed
@@ -434,7 +435,7 @@
 #                       the same as worker-from-the-page, for the live sound's script.
 # The first three and body-scrolled are copies of the visitor's bundle with one line put into the
 # page,
-# play-never-pressed, the lanes' seven, the Mixer's six, the Keyboard's, all but sample-limit-unheld and leaving-unsaid, and the Pads' first eleven and lift-unheard copies of the
+# play-never-pressed, the lanes' seven, the Mixer's six, the Keyboard's, all but sample-limit-unheld and leaving-unsaid, and the Pads' first eleven, lift-unheard and one-finger-only copies of the
 # gate's bundle with one line put into the page,
 # midi-sends-nothing the gate's bundle with the stand-in told to send nothing,
 # worker-swallows-its-trap a copy of the gate's bundle with one line taken out of its worker script,
@@ -454,7 +455,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all three hundred and sixty-eight controls (one hundred and eighty-four in each browser) failed as they must.
+# and all three hundred and seventy-two controls (one hundred and eighty-six in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -658,6 +659,7 @@ control file-reads-never-end '<script>Blob.prototype.arrayBuffer = () => new Pro
 control too-large-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/samples are too large to play|no more memory for this sound/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
 control frames-held-by-a-read '<script>(() => { const read = Blob.prototype.arrayBuffer; Blob.prototype.arrayBuffer = async function () { const bytes = await read.call(this); const until = performance.now() + 800; while (performance.now() < until) {} return bytes; }; })();</script>' gate
 control lift-unheard '<script>for (const name of ["touchend", "click"]) window.addEventListener(name, (event) => event.stopImmediatePropagation(), true);</script>' gate
+control one-finger-only '<script>for (const name of ["pointerdown", "pointermove", "pointerup"]) window.addEventListener(name, (event) => { if (event.pointerType === "touch" && !event.isPrimary) event.stopImmediatePropagation(); }, true);</script>' gate
 control pads-arrows-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "ArrowRight" && /^Pad \d+, .,/.test(current)) event.stopImmediatePropagation(); }, true);</script>' gate
 control repeat-switch-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === " " && current.startsWith("Repeat held pads")) event.stopImmediatePropagation(); }, true);</script>' gate
 control pad-sentences-unwritten '<script>(() => { const live = document.getElementById("midi-evil-live"); const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); Object.defineProperty(live, "textContent", { get() { return descriptor.get.call(live); }, set(text) { if (!/(is not trimmed|cropped to|normalized|applied to pad|cleared)/.test(String(text))) descriptor.set.call(live, text); } }); })();</script>' gate
@@ -1240,6 +1242,7 @@ declare -A gate_page_control=(
     [too-large-unwritten]=yes
     [frames-held-by-a-read]=yes
     [lift-unheard]=yes
+    [one-finger-only]=yes
     [pads-arrows-swallowed]=yes
     [repeat-switch-swallowed]=yes
     [pad-sentences-unwritten]=yes
@@ -1268,7 +1271,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=184
+controls_in_each_browser=186
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1405,6 +1408,10 @@ for browser in $browsers; do
         "FAILED: S let go after the leaving"
     must_fail pads "$browser" lift-unheard pads-by-touch \
         "FAILED: after a tap the sound is suspended, not running"
+    must_fail pads "$browser" one-finger-only pads-by-two-fingers \
+        "FAILED: a second finger on another pad: the tap heard nothing"
+    must_fail keyboard "$browser" one-finger-only keyboard-by-two-fingers \
+        "FAILED: two fingers: G is not heard"
     must_fail pads "$browser" pads-arrows-swallowed pads-cursor \
         "FAILED: after ArrowRight the current element says"
     must_fail pads "$browser" octave-keys-swallowed pads-letters \

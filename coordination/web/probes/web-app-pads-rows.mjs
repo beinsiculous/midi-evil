@@ -16,6 +16,7 @@ import { chooseTheTrack, endTheTake, expectSilent, letGo, strike, untilSaid } fr
 import { expectFixture, pressByTab, step } from "./web-app-matrix-rows.mjs";
 import { record } from "./web-app-midi-rows.mjs";
 import { longestFrame } from "./web-app-playing-rows.mjs";
+import { fingersOf } from "./web-app-fingers.mjs";
 import { plain, walkEveryStop } from "./web-app-rows.mjs";
 
 const DRUMS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "wasm-tests", "fixtures", "drums.evilkit");
@@ -563,13 +564,18 @@ export const PADS_ROWS = {
       await record(probe);
       const late = await releaseWhatItSays(probe);
       await wait(300);
+      // On a busy machine a letter may be held into its first repeats, which are the take's too.
+      const secondAt = await pageNow(probe);
       await strike(probe, "x");
       await letGo(probe, "x");
+      const heldFor = (await pageNow(probe)) - secondAt;
+      const most = 1 + Math.floor(heldFor / REPEAT_MILLISECONDS);
       await wait(300);
       const second = notesRecorded(await endTheTake(probe));
+      probe.log(`    the second take's letter was held for at most ${heldFor.toFixed(0)} ms`);
       probe.log(`    the first take has ${first} notes for ${due} due; ${late} notices came in the second, which has ${second}`);
       probe.check(late >= 3, `only ${late} notices were late`);
-      probe.check(second === 1, `the second take holds ${second} notes for its one strike`);
+      probe.check(second >= 1 && second <= most, `the second take holds ${second} notes for its one strike, and ${most} at most were due`);
     },
   },
 
@@ -760,6 +766,56 @@ export const PADS_ROWS = {
       probe.log(`    ${plain(current).slice(0, 40)}: loudest ${peak.toFixed(4)}`);
       probe.check(/^Pad \d+, /.test(plain(current)), `the tap was not on a pad: ${JSON.stringify(plain(current).slice(0, 80))}`);
       probe.check(peak > HEARD, `the second tap: the tap heard nothing (loudest ${peak.toFixed(5)})`);
+    },
+  },
+
+  "pads-by-two-fingers": {
+    title: "two fingers on two pads are two strikes, and so are two on one pad, the first held all the while; the first plays as it comes down though the focus was outside the editor; two quick taps leave the Play page shown",
+    fixture: "pads",
+    async run(probe) {
+      await probe.open(probe.url, { touch: true });
+      await intoThePads(probe);
+      await expectKeyHeard(probe, "z", "a letter, which wakes the sound");
+      const fingers = await fingersOf(probe);
+      const pad = (across, up) =>
+        onThePage(probe, ([across, up]) => {
+          const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+          return { x: canvas.left + canvas.width * across, y: canvas.top + canvas.height * up };
+        }, [across, up]);
+      const [first, second] = [await pad(0.3, 0.72), await pad(0.62, 0.72)];
+      const now = async () => plain((await probe.read()).current).slice(0, 12);
+      await onThePage(probe, () => document.getElementById("midi-evil-heading").focus());
+      await wait(700);
+      const arriving = await loudestAfter(probe, () => fingers.press(1, first));
+      probe.log(`    the first finger, the focus elsewhere until then: loudest ${arriving.toFixed(4)}`);
+      probe.check(arriving > HEARD, `the first finger, still down: the tap heard nothing (loudest ${arriving.toFixed(5)})`);
+      const under = await now();
+      const heldThrough = async (label, at) => {
+        await wait(700);
+        const peak = await loudestAfter(probe, async () => {
+          await fingers.press(2, at);
+          await wait(30);
+          await fingers.lift(2);
+        });
+        probe.log(`    ${label}: loudest ${peak.toFixed(4)}`);
+        probe.check(peak > HEARD, `${label}: the tap heard nothing (loudest ${peak.toFixed(5)})`);
+      };
+      await heldThrough("a second finger on another pad", second);
+      const other = await now();
+      probe.check(/^Pad \d+, /.test(under) && /^Pad \d+, /.test(other) && under !== other, `the fingers were not on two pads: ${JSON.stringify([under, other])}`);
+      await heldThrough("a second finger on the first one's pad", first);
+      await heldThrough("and again", first);
+      await fingers.lift(1);
+      for (let tap = 0; tap < 2; tap += 1) {
+        await fingers.press(1, first);
+        await wait(40);
+        await fingers.lift(1);
+        await wait(60);
+      }
+      await probe.settle(100);
+      const page = await probe.pressUntil("Shift+Tab", EDIT_PAGE, 150);
+      probe.log(`    after two quick taps: ${plain(page.current).slice(0, 90)}`);
+      probe.check(plain(page.current).startsWith(`${EDIT_PAGE}, not pressed`), `two quick taps opened the pad's page: ${plain(page.current).slice(0, 60)}`);
     },
   },
 

@@ -35,6 +35,7 @@ use crate::{
     announcer::Announcer,
     dialogs::Dialogs,
     escape::FocusBefore,
+    fingers::FingerPhase,
     live_output::{LiveOutput, LivePads, LiveRefusal, LiveState, PadStrike, RepeatHit},
     live_sound::{LiveSound, StruckBy},
     regions::{self, Region},
@@ -142,6 +143,8 @@ pub struct BeatsPage {
     /// bank is taken up.
     letters_play: bool,
     holds: PadHolds,
+    /// Where the pads were last drawn.
+    drawn_at: Option<egui::Rect>,
     last_hit: [f64; PAD_COUNT],
     /// Whether anything was struck that Silence all has not stopped, sounding yet or not.
     struck_since_silence: bool,
@@ -239,6 +242,7 @@ impl BeatsPage {
             rate: 16,
             letters_play: true,
             holds: PadHolds::default(),
+            drawn_at: None,
             last_hit: [f64::NEG_INFINITY; PAD_COUNT],
             struck_since_silence: false,
             widget_id: None,
@@ -551,9 +555,10 @@ impl BeatsPage {
                     self.page = page;
                 }
             }
-            ui.button(speech::SILENCE_ALL)
-                .on_hover_text(speech::SILENCE_HINT)
-                .clicked()
+            crate::fingers::pressed(
+                &ui.button(speech::SILENCE_ALL)
+                    .on_hover_text(speech::SILENCE_HINT),
+            )
         })
         .inner
     }
@@ -575,10 +580,23 @@ impl BeatsPage {
         let pointed_at = ui
             .input(|input| input.pointer.interact_pos())
             .and_then(|position| pad_at(grid, position));
-        let pressed =
-            response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_down());
-        if response.clicked_by(egui::PointerButton::Primary)
+        let fingers = crate::fingers::of(ui.ctx());
+        let by_pointer = !fingers.lead();
+        let pressed = by_pointer
+            && response.is_pointer_button_down_on()
+            && ui.input(|input| input.pointer.primary_down());
+        let visible = grid.intersect(painter.clip_rect());
+        let came_down_here = |change: &crate::fingers::Change| {
+            ui.is_enabled() && change.began_on(&response, visible)
+        };
+        let touched = fingers.changes().iter().any(|change| {
+            change.phase == FingerPhase::Pressed
+                && came_down_here(change)
+                && pad_at(grid, change.at).is_some()
+        });
+        if (by_pointer && response.clicked_by(egui::PointerButton::Primary))
             || (pressed && ui.input(|input| input.pointer.primary_pressed()))
+            || touched
         {
             response.request_focus();
         }
@@ -606,7 +624,8 @@ impl BeatsPage {
             self.holds.enter_pressed(self.cursor_slot, velocity);
             self.holds.enter_released();
         }
-        let tapped = response.clicked_by(egui::PointerButton::Primary)
+        let tapped = by_pointer
+            && response.clicked_by(egui::PointerButton::Primary)
             && ui.input(|input| input.pointer.primary_pressed());
         if tapped {
             // Down and up in one frame.
@@ -614,6 +633,33 @@ impl BeatsPage {
         }
         self.holds
             .pointer_on(pointed_at.filter(|_| pressed), velocity);
+        // Pads of another size, or elsewhere, would be struck by moving under a finger that did not,
+        // and behind a question they play nothing.
+        if fingers.all_gone()
+            || !ui.is_enabled()
+            || self.drawn_at.replace(grid).is_some_and(|at| at != grid)
+        {
+            self.holds.fingers_let_go();
+        }
+        // The pad a finger last came onto, which the cursor goes to.
+        let mut last_onto = None;
+        for change in fingers.changes() {
+            let slot = pad_at(grid, change.at).filter(|_| visible.contains(change.at));
+            match change.phase {
+                FingerPhase::Pressed if came_down_here(change) => {
+                    self.holds.finger_pressed(change.finger, slot, velocity);
+                    last_onto = slot.or(last_onto);
+                }
+                FingerPhase::Pressed => {}
+                FingerPhase::Moved => {
+                    let onto = self.holds.finger_moved(change.finger, slot, velocity);
+                    last_onto = onto.or(last_onto);
+                }
+                FingerPhase::Lifted | FingerPhase::Cancelled => {
+                    self.holds.finger_lifted(change.finger);
+                }
+            }
+        }
 
         let now = ui.input(|input| input.time);
         // The controls stay on their pad while one is being moved or typed in, or was pressed.
@@ -632,7 +678,17 @@ impl BeatsPage {
             // The pointer takes the cursor with it, as it does the roll's.
             self.choose(slot);
         }
-        if (response.secondary_clicked() || response.double_clicked())
+        // A finger plays on while the other hand works a control, so its slide leaves the controls
+        // where a strike does, and nothing moves them from under an action that waits.
+        if let Some(slot) = last_onto
+            && !an_action_waits
+            && (touched || may_choose)
+        {
+            self.choose(slot);
+        }
+        // Two quick taps, or a finger that stays, are playing and not a request for the pad's page.
+        if by_pointer
+            && (response.secondary_clicked() || response.double_clicked())
             && let Some(slot) = pointed_at
         {
             self.choose(slot);

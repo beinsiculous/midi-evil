@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { expectFixture, pressByTab, step } from "./web-app-matrix-rows.mjs";
 import { chooseAndHearIt, KEYS, notesInTheRoll, record, refreshAndHear, sendNote, sentence as midiSentence, start as startWithMidi } from "./web-app-midi-rows.mjs";
 import { expectSilence, longestFrame } from "./web-app-playing-rows.mjs";
+import { fingersOf } from "./web-app-fingers.mjs";
 import { closeTheList, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 const FILES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "target", "web-sounds");
@@ -821,6 +822,60 @@ export const KEYBOARD_ROWS = {
       await probe.press("Enter", "Enter on SONG");
       const pitches = (await notesInTheRoll(probe)).map((note) => note.pitch);
       probe.check(JSON.stringify(pitches) === JSON.stringify(["C 3", "D 3"]), `the roll holds ${JSON.stringify(pitches)}, not a C 3 and a D 3`);
+    },
+  },
+
+  "keyboard-by-two-fingers": {
+    title: "two fingers hold two notes, one lifts and the other goes on; a second finger works Sustain and All notes off meanwhile; a tap too short for a frame is heard",
+    fixture: "keyboard",
+    async run(probe) {
+      await probe.open(probe.url, { touch: true });
+      await intoTheKeyboard(probe);
+      await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
+      await expectSilent(probe, "before the fingers");
+      const fingers = await fingersOf(probe);
+      // Where the view draws each at the probe's window size; a tap that misses its mark is heard to.
+      const { top } = await onThePage(probe, () => ({ top: document.getElementById("midi-evil-canvas").getBoundingClientRect().top }));
+      const at = (x, y) => ({ x, y: top + y });
+      const [low, high, sustain, allNotesOff] = [at(290, 695), at(515, 695), at(676, 340), at(813, 340)];
+      const [LOW, HIGH] = [LEAD_A, LEAD_A + 7];
+      const expectBeside = async (label, lowIsHeard, highIsHeard) => {
+        await wait(400);
+        const { peak, beside } = await listen(probe, [LOW, HIGH]);
+        probe.log(`    ${label}: loudest ${peak.toFixed(4)}, C and G beside the strongest ${beside.map((strength) => strength.toFixed(3))}`);
+        for (const [name, strength, isHeard] of [["C", beside[0], lowIsHeard], ["G", beside[1], highIsHeard]]) {
+          // C alone has a quarter of its strength at G, an overtone's.
+          probe.check(isHeard ? strength > 0.6 : strength < 0.35, `${label}: ${name} is ${isHeard ? "not " : ""}heard: ${strength.toFixed(3)}`);
+        }
+      };
+      await fingers.press(1, low);
+      await expectBeside("the first finger", true, false);
+      await fingers.press(2, high);
+      await expectBeside("two fingers", true, true);
+      await fingers.lift(1);
+      await expectBeside("the first finger lifted", false, true);
+      await fingers.press(1, low);
+      await fingers.lift(2);
+      await expectBeside("the first down again and the second lifted", true, false);
+      await fingers.press(2, sustain);
+      await fingers.lift(2);
+      await probe.settle(100);
+      await fingers.lift(1);
+      await expectBeside("Sustain pressed by a second finger, then every finger lifted", true, false);
+      await fingers.press(1, high);
+      await fingers.press(2, allNotesOff);
+      await fingers.lift(2);
+      await expectSilent(probe, "All notes off pressed by a second finger, the first still down");
+      await fingers.lift(1);
+      const since = await pageNow(probe);
+      const pressed = fingers.press(1, low);
+      await fingers.lift(1);
+      await pressed;
+      await wait(400);
+      const peak = await onThePage(probe, (from) => window.midiEvilAudio.peakBetween(from), since);
+      probe.log(`    a tap with no time in it: loudest ${peak.toFixed(4)}`);
+      probe.check(peak > HEARD, `a tap with no time between its press and its lift: the tap heard nothing (loudest ${peak.toFixed(5)})`);
+      await expectSilent(probe, "the short tap over");
     },
   },
 

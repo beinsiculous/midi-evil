@@ -48,7 +48,7 @@ impl StudioApp {
             ),
         )
         .on_hover_text(format!("Render and play the song{play_key}"));
-        if play.clicked() {
+        if crate::fingers::pressed(&play.response) {
             if making {
                 self.cancel_the_workers_work();
             } else if queued {
