@@ -147,14 +147,14 @@ impl StudioApp {
                         let mut end = self.transport.end_bar(bar_ticks);
                         theme::label(ui, "START BAR");
                         let start_changed = ui
-                            .add(egui::DragValue::new(&mut start).range(1..=65_535))
+                            .add(egui::DragValue::new(&mut start).range(1..=65_536))
                             .on_hover_text("Start playback at the beginning of this bar")
                             .named("Start bar")
                             .changed();
                         theme::label(ui, "LOOP END");
                         let end_changed = ui
-                            .add(egui::DragValue::new(&mut end).range(2..=65_536))
-                            .on_hover_text("Repeat stops at the beginning of this bar")
+                            .add(egui::DragValue::new(&mut end).range(1..=65_536))
+                            .on_hover_text("The last bar of the section")
                             .named("Loop end bar")
                             .changed();
                         let repeat_changed = crate::controls::switch(
@@ -175,7 +175,7 @@ impl StudioApp {
                                 format!(
                                     "BARS {}–{}",
                                     self.transport.start_bar(bar_ticks),
-                                    self.transport.end_bar(bar_ticks) - 1
+                                    self.transport.end_bar(bar_ticks)
                                 ),
                             );
                         } else {

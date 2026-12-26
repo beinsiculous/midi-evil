@@ -161,3 +161,53 @@ fn during_a_take_with_no_preview_the_bar_and_the_time_come_from_one_clock() {
         "three seconds at 120 beats a minute is bar 2 beat 3: {name}"
     );
 }
+
+#[test]
+fn loop_end_help_label_and_rendered_length_include_the_named_bar_and_allow_one_bar() {
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    assert_eq!(
+        harness.node("Loop end bar").1.description(),
+        Some("The last bar of the section")
+    );
+    harness.click("Repeat section");
+    let set_by_keyboard = |harness: &mut Harness, field: &str, value: &str| {
+        let node = harness.node(field).0;
+        harness.action(node, egui::accesskit::Action::Focus, None);
+        harness.run(vec![]);
+        harness.run(vec![
+            press(egui::Key::A, CONTROL),
+            egui::Event::Text(value.to_owned()),
+            plain(egui::Key::Enter),
+        ]);
+        harness.run(vec![]);
+    };
+    let bar_frames = harness.app.project.sample_rate as usize * 2;
+    for (start, end, label) in [
+        ("3", "5", "BARS 3–5"),
+        ("4", "4", "BARS 4–4"),
+        ("1", "1", "BARS 1–1"),
+    ] {
+        set_by_keyboard(&mut harness, "Loop end bar", end);
+        set_by_keyboard(&mut harness, "Start bar", start);
+        if start == "1" {
+            set_by_keyboard(&mut harness, "Loop end bar", end);
+        }
+        assert!(
+            harness
+                .nodes()
+                .iter()
+                .any(|node| node.value() == Some(label)),
+            "missing {label}"
+        );
+        let (start_tick, end_tick) = harness.app.transport.range();
+        let rendered = evil_render::render_project_range(
+            &harness.app.project,
+            &evil_render::MemorySources::default(),
+            start_tick,
+            end_tick,
+        )
+        .unwrap();
+        let bars = end.parse::<usize>().unwrap() - start.parse::<usize>().unwrap() + 1;
+        assert_eq!(rendered.sound.left.len(), bar_frames * bars, "{label}");
+    }
+}
