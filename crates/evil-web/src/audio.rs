@@ -1,5 +1,5 @@
 //! The page's sound. One audio context for the page's life, made in the first key or pointer
-//! press that reaches the page and resumed in every one after, inside the event's own handler,
+//! press that reaches the page and resumed in every one after and as the pointer is let go, inside the event's own handler,
 //! where no browser's rule about gestures can call it late. A preview is one buffer of the whole
 //! rendered sound, played on the browser's own audio thread, so it keeps time whatever the page
 //! is doing; its position is the context's own clock.
@@ -16,6 +16,7 @@ use std::time::Duration;
 use eframe::egui;
 use midi_evil::{PreviewSound, PreviewStart};
 use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::js_sys::Reflect;
 use web_sys::{
     AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode,
 };
@@ -36,7 +37,7 @@ thread_local! {
     static IGNORE_A_REFUSAL: Closure<dyn FnMut(JsValue)> = Closure::new(|_: JsValue| {});
 }
 
-/// Called inside every key and pointer press the page's listeners hear: makes the context the
+/// Called inside every key, pointer press and release the page's listeners hear: makes the context the
 /// first time a browser allows it, and resumes it every time, since a context made without a
 /// gesture the browser counts, or suspended since, starts only when resumed in one. A refused
 /// resume is not an error worth a line in the console: the next press tries again.
@@ -56,6 +57,7 @@ pub fn context() -> Result<AudioContext, String> {
     if let Some(context) = CONTEXT.with(|context| context.borrow().clone()) {
         return Ok(context);
     }
+    sound_as_music_does();
     match AudioContext::new() {
         Ok(made) => {
             CONTEXT.with(|context| *context.borrow_mut() = Some(made.clone()));
@@ -67,6 +69,18 @@ pub fn context() -> Result<AudioContext, String> {
             REFUSAL.with(|refusal| *refusal.borrow_mut() = Some(reason.clone()));
             Err(reason)
         }
+    }
+}
+
+/// Asks an iPhone or iPad to treat the page's sound as a player's, which its silent mode leaves
+/// alone; as a page's own effects, which it is otherwise taken for, silent mode mutes it. Only
+/// Safari has the setting, and web-sys does not know it.
+fn sound_as_music_does() {
+    let session = web_sys::window()
+        .and_then(|window| Reflect::get(&window.navigator(), &"audioSession".into()).ok())
+        .filter(JsValue::is_object);
+    if let Some(session) = session {
+        let _ = Reflect::set(&session, &"type".into(), &"playback".into());
     }
 }
 

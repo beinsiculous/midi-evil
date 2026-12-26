@@ -736,6 +736,33 @@ export const PADS_ROWS = {
     },
   },
 
+  "pads-by-touch": {
+    title: "with a browser that lets a page sound only as a finger lifts, as Safari does, the first tap wakes the sound and the next plays its pad",
+    fixture: "pads",
+    async run(probe) {
+      await probe.open(probe.url, { touch: true });
+      await intoThePads(probe);
+      await onThePage(probe, () => window.midiEvilAudio.resumesOnlyAsAFingerLifts());
+      await wait(500);
+      const state = () => onThePage(probe, () => window.midiEvilAudio.state());
+      const before = await state();
+      probe.check(before === "suspended", `before the tap the sound is ${before}, not suspended`);
+      const { x, y } = await onThePage(probe, () => {
+        const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+        return { x: canvas.left + canvas.width * 0.62, y: canvas.top + canvas.height * 0.72 };
+      });
+      await probe.page.touchscreen.tap(x, y);
+      await wait(1000);
+      const after = await state();
+      probe.check(after === "running", `after a tap the sound is ${after}, not running`);
+      const peak = await loudestAfter(probe, () => probe.page.touchscreen.tap(x, y));
+      const { current } = await probe.read();
+      probe.log(`    ${plain(current).slice(0, 40)}: loudest ${peak.toFixed(4)}`);
+      probe.check(/^Pad \d+, /.test(plain(current)), `the tap was not on a pad: ${JSON.stringify(plain(current).slice(0, 80))}`);
+      probe.check(peak > HEARD, `the second tap: the tap heard nothing (loudest ${peak.toFixed(5)})`);
+    },
+  },
+
   "pads-walk": {
     title: "every stop of the view's three pages walked both ways: each named, no two of a page alike, each reached again on the way back",
     fixture: "pads",
