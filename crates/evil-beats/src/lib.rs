@@ -17,7 +17,11 @@ mod strike;
 mod voice;
 pub use kit::{DrumKit, KitPad, MAX_BANK_BYTES, PAD_COUNT};
 pub use machine::{DrumMachine, PadInput, PreparedPad};
-pub use presets::{chiptune_kit, maxwell_kit};
+pub use presets::{
+    KIT_PRESET_NAMES, acoustic_room_kit, analog_808_kit, analog_909_kit, arcade_fm_kit,
+    breakbeat_kit, chiptune_kit, glitch_kit, industrial_kit, kit_preset, kit_preset_label,
+    lofi_dust_kit, maxwell_kit, percussion_kit, synthwave_kit,
+};
 pub use render::{KitHit, render_kit, render_kit_with_cancellation};
 pub use resampled::ResampledMachine;
 pub use routing::{BUS_COUNT, DrumBus, DrumFilter};
@@ -404,6 +408,8 @@ impl DrumHit {
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error("unknown drum kit preset: {0}")]
+    UnknownPreset(String),
     #[error("invalid drum bank: {0}")]
     InvalidKit(String),
     #[error("could not read drum bank: {0}")]

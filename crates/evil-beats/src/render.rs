@@ -230,12 +230,17 @@ mod tests {
 
     #[test]
     fn no_factory_kits_render_runs_past_its_tail() {
-        for kit in [crate::maxwell_kit(), crate::chiptune_kit()].map(Result::unwrap) {
-            for sample_rate in [8_000, 48_000, 192_000] {
+        for &slug in crate::KIT_PRESET_NAMES {
+            let kit = crate::kit_preset(slug).unwrap();
+            let rates: &[u32] = match slug {
+                "maxwell" | "chiptune" | "acoustic-room" => &[8_000, 48_000, 192_000],
+                _ => &[8_000, 48_000],
+            };
+            for &sample_rate in rates {
                 let (rendered, allowed) = frames_past_the_last_hit(&kit, sample_rate);
                 assert!(
                     rendered as f64 <= allowed,
-                    "{}: {rendered} > {allowed}",
+                    "{} ({slug}) at {sample_rate} Hz: {rendered} > {allowed}",
                     kit.name
                 );
             }
