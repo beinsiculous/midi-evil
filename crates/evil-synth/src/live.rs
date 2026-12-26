@@ -161,7 +161,7 @@ pub struct LiveSynth {
 
 impl LiveSynth {
     pub fn new(patch: Patch) -> Result<Self, Error> {
-        patch.validate()?;
+        patch.validate_for_live()?;
         let polyphony = usize::from(patch.polyphony.unwrap_or(32));
         let controls = LiveControls::for_patch(&patch);
         let performance_values = patch.effective_performance_values();
@@ -243,7 +243,7 @@ impl LiveSynth {
     /// Use an edited patch for subsequent notes, preserving held voices and tails.
     /// A sample-rate change requires a new audio source.
     pub fn set_patch(&mut self, patch: Patch) -> Result<(), Error> {
-        patch.validate()?;
+        patch.validate_for_live()?;
         if patch.sample_rate != self.sample_rate() {
             return Err(Error::InvalidPatch(
                 "live sample rate cannot change".to_owned(),

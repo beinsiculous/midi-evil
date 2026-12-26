@@ -450,8 +450,10 @@ impl<Failure: Clone> Page<Failure> {
         }
         let controls = turned_controls(surface.controls.clone(), self.sample_rate);
         let because = |error: evil_synth::Error| Refusal::Because(error.to_string());
-        let judged = patch
+        let judged = surface
+            .patch
             .validate()
+            .and_then(|()| patch.validate_for_live())
             .and_then(|()| controls.validate(self.sample_rate))
             .map_err(because)
             .and_then(|()| {

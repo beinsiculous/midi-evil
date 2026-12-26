@@ -17,6 +17,7 @@ const MAX_DURATION_SECONDS: f32 = 60.0;
 
 /// The lowest sample rate a patch renders at.
 pub(crate) const LOWEST_SAMPLE_RATE: u32 = 8_000;
+const HIGHEST_SAMPLE_RATE: u32 = 192_000;
 
 /// A frame at the lowest rate: no less than what rounding a length to frames adds at any rate.
 pub(crate) const LOWEST_RATE_FRAME_SECONDS: f64 = 1.0 / LOWEST_SAMPLE_RATE as f64;
@@ -232,6 +233,17 @@ impl Patch {
         self.effective_oscillator_mode() == OscillatorMode::Sync
     }
 
+    /// Whether oscillator `index` tracks the played MIDI key (and is therefore transposed before
+    /// live playback clamps frequencies under Nyquist).
+    pub fn oscillator_tracks_key(&self, index: usize) -> bool {
+        self.pitch_tracking
+            && self
+                .oscillators
+                .get(index)
+                .is_some_and(|oscillator| oscillator.waveform != crate::Waveform::Noise)
+            && !(index == 1 && self.effective_oscillator_mode() == OscillatorMode::Ring2)
+    }
+
     /// Whether any sample oscillator or key zone carries discrete stereo audio.
     pub fn has_stereo_sample(&self) -> bool {
         self.oscillators
@@ -398,7 +410,18 @@ impl Patch {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if !(LOWEST_SAMPLE_RATE..=192_000).contains(&self.sample_rate) {
+        self.validate_with_live_headroom(false)
+    }
+
+    /// Validates a patch for [`crate::LiveSynth`], allowing key-tracking oscillators to keep base
+    /// frequencies up to the highest supported patch rate's Nyquist so live note-on transposes
+    /// before clamping to the output context's rate.
+    pub fn validate_for_live(&self) -> Result<(), Error> {
+        self.validate_with_live_headroom(true)
+    }
+
+    fn validate_with_live_headroom(&self, live_pitch_headroom: bool) -> Result<(), Error> {
+        if !(LOWEST_SAMPLE_RATE..=HIGHEST_SAMPLE_RATE).contains(&self.sample_rate) {
             return Err(invalid("sample_rate must be between 8000 and 192000"));
         }
         if !self.duration_seconds.is_finite()
@@ -480,7 +503,12 @@ impl Patch {
         }
 
         let nyquist = self.sample_rate as f32 / 2.0;
-        for oscillator in &self.oscillators {
+        for (index, oscillator) in self.oscillators.iter().enumerate() {
+            let max_frequency = if live_pitch_headroom && self.oscillator_tracks_key(index) {
+                HIGHEST_SAMPLE_RATE as f32 / 2.0
+            } else {
+                nyquist
+            };
             if !oscillator.amplitude.is_finite() || !(0.0..=1.0).contains(&oscillator.amplitude) {
                 return Err(invalid("oscillator amplitude must be between 0 and 1"));
             }
@@ -495,7 +523,7 @@ impl Patch {
                 ));
             }
             for frequency in [oscillator.start_frequency_hz, oscillator.end_frequency_hz] {
-                if !frequency.is_finite() || frequency <= 0.0 || frequency > nyquist {
+                if !frequency.is_finite() || frequency <= 0.0 || frequency > max_frequency {
                     return Err(invalid(
                         "oscillator frequencies must be positive and no higher than Nyquist",
                     ));
