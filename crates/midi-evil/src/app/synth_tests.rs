@@ -799,6 +799,20 @@ fn a_patch_that_syncs_without_saying_how_is_as_it_was_until_its_sync_controls_ar
 }
 
 #[test]
+fn sync_master_sounds_switch_zeroes_and_restores_osc_a_without_touching_idle_patches() {
+    let mut patch = two_of_everything();
+    patch.oscillators[0].amplitude = 0.72;
+    let mut harness = shown_with(patch.clone());
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.72);
+    harness.click("Oscillator sync Osc A master sounds");
+    settle(&mut harness);
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.0);
+    harness.click("Oscillator sync Osc A master sounds");
+    settle(&mut harness);
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.5);
+}
+
+#[test]
 fn a_reset_is_taken_back_after_another_track_was_shown() {
     let mut harness = two_bars_of_song(2);
     let opened = lab(&mut harness).patch.gain;

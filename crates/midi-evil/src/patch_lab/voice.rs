@@ -433,7 +433,11 @@ pub(super) fn show_voice(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands
     if patch.uses_sync() {
         // A patch may sync without saying how. A route to the ratio plays only once the settings
         // are written, which can change its sound, so writing them here is an edit like another.
-        show_sync(ui, patch.sync.get_or_insert_with(Default::default));
+        show_sync(
+            ui,
+            &mut patch.oscillators,
+            patch.sync.get_or_insert_with(Default::default),
+        );
     }
 
     ui.heading("Unison");
@@ -467,8 +471,28 @@ pub(super) fn show_voice(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands
     show_modal_partials(ui, patch, commands);
 }
 
-fn show_sync(ui: &mut Ui, sync: &mut evil_synth::OscillatorSync) {
+fn show_sync(ui: &mut Ui, oscillators: &mut [Oscillator], sync: &mut evil_synth::OscillatorSync) {
     ui.heading("Oscillator sync");
+    if let [master, _, ..] = oscillators {
+        let mut master_sounds = master.amplitude > 0.0;
+        if controls::switch(
+            ui,
+            "sync-master-sounds",
+            &mut master_sounds,
+            "OSC A SOUNDS",
+            &control_name(Owner::Sync, "Osc A master sounds"),
+        )
+        .on_hover_text(
+            "With two or more oscillators, Osc A resets Osc B and also mixes at Osc A level; \
+             turn off to zero Osc A level for silent-master hard sync",
+        )
+        .changed()
+        {
+            master.amplitude = if master_sounds { 0.5 } else { 0.0 };
+        }
+    } else {
+        ui.label("Single oscillator: Osc A syncs to its own fundamental with no unsynced master.");
+    }
     let width = rail_width(ui);
     ui.add(
         Rail::new(

@@ -1203,6 +1203,15 @@ mod tests {
         let wah = preset("formant-sync").unwrap();
         assert_eq!(wah.oscillator_mode, OscillatorMode::Sync);
         assert_eq!(wah.filter.as_ref().unwrap().mode, FilterMode::BandPass);
+        for slug in PRESET_NAMES {
+            let patch = preset(slug).unwrap();
+            if patch.oscillator_mode == OscillatorMode::Sync {
+                assert!(
+                    patch.oscillators.len() == 1 || patch.oscillators[0].amplitude == 0.0,
+                    "{slug} leaks an unsynced Osc A master"
+                );
+            }
+        }
 
         let wobble = preset("reactor-wobble").unwrap();
         let rate_lane = &wobble.modulation[0];
