@@ -331,6 +331,14 @@ impl StudioApp {
         self.recording_tick_offset(0.0)
     }
 
+    #[cfg(test)]
+    pub(super) fn recording_tick_at(&self, now: web_time::Instant) -> u64 {
+        let Some(started_at) = self.recording_started_at else {
+            return self.transport.start_tick;
+        };
+        self.tick_at_elapsed(now.saturating_duration_since(started_at).as_secs_f64())
+    }
+
     pub(super) fn recording_tick_offset(&self, offset_seconds: f64) -> u64 {
         let Some(started_at) = self.recording_started_at else {
             return self.transport.start_tick;
