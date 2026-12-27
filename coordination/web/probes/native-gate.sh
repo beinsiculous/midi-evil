@@ -198,7 +198,7 @@ run "W0 edge, and R-17's first fixture: select a note, Clean overlaps re-sorts i
     --key Left --expect-same-name --expect-announcement "Nothing before this one."
 
 ################ the rows found by the review of W0
-run_with twins "R-1: two identical notes; the inspector changes one's velocity over several frames; the cursor never moves to the twin" \
+run_with twins "R-1: two identical notes; the note bar changes one's velocity over several frames; the cursor never moves to the twin" \
     --press "PIANO ROLL" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100" \
     --set-value Velocity:99 --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 99" \
@@ -456,7 +456,7 @@ run_with long "R-11: read the transport stopped, play, read it playing, five sil
     --key Tab --expect-not "Transport" \
     --pause 2 --expect-unfocused-name-change "Transport, playing, "
 
-# The Notes view without a cursor and with one, so the note inspector's values show; then the
+# The Notes view without a cursor and with one, so the note bar's fields show; then the
 # Song view with a part selected, so its part inspector shows. Scroll bars are checked with the
 # focusable nodes, and the side panel's resize handle is one of those.
 run "R-12: no focusable node and no scroll bar unnamed, on the Notes view and the Song view" \

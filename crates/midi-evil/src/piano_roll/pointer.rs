@@ -6,13 +6,15 @@ use eframe::egui::{self, Pos2, Rect, Vec2};
 use evil_project::{EventSequence, Note};
 
 use super::{
-    EditedSequence, RollState, announce, drawing,
+    EditedSequence, MAX_PITCH, RollState, announce, drawing,
     edits::{self, Outcome, Selection},
 };
 use crate::announcer::Announcer;
 
 /// How near a note's end, in points, a press resizes it rather than moves it.
 const RESIZE_REACH: f32 = 4.0;
+/// The same for a finger, which resizes only the cursor's note and never from before its middle.
+const FINGER_RESIZE_REACH: f32 = 22.0;
 /// How near the edit area's edge, in points, a marquee's pointer scrolls the roll that way.
 const EDGE_SCROLL_REACH: f32 = 16.0;
 /// How fast it scrolls there, in points a second.
@@ -147,6 +149,24 @@ pub(super) fn edit(
     let adding = state.press_adds;
     let mut result = None;
     let cut = crate::layout::press_is_cut(ui.ctx());
+    let finger = crate::fingers::point(ui.ctx());
+    let taken = |sequence: &dyn EventSequence, position: Pos2| {
+        if finger {
+            drawing::note_near(sequence, position, rect, edit_area, pixels_per_tick)
+        } else {
+            drawing::note_at(sequence, position, rect, pixels_per_tick)
+        }
+    };
+    if response.drag_started()
+        && finger
+        && !cut
+        && let Some(position) = ui.input(|input| input.pointer.press_origin())
+        && !edit_area.contains(position)
+    {
+        // From the keys or the ruler.
+        state.end_gestures();
+        state.finger_scrolls = true;
+    }
     if response.drag_started()
         && !cut
         && let Some(position) = ui.input(|input| input.pointer.press_origin())
@@ -155,7 +175,9 @@ pub(super) fn edit(
         // A drag whose end never arrived leaves nothing for this one to trip over.
         state.end_gestures();
         let notes = sequence.notes();
-        match drawing::note_at(sequence, position, rect, pixels_per_tick) {
+        match taken(sequence, position) {
+            // A finger has no wheel, and scrolls by what holds no note.
+            None if finger && !adding => state.finger_scrolls = true,
             None => {
                 let pressed = position - rect.min;
                 state.marquee = Some(Marquee {
@@ -166,20 +188,45 @@ pub(super) fn edit(
                 });
             }
             Some(index) => {
-                let end = drawing::note_rect(&notes[index], rect, pixels_per_tick)
-                    .max
-                    .x;
-                if (position.x - end).abs() <= RESIZE_REACH {
+                let held = state.cursor.selection(edited.context);
+                let note = drawing::note_rect(&notes[index], rect, pixels_per_tick);
+                let from_the_end = (position.x - note.max.x).abs();
+                let resizes = if finger {
+                    held.cursor() == Some(index)
+                        && from_the_end <= FINGER_RESIZE_REACH
+                        && position.x > note.center().x
+                } else {
+                    from_the_end <= RESIZE_REACH
+                };
+                if resizes {
                     state.resizing_note = Some(index);
+                    // A finger may take the end from beside it, and moves it only as far as it goes.
+                    // A very short note is drawn longer than it is.
+                    let end = notes[index].start_tick + notes[index].duration_ticks;
+                    let end = rect.left() + end as f32 * pixels_per_tick;
+                    state.grab_offset_points = if finger { position.x - end } else { 0.0 };
                 } else {
                     state.dragging_note = Some(index);
-                    state.grab_offset_ticks = drawing::tick_at(position, rect, pixels_per_tick)
-                        .saturating_sub(notes[index].start_tick);
+                    state.grab_offset_ticks = (drawing::tick_at(position, rect, pixels_per_tick)
+                        as i64)
+                        .saturating_sub_unsigned(notes[index].start_tick);
+                    state.grab_offset_semitones = i16::from(drawing::pitch_at(position, rect))
+                        - i16::from(notes[index].pitch);
                 }
                 let held = state.cursor.selection(edited.context);
                 result = Some(edits::grab(notes, held, index, adding));
             }
         }
+    }
+    if state.finger_scrolls && !cut && (response.dragged() || response.drag_stopped()) {
+        let moved = ui.input(|input| {
+            // The first frame has the way gone before it was known for a drag.
+            match input.pointer.press_origin().zip(input.pointer.latest_pos()) {
+                Some((from, to)) if response.drag_started() => to - from,
+                _ => input.pointer.delta(),
+            }
+        });
+        ui.scroll_with_delta_animation(moved, egui::style::ScrollAnimation::none());
     }
     // The rectangle takes the pointer's last place from the frame the button comes up in.
     if !cut
@@ -201,10 +248,11 @@ pub(super) fn edit(
             None => state.cursor.selection(edited.context).clone(),
         };
         if let Some(index) = state.dragging_note {
-            let pitch = drawing::pitch_at(position, rect);
+            let pitch = i16::from(drawing::pitch_at(position, rect)) - state.grab_offset_semitones;
+            let pitch = pitch.clamp(0, i16::from(MAX_PITCH)) as u8;
             let start_tick = drawing::snap_tick(
                 drawing::tick_at(position, rect, pixels_per_tick)
-                    .saturating_sub(state.grab_offset_ticks),
+                    .saturating_add_signed(-state.grab_offset_ticks),
                 snap,
             );
             result = Some(edits::move_selection_to(
@@ -216,7 +264,12 @@ pub(super) fn edit(
                 edited.grid,
             ));
         } else if let Some(index) = state.resizing_note {
-            let (_, tick) = drawing::position_to_note(position, rect, pixels_per_tick, snap);
+            let (_, tick) = drawing::position_to_note(
+                position - egui::vec2(state.grab_offset_points, 0.0),
+                rect,
+                pixels_per_tick,
+                snap,
+            );
             result = Some(edits::resize_selection_to(
                 sequence.notes_mut(),
                 &held,
@@ -229,6 +282,7 @@ pub(super) fn edit(
     if response.drag_stopped() {
         state.dragging_note = None;
         state.resizing_note = None;
+        state.finger_scrolls = false;
         if let Some(marquee) = state.marquee.take() {
             // Joined to the selection as it is now, not as it was when the drag began.
             let notes = sequence.notes();
@@ -245,7 +299,7 @@ pub(super) fn edit(
         && edit_area.contains(position)
     {
         let held = state.cursor.selection(edited.context);
-        result = match drawing::note_at(sequence, position, rect, pixels_per_tick) {
+        result = match taken(sequence, position) {
             Some(index) if adding => Some(edits::toggle(sequence.notes(), held, index)),
             Some(index) => Some(edits::select(sequence.notes(), Some(index))),
             // Someone adding to a selection is selecting: a stray note is the worse surprise,

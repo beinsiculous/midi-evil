@@ -8,6 +8,8 @@
 // or shorter than 500 is opened as a touch screen. VIEWS names some of the views,
 // comma-separated; HOLD is a key to hold for a second picture of each;
 // PANELS=yes adds a picture with each of the two side panels open, where the size has them;
+// ENTER is a comma-separated list of what to press Enter on, each by how its name begins, with a
+// picture after each;
 // PLAYWRIGHT_FROM is a package.json whose node_modules holds Playwright.
 // TOUCH=yes opens every size as a touch screen.
 // It judges nothing: a person or a reviewer looks at what it writes.
@@ -80,6 +82,12 @@ for (const size of sizes.length ? sizes : ["1440x900", "1280x720", "820x1180", "
       await page.waitForTimeout(600);
       await shoot(`${view}-${panel.toLowerCase()}`);
       await press("Escape");
+    }
+    for (const name of process.env.ENTER?.split(",") ?? []) {
+      if (!(await walkTo(new RegExp(`^${name}`)))) continue;
+      await press("Enter");
+      await page.waitForTimeout(600);
+      await shoot(`${view}-${name.toLowerCase().replaceAll(" ", "-")}`);
     }
     console.log(`${size} ${view}`);
   }

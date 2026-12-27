@@ -105,6 +105,66 @@ pub fn part<R>(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui) -
     .inner
 }
 
+/// The controls of a part that stands in its row where there is room, and in a menu where there is
+/// not. The row has its own room, so this may change while the form does not.
+#[derive(Default)]
+pub struct Foldable {
+    /// The button of the menu they are in.
+    opener: Option<egui::Id>,
+    /// Each control drawn, by a name it has in both places.
+    controls: Vec<(&'static str, egui::Id)>,
+}
+
+#[derive(Clone, Copy)]
+struct Folded {
+    in_a_menu: bool,
+    /// What had the focus, and which control that is: for the menu's button, the one that folded
+    /// into it with the focus.
+    held: Option<(egui::Id, Option<&'static str>)>,
+}
+
+impl Foldable {
+    pub fn control(&mut self, name: &'static str, response: &egui::Response) {
+        self.controls.push((name, response.id));
+    }
+
+    pub fn opener(&mut self, response: &egui::Response) {
+        self.opener = Some(response.id);
+    }
+
+    /// After the part is drawn: the focus goes with its control from the row into the menu's
+    /// button, and from the menu to the control in the row.
+    pub fn keep_the_focus(self, context: &egui::Context, part: &str) {
+        let id = egui::Id::unique(("folded", part));
+        let before: Option<Folded> = context.data(|data| data.get_temp(id));
+        let in_a_menu = self.opener.is_some();
+        let focused = context.memory(|memory| memory.focused());
+        // The focus may have gone elsewhere since this part was last drawn.
+        let held = before
+            .and_then(|before| before.held)
+            .filter(|(widget, _)| focused == Some(*widget));
+        let named = |wanted: Option<&'static str>| {
+            (self.controls.iter()).find(|(name, _)| Some(*name) == wanted)
+        };
+        let moved = before.is_some_and(|before| before.in_a_menu != in_a_menu);
+        if moved && let Some((_, name)) = held {
+            let in_the_row = named(name).or(self.controls.first()).map(|(_, id)| *id);
+            if let Some(next) = self.opener.or(in_the_row) {
+                context.memory_mut(|memory| memory.request_focus(next));
+            }
+        }
+        let focused = context.memory(|memory| memory.focused());
+        let held = focused.and_then(|focused| {
+            if self.opener == Some(focused) {
+                return Some((focused, held.and_then(|(_, name)| name)));
+            }
+            let control = (self.controls.iter()).find(|(_, control)| *control == focused);
+            control.map(|(name, _)| (focused, Some(*name)))
+        });
+        context.data_mut(|data| data.insert_temp(id, Folded { in_a_menu, held }));
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Settled {
     layout: Option<Layout>,
@@ -292,7 +352,10 @@ pub fn keep_the_focus(context: &egui::Context, otherwise: Option<egui::Id>) {
     let drawn = |widget: &egui::Id| {
         context.viewport(|viewport| viewport.this_pass.widgets.get(*widget).is_some())
     };
-    if !drawn(&focus.on)
+    // A part that went into a menu, or came out of one, may have moved it already.
+    let still_there = context.memory(|memory| memory.focused().is_none_or(|now| now == focus.on));
+    if still_there
+        && !drawn(&focus.on)
         && let Some(next) = focus.opener.filter(drawn).or(otherwise)
     {
         context.memory_mut(|memory| memory.request_focus(next));

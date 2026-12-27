@@ -305,7 +305,6 @@ const LIBRARY: &[&str] = &[
 ];
 
 const COPIED: &[&str] = &[
-    "Delete note",
     "Paste",
     "Pitch",
     "Velocity",
@@ -380,6 +379,9 @@ const OPENERS: &[&str] = &[
     "Track actions",
     "Automation",
     "Patch",
+    "Transpose",
+    "Edit",
+    "Note",
     "Samples page",
     "Modulation page",
     "Performance page",
@@ -409,6 +411,7 @@ const GONE: &[&str] = &[
     "Browse sounds…",
     "Open Evil Synth",
     "Edit / save synth patch",
+    "Delete note",
     "Open Pads",
     "Samples",
     "Modulation",

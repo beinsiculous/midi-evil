@@ -111,7 +111,7 @@ run_with arrangement "Song: every arranger button says what it did" \
 run_with three-notes "The roll's toolbar: Quantize, a transpose, Copy and Paste each say what they did" \
     --key F6 --expect-region Toolbar \
     --press "PIANO ROLL" --press "Quantize" --expect-announcement "Quantized all 3 notes." \
-    --press "+12" --expect-announcement "Moved all 3 notes an octave up." \
+    --press "Transpose" --press "+12" --expect-announcement "Moved all 3 notes an octave up." \
     --press "Copy" --expect-announcement "Copied 3 notes." \
     --press "Paste" --expect-announcement "Pasted."
 

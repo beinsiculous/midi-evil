@@ -247,6 +247,35 @@ pub fn note_at(
     })
 }
 
+/// The note a finger takes: the one under it, or the nearest in sight that it all but touches.
+pub fn note_near(
+    sequence: &(impl EventSequence + ?Sized),
+    position: Pos2,
+    rect: Rect,
+    in_sight: Rect,
+    pixels_per_tick: f32,
+) -> Option<usize> {
+    /// Half of what a finger needs.
+    const REACH: f32 = crate::layout::TOUCH_TARGET / 2.0;
+    let seen = |note: &Note| {
+        let place = note_rect(note, rect, pixels_per_tick);
+        place.intersect(in_sight).is_positive()
+    };
+    note_at(sequence, position, rect, pixels_per_tick)
+        // A row reaches a little further than the note drawn in it.
+        .filter(|index| seen(&sequence.notes()[*index]))
+        .or_else(|| {
+            let notes = sequence.notes().iter().enumerate();
+            notes
+                .filter(|(_, note)| seen(note))
+                .map(|(index, note)| (index, note_rect(note, rect, pixels_per_tick)))
+                .map(|(index, place)| (index, place.distance_to_pos(position)))
+                .filter(|(_, away)| *away <= REACH)
+                .min_by(|(_, one), (_, other)| one.total_cmp(other))
+                .map(|(index, _)| index)
+        })
+}
+
 pub fn position_to_note(position: Pos2, rect: Rect, pixels_per_tick: f32, snap: u64) -> (u8, u64) {
     (
         pitch_at(position, rect),

@@ -150,6 +150,10 @@ fn the_focus_stays_on_its_control_when_the_form_changes() {
                     harness.run(vec![]);
                     break;
                 }
+                // The roll's own row folds these into its Edit menu, and gives the focus back.
+                if width < 1_000.0 && view == View::Notes && after.as_deref() == Some("Edit") {
+                    continue;
+                }
                 if after != before {
                     moved.push(format!("{name}, to {width}: {before:?} became {after:?}"));
                 }
@@ -171,6 +175,7 @@ fn the_focus_stays_on_its_control_when_the_form_changes() {
         "Performance",
         "Side panel width, dragged with a pointer",
         "Track actions",
+        // The roll's, which its Edit menu has.
         // The bars', which the More panel has; About is in the Project menu too.
         "About MIDI Evil",
         "MIDI input port",

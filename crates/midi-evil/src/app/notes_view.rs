@@ -1,9 +1,8 @@
-//! The Notes view: the roll and the note inspector under it, in the editor region, and the
+//! The Notes view: the roll and the note bar under it, in the editor region, and the
 //! Automation panel, a region of its own. They are drawn in that order, which is Tab's.
 
 use super::*;
-use crate::accessibility::Accessible;
-use crate::piano_roll::{EditedSequence, edits::RollCommand};
+use crate::piano_roll::{EditedSequence, note_bar};
 use crate::regions::{self, Region};
 
 impl StudioApp {
@@ -12,120 +11,54 @@ impl StudioApp {
         let Some(track) = self.project.tracks.get(context.track) else {
             return;
         };
-        ui.horizontal(|ui| {
-            ui.heading(&track.name);
-            if let Some(pattern) = context.pattern {
-                ui.label(
-                    RichText::new(format!(
-                        "/ {} (shared P{:03})",
-                        self.project.patterns[pattern].name,
-                        pattern + 1
-                    ))
-                    .color(theme::PURPLE),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::platform::shows(ui.ctx(), crate::platform::Shown::Automation) {
-                    ui.toggle_value(&mut self.show_automation, "Automation");
-                }
-            });
-        });
+        let (kind, name) = match context.pattern {
+            Some(pattern) => (
+                format!("SHARED P{:03}", pattern + 1),
+                self.project.patterns[pattern].name.clone(),
+            ),
+            None => ("TIMELINE".to_owned(), track.name.clone()),
+        };
+        let header = piano_roll::Header {
+            kind,
+            name,
+            automation: crate::platform::shows(ui.ctx(), crate::platform::Shown::Automation)
+                .then_some(&mut self.show_automation),
+        };
         let edited = EditedSequence::new(&self.project, context);
         let Some(sequence) = piano_roll::sequence_mut(&mut self.project, context) else {
             return;
         };
-        if piano_roll::show(ui, &edited, sequence, &mut self.roll, &mut self.announcer) {
-            self.dirty = true;
-            self.status = if context.pattern.is_some() {
-                "Shared pattern edited; all linked parts were updated".to_owned()
-            } else {
-                "Unique timeline notes edited".to_owned()
-            };
+        let roll = &mut self.roll;
+        if piano_roll::show(ui, &edited, sequence, roll, header, &mut self.announcer) {
+            self.notes_edited(context.pattern.is_some());
         }
     }
 
-    pub(super) fn note_inspector(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("note-inspector")
+    fn notes_edited(&mut self, shared: bool) {
+        self.dirty = true;
+        self.status = if shared {
+            "Shared pattern edited; all linked parts were updated".to_owned()
+        } else {
+            "Unique timeline notes edited".to_owned()
+        };
+    }
+
+    pub(super) fn note_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("note-bar")
             .frame(theme::panel().inner_margin(egui::Margin::symmetric(12, 6)))
             .show(ui, |ui| {
-                regions::group(ui, Region::Editor, |ui| self.note_inspector_fields(ui));
+                regions::group(ui, Region::Editor, |ui| {
+                    let context =
+                        piano_roll::sequence_context(&self.project, &self.roll, self.document);
+                    let edited = EditedSequence::new(&self.project, context);
+                    if let Some(sequence) = piano_roll::sequence_mut(&mut self.project, context) {
+                        let roll = &mut self.roll;
+                        if note_bar::show(ui, &edited, sequence, roll, &mut self.announcer) {
+                            self.notes_edited(context.pattern.is_some());
+                        }
+                    }
+                });
             });
-    }
-
-    /// The cursor's note, field by field. An edit here is the editor's own, so the selection
-    /// stays on the notes it held even when a twin of one exists.
-    fn note_inspector_fields(&mut self, ui: &mut egui::Ui) {
-        let context = piano_roll::sequence_context(&self.project, &self.roll, self.document);
-        let edited = EditedSequence::new(&self.project, context);
-        let Some(sequence) = piano_roll::sequence_mut(&mut self.project, context) else {
-            return;
-        };
-        piano_roll::reconcile(sequence, &mut self.roll, &edited, &mut self.announcer);
-        let selection = self.roll.cursor.selection(context).clone();
-        let cursor = selection.cursor();
-        let Some((note_index, mut note)) =
-            cursor.and_then(|index| sequence.notes().get(index).map(|note| (index, *note)))
-        else {
-            ui.horizontal(|ui| {
-                theme::label(ui, "NOTE INSPECTOR");
-                ui.label(
-                    RichText::new("Select a note to edit pitch, velocity and timing")
-                        .color(theme::MUTED),
-                );
-            });
-            return;
-        };
-        let original = note;
-        let mut remove = false;
-        ui.horizontal_wrapped(|ui| {
-            theme::label(ui, "NOTE");
-            if selection.len() > 1 {
-                ui.label(
-                    RichText::new(format!("the cursor's note; {} selected", selection.len()))
-                        .color(theme::MUTED),
-                );
-            }
-            ui.label("Pitch");
-            ui.add(egui::DragValue::new(&mut note.pitch).range(0..=127))
-                .named("Pitch");
-            ui.label("Velocity");
-            ui.add(egui::DragValue::new(&mut note.velocity).range(1..=127))
-                .named("Velocity");
-            ui.label("Start");
-            ui.add(
-                egui::DragValue::new(&mut note.start_tick).range(
-                    0..=edited
-                        .grid
-                        .pattern_length
-                        .unwrap_or(u64::MAX)
-                        .saturating_sub(1),
-                ),
-            )
-            .named("Start in ticks");
-            ui.label("Length");
-            ui.add(egui::DragValue::new(&mut note.duration_ticks).range(1..=1_000_000))
-                .named("Length in ticks");
-            // The button removes what Delete removes, and says how much that is.
-            let delete = match selection.len() {
-                1 => "Delete note".to_owned(),
-                count => format!("Delete {count} notes"),
-            };
-            remove = ui.button(delete).clicked();
-        });
-        if remove {
-            piano_roll::run_command(
-                sequence,
-                &mut self.roll,
-                &edited,
-                RollCommand::Delete,
-                &mut self.announcer,
-            );
-        } else if note != original {
-            sequence.notes_mut()[note_index] = note;
-            self.roll
-                .cursor
-                .set_selection(context, selection, sequence.notes());
-        }
     }
 
     /// Whether the Automation panel is drawn this frame. The drawing asks it, and so does every

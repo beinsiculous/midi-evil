@@ -5,8 +5,11 @@
 pub mod cursor;
 mod drawing;
 pub mod edits;
+pub mod note_bar;
 mod pointer;
 mod toolbar;
+
+pub use toolbar::Header;
 
 pub(crate) use drawing::snap_tick;
 
@@ -35,9 +38,16 @@ pub struct RollState {
     dragging_note: Option<usize>,
     /// How far into the dragged note the press landed, in ticks: the note keeps that much of
     /// itself before the pointer, so it moves as far as the pointer does and no further.
-    grab_offset_ticks: u64,
+    /// How far into the note it was taken; a finger may take it from before its start.
+    grab_offset_ticks: i64,
+    /// How far above the note a finger took it, which it does not move by.
+    grab_offset_semitones: i16,
+    /// How far past the end of a note a finger took that end.
+    grab_offset_points: f32,
     resizing_note: Option<usize>,
     marquee: Option<Marquee>,
+    /// A finger's drag from empty space is moving the view.
+    finger_scrolls: bool,
     /// The toolbar's toggle: the pointer adds to the selection as it does with Shift held, for
     /// a pointer that cannot hold a key or drag.
     adding_to_selection: bool,
@@ -64,8 +74,11 @@ impl Default for RollState {
             clipboard: Vec::new(),
             dragging_note: None,
             grab_offset_ticks: 0,
+            grab_offset_semitones: 0,
+            grab_offset_points: 0.0,
             resizing_note: None,
             marquee: None,
+            finger_scrolls: false,
             adding_to_selection: false,
             press_adds: false,
             zoom: 1.0,
@@ -96,6 +109,7 @@ impl RollState {
     fn end_gestures(&mut self) {
         self.end_note_drags();
         self.marquee = None;
+        self.finger_scrolls = false;
     }
 
     /// Drops a drag that holds a note by its index, when the notes were removed or reordered
@@ -330,6 +344,27 @@ pub fn run_command(
     result
 }
 
+/// The same, pressed as a button. Focused, the roll's name says where the cursor is; from a button
+/// nothing would, so the note goes with the outcome.
+fn run_a_buttons_command(
+    ui: &egui::Ui,
+    sequence: &mut dyn EventSequence,
+    state: &mut RollState,
+    edited: &EditedSequence,
+    command: RollCommand,
+    announcer: &mut Announcer,
+) {
+    let roll_focused = state
+        .widget_id
+        .is_some_and(|roll| ui.memory(|memory| memory.has_focus(roll)));
+    let result = run_command(sequence, state, edited, command, announcer);
+    if !roll_focused {
+        announcer.announce(edited.name_of(sequence.notes(), &result.selection));
+    }
+    // The note bar is drawn after the notes it changes.
+    ui.ctx().request_repaint();
+}
+
 fn announce(announcer: &mut Announcer, outcome: Outcome, origin: Origin) {
     if let Some(text) = speech::describe_outcome(outcome, origin) {
         announcer.announce(text);
@@ -344,11 +379,12 @@ pub fn show(
     edited: &EditedSequence,
     sequence: &mut dyn EventSequence,
     state: &mut RollState,
+    header: Header<'_>,
     announcer: &mut Announcer,
 ) -> bool {
     let original_notes = sequence.notes().to_vec();
     reconcile(sequence, state, edited, announcer);
-    toolbar::show(ui, edited, sequence, state, announcer);
+    toolbar::show(ui, edited, sequence, state, header, announcer);
     ui.add_space(4.0);
 
     let ticks_per_quarter = edited.meter.ticks_per_quarter.max(1);
@@ -489,6 +525,12 @@ pub fn show(
     });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll_area.id, "Piano roll");
     original_notes != sequence.notes()
+}
+
+/// How many semitones this much of the roll shows under its ruler.
+#[cfg(test)]
+pub fn semitones_in(height: f32) -> f32 {
+    (height - RULER_HEIGHT) / KEY_HEIGHT
 }
 
 /// The middle of a note, for a test to press, in a roll whose whole widget is drawn at `board`.

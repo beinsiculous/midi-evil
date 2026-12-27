@@ -56,12 +56,15 @@ export async function step(probe, chord, current, writes = null) {
 
 // A button of the editor's, reached from the roll by Shift+Tab and pressed with Enter; then Tab
 // back to the roll, whose name is returned.
-async function pressFromTheRoll(probe, name, writes = null) {
-  await probe.pressUntil("Shift+Tab", `${name}, button`);
+async function pressFromTheRoll(probe, name, writes = null, [there, back] = ["Shift+Tab", "Tab"]) {
+  await probe.pressUntil(there, `${name}, button`);
   const pressed = await probe.press("Enter", `Enter on ${name}`);
   if (writes !== null) probe.expectWrites(pressed, writes, name);
-  return probe.pressUntil("Tab", "Piano roll");
+  return probe.pressUntil(back, "Piano roll");
 }
+
+// The same for a button of the note bar, which is under the roll.
+const pressUnderTheRoll = (probe, name, writes = null) => pressFromTheRoll(probe, name, writes, ["Tab", "Shift+Tab"]);
 
 // A control anywhere, reached by Tab from where egui's focus is, and pressed with Enter.
 export async function pressByTab(probe, name, writes = null) {
@@ -173,7 +176,7 @@ export const MATRIX_ROWS = {
   },
 
   "r1-identical-twins": {
-    title: "R-1: two identical notes; the inspector changes one's velocity over several frames; the cursor never moves to the twin",
+    title: "R-1: two identical notes; the note bar changes one's velocity over several frames; the cursor never moves to the twin",
     fixture: "twins",
     async run(probe) {
       await intoTheRoll(probe, "twins", 1);
@@ -363,32 +366,30 @@ export const MATRIX_ROWS = {
   },
 
   "r14-one-note-buttons": {
-    title: "R-14: every one-note edit from its toolbar button, with the cursor on a note",
+    title: "R-14: every one-note edit from its button, with the cursor on a note",
     fixture: "bach",
     async run(probe) {
       await bach(probe);
       await step(probe, "ArrowRight", "Piano roll, C 5, bar 1 beat 1.5");
-      let roll = await pressFromTheRoll(probe, "Later");
+      let roll = await pressUnderTheRoll(probe, "Later");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75"), `after Later: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Later");
+      roll = await pressUnderTheRoll(probe, "Later");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 2, "), `after Later again: ${roll.current}`);
       await step(probe, "ArrowLeft", "Piano roll, B 4, bar 1 beat 1.75");
       await step(probe, "ArrowRight", "Piano roll, C 5, bar 1 beat 2, ");
-      roll = await pressFromTheRoll(probe, "Earlier");
+      roll = await pressUnderTheRoll(probe, "Earlier");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75"), `after Earlier: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Longer");
+      roll = await pressUnderTheRoll(probe, "Longer");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75, 0.5 beats"), `after Longer: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Shorter");
+      roll = await pressUnderTheRoll(probe, "Shorter");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75, 0.25 beats"), `after Shorter: ${roll.current}`);
       roll = await pressFromTheRoll(probe, "Add", ["Added."]);
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 2, 1 beat"), `after Add: ${roll.current}`);
-      await pressFromTheRoll(probe, "Delete", ["Removed."]);
+      await pressUnderTheRoll(probe, "Delete", ["Removed."]);
       await pressFromTheRoll(probe, "Add", ["Added."]);
-      await probe.pressUntil("Tab", "Delete note, button");
-      await step(probe, "Enter", null, ["Removed."]);
-      await probe.pressUntil("Shift+Tab", "Piano roll");
+      await pressUnderTheRoll(probe, "Delete", ["Removed."]);
       await step(probe, "Escape", "Piano roll, no note selected");
-      await probe.pressUntil("Shift+Tab", "Earlier, button");
+      await probe.pressUntil("Tab", "Earlier, button");
       await step(probe, "Enter", "Earlier, button, unavailable", ["Select a note first."]);
       await probe.pressUntil("Tab", "Delete, button");
       await step(probe, "Enter", "Delete, button, unavailable", ["Select a note first."]);
@@ -496,13 +497,13 @@ export const MATRIX_ROWS = {
     fixture: "bach",
     async run(probe) {
       await bach(probe);
-      await probe.pressUntil("Shift+Tab", "Earlier, button");
+      await probe.pressUntil("Tab", "Earlier, button");
       await probe.expectFocus("Earlier, button, unavailable. Select a note first.");
-      await probe.pressUntil("Tab", "Piano roll");
+      await probe.pressUntil("Shift+Tab", "Piano roll");
       await probe.press("ArrowRight");
-      const earlier = await probe.pressUntil("Shift+Tab", "Earlier, button");
+      const earlier = await probe.pressUntil("Tab", "Earlier, button");
       probe.check(!plain(earlier.current).includes("unavailable"), `with a note selected Earlier reads ${earlier.current}`);
-      await probe.pressUntil("Tab", "Piano roll");
+      await probe.pressUntil("Shift+Tab", "Piano roll");
       await probe.press("Control+ArrowRight");
       const undo = await probe.pressUntil("Shift+Tab", "Undo, button");
       probe.check(!plain(undo.current).includes("unavailable"), `after an edit Undo reads ${undo.current}`);
@@ -604,7 +605,13 @@ export const MATRIX_ROWS = {
     async run(probe) {
       await intoTheRoll(probe, "three-notes", 1);
       await pressFromTheRoll(probe, "Quantize", ["Quantized all 3 notes."]);
-      await pressFromTheRoll(probe, "+12", ["Moved all 3 notes an octave up."]);
+      // The transpositions are in a menu that stays open while they are pressed.
+      await probe.pressUntil("Shift+Tab", "Transpose, button");
+      await probe.press("Enter");
+      await probe.pressUntil("Tab", "+12, button");
+      await step(probe, "Enter", "+12, button", ["Moved all 3 notes an octave up."]);
+      await step(probe, "Escape", "Transpose, button");
+      await probe.pressUntil("Tab", "Piano roll");
       await pressFromTheRoll(probe, "Copy", ["Copied 3 notes."]);
       await pressFromTheRoll(probe, "Paste", ["Pasted."]);
     },

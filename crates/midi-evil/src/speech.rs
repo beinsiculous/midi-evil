@@ -431,6 +431,7 @@ pub const TRANSPORT_READOUT_HELP: &str = "Enter reads the transport again";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     NoNoteSelected,
+    NothingCopied,
     NoPointSelected,
     NothingToRampTo,
     NothingToUndo,
@@ -462,6 +463,7 @@ pub enum Unavailable {
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
     match reason {
         Unavailable::NoNoteSelected => "Select a note first.",
+        Unavailable::NothingCopied => "Nothing has been copied.",
         Unavailable::NoPointSelected => "Select a point first.",
         Unavailable::NothingToRampTo => "No later point far enough away to ramp to.",
         Unavailable::NothingToUndo => "Nothing to undo.",

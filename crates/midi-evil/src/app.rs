@@ -1940,7 +1940,7 @@ impl StudioApp {
                     .scope_id(egui::Id::unique("under-the-notes"))
                     .max_rect(whole),
             );
-            self.note_inspector(&mut under);
+            self.note_bar(&mut under);
             self.automation_panel(&mut under);
             let taken = whole.height() - under.available_rect_before_wrap().height();
             if taken != self.height_under_the_notes {

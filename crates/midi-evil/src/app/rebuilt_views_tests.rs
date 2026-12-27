@@ -1,4 +1,4 @@
-//! Keyboard, Mixer, Synth and Pads in a wide and a compact window, with a mouse and with a finger:
+//! Every view but Song in a wide and a compact window, with a mouse and with a finger:
 //! what is played or edited is in sight, nothing lies over anything else, and a finger's drag
 //! either moves a slot or scrolls the view.
 
@@ -59,18 +59,34 @@ fn pressed_places(harness: &Harness) -> Vec<(egui::Id, Rect)> {
 fn nothing_that_is_pressed_lies_over_anything_else_that_is() {
     let mut found = Vec::new();
     for (view, name) in View::ALL {
-        if matches!(view, View::Song | View::Notes) {
+        if view == View::Song {
             continue;
         }
         for size in WIDE.into_iter().chain(COMPACT) {
             for touch in [false, true] {
                 let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
-                let harness = shown_at(project, view, size, touch);
+                let mut harness = shown_at(project, view, size, touch);
+                if view == View::Notes {
+                    // The note bar has its fields while a note is selected.
+                    harness.focus_roll();
+                    harness.key(plain(egui::Key::ArrowRight));
+                    settle(&mut harness);
+                }
                 let places = pressed_places(&harness);
                 assert!(places.len() > 20, "{name}: {}", places.len());
                 for (index, (id, place)) in places.iter().enumerate() {
                     for (other, over) in &places[..index] {
                         let shared = place.intersect(*over);
+                        let is_a_scroll_bar = |id: &egui::Id| {
+                            let node = harness.node_of(*id);
+                            node.and_then(|node| {
+                                node.label().map(|name| name.contains("scroll bar"))
+                            }) == Some(true)
+                        };
+                        // The roll's scroll bars float over it, as over every view's content.
+                        if view == View::Notes && (is_a_scroll_bar(id) || is_a_scroll_bar(other)) {
+                            continue;
+                        }
                         if shared.width() > 1.0 && shared.height() > 1.0 {
                             let name_of = |id: &egui::Id| {
                                 let node = harness.node_of(*id);
@@ -485,4 +501,200 @@ fn a_finger_that_scrolled_or_was_taken_away_leaves_the_slot_to_the_next_press() 
         harness.run(vec![moved(from + vec2(0.0, 15.0 * step as f32))]);
     }
     assert_eq!(gain(&harness), before, "after the view came back");
+}
+
+/// How many semitones of the roll are in sight, under its ruler.
+fn semitones_in_sight(harness: &Harness) -> f32 {
+    let roll = harness.app.roll.widget_id.unwrap();
+    let seen = harness.context.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        widgets.get(roll).unwrap().interact_rect
+    });
+    crate::piano_roll::semitones_in(seen.height())
+}
+
+#[test]
+fn the_roll_is_the_largest_thing_in_its_view() {
+    for (size, touch, least) in [
+        ((1_440.0, 900.0), false, 24.0),
+        ((1_280.0, 720.0), false, 24.0),
+        ((1_280.0, 720.0), true, 20.0),
+        // What the browser's page leaves of the same window.
+        ((1_280.0, 558.0), false, 12.0),
+        ((900.0, 600.0), false, 12.0),
+        ((820.0, 1_018.0), true, 24.0),
+    ] {
+        let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
+        let harness = shown_at(project, View::Notes, size, touch);
+        let seen = semitones_in_sight(&harness);
+        assert!(seen >= least, "{size:?}, touch {touch}: {seen} semitones");
+    }
+}
+
+#[test]
+fn every_control_beside_the_roll_is_in_sight_and_takes_a_finger() {
+    let mut small = Vec::new();
+    for size in WIDE.into_iter().chain(COMPACT) {
+        for touch in [false, true] {
+            let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
+            let mut harness = shown_at(project, View::Notes, size, touch);
+            harness.focus_roll();
+            harness.key(plain(egui::Key::ArrowRight));
+            settle(&mut harness);
+            let wide = harness
+                .nodes()
+                .iter()
+                .any(|node| node.label() == Some("Transpose"));
+            let mut names = vec!["Add", "Select all", "Add to selection", "Automation"];
+            names.extend(if wide {
+                &["Quantize", "Transpose", "Clean overlaps", "Copy", "Paste"][..]
+            } else {
+                &["Edit"]
+            });
+            names.extend(["Mark", "Earlier", "Later", "Shorter", "Longer", "Delete"]);
+            let in_a_row = harness
+                .nodes()
+                .iter()
+                .any(|node| node.label() == Some("Pitch"));
+            names.extend(if in_a_row {
+                &["Pitch", "Velocity", "Start in ticks", "Length in ticks"][..]
+            } else {
+                &["Note"]
+            });
+            for name in names {
+                let place = bounds(&harness, name);
+                assert!(
+                    place.right() <= size.0 && place.bottom() <= size.1,
+                    "{size:?}, touch {touch}: {name} is at {place}"
+                );
+                if touch && (place.width() < 43.9 || place.height() < 43.9) {
+                    small.push(format!("{size:?}: {name} is {}", place.size()));
+                }
+            }
+        }
+    }
+    assert!(small.is_empty(), "{small:#?}");
+}
+
+#[test]
+fn a_transposition_is_pressed_again_and_again_in_its_menu_and_a_copy_closes_it() {
+    let project = || project_with(&[&[note_at(60, 0, 480)], &[]]);
+    let mut harness = shown_at(project(), View::Notes, (900.0, 600.0), false);
+    harness.click("Edit");
+    settle(&mut harness);
+    for pitch in [61, 62, 74] {
+        harness.click(if pitch == 74 { "+12" } else { "+1" });
+        settle(&mut harness);
+        assert_eq!(harness.notes(0)[0].pitch, pitch);
+    }
+    harness.click("Copy");
+    settle(&mut harness);
+    assert!(!egui::Popup::is_any_open(&harness.context));
+    let focused = harness.focused().and_then(|id| harness.node_of(id));
+    assert_eq!(
+        focused
+            .and_then(|node| node.label().map(str::to_owned))
+            .as_deref(),
+        Some("Edit")
+    );
+}
+
+/// Draws at `width` until what follows the size has settled.
+fn at_width(harness: &mut Harness, width: f32) {
+    harness.width = width;
+    settle(harness);
+}
+
+fn focused_label(harness: &Harness) -> Option<String> {
+    let node = harness.node_of(harness.focused()?)?;
+    node.label().map(str::to_owned)
+}
+
+#[test]
+fn the_focus_goes_with_a_control_that_folds_into_a_menu_and_comes_out_of_it() {
+    // The form is Compact at each of these widths.
+    let bar = |width| {
+        let mut harness = shown_at(
+            project_with(&[&[note_at(60, 0, 480)]]),
+            View::Notes,
+            (width, 800.0),
+            false,
+        );
+        harness.focus_roll();
+        harness.run(vec![press(egui::Key::Home, egui::Modifiers::NONE)]);
+        harness
+    };
+    let mut harness = bar(1_100.0);
+    let velocity = harness.node("Velocity").0;
+    harness.action(velocity, Action::Focus, None);
+    at_width(&mut harness, 700.0);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Note"));
+    at_width(&mut harness, 1_100.0);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Velocity"));
+
+    // From inside the open menu to the same field in the row.
+    at_width(&mut harness, 700.0);
+    harness.run(vec![press(egui::Key::Enter, egui::Modifiers::NONE)]);
+    settle(&mut harness);
+    let length = harness.node("Length in ticks").0;
+    harness.action(length, Action::Focus, None);
+    harness.run(vec![]);
+    at_width(&mut harness, 1_100.0);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Length in ticks"));
+}
+
+#[test]
+fn an_edit_from_the_note_bar_says_so_in_the_status() {
+    let mut harness = shown_at(
+        project_with(&[&[note_at(60, 480, 480)]]),
+        View::Notes,
+        (1_440.0, 900.0),
+        false,
+    );
+    harness.focus_roll();
+    harness.run(vec![press(egui::Key::Home, egui::Modifiers::NONE)]);
+    let later = harness.node("Later").0;
+    harness.action(later, Action::Click, None);
+    harness.run(vec![]);
+    assert_eq!(harness.app.status, "Unique timeline notes edited");
+}
+
+#[test]
+fn a_row_that_folds_takes_no_focus_that_has_gone_elsewhere() {
+    let mut harness = shown_at(
+        project_with(&[&[note_at(60, 0, 480)]]),
+        View::Notes,
+        (1_440.0, 900.0),
+        false,
+    );
+    let copy = harness.node("Copy").0;
+    harness.action(copy, Action::Focus, None);
+    harness.run(vec![]);
+    harness.app.select_view(View::Song);
+    settle(&mut harness);
+    at_width(&mut harness, 900.0);
+    let play = harness.node("PLAY").0;
+    harness.action(play, Action::Focus, None);
+    harness.run(vec![]);
+    harness.app.select_view(View::Notes);
+    settle(&mut harness);
+    assert_eq!(focused_label(&harness).as_deref(), Some("PLAY"));
+}
+
+#[test]
+fn copy_beside_the_open_transpose_menu_closes_it_without_a_pointer() {
+    let mut harness = shown_at(
+        project_with(&[&[note_at(60, 0, 480)]]),
+        View::Notes,
+        (1_440.0, 900.0),
+        false,
+    );
+    let transpose = harness.node("Transpose").0;
+    harness.action(transpose, Action::Click, None);
+    settle(&mut harness);
+    assert!(egui::Popup::is_any_open(&harness.context));
+    let copy = harness.node("Copy").0;
+    harness.action(copy, Action::Click, None);
+    settle(&mut harness);
+    assert!(!egui::Popup::is_any_open(&harness.context));
 }

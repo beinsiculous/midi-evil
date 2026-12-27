@@ -192,3 +192,37 @@ Codex, third round.
   moved the fader. A cancelled touch now ends the press there is for the whole window, as a window
   that changes size does. The test failed with the gain at 0.26 where it had been 0.8.
 - F2 ACCEPT. A press that scrolled is no click, whatever comes down after it in the same frame.
+
+## Batch 6, code review
+
+Codex and Kimi, each in a folder of its own. Kimi's first three findings came after Codex's and are
+nearly word for word the same, so they count as one reviewer's. Codex, first round.
+- F1 ACCEPT. A note taken from above or below keeps that distance, so a level drag keeps its pitch.
+  The test failed with the note a semitone up.
+- F2 ACCEPT. An end taken from beside it moves as far as the finger does.
+- F3 ACCEPT. A finger takes only a note that is in sight. The test failed with a note under the
+  ruler moved.
+- F4 ACCEPT. The test moves the grid under the drag again, and says so.
+
+Kimi, first round.
+- F1 to F3 ACCEPT, as Codex's. A note taken from before its start keeps that distance too.
+- F4 ACCEPT. The focus goes with a control that folds into a menu, and to the same control when it
+  comes out, though the form is the same. The test failed with nothing focused.
+- F5 REBUT at first, and wrongly: see the second round.
+- F6 ACCEPT. An edit from the note bar says in the status what it changed, as one in the roll does.
+- F7 ACCEPT. The same as Codex's F4.
+
+Codex and Kimi, second round, on the mends. Kimi's three were three of Codex's four.
+- F1 ACCEPT. The focus is moved only if it is still on the control that folded. Going to another view
+  and back at another width took it from Play. The test failed so.
+- F2 ACCEPT. A resize counts from where the note ends, not from where a very short one is drawn to.
+  The test failed with 480 ticks where the finger had gone 360.
+- F3 ACCEPT. A note that only touches the edge of what is in sight is hidden.
+- F4 ACCEPT. A key or a screen reader's press on Copy is no click outside, and left the Transpose
+  menu open. It closes now.
+- Found while mending: a control that folded away comes back with the focus, and not the first of its
+  row.
+
+Codex, third round.
+- F1 ACCEPT. A row reaches one point further than the note drawn in it, and there a hidden note was
+  hit directly. It has to be in sight as well. The test failed half a point under the ruler.

@@ -294,6 +294,11 @@ fn the_rolls_whole_sequence_buttons_say_what_they_did() {
         ("Copy", "Copied 2 notes."),
         ("Quantize", "Nothing changed."),
     ] {
+        if button == "+1" {
+            harness.click("Transpose");
+            harness.run(vec![]);
+            harness.run(vec![]);
+        }
         harness.click(button);
         let mut announced = harness.announcements();
         harness.run(vec![]);

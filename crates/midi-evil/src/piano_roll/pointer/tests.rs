@@ -35,6 +35,8 @@ struct Roll {
     announcer: Announcer,
     time: f64,
     width: f32,
+    /// What stands over the roll.
+    above: f32,
 }
 
 impl Roll {
@@ -51,6 +53,7 @@ impl Roll {
             announcer: Announcer::default(),
             time: 0.0,
             width: 900.0,
+            above: 0.0,
         };
         roll.frame(vec![], Modifiers::NONE);
         roll.frame(vec![], Modifiers::NONE);
@@ -67,6 +70,7 @@ impl Roll {
             announcer,
             time,
             width,
+            above,
         } = self;
         let _ = crate::headless_frame::run(
             context,
@@ -77,9 +81,18 @@ impl Roll {
                 ..Default::default()
             },
             |ui| {
+                crate::fingers::begin_frame(ui.ctx());
                 crate::layout::begin_frame(ui);
+                ui.add_space(*above);
                 let edited = EditedSequence::new(project, sequence_context(project, state, 0));
-                show(ui, &edited, &mut project.tracks[0], state, announcer);
+                show(
+                    ui,
+                    &edited,
+                    &mut project.tracks[0],
+                    state,
+                    Default::default(),
+                    announcer,
+                );
             },
         );
     }
@@ -219,12 +232,13 @@ fn a_drag_from_empty_space_selects_the_notes_it_touches_once_it_is_let_go() {
 fn a_window_that_changes_size_under_a_drag_selects_what_the_drag_had_touched() {
     let mut roll = Roll::new(three_notes());
     let (from, to) = roll.around(0, 0);
-    let above = roll.rect_of(0).top();
+    let before = roll.rect_of(0).top();
     roll.drag_to(from, to, Modifiers::NONE);
     roll.width = 420.0;
+    roll.above = 30.0;
     roll.frame(vec![], Modifiers::NONE);
     roll.frame(vec![], Modifiers::NONE);
-    assert_ne!(roll.rect_of(0).top(), above, "the grid moved");
+    assert_ne!(roll.rect_of(0).top(), before, "the grid moved");
     assert_eq!(roll.selected(), vec![0]);
     roll.release(to, Modifiers::NONE);
     assert_eq!(roll.selected(), vec![0]);
@@ -666,4 +680,164 @@ fn a_marquee_that_scrolled_too_far_scrolls_back_when_the_pointer_turns_round() {
         grid_origin(&roll).x > overshot,
         "earlier notes come back in"
     );
+}
+
+/// The roll with a finger as its pointer.
+fn touched(notes: Vec<Note>) -> Roll {
+    let roll = Roll::new(notes);
+    let feed = crate::fingers::feed(&roll.context);
+    feed.finger(1, crate::fingers::FingerPhase::Pressed, Pos2::ZERO);
+    feed.finger(1, crate::fingers::FingerPhase::Lifted, Pos2::ZERO);
+    let mut roll = roll;
+    // The sizes change once nothing is pressed, and the notes' place with them.
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    roll
+}
+
+#[test]
+fn a_finger_scrolls_by_empty_space_and_selects_there_only_while_adding() {
+    let mut roll = touched(three_notes());
+    let before = roll.rect_of(0);
+    let from = roll.rect_of(1).center() + Vec2::new(0.0, 80.0);
+    let by = Vec2::new(-90.0, -40.0);
+    roll.drag(from, from + by, Modifiers::NONE);
+    // What scrolled is drawn in the next frame, and read from the one before.
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    let moved = roll.rect_of(0).min - before.min;
+    assert!((moved - by).length() < 2.0, "the notes went {moved:?}");
+    assert_eq!(roll.selected(), [0usize; 0]);
+    assert_eq!(roll.notes(), three_notes(), "and nothing was drawn");
+    roll.state.adding_to_selection = true;
+    let (from, to) = roll.around(1, 1);
+    let far = Vec2::new(-20.0, 20.0);
+    roll.drag(from + far, to, Modifiers::NONE);
+    assert_eq!(roll.selected(), [1]);
+}
+
+#[test]
+fn a_finger_takes_the_nearest_note_and_one_it_misses_by_more_is_drawn() {
+    let mut roll = touched(three_notes());
+    let beside = roll.rect_of(1).right_center() + Vec2::new(18.0, 0.0);
+    roll.click(beside, Modifiers::NONE);
+    assert_eq!(roll.selected(), [1]);
+    assert_eq!(roll.notes().len(), 3);
+    // Between two notes of a chord it is the nearer.
+    let mut chord = touched(vec![note_at(60, 480, 240), note_at(63, 480, 240)]);
+    let nearer = chord.rect_of(1).center_bottom() + Vec2::new(0.0, 8.0);
+    chord.click(nearer, Modifiers::NONE);
+    assert_eq!(chord.selected(), [1]);
+    let away = roll.rect_of(1).right_center() + Vec2::new(60.0, 60.0);
+    roll.click(away, Modifiers::NONE);
+    assert_eq!(roll.notes().len(), 4);
+}
+
+#[test]
+fn a_finger_resizes_only_the_cursors_note_and_only_past_its_middle() {
+    for (chosen, along, resizes) in [(false, 0.9, false), (true, 0.9, true), (true, 0.4, false)] {
+        let mut roll = touched(three_notes());
+        if chosen {
+            roll.select(Selection::one(0));
+        }
+        let note = roll.rect_of(0);
+        let at = Pos2::new(note.left() + note.width() * along, note.center().y);
+        roll.drag(at, at + Vec2::new(64.0, 0.0), Modifiers::NONE);
+        let after = roll.notes()[0];
+        assert_eq!(
+            (after.start_tick == 480, after.duration_ticks > 240),
+            (resizes, resizes),
+            "chosen {chosen}, {along} along it: {after:?}"
+        );
+    }
+}
+
+#[test]
+fn a_note_a_finger_takes_from_beside_it_moves_and_resizes_only_as_far_as_the_finger() {
+    for above in [18.0, -18.0] {
+        let mut roll = touched(three_notes());
+        let from = roll.rect_of(1).center() + Vec2::new(0.0, above);
+        roll.drag(from, from + Vec2::new(64.0, 0.0), Modifiers::NONE);
+        let moved = roll.notes()[1];
+        assert_eq!(moved.pitch, 62, "taken from {above} away");
+        assert!(moved.start_tick > 1_440, "taken from {above} away");
+    }
+    // From before its start, as from inside it.
+    let mut starts = Vec::new();
+    for before in [16.0, 0.0] {
+        let mut roll = touched(three_notes());
+        let from = roll.rect_of(1).left_center() + Vec2::new(2.0 - before, 0.0);
+        roll.drag(from, from + Vec2::new(64.0, 0.0), Modifiers::NONE);
+        starts.push(roll.notes()[1].start_tick);
+    }
+    assert_eq!(starts[0], starts[1]);
+    let mut lengths = Vec::new();
+    for past in [-6.0, 0.0, 16.0] {
+        let mut roll = touched(three_notes());
+        roll.select(Selection::one(0));
+        let from = roll.rect_of(0).right_center() + Vec2::new(past, 0.0);
+        roll.drag(from, from + Vec2::new(32.0, 0.0), Modifiers::NONE);
+        lengths.push(roll.notes()[0].duration_ticks);
+    }
+    assert!(
+        lengths[0] > 240 && lengths.iter().all(|one| *one == lengths[0]),
+        "{lengths:?}"
+    );
+}
+
+#[test]
+fn a_note_drawn_longer_than_it_is_grows_only_as_far_as_the_finger_goes() {
+    let mut notes = three_notes();
+    notes.truncate(1);
+    (notes[0].start_tick, notes[0].duration_ticks) = (0, 1);
+    let mut roll = touched(notes);
+    roll.state.zoom = 0.25;
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    roll.select(Selection::one(0));
+    let from = roll.rect_of(0).right_center();
+    roll.drag(from, from + Vec2::new(12.0, 0.0), Modifiers::NONE);
+    assert_eq!(roll.notes()[0].duration_ticks, 360);
+}
+
+#[test]
+fn a_finger_beside_the_ruler_or_the_keys_takes_no_note_that_is_hidden_under_them() {
+    for (hidden_by_the_ruler, short_of, within) in [
+        (true, 8.0, 6.0),
+        (false, 8.0, 6.0),
+        (true, 0.0, 6.0),
+        (false, 0.0, 6.0),
+        (true, 0.0, 0.5),
+    ] {
+        let mut roll = touched(three_notes());
+        let board = roll
+            .context
+            .read_response(roll.state.widget_id.unwrap())
+            .unwrap();
+        let seen = board.interact_rect.min + Vec2::new(KEYBOARD_WIDTH, RULER_HEIGHT);
+        let note = roll.rect_of(0);
+        // Its last edge before what is in sight, or just at it.
+        let by = if hidden_by_the_ruler {
+            Vec2::new(0.0, seen.y - short_of - note.bottom())
+        } else {
+            Vec2::new(seen.x - short_of - note.right(), 0.0)
+        };
+        let from = Pos2::new(700.0, 500.0);
+        roll.drag(from, from + by, Modifiers::NONE);
+        roll.frame(vec![], Modifiers::NONE);
+        roll.frame(vec![], Modifiers::NONE);
+        let note = roll.rect_of(0);
+        let beside = if hidden_by_the_ruler {
+            Pos2::new(note.center().x, note.bottom() + short_of + within)
+        } else {
+            Pos2::new(note.right() + short_of + within, note.center().y)
+        };
+        roll.drag(beside, beside + Vec2::new(40.0, 40.0), Modifiers::NONE);
+        assert_eq!(
+            roll.notes(),
+            three_notes(),
+            "ruler {hidden_by_the_ruler}: {note}"
+        );
+    }
 }

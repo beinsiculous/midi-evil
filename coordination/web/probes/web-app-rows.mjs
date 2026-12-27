@@ -303,14 +303,14 @@ export const ROWS = {
     async run(probe) {
       await openTheRoll(probe);
       await addNotes(probe, 2);
-      // The note inspector is under the roll, and its last button is the view's last stop.
-      await probe.pressUntil("Tab", "Delete note, button");
+      // The note bar is under the roll, and its last field is the view's last stop.
+      await probe.pressUntil("Tab", "Length in ticks");
       let state = await probe.press("Tab", "Tab from the last stop");
       probe.check(state.activeId === "midi-evil-leave", "Tab from the last stop did not leave the editor");
       probe.expectWrites(state, [], "leaving");
       state = await probe.press("Shift+Tab", "Shift+Tab back");
       probe.expectWrites(state, [], "returning");
-      await probe.expectFocus("Delete note, button");
+      await probe.expectFocus("Length in ticks");
     },
   },
 
