@@ -554,6 +554,236 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        // Lush four-voice unison pad with a beat-locked sixteenth-note amplitude gate
+        // so modulation depth fades smoothly from an airy cathedral pad to full trance pulse.
+        "trance-gate-pad" => Patch {
+            name: "Trance Gate Pad".to_owned(),
+            duration_seconds: 0.80,
+            gain: 0.56,
+            send_gains: [0.42, 0.28],
+            midi_program: Some(91),
+            unison: Some(Unison {
+                voices: 4,
+                detune_cents: 16.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.56, -7.0),
+                detuned_osc(Waveform::Saw, 0.48, 7.0),
+                detuned_osc(Waveform::TriangleBright, 0.34, 702.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.045,
+                decay_seconds: 0.50,
+                sustain_level: 0.88,
+                release_seconds: 0.75,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_850.0,
+                envelope_amount: 1.5,
+                resonance: 0.24,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.45,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.28,
+                decay_seconds: 0.60,
+                sustain_level: 0.52,
+                release_seconds: 0.85,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 9.2,
+                beats_per_cycle: Some(0.25),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::Amplitude,
+                waveform: LfoWaveform::Square,
+                amplitude_depth: 0.78,
+                amplitude_transition_seconds: 0.005,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 0.45,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Sine,
+                filter_cutoff_depth: 0.65,
+                ..Lfo::default()
+            }],
+            delay: Some(Delay {
+                time_seconds: 0.217,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.42,
+                mix: 0.30,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 4.0,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.55,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.75),
+                (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 0.125),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Warm Gaussian-smoothed four-voice ensemble strings inspired by 16-bit
+        // console orchestral soundtracks with gentle vibrato and stereo cross-echo.
+        "spc-velvet-strings" => Patch {
+            name: "Velvet 16-Bit Strings".to_owned(),
+            duration_seconds: 0.80,
+            gain: 0.56,
+            send_gains: [0.40, 0.22],
+            midi_program: Some(48),
+            unison: Some(Unison {
+                voices: 4,
+                detune_cents: 13.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.58, -6.0),
+                detuned_osc(Waveform::SawEven, 0.46, 6.0),
+                detuned_osc(Waveform::TriangleSoft, 0.32, -1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.085,
+                decay_seconds: 0.45,
+                sustain_level: 0.88,
+                release_seconds: 0.68,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_950.0,
+                envelope_amount: 1.1,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.50,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.16,
+                decay_seconds: 0.50,
+                sustain_level: 0.62,
+                release_seconds: 0.72,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.9,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 9.0,
+                fade_in_seconds: 0.24,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 0.65,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Sine,
+                filter_cutoff_depth: 0.35,
+                ..Lfo::default()
+            }],
+            delay: Some(Delay {
+                time_seconds: 0.242,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.32,
+                mix: 0.22,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.5,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.50,
+                (PerformanceDestination::AmpAttack, 0.40),
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.60),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Dusty four-voice tape pad with slow wow pitch drift and gentle low-pass
+        // breathing tailored for late-night lo-fi chord beds.
+        "vinyl-haze-pad" => Patch {
+            name: "Vinyl Haze Pad".to_owned(),
+            duration_seconds: 0.85,
+            gain: 0.56,
+            send_gains: [0.36, 0.20],
+            midi_program: Some(89),
+            unison: Some(Unison {
+                voices: 4,
+                detune_cents: 15.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.52, -8.0),
+                detuned_osc(Waveform::TriangleSoft, 0.50, 8.0),
+                detuned_osc(Waveform::OrganPipe, 0.28, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.13,
+                decay_seconds: 0.55,
+                sustain_level: 0.86,
+                release_seconds: 0.80,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_280.0,
+                envelope_amount: 0.90,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.45,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.22,
+                decay_seconds: 0.60,
+                sustain_level: 0.58,
+                release_seconds: 0.82,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 0.62,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 14.0,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 0.28,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Sine,
+                filter_cutoff_depth: 0.45,
+                ..Lfo::default()
+            }],
+            waveshaper: Some(Waveshaper {
+                drive: 1.8,
+                contour: 0.06,
+                level: 0.78,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.366,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.34,
+                mix: 0.22,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.5,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.45,
+                (PerformanceDestination::AmpAttack, 0.40),
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.65),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
         _ => return None,
     };
     Some(patch)

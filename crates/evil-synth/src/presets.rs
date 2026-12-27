@@ -88,6 +88,23 @@ pub const PRESET_NAMES: &[&str] = &[
     "gasping",
     "ringleader",
     "droid-riser",
+    "seismic-sub",
+    "talking-growl",
+    "triplet-wub",
+    "tearout-screech",
+    "supersaw-anthem",
+    "rolling-trance-bass",
+    "euphoria-pluck",
+    "trance-gate-pad",
+    "snes-hero-oboe",
+    "brr-crystal-harp",
+    "spc-velvet-strings",
+    "dkc-slap-bass",
+    "tape-warble-ep",
+    "rainy-nylon-guitar",
+    "vinyl-haze-pad",
+    "mellow-fretless-bass",
+    "muted-jazz-horn",
 ];
 
 pub fn preset(name: &str) -> Result<Patch, Error> {
@@ -1146,6 +1163,23 @@ mod tests {
         "gasping",
         "ringleader",
         "droid-riser",
+        "seismic-sub",
+        "talking-growl",
+        "triplet-wub",
+        "tearout-screech",
+        "supersaw-anthem",
+        "rolling-trance-bass",
+        "euphoria-pluck",
+        "trance-gate-pad",
+        "snes-hero-oboe",
+        "brr-crystal-harp",
+        "spc-velvet-strings",
+        "dkc-slap-bass",
+        "tape-warble-ep",
+        "rainy-nylon-guitar",
+        "vinyl-haze-pad",
+        "mellow-fretless-bass",
+        "muted-jazz-horn",
     ];
 
     #[test]
@@ -1371,6 +1405,90 @@ mod tests {
         let riser = preset("droid-riser").unwrap();
         assert_eq!(riser.oscillators[0].waveform, Waveform::Noise);
         assert_eq!(riser.lfo.as_ref().unwrap().beats_per_cycle, Some(1.0));
+
+        let seismic_sub = preset("seismic-sub").unwrap();
+        assert_eq!(seismic_sub.voice_mode, VoiceMode::Mono);
+        assert!(seismic_sub.filter.as_ref().unwrap().key_tracking);
+
+        let talking_growl = preset("talking-growl").unwrap();
+        assert_eq!(talking_growl.oscillator_mode, OscillatorMode::Sync);
+        assert_eq!(talking_growl.oscillators[0].amplitude, 0.0);
+        assert_eq!(
+            talking_growl.lfo.as_ref().unwrap().beats_per_cycle,
+            Some(1.0 / 3.0)
+        );
+
+        let triplet_wub = preset("triplet-wub").unwrap();
+        assert_eq!(triplet_wub.voice_mode, VoiceMode::Mono);
+        assert_eq!(
+            triplet_wub.lfo.as_ref().unwrap().beats_per_cycle,
+            Some(2.0 / 3.0)
+        );
+
+        let tearout_screech = preset("tearout-screech").unwrap();
+        assert_eq!(tearout_screech.oscillator_mode, OscillatorMode::Sync);
+        assert_eq!(tearout_screech.oscillators[0].amplitude, 0.0);
+        assert!(tearout_screech.unison.is_some());
+
+        let supersaw_anthem = preset("supersaw-anthem").unwrap();
+        assert_eq!(supersaw_anthem.unison.as_ref().unwrap().voices, 7);
+        assert_eq!(supersaw_anthem.delay.unwrap().mode, DelayMode::PingPong);
+
+        let rolling_trance_bass = preset("rolling-trance-bass").unwrap();
+        assert_eq!(rolling_trance_bass.voice_mode, VoiceMode::Mono);
+        assert_eq!(rolling_trance_bass.filter.as_ref().unwrap().stages, 4);
+
+        let euphoria_pluck = preset("euphoria-pluck").unwrap();
+        assert_eq!(euphoria_pluck.unison.as_ref().unwrap().voices, 3);
+        assert!(euphoria_pluck.aux_envelope.is_some());
+
+        let trance_gate_pad = preset("trance-gate-pad").unwrap();
+        let gate_lfo = trance_gate_pad.lfo.as_ref().unwrap();
+        assert_eq!(gate_lfo.phase_sync, LfoPhaseSync::Beat);
+        assert_eq!(gate_lfo.destination, LfoDestination::Amplitude);
+        assert_eq!(gate_lfo.beats_per_cycle, Some(0.25));
+
+        let snes_hero_oboe = preset("snes-hero-oboe").unwrap();
+        assert_eq!(snes_hero_oboe.voice_mode, VoiceMode::Legato);
+        assert_eq!(snes_hero_oboe.delay.unwrap().mode, DelayMode::StereoCross);
+
+        let brr_crystal_harp = preset("brr-crystal-harp").unwrap();
+        assert_eq!(brr_crystal_harp.unison.as_ref().unwrap().voices, 2);
+        assert_eq!(brr_crystal_harp.delay.unwrap().mode, DelayMode::PingPong);
+
+        let spc_velvet_strings = preset("spc-velvet-strings").unwrap();
+        assert_eq!(spc_velvet_strings.unison.as_ref().unwrap().voices, 4);
+        assert_eq!(spc_velvet_strings.filter.as_ref().unwrap().stages, 4);
+
+        let dkc_slap_bass = preset("dkc-slap-bass").unwrap();
+        assert_eq!(dkc_slap_bass.voice_mode, VoiceMode::Mono);
+        assert!(dkc_slap_bass.aux_envelope.is_some());
+
+        let tape_warble_ep = preset("tape-warble-ep").unwrap();
+        assert_eq!(
+            tape_warble_ep.lfo.as_ref().unwrap().destination,
+            LfoDestination::Pitch
+        );
+        assert!(tape_warble_ep.velocity_filter_octaves > 0.0);
+
+        let rainy_nylon_guitar = preset("rainy-nylon-guitar").unwrap();
+        assert_eq!(rainy_nylon_guitar.unison.as_ref().unwrap().voices, 2);
+        assert!(rainy_nylon_guitar.aux_envelope.is_some());
+
+        let vinyl_haze_pad = preset("vinyl-haze-pad").unwrap();
+        assert_eq!(vinyl_haze_pad.unison.as_ref().unwrap().voices, 4);
+        assert_eq!(
+            vinyl_haze_pad.lfo.as_ref().unwrap().destination,
+            LfoDestination::Pitch
+        );
+
+        let mellow_fretless_bass = preset("mellow-fretless-bass").unwrap();
+        assert_eq!(mellow_fretless_bass.voice_mode, VoiceMode::Mono);
+        assert!(mellow_fretless_bass.glide_seconds > 0.03);
+
+        let muted_jazz_horn = preset("muted-jazz-horn").unwrap();
+        assert_eq!(muted_jazz_horn.voice_mode, VoiceMode::Legato);
+        assert!(muted_jazz_horn.aux_envelope.is_some());
     }
 
     #[test]
@@ -1439,6 +1557,23 @@ mod tests {
             "gasping",
             "ringleader",
             "droid-riser",
+            "seismic-sub",
+            "talking-growl",
+            "triplet-wub",
+            "tearout-screech",
+            "supersaw-anthem",
+            "rolling-trance-bass",
+            "euphoria-pluck",
+            "trance-gate-pad",
+            "snes-hero-oboe",
+            "brr-crystal-harp",
+            "spc-velvet-strings",
+            "dkc-slap-bass",
+            "tape-warble-ep",
+            "rainy-nylon-guitar",
+            "vinyl-haze-pad",
+            "mellow-fretless-bass",
+            "muted-jazz-horn",
         ] {
             let mut patch = preset(slug).unwrap();
             patch.sample_rate = 44_100;

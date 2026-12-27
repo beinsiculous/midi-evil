@@ -4,12 +4,13 @@ use evil_synth::FilterMode;
 
 use super::dsp::{
     DeterministicNoise, MembraneParameters, apply_band_pass, apply_high_pass, apply_low_pass,
-    apply_start_fade, finish_kit, frame_count, make_mono_pad, make_stereo_pad,
-    metallic_square_bank, quantize_bits_and_rate, sine, soft_clip, soft_saw, swept_phase,
-    synthesize_clap, synthesize_cymbal_base, synthesize_membrane_modes, synthesize_shaker, time_at,
-    triangle, widen_stereo_allpass, with_direction, with_filter,
+    apply_start_fade, apply_stereo_comb, asymmetric_drive, finish_kit, frame_count, make_mono_pad,
+    make_stereo_pad, metallic_square_bank, quantize_bits_and_rate, sine, soft_clip, soft_saw,
+    swept_phase, synthesize_clap, synthesize_cymbal_base, synthesize_membrane_modes,
+    synthesize_shaker, time_at, triangle, widen_stereo_allpass, with_bus_sends, with_direction,
+    with_filter,
 };
-use crate::{DrumFilter, DrumKit, Error, SampleDirection};
+use crate::{DrumBus, DrumFilter, DrumKit, Error, SampleDirection};
 
 const BREAK_METALLIC_HZ: [f32; 6] = [292.0, 417.5, 523.4, 711.8, 864.2, 1_197.0];
 
@@ -620,6 +621,472 @@ pub fn lofi_dust_kit() -> Result<DrumKit, Error> {
     ];
 
     let kit = finish_kit("Lo-Fi Dust", 0.80, pads);
+    kit.validate()?;
+    Ok(kit)
+}
+
+fn chillhop_kick() -> Vec<f32> {
+    let frames = frame_count(0.26);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0000);
+    let mut beater = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_band_pass(&mut beater, 1_150.0, 0.36);
+
+    let mut samples = vec![0.0_f32; frames];
+    for (frame_index, sample) in samples.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let phase = swept_phase(time, 152.0, 51.0, 0.019);
+        let body = (sine(phase) + 0.22 * triangle(phase)) * (-time / 0.098).exp();
+        let felt = beater[frame_index] * 0.38 * (-time / 0.005).exp();
+        *sample = asymmetric_drive(body + felt, 1.58);
+    }
+    quantize_bits_and_rate(&mut samples, 12, 1);
+    apply_low_pass(&mut samples, 2_600.0);
+    samples
+}
+
+fn chillhop_rim_snare() -> (Vec<f32>, Vec<f32>) {
+    let frames = frame_count(0.24);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0001);
+    let mut wires = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_high_pass(&mut wires, 1_350.0);
+    apply_low_pass(&mut wires, 9_200.0);
+
+    let mut dry = vec![0.0_f32; frames];
+    for (frame_index, sample) in dry.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let shell = sine(swept_phase(time, 218.0, 172.0, 0.014)) * (-time / 0.058).exp();
+        let rim = 0.34 * triangle(386.0 * time) * (-time / 0.024).exp();
+        let rattle = wires[frame_index] * 0.88 * (-time / 0.078).exp();
+        let crack = wires[frame_index] * 0.46 * (-time / 0.004_5).exp();
+        *sample = soft_clip(shell * 0.90 + rim + rattle + crack, 1.42);
+    }
+    quantize_bits_and_rate(&mut dry, 11, 2);
+    let (mut left, mut right) = apply_stereo_comb(&dry, 13.2, 19.6, 0.28, 3_600.0, 0.20);
+    apply_low_pass(&mut left, 8_600.0);
+    apply_low_pass(&mut right, 8_600.0);
+    (left, right)
+}
+
+fn chillhop_closed_hat() -> Vec<f32> {
+    let frames = frame_count(0.064);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0002);
+    let mut noise = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_high_pass(&mut noise, 4_400.0);
+    let mut samples = vec![0.0_f32; frames];
+    for (frame_index, sample) in samples.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let metallic =
+            metallic_square_bank(time * 5.8, &[264.0, 389.0, 517.0, 683.0, 841.0, 1_129.0]);
+        let attack = (time / 0.002_2).min(1.0);
+        *sample = (noise[frame_index] * 0.74 + metallic * 0.26) * attack * (-time / 0.019).exp();
+    }
+    quantize_bits_and_rate(&mut samples, 11, 2);
+    apply_low_pass(&mut samples, 9_400.0);
+    samples
+}
+
+fn chillhop_open_hat() -> (Vec<f32>, Vec<f32>) {
+    let frames = frame_count(0.34);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0003);
+    let mut noise = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_high_pass(&mut noise, 3_800.0);
+    let mut mono = vec![0.0_f32; frames];
+    for (frame_index, sample) in mono.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let metallic =
+            metallic_square_bank(time * 5.8, &[264.0, 389.0, 517.0, 683.0, 841.0, 1_129.0]);
+        let attack = (time / 0.003_5).min(1.0);
+        *sample = (noise[frame_index] * 0.72 + metallic * 0.28) * attack * (-time / 0.125).exp();
+    }
+    quantize_bits_and_rate(&mut mono, 11, 2);
+    apply_low_pass(&mut mono, 9_200.0);
+    widen_stereo_allpass(&mono, 0x4348_1003, 0.36)
+}
+
+fn chillhop_felt_tom(fundamental_hz: f32, duration_seconds: f32, seed: u32) -> Vec<f32> {
+    let mut samples = synthesize_membrane_modes(MembraneParameters {
+        duration_seconds,
+        fundamental_hz,
+        pitch_bend_ratio: 1.28,
+        pitch_decay_seconds: 0.022,
+        base_decay_seconds: duration_seconds * 0.34,
+        mode_amplitudes: [1.0, 0.30, 0.14, 0.07, 0.03],
+        beater_noise_amount: 0.20,
+        seed,
+    });
+    apply_low_pass(&mut samples, 3_400.0);
+    samples
+}
+
+fn chillhop_ghost_brush() -> Vec<f32> {
+    let frames = frame_count(0.105);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0007);
+    let mut swirl = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_band_pass(&mut swirl, 2_100.0, 0.34);
+    let mut samples = vec![0.0_f32; frames];
+    for (frame_index, sample) in samples.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let shell = sine(swept_phase(time, 248.0, 186.0, 0.012)) * (-time / 0.024).exp();
+        let brush = swirl[frame_index] * 0.82 * (-time / 0.034).exp();
+        *sample = soft_clip(shell * 0.38 + brush, 1.25);
+    }
+    apply_low_pass(&mut samples, 7_400.0);
+    samples
+}
+
+fn chillhop_cross_stick() -> Vec<f32> {
+    let frames = frame_count(0.074);
+    let mut noise_generator = DeterministicNoise::new(0x4348_0008);
+    let mut click = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_band_pass(&mut click, 2_100.0, 0.45);
+    let mut samples = vec![0.0_f32; frames];
+    for (frame_index, sample) in samples.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let wood = sine(448.0 * time) * (-time / 0.014).exp()
+            + 0.68 * triangle(1_190.0 * time) * (-time / 0.009).exp()
+            + 0.36 * sine(2_310.0 * time) * (-time / 0.004_5).exp();
+        *sample = soft_clip(
+            wood + click[frame_index] * 0.30 * (-time / 0.003).exp(),
+            1.38,
+        );
+    }
+    apply_low_pass(&mut samples, 6_800.0);
+    samples
+}
+
+fn chillhop_finger_snap() -> (Vec<f32>, Vec<f32>) {
+    let frames = frame_count(0.165);
+    let clap = synthesize_clap(0.165, 0.007, 2, 1_950.0, 0.42, 0.048, 0x4348_000b);
+    let mut mono = vec![0.0_f32; frames];
+    for (frame_index, sample) in mono.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let pre_tick = if time < 0.007 {
+            0.35 * sine(swept_phase(time, 3_200.0, 1_480.0, 0.002)) * (-time / 0.002_5).exp()
+        } else {
+            0.0
+        };
+        let local_time = (time - 0.007).max(0.0);
+        let pop = if time >= 0.007 {
+            sine(swept_phase(local_time, 2_650.0, 1_120.0, 0.004)) * (-local_time / 0.011).exp()
+        } else {
+            0.0
+        };
+        *sample = soft_clip(pre_tick + pop * 0.78 + clap[frame_index] * 0.76, 1.38);
+    }
+    let (mut left, mut right) = widen_stereo_allpass(&mono, 0x4348_100b, 0.44);
+    apply_low_pass(&mut left, 7_600.0);
+    apply_low_pass(&mut right, 7_600.0);
+    (left, right)
+}
+
+fn chillhop_vinyl_crackle_bed() -> (Vec<f32>, Vec<f32>) {
+    let frames = frame_count(0.72);
+    let mut left_noise = DeterministicNoise::new(0x4348_000c);
+    let mut right_noise = DeterministicNoise::new(0x4348_100c);
+    let mut left_hiss = Vec::with_capacity(frames);
+    let mut right_hiss = Vec::with_capacity(frames);
+    let mut left_pops = vec![0.0_f32; frames];
+    let mut right_pops = vec![0.0_f32; frames];
+
+    for frame_index in 0..frames {
+        let time = time_at(frame_index);
+        let envelope = (time / 0.025).min(1.0) * (0.55 + 0.45 * (-time / 0.55).exp());
+        left_hiss.push(left_noise.next_signed() * 0.22 * envelope);
+        right_hiss.push(right_noise.next_signed() * 0.22 * envelope);
+        if left_noise.next_unit() > 0.996_5 {
+            left_pops[frame_index] = (0.55 + 0.45 * left_noise.next_unit()) * envelope;
+        }
+        if right_noise.next_unit() > 0.996_5 {
+            right_pops[frame_index] = (0.55 + 0.45 * right_noise.next_unit()) * envelope;
+        }
+    }
+    apply_high_pass(&mut left_hiss, 950.0);
+    apply_low_pass(&mut left_hiss, 5_800.0);
+    apply_high_pass(&mut right_hiss, 950.0);
+    apply_low_pass(&mut right_hiss, 5_800.0);
+    apply_band_pass(&mut left_pops, 2_600.0, 0.35);
+    apply_band_pass(&mut right_pops, 2_600.0, 0.35);
+
+    let left = left_hiss
+        .into_iter()
+        .zip(left_pops)
+        .map(|(hiss, pop)| soft_clip(hiss + pop * 1.4, 1.3))
+        .collect();
+    let right = right_hiss
+        .into_iter()
+        .zip(right_pops)
+        .map(|(hiss, pop)| soft_clip(hiss + pop * 1.4, 1.3))
+        .collect();
+    (left, right)
+}
+
+fn chillhop_muted_jazz_chord() -> (Vec<f32>, Vec<f32>) {
+    let frames = frame_count(0.52);
+    let chord_hz = [196.0, 233.08, 293.66, 349.23, 440.0];
+    let mut mono = vec![0.0_f32; frames];
+    for (frame_index, sample) in mono.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let wow = 1.0 + 0.004_5 * sine(1.8 * time);
+        let mut chord = 0.0_f32;
+        for &note_hz in &chord_hz {
+            let frequency = note_hz * wow;
+            chord += sine(frequency * time)
+                + 0.24 * sine(frequency * 2.0 * time) * (-time / 0.11).exp()
+                + 0.12 * triangle(frequency * 3.0 * time) * (-time / 0.05).exp();
+        }
+        let envelope = (time / 0.010).min(1.0) * (-time / 0.20).exp();
+        *sample = soft_clip(chord * 0.16 * envelope, 1.25);
+    }
+    quantize_bits_and_rate(&mut mono, 12, 1);
+    apply_low_pass(&mut mono, 2_100.0);
+    widen_stereo_allpass(&mono, 0x4348_000d, 0.46)
+}
+
+fn chillhop_reverse_tape_swell() -> Vec<f32> {
+    let frames = frame_count(0.54);
+    let mut noise_generator = DeterministicNoise::new(0x4348_000e);
+    let mut tape_air = (0..frames)
+        .map(|_| noise_generator.next_signed())
+        .collect::<Vec<_>>();
+    apply_high_pass(&mut tape_air, 1_100.0);
+    apply_low_pass(&mut tape_air, 2_400.0);
+    let mut samples = vec![0.0_f32; frames];
+    for (frame_index, sample) in samples.iter_mut().enumerate() {
+        let time = time_at(frame_index);
+        let chord =
+            0.42 * sine(293.66 * time) + 0.34 * sine(440.0 * time) + 0.26 * sine(587.33 * time);
+        *sample = (chord + tape_air[frame_index] * 0.42) * (-time / 0.17).exp();
+    }
+    apply_low_pass(&mut samples, 2_800.0);
+    apply_start_fade(&mut samples, 0.003);
+    samples
+}
+
+/// Original deterministic neo-soul / jazz-hop cassette 16-pad kit.
+pub fn lofi_chillhop_kit() -> Result<DrumKit, Error> {
+    let (snare_left, snare_right) = chillhop_rim_snare();
+    let (open_hat_left, open_hat_right) = chillhop_open_hat();
+    let (snap_left, snap_right) = chillhop_finger_snap();
+    let (crackle_left, crackle_right) = chillhop_vinyl_crackle_bed();
+    let (chord_left, chord_right) = chillhop_muted_jazz_chord();
+
+    let mut rivet_ride =
+        synthesize_cymbal_base(0.64, 2_800.0, 0.26, 1_640.0, 0.28, 0.20, 0x4348_0009);
+    apply_low_pass(&mut rivet_ride, 8_200.0);
+
+    let mut shaker = synthesize_shaker(0.096, 3_200.0, 5_800.0, 0.010, 0.030, 28.0, 0x4348_000a);
+    apply_low_pass(&mut shaker, 8_400.0);
+
+    let crash_mono = synthesize_cymbal_base(1.12, 2_400.0, 0.40, 1_040.0, 0.16, 0.24, 0x4348_000f);
+    let (mut crash_left, mut crash_right) = widen_stereo_allpass(&crash_mono, 0x4348_100f, 0.54);
+    apply_low_pass(&mut crash_left, 7_400.0);
+    apply_low_pass(&mut crash_right, 7_400.0);
+
+    let pads = [
+        with_bus_sends(
+            make_mono_pad("Cassette Thump Kick", chillhop_kick(), 0.96, 0.92, 0.0, 0),
+            [0.10, 0.03, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Crisp Rim Snare",
+                snare_left,
+                snare_right,
+                0.95,
+                0.88,
+                0.0,
+                0,
+            ),
+            [0.16, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Dusty Closed Hat",
+                chillhop_closed_hat(),
+                0.82,
+                0.60,
+                -0.14,
+                1,
+            ),
+            [0.06, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Lazy Open Hat",
+                open_hat_left,
+                open_hat_right,
+                0.84,
+                0.62,
+                -0.14,
+                1,
+            ),
+            [0.10, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Felt Low Tom",
+                chillhop_felt_tom(86.0, 0.27, 0x4348_0004),
+                0.88,
+                0.78,
+                -0.24,
+                0,
+            ),
+            [0.16, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Felt Mid Tom",
+                chillhop_felt_tom(124.0, 0.23, 0x4348_0005),
+                0.88,
+                0.76,
+                0.02,
+                0,
+            ),
+            [0.16, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Felt High Tom",
+                chillhop_felt_tom(168.0, 0.195, 0x4348_0006),
+                0.88,
+                0.74,
+                0.24,
+                0,
+            ),
+            [0.16, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Ghost Brush Tap",
+                chillhop_ghost_brush(),
+                0.82,
+                0.54,
+                0.05,
+                0,
+            ),
+            [0.12, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad(
+                "Maple Cross-Stick",
+                chillhop_cross_stick(),
+                0.88,
+                0.72,
+                -0.14,
+                0,
+            ),
+            [0.14, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad("Jazz Rivet Ride", rivet_ride, 0.84, 0.58, 0.26, 0),
+            [0.12, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            make_mono_pad("Matchbox Shaker", shaker, 0.80, 0.54, -0.20, 0),
+            [0.08, 0.10, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Loose Finger Snap",
+                snap_left,
+                snap_right,
+                0.88,
+                0.70,
+                0.16,
+                0,
+            ),
+            [0.16, 0.16, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Vinyl Crackle Bed",
+                crackle_left,
+                crackle_right,
+                0.80,
+                0.40,
+                0.0,
+                0,
+            ),
+            [0.06, 0.04, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Muted Jazz Chord",
+                chord_left,
+                chord_right,
+                0.86,
+                0.66,
+                -0.10,
+                0,
+            ),
+            [0.18, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            with_direction(
+                make_mono_pad(
+                    "Reverse Tape Swell",
+                    chillhop_reverse_tape_swell(),
+                    0.86,
+                    0.66,
+                    0.12,
+                    0,
+                ),
+                SampleDirection::Reverse,
+            ),
+            [0.16, 0.14, 0.0],
+        ),
+        with_bus_sends(
+            make_stereo_pad(
+                "Warm Brush Crash",
+                crash_left,
+                crash_right,
+                0.84,
+                0.60,
+                0.16,
+                0,
+            ),
+            [0.18, 0.18, 0.0],
+        ),
+    ];
+
+    let mut kit = finish_kit("Chillhop Tape", 0.78, pads);
+    kit.buses = [
+        DrumBus {
+            filter: Some(DrumFilter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_800.0,
+                resonance: 0.10,
+                stages: 2,
+            }),
+            gain: 0.08,
+            pan: -0.28,
+            muted: false,
+        },
+        DrumBus {
+            filter: Some(DrumFilter {
+                mode: FilterMode::BandPass,
+                cutoff_hz: 1_450.0,
+                resonance: 0.14,
+                stages: 2,
+            }),
+            gain: 0.06,
+            pan: 0.28,
+            muted: false,
+        },
+        DrumBus::default(),
+    ];
     kit.validate()?;
     Ok(kit)
 }

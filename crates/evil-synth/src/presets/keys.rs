@@ -1,7 +1,7 @@
 use super::{NEUTRAL_VALUES, detuned_osc, filter_performance_bay, performance_bay};
 use crate::{
     AuxEnvelope, Delay, DelayMode, Envelope, Filter, FilterMode, Lfo, LfoDestination, LfoPhaseSync,
-    LfoWaveform, Patch, PerformanceDestination, PerformanceSource, Waveform,
+    LfoWaveform, Patch, PerformanceDestination, PerformanceSource, Unison, Waveform, Waveshaper,
 };
 
 pub(super) fn preset(slug: &str) -> Option<Patch> {
@@ -483,6 +483,294 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
                 (PerformanceDestination::LfoDepth { lane: 1 }, 0.65),
                 (PerformanceDestination::LfoRate { lane: 1 }, -3.5),
                 (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        // Unison saw/pulse/crystal pluck with a fast filter snap and dotted-eighth
+        // ping-pong delay tailored for uplifting trance arpeggios.
+        "euphoria-pluck" => Patch {
+            name: "Euphoria Pluck".to_owned(),
+            duration_seconds: 0.55,
+            gain: 0.62,
+            send_gains: [0.32, 0.28],
+            midi_program: Some(98),
+            velocity_filter_octaves: 0.70,
+            unison: Some(Unison {
+                voices: 3,
+                detune_cents: 14.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::SawSoft, 0.64, -5.0),
+                detuned_osc(Waveform::Pulse40, 0.46, 5.0),
+                detuned_osc(Waveform::FmCrystal, 0.26, 1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.42,
+                sustain_level: 0.22,
+                release_seconds: 0.36,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_350.0,
+                envelope_amount: 2.8,
+                resonance: 0.20,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.65,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.22,
+                sustain_level: 0.16,
+                release_seconds: 0.34,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.09,
+                    sustain_level: 0.0,
+                    release_seconds: 0.12,
+                },
+                filter_cutoff_depth_octaves: 1.4,
+                ..AuxEnvelope::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.4,
+                contour: 0.06,
+                level: 0.78,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.326,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.40,
+                mix: 0.30,
+                mode: DelayMode::PingPong,
+                tail_seconds: 3.5,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.55,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.55),
+                (PerformanceDestination::OscDetune, 25.0),
+                (PerformanceDestination::Send1, 0.50),
+            ),
+            ..Patch::default()
+        },
+        // Shimmering 16-bit prelude harp blending bright triangle, electric piano,
+        // and octave FM bell over a dotted-eighth ping-pong console echo.
+        "brr-crystal-harp" => Patch {
+            name: "Crystal Prelude Harp".to_owned(),
+            duration_seconds: 0.60,
+            gain: 0.66,
+            send_gains: [0.36, 0.32],
+            midi_program: Some(46),
+            velocity_filter_octaves: 0.65,
+            unison: Some(Unison {
+                voices: 2,
+                detune_cents: 7.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::TriangleBright, 0.66, -2.0),
+                detuned_osc(Waveform::ElectricPiano, 0.44, 2.0),
+                detuned_osc(Waveform::FmBell, 0.24, 1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.58,
+                sustain_level: 0.20,
+                release_seconds: 0.52,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_300.0,
+                envelope_amount: 2.1,
+                resonance: 0.12,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.65,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.34,
+                sustain_level: 0.22,
+                release_seconds: 0.48,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.363,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.46,
+                mix: 0.34,
+                mode: DelayMode::PingPong,
+                tail_seconds: 4.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.50,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.60),
+                (PerformanceDestination::OscDetune, 20.0),
+                (PerformanceDestination::Send1, 0.50),
+            ),
+            ..Patch::default()
+        },
+        // Warm cassette-warbled electric piano blending tine body, sine warmth,
+        // and faint octave bell shimmer with slow wow drift and subtle saturation.
+        "tape-warble-ep" => Patch {
+            name: "Tape Warble EP".to_owned(),
+            duration_seconds: 0.65,
+            gain: 0.64,
+            send_gains: [0.24, 0.14],
+            midi_program: Some(4),
+            velocity_exponent: 0.75,
+            velocity_filter_octaves: 0.75,
+            oscillators: vec![
+                detuned_osc(Waveform::ElectricPiano, 0.68, -4.0),
+                detuned_osc(Waveform::Sine, 0.34, 0.0),
+                detuned_osc(Waveform::FmBell, 0.16, 1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.006,
+                decay_seconds: 1.15,
+                sustain_level: 0.32,
+                release_seconds: 0.38,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_480.0,
+                envelope_amount: 1.5,
+                resonance: 0.10,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.45,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.48,
+                sustain_level: 0.28,
+                release_seconds: 0.45,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 0.85,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 11.0,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 4.6,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 3.5,
+                fade_in_seconds: 0.12,
+                ..Lfo::default()
+            }],
+            waveshaper: Some(Waveshaper {
+                drive: 2.1,
+                contour: 0.08,
+                level: 0.78,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.274,
+                beats_per_cycle: Some(0.375),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.22,
+                mix: 0.16,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 2.5,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.45,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.65),
+                (PerformanceDestination::WaveshaperDrive, 4.0),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Intimate lo-fi nylon pluck with a short fingernail filter transient,
+        // soft unison shimmer, and gentle cassette drift for chillhop arpeggios.
+        "rainy-nylon-guitar" => Patch {
+            name: "Rainy Nylon Guitar".to_owned(),
+            duration_seconds: 0.58,
+            gain: 0.66,
+            send_gains: [0.26, 0.16],
+            midi_program: Some(24),
+            velocity_filter_octaves: 0.65,
+            unison: Some(Unison {
+                voices: 2,
+                detune_cents: 5.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::TriangleBright, 0.64, -2.0),
+                detuned_osc(Waveform::SawSoft, 0.36, 2.0),
+                detuned_osc(Waveform::Sine2, 0.24, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.64,
+                sustain_level: 0.18,
+                release_seconds: 0.42,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_420.0,
+                envelope_amount: 2.0,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.60,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.001,
+                decay_seconds: 0.24,
+                sustain_level: 0.18,
+                release_seconds: 0.36,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.045,
+                    sustain_level: 0.0,
+                    release_seconds: 0.06,
+                },
+                filter_cutoff_depth_octaves: 1.4,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 0.95,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 6.5,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.366,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.26,
+                mix: 0.20,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.0,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.45,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.55),
+                (PerformanceDestination::OscDetune, 16.0),
+                (PerformanceDestination::Send1, 0.45),
             ),
             ..Patch::default()
         },
