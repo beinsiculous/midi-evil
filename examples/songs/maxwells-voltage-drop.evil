@@ -3015,6 +3015,88 @@
       "mixer_automation": []
     },
     {
+      "name": "Tesla Arp Build Tail",
+      "length_ticks": 3840,
+      "notes": [
+        {
+          "pitch": 65,
+          "velocity": 88,
+          "start_tick": 0,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 68,
+          "velocity": 78,
+          "start_tick": 240,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 72,
+          "velocity": 78,
+          "start_tick": 480,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 76,
+          "velocity": 78,
+          "start_tick": 720,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 77,
+          "velocity": 88,
+          "start_tick": 960,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 72,
+          "velocity": 78,
+          "start_tick": 1200,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 68,
+          "velocity": 78,
+          "start_tick": 1440,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 64,
+          "velocity": 78,
+          "start_tick": 1680,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 61,
+          "velocity": 88,
+          "start_tick": 1920,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 65,
+          "velocity": 78,
+          "start_tick": 2160,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 68,
+          "velocity": 78,
+          "start_tick": 2400,
+          "duration_ticks": 150
+        },
+        {
+          "pitch": 72,
+          "velocity": 78,
+          "start_tick": 2640,
+          "duration_ticks": 150
+        }
+      ],
+      "pitch_bends": [],
+      "aftertouch": [],
+      "controllers": [],
+      "mixer_automation": []
+    },
+    {
       "name": "Tesla Arp Soft",
       "length_ticks": 3840,
       "notes": [
@@ -6109,9 +6191,29 @@
           "value": 0.0
         },
         {
+          "tick": 38380,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 38400,
           "parameter": "gain",
           "value": 0.4
+        },
+        {
+          "tick": 42220,
+          "parameter": "gain",
+          "value": 0.4
+        },
+        {
+          "tick": 42240,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 46060,
+          "parameter": "gain",
+          "value": 0.0
         },
         {
           "tick": 46080,
@@ -6165,15 +6267,108 @@
       "pitch_bends": [],
       "aftertouch": [],
       "controllers": [],
-      "mixer_automation": [],
+      "mixer_automation": [
+        {
+          "tick": 22060,
+          "parameter": "gain",
+          "value": 0.22
+        },
+        {
+          "tick": 22060,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.18
+        },
+        {
+          "tick": 22060,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.18
+        },
+        {
+          "tick": 22080,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 22080,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 22080,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 23020,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 23020,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 23020,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 23040,
+          "parameter": "gain",
+          "value": 0.22
+        },
+        {
+          "tick": 23040,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.18
+        },
+        {
+          "tick": 23040,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.18
+        }
+      ],
       "parts": [
         {
-          "pattern": 23,
+          "pattern": 24,
           "start_tick": 0,
           "length_ticks": 3840
         },
         {
-          "pattern": 23,
+          "pattern": 24,
           "start_tick": 3840,
           "length_ticks": 3840
         },
@@ -6193,12 +6388,12 @@
           "length_ticks": 3840
         },
         {
-          "pattern": 22,
+          "pattern": 23,
           "start_tick": 19200,
           "length_ticks": 3840
         },
         {
-          "pattern": 23,
+          "pattern": 24,
           "start_tick": 38400,
           "length_ticks": 3840
         },
@@ -6223,12 +6418,12 @@
           "length_ticks": 3840
         },
         {
-          "pattern": 23,
+          "pattern": 24,
           "start_tick": 61440,
           "length_ticks": 3840
         },
         {
-          "pattern": 23,
+          "pattern": 24,
           "start_tick": 65280,
           "length_ticks": 3840
         }
@@ -6278,9 +6473,19 @@
       "controllers": [],
       "mixer_automation": [
         {
+          "tick": 0,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 15340,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 15360,
           "parameter": "gain",
-          "value": 1.0
+          "value": 0.18
         },
         {
           "tick": 15360,
@@ -6293,20 +6498,39 @@
         },
         {
           "tick": 21600,
+          "parameter": "gain",
+          "value": 0.58
+        },
+        {
+          "tick": 21600,
           "parameter": {
             "send_gain": {
               "bus": 0
             }
           },
-          "value": 0.44
+          "value": 0.4
         },
         {
-          "tick": 21720,
+          "tick": 21640,
           "parameter": "gain",
           "value": 0.0
         },
         {
-          "tick": 21720,
+          "tick": 21640,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 42220,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 42220,
           "parameter": {
             "send_gain": {
               "bus": 0
@@ -6317,11 +6541,43 @@
         {
           "tick": 42240,
           "parameter": "gain",
-          "value": 1.0
+          "value": 0.22
         },
         {
-          "tick": 45240,
+          "tick": 42240,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.12
+        },
+        {
+          "tick": 45080,
           "parameter": "gain",
+          "value": 0.62
+        },
+        {
+          "tick": 45080,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.4
+        },
+        {
+          "tick": 45120,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 45120,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
           "value": 0.0
         }
       ],

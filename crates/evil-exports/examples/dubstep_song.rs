@@ -453,7 +453,7 @@ fn build_pad_progression(bars_per_chord: u64, velocity: u8) -> Vec<Note> {
 }
 
 fn build_arp_pattern(velocity: u8) -> Vec<Note> {
-    // Haunting F-harmonic-minor 16th-note music-box arpeggio (2 bars, repeats cleanly).
+    // Haunting F-harmonic-minor eighth-note music-box arpeggio (2 bars, repeats cleanly).
     let bar_chords: [&[u8]; 2] = [
         &[65, 68, 72, 76, 77, 72, 68, 64],
         &[61, 65, 68, 72, 73, 68, 65, 60],
@@ -808,6 +808,16 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
         build_pad_progression(1, 82),
     )?;
     let arp_main = add_pattern(&mut project, "Tesla Arp 2B", 2, build_arp_pattern(78))?;
+    let arp_buildup_tail_notes: Vec<Note> = build_arp_pattern(78)
+        .into_iter()
+        .filter(|arp_note| arp_note.start_tick < TICKS_PER_BAR + TICKS_PER_BEAT * 2)
+        .collect();
+    let arp_buildup_tail = add_pattern(
+        &mut project,
+        "Tesla Arp Build Tail",
+        2,
+        arp_buildup_tail_notes,
+    )?;
     let arp_quiet = add_pattern(&mut project, "Tesla Arp Soft", 2, build_arp_pattern(62))?;
 
     // Arrangement: 36 bars total.
@@ -1087,9 +1097,29 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
             value: 0.0,
         },
         MixerAutomationEvent {
+            tick: bar_tick(21) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(21),
             parameter: MixerParameter::Gain,
             value: 0.40,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(23) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.40,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(23),
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
         },
         MixerAutomationEvent {
             tick: bar_tick(25),
@@ -1114,7 +1144,7 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
     add_part(&mut project, 7, arp_main, 5, 2)?;
     add_part(&mut project, 7, arp_main, 7, 2)?;
     add_part(&mut project, 7, arp_main, 9, 2)?;
-    add_part(&mut project, 7, arp_main, 11, 2)?;
+    add_part(&mut project, 7, arp_buildup_tail, 11, 2)?;
     add_part(&mut project, 7, arp_quiet, 21, 2)?;
     add_part(&mut project, 7, arp_main, 25, 2)?;
     add_part(&mut project, 7, arp_main, 27, 2)?;
@@ -1122,8 +1152,71 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
     add_part(&mut project, 7, arp_main, 31, 2)?;
     add_part(&mut project, 7, arp_quiet, 33, 2)?;
     add_part(&mut project, 7, arp_quiet, 35, 2)?;
+    let drop_a_cut_tick = bar_tick(12) + TICKS_PER_BEAT * 2;
+    project.tracks[7].mixer_automation.extend([
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.22,
+        },
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13),
+            parameter: MixerParameter::Gain,
+            value: 0.22,
+        },
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13) - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13),
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick - 20,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: drop_a_cut_tick,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13) - 20,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(13),
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.18,
+        },
+    ]);
 
-    // Track 8: Tension Riser (hard cut before Drop A and Drop B for vacuum impact)
+    // Track 8: Tension Riser (hard cut before Drop A and Drop B so only decaying effect tail remains in the pre-drop breath)
     project.tracks[8].notes.extend([
         note(60, bar_tick(9), TICKS_PER_BAR * 3 + TICKS_PER_BEAT, 114),
         note(62, bar_tick(23), TICKS_PER_BAR + TICKS_PER_BEAT * 2, 118),
@@ -1152,22 +1245,47 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
     ]);
     project.tracks[8].mixer_automation.extend([
         MixerAutomationEvent {
-            tick: bar_tick(9),
+            tick: 0,
             parameter: MixerParameter::Gain,
-            value: 1.0,
+            value: 0.0,
         },
         MixerAutomationEvent {
-            tick: bar_tick(12) + TICKS_PER_BEAT + 120,
+            tick: bar_tick(9) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(9),
+            parameter: MixerParameter::Gain,
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(12) + TICKS_PER_BEAT,
+            parameter: MixerParameter::Gain,
+            value: 0.58,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(12) + TICKS_PER_BEAT + 40,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(23) - 20,
             parameter: MixerParameter::Gain,
             value: 0.0,
         },
         MixerAutomationEvent {
             tick: bar_tick(23),
             parameter: MixerParameter::Gain,
-            value: 1.0,
+            value: 0.22,
         },
         MixerAutomationEvent {
-            tick: bar_tick(24) + TICKS_PER_BEAT * 2 + 120,
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 40,
+            parameter: MixerParameter::Gain,
+            value: 0.62,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2,
             parameter: MixerParameter::Gain,
             value: 0.0,
         },
@@ -1179,10 +1297,30 @@ fn build_dubstep_project() -> Result<Project, Box<dyn Error>> {
         MixerAutomationEvent {
             tick: bar_tick(12) + TICKS_PER_BEAT,
             parameter: MixerParameter::SendGain { bus: 0 },
-            value: 0.44,
+            value: 0.40,
         },
         MixerAutomationEvent {
-            tick: bar_tick(12) + TICKS_PER_BEAT + 120,
+            tick: bar_tick(12) + TICKS_PER_BEAT + 40,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(23) - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(23),
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.12,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 40,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.40,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2,
             parameter: MixerParameter::SendGain { bus: 0 },
             value: 0.0,
         },

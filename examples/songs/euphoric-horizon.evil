@@ -143,7 +143,7 @@
         "patch": "supersaw-anthem"
       },
       "midi_program": null,
-      "gain": 0.44,
+      "gain": 0.88,
       "pan": 0.0,
       "pitch_bend_range_semitones": 2.0,
       "inserts": [
@@ -6760,25 +6760,25 @@
           "pitch": 52,
           "velocity": 84,
           "start_tick": 0,
-          "duration_ticks": 2840
+          "duration_ticks": 2720
         },
         {
           "pitch": 56,
           "velocity": 84,
           "start_tick": 0,
-          "duration_ticks": 2840
+          "duration_ticks": 2720
         },
         {
           "pitch": 59,
           "velocity": 84,
           "start_tick": 0,
-          "duration_ticks": 2840
+          "duration_ticks": 2720
         },
         {
           "pitch": 62,
           "velocity": 84,
           "start_tick": 0,
-          "duration_ticks": 2840
+          "duration_ticks": 2720
         }
       ],
       "pitch_bends": [],
@@ -11446,6 +11446,11 @@
           "value": 0.0
         },
         {
+          "tick": 46060,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 46080,
           "parameter": "gain",
           "value": 0.46
@@ -12495,9 +12500,19 @@
       ],
       "mixer_automation": [
         {
+          "tick": 34540,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 34560,
           "parameter": "gain",
-          "value": 0.25
+          "value": 0.18
+        },
+        {
+          "tick": 41760,
+          "parameter": "gain",
+          "value": 0.36
         },
         {
           "tick": 42240,
@@ -12505,9 +12520,14 @@
           "value": 0.0
         },
         {
+          "tick": 46060,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 46080,
           "parameter": "gain",
-          "value": 0.92
+          "value": 0.88
         },
         {
           "tick": 46080,
@@ -12530,9 +12550,14 @@
           "value": 1.5
         },
         {
+          "tick": 61420,
+          "parameter": "gain",
+          "value": 0.88
+        },
+        {
           "tick": 61440,
           "parameter": "gain",
-          "value": 1.0
+          "value": 0.96
         },
         {
           "tick": 61440,
@@ -13817,14 +13842,96 @@
           "value": 0.64
         },
         {
+          "tick": 45100,
+          "parameter": "gain",
+          "value": 0.64
+        },
+        {
+          "tick": 45100,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.26
+        },
+        {
+          "tick": 45100,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.08
+        },
+        {
           "tick": 45120,
           "parameter": "gain",
           "value": 0.0
         },
         {
+          "tick": 45120,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 45120,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 46060,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 46060,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.0
+        },
+        {
+          "tick": 46060,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.0
+        },
+        {
           "tick": 46080,
           "parameter": "gain",
-          "value": 0.85
+          "value": 0.82
+        },
+        {
+          "tick": 46080,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.26
+        },
+        {
+          "tick": 46080,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.08
         },
         {
           "tick": 69120,
@@ -13974,9 +14081,24 @@
       "controllers": [],
       "mixer_automation": [
         {
+          "tick": 0,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
+          "tick": 26860,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 26880,
           "parameter": "gain",
-          "value": 0.72
+          "value": 0.18
+        },
+        {
+          "tick": 30680,
+          "parameter": "gain",
+          "value": 0.54
         },
         {
           "tick": 30720,
@@ -13984,9 +14106,14 @@
           "value": 0.0
         },
         {
+          "tick": 42220,
+          "parameter": "gain",
+          "value": 0.0
+        },
+        {
           "tick": 42240,
           "parameter": "gain",
-          "value": 0.96
+          "value": 0.22
         },
         {
           "tick": 42240,
@@ -13995,7 +14122,7 @@
               "bus": 0
             }
           },
-          "value": 0.16
+          "value": 0.12
         },
         {
           "tick": 42240,
@@ -14004,7 +14131,30 @@
               "bus": 1
             }
           },
-          "value": 0.14
+          "value": 0.12
+        },
+        {
+          "tick": 45090,
+          "parameter": "gain",
+          "value": 0.68
+        },
+        {
+          "tick": 45090,
+          "parameter": {
+            "send_gain": {
+              "bus": 0
+            }
+          },
+          "value": 0.2
+        },
+        {
+          "tick": 45090,
+          "parameter": {
+            "send_gain": {
+              "bus": 1
+            }
+          },
+          "value": 0.2
         },
         {
           "tick": 45120,
