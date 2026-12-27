@@ -98,7 +98,7 @@ impl MidiInput {
             .response;
         self.describe(&combo);
         let refresh = ui
-            .button("↻")
+            .add(crate::layout::short_button(ui.ctx(), "↻"))
             .on_hover_text("Refresh MIDI inputs")
             .named("Refresh MIDI inputs");
         self.describe(&refresh);

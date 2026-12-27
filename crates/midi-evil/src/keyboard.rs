@@ -92,8 +92,18 @@ const LOWEST_BASE: u8 = 0;
 const HIGHEST_BASE: u8 = 84;
 /// A step of a pad's axis or of the knob.
 const POSITION_STEP: f64 = 0.02;
+/// Between a pad's two rails and its Center.
+const AXIS_CONTROLS_GAP: f32 = 3.0;
+
 /// The room a pad's two rails and its Center take under it.
-const AXIS_CONTROLS_HEIGHT: f32 = 100.0;
+fn axis_controls_height(context: &egui::Context) -> f32 {
+    let of_fingers = 3.0 * crate::layout::TOUCH_TARGET + 2.0 * AXIS_CONTROLS_GAP;
+    if crate::layout::of(context).touch {
+        of_fingers
+    } else {
+        100.0
+    }
+}
 
 /// What last moved a control that both a person here and a MIDI device move.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -500,7 +510,7 @@ pub fn show_compact(
 ) -> Unplayed {
     let mut heard = hear_the_escape(ui, state, surroundings.behind_a_popup);
     heard.behind_a_question = surroundings.behind_a_question;
-    let narrow = ui.available_width() < 700.0;
+    let narrow = !crate::layout::of(ui.ctx()).is_wide();
     ui.scope(|ui| {
         if narrow {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -617,7 +627,10 @@ fn hear_the_letters(ui: &egui::Ui, state: &mut KeyboardState, heard: &mut Heard)
 fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mut Heard) {
     theme::label(ui, "OCTAVE");
     // At an end the button stays enabled, since a disabled one is no stop, and says so.
-    if fingers::pressed(&ui.button("−").named(speech::OCTAVE_DOWN)) {
+    if fingers::pressed(
+        &ui.add(crate::layout::short_button(ui.ctx(), "−"))
+            .named(speech::OCTAVE_DOWN),
+    ) {
         heard.said.push(state.octave(false));
     }
     ui.monospace(format!(
@@ -625,7 +638,10 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mu
         i16::from(state.base) / 12 - 1,
         i16::from(state.base) / 12 + 1
     ));
-    if fingers::pressed(&ui.button("+").named(speech::OCTAVE_UP)) {
+    if fingers::pressed(
+        &ui.add(crate::layout::short_button(ui.ctx(), "+"))
+            .named(speech::OCTAVE_UP),
+    ) {
         heard.said.push(state.octave(true));
     }
     ui.add(Rail::new(
@@ -724,6 +740,7 @@ fn piano(
     let fingers = crate::fingers::of(ui.ctx());
     if window_focused
         && !fingers.lead()
+        && !crate::layout::press_is_cut(ui.ctx())
         && response.is_pointer_button_down_on()
         && ui.input(|input| input.pointer.primary_down())
         && let Some(position) = ui.input(|input| input.pointer.interact_pos())
@@ -786,9 +803,10 @@ fn deck(
     view_height: f32,
     heard: &mut Heard,
 ) {
-    let pad_height = (view_height * 0.43 - AXIS_CONTROLS_HEIGHT).clamp(150.0, 250.0);
-    let deck_height = pad_height + AXIS_CONTROLS_HEIGHT;
-    let narrow = ui.available_width() < 800.0;
+    let under_a_pad = axis_controls_height(ui.ctx());
+    let pad_height = (view_height * 0.43 - under_a_pad).clamp(150.0, 250.0);
+    let deck_height = pad_height + under_a_pad;
+    let narrow = !crate::layout::of(ui.ctx()).is_wide();
     let plate_width = if narrow { 104.0 } else { 136.0 };
     let knob_width = if narrow { 108.0 } else { 132.0 };
     let pad_width = ((ui.available_width() - plate_width - knob_width - 28.0) / 2.0).max(150.0);
@@ -1041,7 +1059,7 @@ fn axis_controls(
     axes: [PerformanceSource; 2],
     heard: &mut Heard,
 ) {
-    ui.spacing_mut().item_spacing.y = 3.0;
+    ui.spacing_mut().item_spacing.y = AXIS_CONTROLS_GAP;
     for axis in axes {
         let moves = moves(patch, axis);
         let mut position = patch.effective_performance_values()[axis.index()];
@@ -1203,10 +1221,12 @@ fn xy_pad(
         );
     }
     let mut changed = false;
-    if response.double_clicked() {
+    let cut = crate::layout::press_is_cut(ui.ctx());
+    if response.double_clicked() && !cut {
         *point = vec2(0.5, 0.5);
         changed = true;
     } else if (response.is_pointer_button_down_on() || response.clicked())
+        && !cut
         && let Some(position) = response.interact_pointer_pos()
     {
         *point = vec2(

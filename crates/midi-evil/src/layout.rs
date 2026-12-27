@@ -1,0 +1,268 @@
+//! How the workstation is laid out: wide, compact or as on a phone, and whether what is pressed is
+//! sized for a finger. It is picked from the space there is and from whether a finger is used, and
+//! never from which build is running, so an application on a phone gets what a page there gets. It
+//! is settled once at the start of a frame and kept in egui's memory, and every view asks for it; a
+//! view may divide the room it is given, but chooses no arrangement from a number of its own.
+
+use eframe::egui::{self, Vec2};
+
+/// Narrower than this is a phone held upright.
+const PHONE_WIDTH: f32 = 600.0;
+/// Shorter than this is a phone on its side, with or without a page around the editor. The
+/// desktop's smallest window leaves the editor a little more than this inside the page.
+const PHONE_HEIGHT: f32 = 432.0;
+const WIDE_WIDTH: f32 = 1_120.0;
+
+/// The least side of what a finger presses.
+pub const TOUCH_TARGET: f32 = 44.0;
+/// The height of a button or a field for a mouse.
+pub const MOUSE_TARGET: f32 = 28.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Wide,
+    Compact,
+    Phone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub form: Form,
+    /// What is pressed is sized for a finger.
+    pub touch: bool,
+    /// A phone on its side, with little height.
+    pub sideways: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            form: Form::Wide,
+            touch: false,
+            sideways: false,
+        }
+    }
+}
+
+impl Layout {
+    pub fn is_wide(self) -> bool {
+        self.form == Form::Wide
+    }
+
+    /// The least size of a button that its words or its picture do not make large enough: a
+    /// finger's, and none for a mouse.
+    pub fn least_button(self) -> Vec2 {
+        if self.touch {
+            Vec2::splat(TOUCH_TARGET)
+        } else {
+            Vec2::ZERO
+        }
+    }
+
+    /// The least height of what is pressed.
+    pub fn target(self) -> f32 {
+        if self.touch {
+            TOUCH_TARGET
+        } else {
+            MOUSE_TARGET
+        }
+    }
+}
+
+/// The layout for `space`, which is what is left after the safe-area insets.
+pub fn pick(space: Vec2, touch: bool) -> Layout {
+    let sideways = space.y < PHONE_HEIGHT;
+    let form = if sideways || space.x < PHONE_WIDTH {
+        Form::Phone
+    } else if space.x >= WIDE_WIDTH {
+        Form::Wide
+    } else {
+        Form::Compact
+    };
+    Layout {
+        form,
+        touch,
+        sideways,
+    }
+}
+
+/// A button whose words are too short to make it as wide as a finger needs.
+pub fn short_button<'a>(
+    context: &egui::Context,
+    content: impl egui::IntoAtoms<'a>,
+) -> egui::Button<'a> {
+    egui::Button::new(content).min_size(of(context).least_button())
+}
+
+/// Draws a part of a view that stands beside another in one form and under it in the next. egui
+/// counts the ids of what is drawn from what is around it, so without an id of its own the part's
+/// controls would be others in the next form, and the focus would be lost from them.
+pub fn part(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui)) {
+    ui.scope_builder(
+        egui::UiBuilder::new().scope_id(egui::Id::unique(("part-of-a-view", name))),
+        body,
+    );
+}
+
+#[derive(Clone, Copy, Default)]
+struct Settled {
+    layout: Option<Layout>,
+    /// The main pointer is a finger, or one has been used.
+    touch: bool,
+    window: Option<Vec2>,
+    /// The window changed size under a press that is not over yet.
+    press_is_cut: bool,
+    /// The form changed in this frame, with the focus here.
+    focus: Option<Focus>,
+}
+
+#[derive(Clone, Copy)]
+struct Focus {
+    on: egui::Id,
+    /// What opened the menu the focus was in.
+    opener: Option<egui::Id>,
+}
+
+fn memory_id() -> egui::Id {
+    egui::Id::unique("layout")
+}
+
+/// The layout of the frame being drawn.
+pub fn of(context: &egui::Context) -> Layout {
+    let settled: Settled = context
+        .data(|data| data.get_temp(memory_id()))
+        .unwrap_or_default();
+    settled.layout.unwrap_or_default()
+}
+
+/// Told by a front end that knows the main pointer to be a finger before one has been used.
+pub fn main_pointer_is_a_finger(context: &egui::Context) {
+    context.data_mut(|data| {
+        data.get_temp_mut_or_default::<Settled>(memory_id()).touch = true;
+    });
+}
+
+/// Whether the window changed size since the pointer was pressed. The press is over then for what
+/// follows the pointer: what it holds was moved from under a pointer that did not move, and egui
+/// still tells where that pointer is, in the frame the drag ends and in the one that lets go.
+pub fn press_is_cut(context: &egui::Context) -> bool {
+    context
+        .data(|data| data.get_temp::<Settled>(memory_id()))
+        .is_some_and(|settled| settled.press_is_cut)
+}
+
+/// Settles this frame's layout, after the fingers are heard and before anything is drawn. A
+/// window that changed size ends the drag in progress, which keeps the value it had: a finger that
+/// did not move would otherwise change it. Another form, and the first change to a finger's
+/// sizes, wait until nothing is pressed and nothing is typed, so that neither moves a control from
+/// under the hand on it.
+pub fn begin_frame(root: &mut egui::Ui) {
+    let context = &root.ctx().clone();
+    let mut settled: Settled = context
+        .data(|data| data.get_temp(memory_id()))
+        .unwrap_or_default();
+    let fingers = crate::fingers::of(context);
+    // egui is told of touches itself where no page tells of each finger.
+    // A tap may begin and end within one frame.
+    let touched = context.input(|input| {
+        let told = |event: &egui::Event| matches!(event, egui::Event::Touch { .. });
+        input.any_touches() || input.events.iter().any(told)
+    });
+    settled.touch |= fingers.lead() || touched;
+    let (down, let_go) =
+        context.input(|input| (input.pointer.any_down(), input.pointer.any_released()));
+    // Another press may follow the one that was cut without a frame between them; a second button
+    // beside the one still held is not another press.
+    let pressed_anew = context.input(|input| {
+        use egui::PointerButton::{Extra1, Extra2, Middle, Primary, Secondary};
+        let pointer = &input.pointer;
+        let held_over = |button| pointer.button_down(button) && !pointer.button_pressed(button);
+        pointer.any_pressed()
+            && ![Primary, Secondary, Middle, Extra1, Extra2]
+                .into_iter()
+                .any(held_over)
+    });
+    settled.press_is_cut &= (down || let_go) && !pressed_anew;
+    let window = context.viewport_rect().size();
+    if settled
+        .window
+        .replace(window)
+        .is_some_and(|before| before != window)
+    {
+        context.stop_dragging();
+        settled.press_is_cut |= down || let_go;
+    }
+    let wanted = pick(context.content_rect().size(), settled.touch);
+    let in_hand = fingers.any_down()
+        || !fingers.changes().is_empty()
+        || touched
+        || down
+        || let_go
+        || context.text_edit_focused();
+    if settled.layout != Some(wanted) {
+        if settled.layout.is_none() || !in_hand {
+            if settled
+                .layout
+                .is_some_and(|before| before.form != wanted.form)
+            {
+                settled.focus = focus_with_its_opener(context);
+                egui::Popup::close_all(context);
+            }
+            settled.layout = Some(wanted);
+            crate::theme::size_for(context, wanted);
+            // The root was made before the sizes were known, and what is drawn in it takes its own.
+            root.reset_style();
+        } else {
+            context.request_repaint();
+        }
+    }
+    context.data_mut(|data| data.insert_temp(memory_id(), settled));
+}
+
+fn focus_with_its_opener(context: &egui::Context) -> Option<Focus> {
+    let on = context.memory(|memory| memory.focused())?;
+    let opener = context.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let menu = widgets.get(on)?.layer_id.id;
+        widgets
+            .layers()
+            .flat_map(|(_, widgets)| widgets.iter())
+            .map(|widget| widget.id)
+            .find(|widget| widget.with("popup") == menu)
+    });
+    Some(Focus { on, opener })
+}
+
+/// After everything is drawn: in the frame the form changed, the focus stays on its control where
+/// that is still drawn, and else goes to what opened its menu, or to `otherwise`.
+pub fn keep_the_focus(context: &egui::Context, otherwise: Option<egui::Id>) {
+    let focus = context.data_mut(|data| {
+        data.get_temp_mut_or_default::<Settled>(memory_id())
+            .focus
+            .take()
+    });
+    let Some(focus) = focus else { return };
+    let drawn = |widget: &egui::Id| {
+        context.viewport(|viewport| viewport.this_pass.widgets.get(*widget).is_some())
+    };
+    if !drawn(&focus.on)
+        && let Some(next) = focus.opener.filter(drawn).or(otherwise)
+    {
+        context.memory_mut(|memory| memory.request_focus(next));
+    }
+}
+
+/// Draws `body` clear of a phone's notch and home bar. egui's windows and menus keep clear of
+/// them by themselves, and its root does not.
+pub fn within_the_safe_area(root: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    let safe = root.ctx().content_rect();
+    root.scope_builder(
+        egui::UiBuilder::new()
+            .scope_id(egui::Id::unique("safe-area"))
+            .max_rect(safe),
+        body,
+    );
+}
+
+#[cfg(test)]
+mod tests;

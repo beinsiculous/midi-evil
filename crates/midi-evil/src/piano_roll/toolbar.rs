@@ -48,7 +48,12 @@ pub fn show(
                 "UNIQUE TIMELINE"
             },
         );
-        ui.add(egui::Slider::new(&mut state.zoom, 0.25..=3.0).text("Zoom"));
+        let zoom = state.zoom;
+        let slider = ui.add(egui::Slider::new(&mut state.zoom, 0.25..=3.0).text("Zoom"));
+        if slider.interact_pointer_pos().is_some() && crate::layout::press_is_cut(ui.ctx()) {
+            // egui's slider follows the pointer in the frame its drag ends.
+            state.zoom = zoom;
+        }
         if ui.button("Quantize").clicked() {
             whole_sequence(
                 sequence,
@@ -71,7 +76,8 @@ pub fn show(
             );
         }
         for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
-            if ui.button(label).clicked() {
+            let button = crate::layout::short_button(ui.ctx(), label);
+            if ui.add(button).clicked() {
                 whole_sequence(
                     sequence,
                     state,

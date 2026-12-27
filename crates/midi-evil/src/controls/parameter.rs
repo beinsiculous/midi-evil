@@ -235,13 +235,26 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         let fraction = |value: f64| way.fraction(value);
         let in_a_row = matches!(face, Face::Rail { .. });
         let sets_where_pressed = !matches!(face, Face::Dial { .. });
+        let layout = crate::layout::of(ui.ctx());
+        // What the typed field under a control is higher by for a finger.
+        let higher = layout.target() - crate::layout::MOUSE_TARGET;
+        let least = if layout.touch { layout.target() } else { 0.0 };
         let (width, height, control) = match face {
-            Face::Dial { width, .. } if width < 60.0 => (width, 85.0, vec2(width, 54.0)),
-            Face::Dial { width, .. } => (width, 107.0, vec2(width, 76.0)),
-            Face::Fader => (FADER_WIDTH, FADER_HEIGHT + 26.0, vec2(28.0, FADER_HEIGHT)),
+            Face::Dial { width, .. } if width < 60.0 => {
+                (width, 85.0 + higher, vec2(width.max(least), 54.0))
+            }
+            Face::Dial { width, .. } => (width, 107.0 + higher, vec2(width, 76.0)),
+            Face::Fader => (
+                FADER_WIDTH,
+                FADER_HEIGHT + 26.0 + higher,
+                vec2(least.max(28.0), FADER_HEIGHT),
+            ),
             // Its slot takes what its caption leaves.
-            Face::Rail { width, .. } => (width, RAIL_HEIGHT, vec2(0.0, RAIL_HEIGHT)),
-            Face::Wheel { height } => (56.0, height + 26.0, vec2(WHEEL_WIDTH, height)),
+            Face::Rail { width, .. } => {
+                let height = least.max(RAIL_HEIGHT);
+                (width, height, vec2(0.0, height))
+            }
+            Face::Wheel { height } => (56.0, height + 26.0 + higher, vec2(WHEEL_WIDTH, height)),
         };
         let enabled = ui.is_enabled();
         let unavailable = super::why_unavailable(ui.ctx());
@@ -322,6 +335,7 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                         super::dragging(ui, id, !slot_pressed);
                     }
                     if self.pointer_moves_it
+                        && !crate::layout::press_is_cut(ui.ctx())
                         && (slot_pressed
                             || response.clicked()
                             || response.dragged()

@@ -14,6 +14,15 @@ use crate::speech::{self, Meter, PlayingState, TransportState};
 /// not to talk over the editing that goes on meanwhile.
 const STILL_RENDERING_SECONDS: f64 = 10.0;
 
+/// Starts another row where the tempo and the meter would not both fit: egui wraps a row before a
+/// widget and not before a group of them, which it squeezes into what is left.
+fn tempo_and_meter_fit_or_wrap(ui: &mut egui::Ui) {
+    const BOTH: f32 = 150.0;
+    if ui.available_size_before_wrap().x < BOTH {
+        ui.end_row();
+    }
+}
+
 impl StudioApp {
     pub(super) fn transport_block(&mut self, ui: &mut egui::Ui) {
         let cancelling = self.render_is_cancelling();
@@ -97,7 +106,11 @@ impl StudioApp {
                             .color(theme::MUTED),
                         );
                     });
-                    let width = (ui.ctx().content_rect().width() - 700.0).clamp(100.0, 280.0);
+                    let width = if crate::layout::of(ui.ctx()).is_wide() {
+                        280.0
+                    } else {
+                        160.0
+                    };
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.project.name)
@@ -113,6 +126,7 @@ impl StudioApp {
                     }
                 });
             });
+        tempo_and_meter_fit_or_wrap(ui);
         ui.vertical(|ui| {
             theme::label(ui, "TEMPO");
             if ui
@@ -145,7 +159,7 @@ impl StudioApp {
                 self.dirty = true;
             }
         });
-        if ui.ctx().content_rect().width() >= 1_160.0 {
+        if crate::layout::of(ui.ctx()).is_wide() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.vertical(|ui| {
                     let position = self.transport_state().position_milliseconds;

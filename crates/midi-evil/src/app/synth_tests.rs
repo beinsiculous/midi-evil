@@ -15,7 +15,7 @@ use crate::patch_lab::PatchPage;
 use egui::Key;
 
 /// The view over a patch.
-fn shown_with(patch: Patch) -> Harness {
+pub(super) fn shown_with(patch: Patch) -> Harness {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
     harness.app.select_view(View::Synth);
     settle(&mut harness);
@@ -50,7 +50,7 @@ fn kick() -> SampleOscillator {
 }
 
 /// Two of everything a patch can have two of, each with all its controls out.
-fn two_of_everything() -> Patch {
+pub(super) fn two_of_everything() -> Patch {
     let mut patch = Patch {
         name: "Everything".into(),
         polyphony: Some(8),

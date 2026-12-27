@@ -78,3 +78,34 @@ Codex and Kimi, each in a folder of its own.
 - Codex F1 ACCEPT. The pads' focus ring has a dark line inside the light one.
 - Codex F2 ACCEPT. Parts have opaque faces, painted before anything seen on them.
 - Kimi: no findings.
+
+## Batch 3, code review
+
+Codex and Kimi, each in a folder of its own. Codex, first round.
+- F1 ACCEPT. A press that the window changed size under moves nothing until it is over: faders,
+  knobs, rails, XY pads, notes, the marquee, lanes, parts, the ruler and Zoom. Before the mend a
+  turned screen took a fader from 40 to 84.
+- F2 ACCEPT. A touch egui is told of itself counts as a finger.
+- F3 ACCEPT. The catalogue has inserts, a full patch, a take, a control lane and the library, in a
+  wide window and in the narrowest.
+- F4 ACCEPT. The first frame of a finger's sizes is drawn in them.
+
+Codex, second round, over the mends.
+- F1 ACCEPT. A new press right after the one that was cut is a press of its own. A second button
+  beside a held one is not.
+- F2 ACCEPT. A drag that begins on the frame of the resize takes hold of nothing, in the roll, the
+  lane and the song.
+- F3 ACCEPT. A native tap that begins and ends in one frame counts as a finger.
+- F4 ACCEPT. A double click that was cut resets no XY pad and opens no drum pad's page.
+- F5 ACCEPT. The catalogue has the fields, sliders and lists too: Zoom, a lane's chosen point, a
+  part's start and name, inserts, the full patch, the pads and the buses.
+
+Kimi, first round.
+- F1 REBUT the overlap, ACCEPT the number. The row grows with what is in it: measured with touch,
+  Center ends 17 points or more above the piano's row, before the mend as well as after. The room
+  the deck counted on was too small all the same, so the XY pads took more than their share; it is
+  now counted from the touch sizes, and the piano comes 30 points higher at 1440x1100. A test
+  holds the two apart.
+- F2 REBUT. The test passes. `add_sized` gives the least size, and a button grows to the touch
+  height; the test reads the bounds that were drawn, not the sizes asked for.
+- F3 ACCEPT. The gate's header says 374 controls, 187 in each browser.

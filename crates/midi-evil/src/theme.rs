@@ -1,5 +1,7 @@
 use eframe::egui::{self, Color32, FontId, RichText, Stroke, TextStyle};
 
+use crate::layout::{Layout, MOUSE_TARGET};
+
 pub const BACKGROUND: Color32 = Color32::from_rgb(19, 17, 25);
 pub const PANEL: Color32 = Color32::from_rgb(30, 26, 38);
 pub const RAISED: Color32 = Color32::from_rgb(43, 36, 53);
@@ -61,7 +63,7 @@ pub fn install(context: &egui::Context) {
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
-    style.spacing.interact_size.y = 28.0;
+    style.spacing.interact_size.y = MOUSE_TARGET;
     style.spacing.slider_width = 110.0;
     style
         .text_styles
@@ -77,6 +79,14 @@ pub fn install(context: &egui::Context) {
         .insert(TextStyle::Heading, FontId::proportional(21.0));
     context.set_theme(egui::Theme::Dark);
     context.set_style_of(egui::Theme::Dark, style);
+}
+
+/// Sizes every button, field and list for `layout`'s pointer.
+pub fn size_for(context: &egui::Context, layout: Layout) {
+    context.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.interact_size.y = layout.target();
+        style.spacing.interact_size.x = style.spacing.interact_size.x.max(layout.target());
+    });
 }
 
 pub fn panel() -> egui::Frame {

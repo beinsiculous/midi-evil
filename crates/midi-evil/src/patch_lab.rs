@@ -470,7 +470,9 @@ pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
     let mut shown = egui::Id::NULL;
     ui.horizontal_wrapped(|ui| {
         for page in PatchPage::ALL {
-            let button = egui::Button::new(page.caption()).selected(lab.page == page);
+            let button = egui::Button::new(page.caption())
+                .selected(lab.page == page)
+                .wrap_mode(egui::TextWrapMode::Extend);
             let (button, pressed) =
                 controls::readable(ui, ("page", page), button, speech::page_name(page));
             if pressed {
@@ -508,6 +510,22 @@ pub fn show(ui: &mut Ui, lab: &mut PatchLab) -> (Option<String>, Option<LoadInto
     (lab.commands.finish(), load)
 }
 
+fn oscillators(ui: &mut Ui, patch: &mut Patch, bench: &mut Bench<'_>) {
+    crate::layout::part(ui, "oscillators", |ui| {
+        theme::section(ui, "01 / OSCILLATOR BANK", theme::RED, |ui| {
+            show_voice(ui, patch, bench.commands)
+        });
+    });
+}
+
+fn shape(ui: &mut Ui, patch: &mut Patch) {
+    crate::layout::part(ui, "shape", |ui| {
+        theme::section(ui, "02 / ENVELOPE & FILTER", theme::IVORY, |ui| {
+            show_shape(ui, patch)
+        });
+    });
+}
+
 fn show_page(ui: &mut Ui, page: PatchPage, patch: &mut Patch, bench: &mut Bench<'_>) {
     fold(
         ui,
@@ -520,23 +538,15 @@ fn show_page(ui: &mut Ui, page: PatchPage, patch: &mut Patch, bench: &mut Bench<
     ui.add_space(8.0);
     match page {
         PatchPage::Voice => {
-            let oscillators = "01 / OSCILLATOR BANK";
-            let shape = "02 / ENVELOPE & FILTER";
-            if ui.available_width() >= 1_000.0 {
+            if crate::layout::of(ui.ctx()).is_wide() {
                 ui.columns(2, |columns| {
-                    theme::section(&mut columns[0], oscillators, theme::RED, |ui| {
-                        show_voice(ui, patch, bench.commands)
-                    });
-                    theme::section(&mut columns[1], shape, theme::IVORY, |ui| {
-                        show_shape(ui, patch)
-                    });
+                    oscillators(&mut columns[0], patch, bench);
+                    shape(&mut columns[1], patch);
                 });
             } else {
-                theme::section(ui, oscillators, theme::RED, |ui| {
-                    show_voice(ui, patch, bench.commands)
-                });
+                oscillators(ui, patch, bench);
                 ui.add_space(10.0);
-                theme::section(ui, shape, theme::IVORY, |ui| show_shape(ui, patch));
+                shape(ui, patch);
             }
         }
         PatchPage::Samples => {

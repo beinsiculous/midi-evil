@@ -180,6 +180,7 @@ fn canvas(
         view.playhead_tick,
     );
     if ruler.clicked()
+        && !crate::layout::press_is_cut(ui.ctx())
         && let Some(position) = ruler.interact_pointer_pos()
     {
         let tick = ((position.x - ruler.rect.left() - LABEL_WIDTH) / pixels_per_tick).max(0.0);
@@ -284,7 +285,9 @@ fn pointer_commands(
     commands: &mut Vec<SongCommand>,
 ) {
     let hit_at = |position: Option<Pos2>| position.and_then(|at| layout.hit(project, at));
+    let cut = crate::layout::press_is_cut(ui.ctx());
     if response.clicked_by(egui::PointerButton::Primary)
+        && !cut
         && let Some(hit) = hit_at(response.interact_pointer_pos())
     {
         commands.push(SongCommand::Select(hit));
@@ -293,6 +296,7 @@ fn pointer_commands(
         }
     }
     if response.drag_started()
+        && !cut
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
         && let Some(hit) = hit_at(Some(origin))
         && let Some(part) = hit.part
@@ -308,6 +312,7 @@ fn pointer_commands(
     }
     if response.drag_stopped()
         && let Some(drag) = state.part_drag.take()
+        && !cut
         && let Some(position) = ui.input(|input| input.pointer.interact_pos())
         && drag.still_holds(project)
     {

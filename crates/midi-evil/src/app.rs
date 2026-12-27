@@ -4,6 +4,8 @@ use eframe::egui::{self, RichText, TextureHandle};
 
 mod chrome;
 #[cfg(test)]
+mod command_catalogue_tests;
+#[cfg(test)]
 mod command_outcome_tests;
 #[cfg(test)]
 mod dialog_tests;
@@ -82,6 +84,8 @@ mod surface_names_tests;
 mod synth_tests;
 #[cfg(test)]
 mod test_harness;
+#[cfg(test)]
+mod touch_tests;
 mod track_rack;
 mod tracks;
 mod transport_readout;
@@ -141,6 +145,8 @@ pub struct StudioApp {
     show_automation: bool,
     /// How much of the Notes view the note inspector and the Automation panel took last frame.
     height_under_the_notes: f32,
+    /// The tab of the view shown, as it was last drawn.
+    shown_tab: Option<egui::Id>,
     show_about: bool,
     preview: Option<Box<dyn PlayingPreview>>,
     /// What the last rendered preview was rendered from.
@@ -354,6 +360,7 @@ impl StudioApp {
             show_export: false,
             show_automation: false,
             height_under_the_notes: 0.0,
+            shown_tab: None,
             show_about: true,
             preview: None,
             previewed_range: None,
@@ -1799,8 +1806,15 @@ impl eframe::App for StudioApp {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        crate::layout::within_the_safe_area(root, |root| self.draw(root));
+    }
+}
+
+impl StudioApp {
+    fn draw(&mut self, root: &mut egui::Ui) {
         let previous_base = self.patch_base().to_path_buf();
         crate::fingers::begin_frame(root.ctx());
+        crate::layout::begin_frame(root);
         self.begin_project_frame();
         // Poll background renders, audio completion and incoming launch requests while idle.
         root.ctx()
@@ -1912,6 +1926,7 @@ impl eframe::App for StudioApp {
             self.report(outcome);
         }
         self.give_focus_back_after_the_question(question_drawn);
+        crate::layout::keep_the_focus(root.ctx(), self.shown_tab);
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         self.chat.restore_focus(root.ctx());
         crate::accessibility::name_window(root.ctx());
@@ -1933,9 +1948,7 @@ impl eframe::App for StudioApp {
         }
         self.say_the_completed_save();
     }
-}
 
-impl StudioApp {
     fn editor(&mut self, ui: &mut egui::Ui) {
         if self.project.tracks.is_empty() && self.view() != View::Pads {
             ui.centered_and_justified(|ui| {

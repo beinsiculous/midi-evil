@@ -1079,6 +1079,7 @@ pub(super) struct Harness {
     pub(super) output: egui::FullOutput,
     /// The window's width in points; the narrowest the window allows is 900.
     pub(super) width: f32,
+    pub(super) height: f32,
     /// The application's dialogs: what each was asked, and the answers queued for the next.
     pub(super) dialogs: ScriptedDialogs,
 }
@@ -1164,6 +1165,7 @@ impl Harness {
             time: 0.0,
             output: egui::FullOutput::default(),
             width: 1440.0,
+            height: 900.0,
             dialogs,
         };
         harness.run(vec![]);
@@ -1206,12 +1208,13 @@ impl Harness {
             frame,
             time,
             width,
+            height,
             ..
         } = self;
         let mut raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(*width, 900.0),
+                egui::vec2(*width, *height),
             )),
             time: Some(*time),
             events,
@@ -1398,7 +1401,7 @@ impl Harness {
                 )],
                 ..Default::default()
             },
-            |ui| self.app.toolbar(ui),
+            |ui| crate::layout::within_the_safe_area(ui, |ui| self.app.toolbar(ui)),
         );
     }
 

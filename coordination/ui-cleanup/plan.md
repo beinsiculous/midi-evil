@@ -66,8 +66,9 @@ wide or 480 high, and gives the editor 70 points more. On either side of 480 hig
 or 319 points, so it is a sideways Phone on both. It becomes Compact only from a window 594 high.
 Tests step a window through every height from 300 to 700, up and down, and allow one change.
 
-Every view asks for this value. The eight width checks and
-the height check in `patch_toolbar.rs` go. A view may still divide the room it was given, such as
+Every view asks for this value. The eight width checks go in batch 3, and the height check in
+`patch_toolbar.rs` in batch 5, which gives Synth its one row: until then it chooses between two
+arrangements that hold the focus differently. A view may still divide the room it was given, such as
 the piano's height; it may not choose a different arrangement from a number of its own.
 
 - **It never asks for the platform.** `platform.rs` goes on saying what a build can do. A test reads
@@ -338,10 +339,20 @@ Each batch is one commit on this branch, reviewed first, with a script for Jesse
 | 8 | #114 | Phone form of the six views, the windows and the page | page, fingers and every view's own |
 | 9 | all | Whole browser gate, bundle v12 on a site branch, after pictures, wiki | whole gate |
 
+#116 stays open until batch 5, which mends what still overlaps in a view: at 820 by 1180 the
+caption of XY 2 runs under the knob, at 900 by 600 rows of Synth meet, and in a low window a pad's
+number meets its name.
+
 Batch 3 comes before 4 so that one place exists before anything asks it. A copy is removed in the batch that
 builds the home it leaves for: batch 4 builds the rack's and the Project menu's, and the inspector's
 Delete stays until batch 6 builds the note bar. Batch 7 is late because it
 touches every view's words; doing it once saves changing the spoken rows twice.
+
+**Where the rules of §1 land.** Batch 3 has the layout function, the end of a drag at a resize, focus
+across a form, the touch sizes and the catalogue. An instrument that stops being drawn lets go from
+batch 4, whose Track and More panels are the first thing that can cover one. Scroll or edit comes
+in batch 5 with the views that hold the rails and faders, and the hover list in batch 7 with the
+words.
 
 **Each rule is tested from the batch that makes it true**, and from then on for good:
 

@@ -7,6 +7,49 @@ use crate::speech::Unavailable;
 use crate::{theme, workspace::View};
 
 impl StudioApp {
+    /// Undo, Redo and the export row's toggle.
+    fn history_and_export(&mut self, ui: &mut egui::Ui) {
+        // A toggle, so a screen reader hears whether the export row is shown.
+        if platform::shows(ui.ctx(), Shown::ExportRow)
+            && ui
+                .add(egui::Button::new("Export").selected(self.show_export))
+                .clicked()
+        {
+            self.show_export = !self.show_export;
+        }
+        let platform = crate::platform::of(ui.ctx());
+        let redo = Refusable::add(
+            ui,
+            (!self.history.can_redo()).then_some(Unavailable::NothingToRedo),
+            egui::Button::new("Redo"),
+        )
+        .on_hover_text(key_help::hover_text(
+            "",
+            AppCommand::Redo,
+            egui::Key::Y,
+            platform,
+        ));
+        if redo.clicked() {
+            self.redo();
+        }
+        self.report_refusal(&redo);
+        let undo = Refusable::add(
+            ui,
+            (!self.history.can_undo()).then_some(Unavailable::NothingToUndo),
+            egui::Button::new("Undo"),
+        )
+        .on_hover_text(key_help::hover_text(
+            "",
+            AppCommand::Undo,
+            egui::Key::Z,
+            platform,
+        ));
+        if undo.clicked() {
+            self.undo();
+        }
+        self.report_refusal(&undo);
+    }
+
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("transport")
             .frame(theme::panel().inner_margin(egui::Margin::symmetric(14, 10)))
@@ -19,6 +62,7 @@ impl StudioApp {
                                     self.mascot.id(),
                                     egui::vec2(36.0, 36.0),
                                 )))
+                                .min_size(crate::layout::of(ui.ctx()).least_button())
                                 .frame(false),
                             )
                             .on_hover_text("About MIDI Evil")
@@ -120,7 +164,10 @@ impl StudioApp {
                             "Project menu",
                         );
                         if ui
-                            .add(egui::Button::image(art::control(&self.controls, 6)))
+                            .add(
+                                egui::Button::image(art::control(&self.controls, 6))
+                                    .min_size(crate::layout::of(ui.ctx()).least_button()),
+                            )
                             .on_hover_text(key_help::hover_text(
                                 "Save project",
                                 AppCommand::SaveProject,
@@ -205,34 +252,38 @@ impl StudioApp {
             .show(ui, |ui| {
                 regions::group(ui, Region::Toolbar, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        let tab_width = if ui.available_width() < 1100.0 {
-                            88.0
-                        } else {
+                        let tab_width = if crate::layout::of(ui.ctx()).is_wide() {
                             110.0
+                        } else {
+                            88.0
                         };
                         for (index, (view, label)) in View::ALL.into_iter().enumerate() {
-                            if platform::shows(ui.ctx(), Shown::View(view))
-                                && ui
-                                    .add_enabled(
-                                        !matches!(view, View::Synth | View::Keyboard)
-                                            || !self.project.tracks.is_empty(),
-                                        egui::Button::image_and_text(
-                                            art::control(
-                                                &self.controls,
-                                                match view {
-                                                    View::Keyboard => 7,
-                                                    View::Pads => 8,
-                                                    _ => index,
-                                                },
-                                            ),
-                                            label,
-                                        )
-                                        .selected(self.view() == view)
-                                        .min_size(egui::vec2(tab_width, 30.0)),
+                            if !platform::shows(ui.ctx(), Shown::View(view)) {
+                                continue;
+                            }
+                            let tab = ui
+                                .add_enabled(
+                                    !matches!(view, View::Synth | View::Keyboard)
+                                        || !self.project.tracks.is_empty(),
+                                    egui::Button::image_and_text(
+                                        art::control(
+                                            &self.controls,
+                                            match view {
+                                                View::Keyboard => 7,
+                                                View::Pads => 8,
+                                                _ => index,
+                                            },
+                                        ),
+                                        label,
                                     )
-                                    .unavailable_because(Unavailable::NoTrack)
-                                    .clicked()
-                            {
+                                    .selected(self.view() == view)
+                                    .min_size(egui::vec2(tab_width, 30.0)),
+                                )
+                                .unavailable_because(Unavailable::NoTrack);
+                            if self.view() == view {
+                                self.shown_tab = Some(tab.id);
+                            }
+                            if tab.clicked() {
                                 if view == View::Synth
                                     && self.patch_lab.as_ref().is_none_or(|lab| {
                                         lab.track_index != self.roll.selected_track
@@ -243,47 +294,25 @@ impl StudioApp {
                                 self.select_view(view);
                             }
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // A toggle, so a screen reader hears whether the export row is shown.
-                            if platform::shows(ui.ctx(), Shown::ExportRow)
-                                && ui
-                                    .add(egui::Button::new("Export").selected(self.show_export))
-                                    .clicked()
-                            {
-                                self.show_export = !self.show_export;
+                        let layout = if crate::layout::of(ui.ctx()).is_wide() {
+                            egui::Layout::right_to_left(egui::Align::Center)
+                        } else {
+                            // Beside the tabs where the three have room, and else on a row of
+                            // their own.
+                            const THREE_BUTTONS: f32 = 230.0;
+                            if ui.available_size_before_wrap().x < THREE_BUTTONS {
+                                ui.end_row();
                             }
-                            let platform = crate::platform::of(ui.ctx());
-                            let redo = Refusable::add(
-                                ui,
-                                (!self.history.can_redo()).then_some(Unavailable::NothingToRedo),
-                                egui::Button::new("Redo"),
-                            )
-                            .on_hover_text(key_help::hover_text(
-                                "",
-                                AppCommand::Redo,
-                                egui::Key::Y,
-                                platform,
-                            ));
-                            if redo.clicked() {
-                                self.redo();
-                            }
-                            self.report_refusal(&redo);
-                            let undo = Refusable::add(
-                                ui,
-                                (!self.history.can_undo()).then_some(Unavailable::NothingToUndo),
-                                egui::Button::new("Undo"),
-                            )
-                            .on_hover_text(key_help::hover_text(
-                                "",
-                                AppCommand::Undo,
-                                egui::Key::Z,
-                                platform,
-                            ));
-                            if undo.clicked() {
-                                self.undo();
-                            }
-                            self.report_refusal(&undo);
-                        });
+                            egui::Layout::left_to_right(egui::Align::Center)
+                        };
+                        // Under an id of its own, so that the focus stays on its button when the
+                        // form changes.
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .scope_id(egui::Id::unique("history-and-export"))
+                                .layout(layout),
+                            |ui| self.history_and_export(ui),
+                        );
                     });
                     if self.show_export && platform::shows(ui.ctx(), Shown::ExportRow) {
                         ui.horizontal_wrapped(|ui| {
@@ -516,6 +545,8 @@ impl StudioApp {
             .exact_size(29.0)
             .frame(theme::panel().inner_margin(egui::Margin::symmetric(12, 5)))
             .show(ui, |ui| {
+                // Nothing here is pressed, so the row stays its bar's height for a finger too.
+                ui.spacing_mut().interact_size.y = 0.0;
                 ui.horizontal(|ui| {
                     let (indicator, _) =
                         ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());

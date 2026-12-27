@@ -468,10 +468,10 @@ impl BeatsPage {
         self.show_the_sound(ui, &mut heard.said);
         ui.add_space(6.0);
         let body_height = (ui.available_height() - 32.0).max(290.0);
-        let left_width = if ui.available_width() < 1050.0 {
-            220.0
-        } else {
+        let left_width = if crate::layout::of(ui.ctx()).is_wide() {
             260.0
+        } else {
+            220.0
         };
         let grid_size = vec2(ui.available_width() - left_width - 16.0, body_height);
         ui.horizontal_top(|ui| {
@@ -583,6 +583,7 @@ impl BeatsPage {
         let fingers = crate::fingers::of(ui.ctx());
         let by_pointer = !fingers.lead();
         let pressed = by_pointer
+            && !crate::layout::press_is_cut(ui.ctx())
             && response.is_pointer_button_down_on()
             && ui.input(|input| input.pointer.primary_down());
         let visible = grid.intersect(painter.clip_rect());
@@ -688,6 +689,7 @@ impl BeatsPage {
         }
         // Two quick taps, or a finger that stays, are playing and not a request for the pad's page.
         if by_pointer
+            && !crate::layout::press_is_cut(ui.ctx())
             && (response.secondary_clicked() || response.double_clicked())
             && let Some(slot) = pointed_at
         {

@@ -275,24 +275,27 @@ fn mixer_content(
         .filter(|track| track.instrument == instrument_index)
         .count();
     ui.add_space(14.0);
-    if ui.available_width() < 760.0 {
-        insert_editor(ui, project, track_index, shared_tracks, state, outcome);
-        ui.add_space(14.0);
-        send_editor(ui, project, state, outcome);
-    } else {
+    let inserts = |ui: &mut egui::Ui,
+                   project: &mut Project,
+                   state: &mut MixerState,
+                   outcome: &mut MixerOutcome| {
+        crate::layout::part(ui, "inserts", |ui| {
+            insert_editor(ui, project, track_index, shared_tracks, state, outcome);
+        });
+    };
+    if crate::layout::of(ui.ctx()).is_wide() {
         ui.columns(2, |columns| {
             columns[0].set_min_width(360.0);
             columns[1].set_min_width(320.0);
-            insert_editor(
-                &mut columns[0],
-                project,
-                track_index,
-                shared_tracks,
-                state,
-                outcome,
-            );
-            send_editor(&mut columns[1], project, state, outcome);
+            inserts(&mut columns[0], project, state, outcome);
+            crate::layout::part(&mut columns[1], "sends", |ui| {
+                send_editor(ui, project, state, outcome);
+            });
         });
+    } else {
+        inserts(ui, project, state, outcome);
+        ui.add_space(14.0);
+        crate::layout::part(ui, "sends", |ui| send_editor(ui, project, state, outcome));
     }
     state.shown_inserts = Some((
         track_index,

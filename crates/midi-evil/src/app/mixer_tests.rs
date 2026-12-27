@@ -28,7 +28,7 @@ fn one_track() -> Project {
 }
 
 /// One track whose instrument holds a Bitcrush and two Delays.
-fn three_inserts() -> Project {
+pub(super) fn three_inserts() -> Project {
     let mut project = one_track();
     project.instruments[0].inserts = vec![
         InsertEffect::Bitcrush(Bitcrush::default()),

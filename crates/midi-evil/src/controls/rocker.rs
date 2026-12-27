@@ -14,7 +14,8 @@ pub fn switch(
     let text = ui
         .painter()
         .layout_no_wrap(caption.into(), FontId::proportional(11.0), theme::TEXT);
-    let (_, rect) = ui.allocate_space(vec2((text.size().x + 67.0).max(90.0), 30.0));
+    let height = crate::layout::of(ui.ctx()).target().max(30.0);
+    let (_, rect) = ui.allocate_space(vec2((text.size().x + 67.0).max(90.0), height));
     let mut response = ui.interact(rect, super::parameter_id(ui, id), Sense::click());
     let unavailable = super::why_unavailable(ui.ctx());
     let opacity = ui.opacity();
@@ -34,7 +35,10 @@ pub fn switch(
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *value, name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let socket = Rect::from_min_size(rect.min + vec2(1.0, 3.0), vec2(53.0, 24.0));
+        let socket = Rect::from_min_size(
+            pos2(rect.left() + 1.0, rect.center().y - 12.0),
+            vec2(53.0, 24.0),
+        );
         painter.rect_filled(socket, 1, theme::BACKGROUND);
         painter.rect_stroke(
             socket,

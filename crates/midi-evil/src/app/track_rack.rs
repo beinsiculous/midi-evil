@@ -28,7 +28,8 @@ impl StudioApp {
                 format!("TRACK RACK  /  {:02}", self.project.tracks.len()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let add = Refusable::add(ui, self.structure_refused(), egui::Button::new("+"))
+                let button = crate::layout::short_button(ui.ctx(), "+");
+                let add = Refusable::add(ui, self.structure_refused(), button)
                     .on_hover_text("Add synth track")
                     .named("Add a synth track");
                 if add.clicked() {

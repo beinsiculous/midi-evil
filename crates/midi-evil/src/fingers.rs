@@ -100,9 +100,15 @@ pub struct Fingers {
     changes: Arc<[Change]>,
     lead: bool,
     all_gone: bool,
+    any_down: bool,
 }
 
 impl Fingers {
+    /// Whether a finger is on the screen.
+    pub fn any_down(&self) -> bool {
+        self.any_down
+    }
+
     /// In the order they came.
     pub fn changes(&self) -> &[Change] {
         &self.changes
@@ -177,6 +183,7 @@ pub fn begin_frame(context: &egui::Context) {
             tracker.frame.lead = false;
         }
     }
+    tracker.frame.any_down = !tracker.down.is_empty();
     context.data_mut(|data| data.insert_temp(memory_id(), tracker));
 }
 

@@ -52,7 +52,7 @@ impl Harness {
     }
 
     /// F6 until the arranger has focus, as a person reaches it.
-    fn focus_song(&mut self) {
+    pub(super) fn focus_song(&mut self) {
         for _ in 0..3 {
             if self.song_focused() {
                 break;

@@ -755,7 +755,7 @@ export const PADS_ROWS = {
       probe.check(before === "suspended", `before the tap the sound is ${before}, not suspended`);
       const { x, y } = await onThePage(probe, () => {
         const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
-        return { x: canvas.left + canvas.width * 0.62, y: canvas.top + canvas.height * 0.72 };
+        return { x: canvas.left + canvas.width * 0.62, y: canvas.top + canvas.height * 0.66 };
       });
       await probe.page.touchscreen.tap(x, y);
       await wait(1000);
@@ -782,7 +782,8 @@ export const PADS_ROWS = {
           const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
           return { x: canvas.left + canvas.width * across, y: canvas.top + canvas.height * up };
         }, [across, up]);
-      const [first, second] = [await pad(0.3, 0.72), await pad(0.62, 0.72)];
+      // On a pad both before the first finger lifts and after, when what is pressed grows for one.
+      const [first, second] = [await pad(0.3, 0.66), await pad(0.62, 0.66)];
       const now = async () => plain((await probe.read()).current).slice(0, 12);
       await onThePage(probe, () => document.getElementById("midi-evil-heading").focus());
       await wait(700);

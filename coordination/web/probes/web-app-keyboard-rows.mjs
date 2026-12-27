@@ -105,6 +105,34 @@ export async function chooseTheTrack(probe, item) {
   await probe.pressUntil("Tab", `${TRACKS}, combo box`, 90);
   return closeTheList(probe, TRACKS, item, "Enter");
 }
+// The Keyboard on a touch screen tall enough to show the piano under the controls, its sizes a
+// finger's from the first tap, which lands beside every control; with where the view draws each
+// mark then. A tap that misses its mark is heard to.
+async function fingersOnTheKeyboard(probe) {
+  await probe.open(probe.url, { touch: true, viewport: { width: 1440, height: 1100 } });
+  await intoTheKeyboard(probe);
+  await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
+  await expectSilent(probe, "before the fingers");
+  const fingers = await fingersOf(probe);
+  const { top } = await onThePage(probe, () => ({ top: document.getElementById("midi-evil-canvas").getBoundingClientRect().top }));
+  const at = (x, y) => ({ x, y: top + y });
+  await fingers.press(1, at(1250, 50));
+  await fingers.lift(1);
+  await probe.settle(300);
+  return { fingers, low: at(290, 880), high: at(517, 880), sustain: at(708, 458), allNotesOff: at(845, 458) };
+}
+
+// Which of the two marks' notes, a C and the G above it, is heard.
+async function expectTheChord(probe, label, lowIsHeard, highIsHeard) {
+  await wait(400);
+  const { peak, beside } = await listen(probe, [LEAD_A, LEAD_A + 7]);
+  probe.log(`    ${label}: loudest ${peak.toFixed(4)}, C and G beside the strongest ${beside.map((strength) => strength.toFixed(3))}`);
+  for (const [name, strength, isHeard] of [["C", beside[0], lowIsHeard], ["G", beside[1], highIsHeard]]) {
+    // C alone has a quarter of its strength at G, an overtone's.
+    probe.check(isHeard ? strength > 0.6 : strength < 0.35, `${label}: ${name} is ${isHeard ? "not " : ""}heard: ${strength.toFixed(3)}`);
+  }
+}
+
 const LEAD_TRACK = "01  Lead";
 const LOW_TRACK = "02  Low";
 const DRUM_TRACK = "03  Drums";
@@ -829,25 +857,8 @@ export const KEYBOARD_ROWS = {
     title: "two fingers hold two notes, one lifts and the other goes on; a second finger works Sustain and All notes off meanwhile; a tap too short for a frame is heard",
     fixture: "keyboard",
     async run(probe) {
-      await probe.open(probe.url, { touch: true });
-      await intoTheKeyboard(probe);
-      await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
-      await expectSilent(probe, "before the fingers");
-      const fingers = await fingersOf(probe);
-      // Where the view draws each at the probe's window size; a tap that misses its mark is heard to.
-      const { top } = await onThePage(probe, () => ({ top: document.getElementById("midi-evil-canvas").getBoundingClientRect().top }));
-      const at = (x, y) => ({ x, y: top + y });
-      const [low, high, sustain, allNotesOff] = [at(290, 695), at(515, 695), at(676, 340), at(813, 340)];
-      const [LOW, HIGH] = [LEAD_A, LEAD_A + 7];
-      const expectBeside = async (label, lowIsHeard, highIsHeard) => {
-        await wait(400);
-        const { peak, beside } = await listen(probe, [LOW, HIGH]);
-        probe.log(`    ${label}: loudest ${peak.toFixed(4)}, C and G beside the strongest ${beside.map((strength) => strength.toFixed(3))}`);
-        for (const [name, strength, isHeard] of [["C", beside[0], lowIsHeard], ["G", beside[1], highIsHeard]]) {
-          // C alone has a quarter of its strength at G, an overtone's.
-          probe.check(isHeard ? strength > 0.6 : strength < 0.35, `${label}: ${name} is ${isHeard ? "not " : ""}heard: ${strength.toFixed(3)}`);
-        }
-      };
+      const { fingers, low, high, sustain, allNotesOff } = await fingersOnTheKeyboard(probe);
+      const expectBeside = (label, lowIsHeard, highIsHeard) => expectTheChord(probe, label, lowIsHeard, highIsHeard);
       await fingers.press(1, low);
       await expectBeside("the first finger", true, false);
       await fingers.press(2, high);
@@ -876,6 +887,24 @@ export const KEYBOARD_ROWS = {
       probe.log(`    a tap with no time in it: loudest ${peak.toFixed(4)}`);
       probe.check(peak > HEARD, `a tap with no time between its press and its lift: the tap heard nothing (loudest ${peak.toFixed(5)})`);
       await expectSilent(probe, "the short tap over");
+    },
+  },
+
+  "keyboard-turned-under-a-chord": {
+    title: "the screen turned while two fingers hold two notes ends both; the lifts that follow leave nothing sounding, and a letter plays",
+    fixture: "keyboard",
+    async run(probe) {
+      const { fingers, low, high } = await fingersOnTheKeyboard(probe);
+      await fingers.press(1, low);
+      await fingers.press(2, high);
+      await expectTheChord(probe, "two fingers", true, true);
+      await probe.page.setViewportSize({ width: 820, height: 1180 });
+      await expectSilent(probe, "the screen turned under the chord");
+      await fingers.lift(1);
+      await fingers.lift(2);
+      await expectSilent(probe, "both fingers lifted");
+      await expectAHeardAt(probe, LEAD_A, "a letter, the screen turned");
+      await expectSilent(probe, "the letter let go");
     },
   },
 

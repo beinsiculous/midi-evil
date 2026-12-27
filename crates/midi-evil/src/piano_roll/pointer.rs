@@ -146,7 +146,9 @@ pub(super) fn edit(
     }
     let adding = state.press_adds;
     let mut result = None;
+    let cut = crate::layout::press_is_cut(ui.ctx());
     if response.drag_started()
+        && !cut
         && let Some(position) = ui.input(|input| input.pointer.press_origin())
         && edit_area.contains(position)
     {
@@ -180,7 +182,8 @@ pub(super) fn edit(
         }
     }
     // The rectangle takes the pointer's last place from the frame the button comes up in.
-    if (response.dragged() || response.drag_stopped())
+    if !cut
+        && (response.dragged() || response.drag_stopped())
         && let Some(marquee) = &mut state.marquee
         && let Some(position) = response.interact_pointer_pos()
     {
@@ -237,6 +240,7 @@ pub(super) fn edit(
         }
     }
     if response.clicked_by(egui::PointerButton::Primary)
+        && !cut
         && let Some(position) = response.interact_pointer_pos()
         && edit_area.contains(position)
     {

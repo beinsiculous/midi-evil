@@ -34,6 +34,7 @@ struct Roll {
     state: RollState,
     announcer: Announcer,
     time: f64,
+    width: f32,
 }
 
 impl Roll {
@@ -49,6 +50,7 @@ impl Roll {
             state: RollState::default(),
             announcer: Announcer::default(),
             time: 0.0,
+            width: 900.0,
         };
         roll.frame(vec![], Modifiers::NONE);
         roll.frame(vec![], Modifiers::NONE);
@@ -64,16 +66,18 @@ impl Roll {
             state,
             announcer,
             time,
+            width,
         } = self;
         let _ = crate::headless_frame::run(
             context,
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(*width, 600.0))),
                 time: Some(*time),
                 events,
                 ..Default::default()
             },
             |ui| {
+                crate::layout::begin_frame(ui);
                 let edited = EditedSequence::new(project, sequence_context(project, state, 0));
                 show(ui, &edited, &mut project.tracks[0], state, announcer);
             },
@@ -209,6 +213,36 @@ fn a_drag_from_empty_space_selects_the_notes_it_touches_once_it_is_let_go() {
     );
     assert_eq!(roll.state.marquee, None);
     assert_eq!(roll.notes(), three_notes(), "selecting draws no note");
+}
+
+#[test]
+fn a_window_that_changes_size_under_a_drag_selects_what_the_drag_had_touched() {
+    let mut roll = Roll::new(three_notes());
+    let (from, to) = roll.around(0, 0);
+    let above = roll.rect_of(0).top();
+    roll.drag_to(from, to, Modifiers::NONE);
+    roll.width = 420.0;
+    roll.frame(vec![], Modifiers::NONE);
+    roll.frame(vec![], Modifiers::NONE);
+    assert_ne!(roll.rect_of(0).top(), above, "the grid moved");
+    assert_eq!(roll.selected(), vec![0]);
+    roll.release(to, Modifiers::NONE);
+    assert_eq!(roll.selected(), vec![0]);
+}
+
+#[test]
+fn a_drag_that_begins_as_the_window_changes_size_takes_hold_of_nothing() {
+    let mut roll = Roll::new(three_notes());
+    roll.click(roll.rect_of(1).center(), Modifiers::NONE);
+    let (notes, selected) = (roll.notes().to_vec(), roll.selected());
+    let at = roll.rect_of(0).center();
+    roll.press(at, Modifiers::NONE);
+    roll.width = 420.0;
+    let moved = at + Vec2::new(0.0, 30.0);
+    roll.frame(vec![egui::Event::PointerMoved(moved)], Modifiers::NONE);
+    roll.release(moved, Modifiers::NONE);
+    assert_eq!(roll.notes(), notes);
+    assert_eq!(roll.selected(), selected);
 }
 
 #[test]
