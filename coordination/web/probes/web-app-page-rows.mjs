@@ -157,20 +157,20 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Automation, toggle button", 150);
       await probe.press("Enter", "Enter on the Notes view's Automation toggle");
       await walk(probe, "the Notes view with the Automation panel", seen);
-      await probe.pressUntil("Tab", "MIXER, toggle button", 150);
+      await probe.pressUntil("Tab", "Mixer, toggle button", 150);
       await probe.press("Enter");
       await walk(probe, "the Mixer view", seen);
-      await probe.pressUntil("Tab", "PADS, toggle button", 150);
+      await probe.pressUntil("Tab", "Pads, toggle button", 150);
       await probe.press("Enter");
       await walk(probe, "the Pads view", seen);
-      await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
+      await probe.pressUntil("Tab", "Piano roll, toggle button", 150);
       await probe.press("Enter");
-      await probe.pressUntil("Tab", "SYNTH, toggle button", 150);
+      await probe.pressUntil("Tab", "Synth, toggle button", 150);
       await probe.press("Enter");
       await probe.pressUntil("Tab", "Samples page, toggle button", 200);
       await probe.press("Enter");
       await walk(probe, "the Synth view's Samples page", seen);
-      await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
+      await probe.pressUntil("Tab", "Piano roll, toggle button", 150);
       await probe.press("Enter");
       for (const menu of ["Project", "+ Add track", "Track actions"]) {
         await probe.pressUntil("Tab", `${menu}, button`, 150);
@@ -185,7 +185,7 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Sound: ", 150);
       await probe.press("Enter");
       await walk(probe, "the Keyboard notes and the Sound library windows", seen);
-      for (const present of ["Synth track", "Drum track", "Track actions", "Undo", "Project", "+ Add track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Master gain", "Output levels", "KEYBOARD", "PADS", "SYNTH", "Resample section into Osc A", "Letter keys play pads"]) {
+      for (const present of ["Synth track", "Drum track", "Track actions", "Undo", "Project", "+ Add track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Master gain", "Output levels", "Keyboard, toggle button", "Pads, toggle button", "Synth, toggle button", "Resample section into Osc A", "Letter keys play pads"]) {
         probe.check(seen.some((text) => text.startsWith(present)), `the walk never reached ${present}, which must be there`);
       }
     },

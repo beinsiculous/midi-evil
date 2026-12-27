@@ -19,8 +19,9 @@ pub const ANALYZING_LABEL: &str = "Analyzing audio and creating the draft…";
 
 pub fn draft_created(note_count: usize, beats_per_minute: f64) -> String {
     format!(
-        "Draft created: {note_count} notes at {beats_per_minute:.1} beats per minute; Open \
-         recovered draft opens it."
+        "Draft created: {} at {beats_per_minute:.1} beats per minute; Open \
+         recovered draft opens it.",
+        super::notes_counted(note_count)
     )
 }
 
@@ -31,7 +32,10 @@ pub fn could_not_create_the_draft(cause: &str) -> String {
 
 /// The report's line under the window's controls.
 pub fn report_line(note_count: usize, beats_per_minute: f64, grid: u8) -> String {
-    format!("{note_count} notes · {beats_per_minute:.1} BPM · 1/{grid} grid")
+    format!(
+        "{} · {beats_per_minute:.1} BPM · 1/{grid} grid",
+        super::notes_counted(note_count)
+    )
 }
 
 /// The window's Cancel, Play's button or Space while the draft is made.

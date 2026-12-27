@@ -341,8 +341,9 @@ impl StudioApp {
         self.recording_started_at = None;
         match recorder.finish(tick, &mut self.project) {
             Ok(take) => self.report(format!(
-                "Recorded {} notes and {} controller events; Undo removes the take.",
-                take.notes, take.controllers
+                "Recorded {} and {}; Undo removes the take.",
+                crate::speech::notes_counted(take.notes),
+                crate::speech::counted(take.controllers, "controller event")
             )),
             Err(error) => self.report(format!("Could not commit the recording: {error}.")),
         }

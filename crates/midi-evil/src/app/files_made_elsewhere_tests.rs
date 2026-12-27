@@ -487,7 +487,7 @@ fn a_downloaded_file_is_said_handed_over_and_asks_nothing() {
     });
     assert_eq!(
         said(&mut harness),
-        "Downloading Untitled.wav: 3 notes from 1 tracks."
+        "Downloading Untitled.wav: 3 notes from 1 track."
     );
     assert!(asking(&harness).is_none());
     assert!(!harness.app.files.making());
@@ -600,7 +600,7 @@ fn stopping_a_file_in_the_worker_ends_it_and_a_failure_says_the_workers_words() 
     chosen(&mut harness, &files, "mix.wav");
     harness.run(vec![]);
     assert!(harness.app.making_a_file_in_the_worker());
-    harness.node("CANCEL");
+    harness.node("Cancel the work");
     let stopped = spoken(&mut harness, vec![plain(egui::Key::Space)]).announcement;
     assert_eq!(
         stopped.as_deref(),
@@ -616,7 +616,7 @@ fn stopping_a_file_in_the_worker_ends_it_and_a_failure_says_the_workers_words() 
     export(&mut harness);
     chosen(&mut harness, &files, "song.mid");
     harness.run(vec![]);
-    harness.click("CANCEL");
+    harness.click("Cancel the work");
     let sentence = harness.app.status.clone();
     assert_eq!(sentence, "song.mid may have been left empty.");
     assert_eq!(maker.script().cancelled, 2);
@@ -831,7 +831,7 @@ fn a_refusal_on_a_framed_page_is_said_before_the_stage_and_new_lets_the_file_fin
     });
     assert_eq!(
         said(&mut harness),
-        "Downloading Untitled.mid: 3 notes from 1 tracks."
+        "Downloading Untitled.mid: 3 notes from 1 track."
     );
 }
 

@@ -718,7 +718,7 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mu
         "SUSTAIN",
         speech::SUSTAIN,
     )
-    .on_hover_text("Hold released notes until sustain is turned off");
+    .explained("Hold released notes until sustain is turned off");
     let switched = if fingers::of(ui.ctx()).lead() {
         fingers::presses(&switch) % 2 == 1
     } else {
@@ -731,7 +731,7 @@ fn performance_controls(ui: &mut egui::Ui, state: &mut KeyboardState, heard: &mu
     heard.all_notes_off |= fingers::pressed(
         &ui.button("All notes off")
             .named(speech::ALL_NOTES_OFF)
-            .on_hover_text("Escape · clear held notes and delay tails"),
+            .explained("Escape · clear held notes and delay tails"),
     );
 }
 
@@ -742,7 +742,7 @@ fn key_hint(ui: &mut egui::Ui, state: &KeyboardState) {
         } else {
             speech::LETTERS_ARE_OFF
         })
-        .size(11.0)
+        .size(theme::CAPTION)
         .color(theme::MUTED),
     );
 }
@@ -754,11 +754,11 @@ fn piano_button(
     state: &mut KeyboardState,
     announcer: &mut Announcer,
 ) -> egui::Response {
-    crate::layout::wrap_before_a_button(ui, "PIANO");
+    crate::layout::wrap_before_a_button(ui, "Piano");
     let response = ui
         .scope_builder(
             egui::UiBuilder::new().scope_id(egui::Id::unique("keyboard-piano")),
-            |ui| ui.button("PIANO"),
+            |ui| ui.button("Piano"),
         )
         .inner;
     if std::mem::take(&mut state.focus_piano) {
@@ -1247,7 +1247,7 @@ fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2, hear
             ui.label(
                 RichText::new("03 / KNOB")
                     .monospace()
-                    .size(12.0)
+                    .size(theme::CAPTION)
                     .color(theme::GREEN),
             );
             ui.add_space(4.0);
@@ -1264,11 +1264,15 @@ fn performance_knob_panel(ui: &mut egui::Ui, patch: &mut Patch, size: Vec2, hear
                 .words(&|position| speech::position_value(position, &moves))
                 .help(&speech::knob_help(&moves)),
             );
-            ui.label(RichText::new(destination).size(10.0).color(theme::MUTED));
+            ui.label(
+                RichText::new(destination)
+                    .size(theme::CAPTION)
+                    .color(theme::MUTED),
+            );
             ui.label(
                 RichText::new(readout)
                     .monospace()
-                    .size(10.5)
+                    .size(theme::CAPTION)
                     .color(if active { theme::IVORY } else { theme::MUTED }),
             );
             if ui
@@ -1319,7 +1323,7 @@ fn xy_pad(
         outer.min + vec2(12.0, 14.0),
         Align2::LEFT_CENTER,
         title,
-        FontId::monospace(12.0),
+        FontId::monospace(theme::CAPTION),
         theme::text_color(color),
     );
     painter.rect_filled(pad, 2.0, theme::BACKGROUND);
@@ -1384,7 +1388,7 @@ fn xy_pad(
         outer.width() - 24.0,
         pos2(outer.left() + 12.0, outer.bottom() - 31.0),
         axes,
-        FontId::proportional(10.0),
+        FontId::proportional(theme::CAPTION),
         theme::MUTED,
     );
     theme::text_within(
@@ -1392,7 +1396,7 @@ fn xy_pad(
         outer.width() - 24.0,
         pos2(outer.left() + 12.0, outer.bottom() - 13.0),
         value,
-        FontId::monospace(11.0),
+        FontId::monospace(theme::CAPTION),
         if enabled { theme::IVORY } else { theme::MUTED },
     );
     response
@@ -1501,7 +1505,7 @@ fn draw_key(
             rect.center_bottom() - vec2(0.0, 21.0),
             Align2::CENTER_BOTTOM,
             format!("C{}", i16::from(key.pitch) / 12 - 1),
-            FontId::monospace(12.0),
+            FontId::monospace(theme::CAPTION),
             text_color,
         );
     }
@@ -1518,7 +1522,7 @@ fn draw_key(
                 ),
             Align2::CENTER_BOTTOM,
             label,
-            FontId::monospace(10.0),
+            FontId::monospace(theme::CAPTION),
             text_color,
         );
     }

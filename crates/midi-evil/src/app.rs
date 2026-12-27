@@ -1213,7 +1213,10 @@ impl StudioApp {
                     repeats: repeat && end_tick.is_some(),
                 });
                 let status = automation::render_status(
-                    format!("Previewing {} notes", rendered.note_count),
+                    format!(
+                        "Previewing {}",
+                        crate::speech::notes_counted(rendered.note_count)
+                    ),
                     rendered.unsupported_controller_events,
                     rendered.unsupported_mixer_automation_events,
                     rendered.skipped_drum_notes,
@@ -1235,9 +1238,9 @@ impl StudioApp {
             ) => {
                 self.report(automation::render_status(
                     format!(
-                        "Rendered {} notes from {} tracks to {}",
-                        rendered.note_count,
-                        rendered.track_count,
+                        "Rendered {} from {} to {}",
+                        crate::speech::notes_counted(rendered.note_count),
+                        crate::speech::counted(rendered.track_count, "track"),
                         output.file_name().map_or_else(
                             || output.display().to_string(),
                             |name| name.to_string_lossy().into_owned()
@@ -2568,10 +2571,10 @@ mod tests {
             .filter_map(|node| node.label().map(str::to_owned))
             .collect();
         assert!(
-            labels.iter().any(|label| label == "PLAY"),
+            labels.iter().any(|label| label == "Play"),
             "available controls: {labels:?}"
         );
-        let play_node = harness.node("PLAY").0;
+        let play_node = harness.node("Play").0;
         harness.action(play_node, eframe::egui::accesskit::Action::Click, None);
         let owner = harness.app.render_owner.clone();
         assert_eq!(owner.worker_count(), 1);
@@ -2962,7 +2965,7 @@ mod tests {
             harness.app.completed_cancelled_status = Some("Published old-export.wav".to_owned());
             if toolbar {
                 harness.run(vec![]);
-                let cancel = harness.node("CANCEL").0;
+                let cancel = harness.node("Cancel the work").0;
                 harness.toolbar_click_without_polling(cancel);
             } else {
                 harness.run(vec![
@@ -3137,7 +3140,7 @@ mod tests {
             assert!(!app.render_is_cancelling());
             assert!(app.recorder.is_none());
             if recording {
-                assert!(app.status.contains("Recorded 1 notes"), "{}", app.status);
+                assert!(app.status.contains("Recorded 1 note"), "{}", app.status);
             } else {
                 assert!(app.status.contains("export continues"), "{}", app.status);
                 assert!(app.status.contains("explicit Cancel"), "{}", app.status);
@@ -3171,14 +3174,14 @@ mod tests {
         app.recorder = Some(recorder);
         app.recording_started_at = Some(std::time::Instant::now());
         app.finish_recording();
-        assert!(app.status.contains("Recorded 1 notes"));
+        assert!(app.status.contains("Recorded 1 note"));
         app.cancel_active_render();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while app.render_job.is_some() && std::time::Instant::now() < deadline {
             app.poll_render();
             std::thread::yield_now();
         }
-        assert!(app.status.contains("Recorded 1 notes"), "{}", app.status);
+        assert!(app.status.contains("Recorded 1 note"), "{}", app.status);
     }
 
     #[test]

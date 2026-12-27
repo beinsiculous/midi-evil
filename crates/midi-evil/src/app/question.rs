@@ -184,7 +184,12 @@ impl StudioApp {
         let takes_focus = !self.files_broken(super::files_elsewhere::Broken::QuestionTakesNoFocus);
         let modal = egui::Modal::new(window_id()).show(context, |ui| {
             ui.set_max_width(420.0);
-            ui.label(RichText::new(title).size(16.0).strong().color(theme::IVORY));
+            ui.label(
+                RichText::new(title)
+                    .size(theme::TITLE)
+                    .strong()
+                    .color(theme::IVORY),
+            );
             ui.add_space(6.0);
             ui.label(sentence.as_str());
             ui.add_space(10.0);

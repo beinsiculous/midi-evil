@@ -1498,7 +1498,7 @@ for browser in $browsers; do
     must_fail worker "$browser" worker-swallows-its-trap forced-abort \
         "the render stopped unexpectedly: the gate asked for a panic\" was written within"
     must_fail worker "$browser" hand-over-ignores-stop cancel-during-the-hand-over \
-        "FAILED: the hand-over stopped by the STOP button: the tap heard"
+        "FAILED: the hand-over stopped by the Stop button: the tap heard"
     must_fail worker "$browser" take-clock-at-the-press a-take-over-a-long-render \
         "FAILED: the note is written"
     must_fail worker "$browser" device-watch-during-hand-over hand-over-past-the-device-watch \

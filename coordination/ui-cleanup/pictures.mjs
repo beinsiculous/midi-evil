@@ -40,7 +40,7 @@ for (const size of sizes.length ? sizes : ["1440x900", "1280x720", "820x1180", "
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error(`${size}: the page raised ${error.message}`));
   await page.goto(address);
-  await page.waitForFunction(() => document.getElementById("midi-evil-canvas")?.dataset.start === "started", null, { timeout: 120_000 });
+  await page.waitForFunction(() => document.getElementById("midi-evil-canvas")?.dataset.start === "started", null, { timeout: 240_000 });
   const current = () => page.evaluate(() => document.getElementById("midi-evil-current").textContent.replaceAll("\u00a0", " ").trim());
   const press = async (key) => {
     await page.keyboard.press(key);

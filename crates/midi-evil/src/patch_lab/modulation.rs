@@ -354,9 +354,9 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize, commands
         )
         .unit(Unit::Seconds)
         .step(MILLISECOND)
-        .logarithmic_from(MILLISECOND),
-    )
-    .on_hover_text("Fade this LFO in after each note starts; zero is immediate");
+        .logarithmic_from(MILLISECOND)
+        .explained("Fade this LFO in after each note starts; zero is immediate"),
+    );
     let (depth, most, unit, step, caption, words) = match lfo.destination {
         LfoDestination::Pitch => (
             &mut lfo.depth_cents,
@@ -436,9 +436,9 @@ fn show_lfo(ui: &mut Ui, lfo: &mut Lfo, index: usize, lfo_count: usize, commands
                     width,
                 )
                 .unit(Unit::Seconds)
-                .step(MILLISECOND),
-            )
-            .on_hover_text("Smooth amplitude transitions; zero keeps the original LFO shape");
+                .step(MILLISECOND)
+                .explained("Smooth amplitude transitions; zero keeps the original LFO shape"),
+            );
         }
         LfoDestination::LfoRate => {
             let others = (0..lfo_count).filter(|target| *target != index);

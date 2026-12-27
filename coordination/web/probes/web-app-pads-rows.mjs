@@ -31,7 +31,7 @@ const REPEAT_MILLISECONDS = 125;
 const HEARD = 0.01;
 const READY_MILLISECONDS = 8000;
 
-const TAB = "PADS, toggle button";
+const TAB = "Pads, toggle button";
 const LETTERS = "Letter keys play pads";
 const EDIT_PAGE = "Edit pad page, toggle button";
 const OUTPUT_PAGE = "Output page, toggle button";
@@ -254,7 +254,7 @@ async function longestSilence(probe, since) {
   return { longest, seconds: recording.samples.length / recording.sampleRate };
 }
 
-const notesRecorded = (said) => Number(/Recorded (\d+) notes/.exec(said.join(" "))?.[1] ?? 0);
+const notesRecorded = (said) => Number(/Recorded (\d+) notes?/.exec(said.join(" "))?.[1] ?? 0);
 
 export const PADS_ROWS = {
   "pads-cursor": {

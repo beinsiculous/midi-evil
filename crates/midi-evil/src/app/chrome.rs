@@ -32,7 +32,7 @@ impl StudioApp {
                     ui.add_space(10.0);
                     ui.label(
                         RichText::new("A little science. A little sonic mischief.")
-                            .size(18.0)
+                            .size(theme::TITLE)
                             .color(theme::IVORY),
                     );
                     ui.label(
@@ -196,7 +196,9 @@ impl StudioApp {
                     );
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&self.status).size(11.0).color(theme::MUTED),
+                            RichText::new(&self.status)
+                                .size(theme::CAPTION)
+                                .color(theme::MUTED),
                         )
                         .truncate(),
                     )

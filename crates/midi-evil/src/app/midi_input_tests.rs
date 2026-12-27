@@ -51,6 +51,11 @@ fn tab_to(harness: &mut Harness, name: &str) -> SpokenFrame {
 pub(super) fn choose_by_keys(harness: &mut Harness, name: &str) -> Vec<String> {
     tab_to(harness, "MIDI input port");
     spoken(harness, vec![plain(egui::Key::Enter)]);
+    let item = if name == "Off" {
+        name.to_owned()
+    } else {
+        format!("{name}, MIDI input")
+    };
     let mut said = Vec::new();
     for _ in 0..6 {
         let frame = spoken(harness, vec![plain(egui::Key::Tab)]);
@@ -58,7 +63,7 @@ pub(super) fn choose_by_keys(harness: &mut Harness, name: &str) -> Vec<String> {
         if frame
             .focused
             .as_ref()
-            .is_some_and(|control| control.name == name)
+            .is_some_and(|control| control.name == item)
         {
             let chosen = spoken(harness, vec![plain(egui::Key::Enter)]);
             said.extend(chosen.announcement);
@@ -439,7 +444,7 @@ fn space_ends_a_take_that_has_no_preview_and_keeps_its_note() {
     let ended = spoken(&mut harness, vec![plain(egui::Key::Space)]);
     assert_eq!(
         ended.happened.outcome.as_deref(),
-        Some("Recorded 1 notes and 0 controller events; Undo removes the take.")
+        Some("Recorded 1 note and 0 controller events; Undo removes the take.")
     );
     assert!(harness.app.recorder.is_none());
     assert!(harness.app.render_job.is_none() && harness.app.preview.is_none());
@@ -453,13 +458,15 @@ fn the_transport_button_of_a_take_with_no_preview_reads_stop_and_ends_it() {
         harness
             .nodes()
             .iter()
-            .any(|node| node.label() == Some("STOP")),
+            .any(|node| node.label() == Some("Stop")),
         "the transport button does not read STOP during a take"
     );
-    let ended = spoken_click(&mut harness, "STOP");
+    let does = description_of(&harness, "Stop").unwrap_or_default();
+    assert!(does.starts_with("End the take"), "{does}");
+    let ended = spoken_click(&mut harness, "Stop");
     assert_eq!(
         ended.happened.outcome.as_deref(),
-        Some("Recorded 1 notes and 0 controller events; Undo removes the take.")
+        Some("Recorded 1 note and 0 controller events; Undo removes the take.")
     );
     assert!(harness.app.recorder.is_none());
 }

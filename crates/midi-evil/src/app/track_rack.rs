@@ -6,6 +6,7 @@ use crate::accessibility::{self, Accessible, Refusable};
 use crate::platform::{self, Shown};
 use crate::regions::{self, Region};
 use crate::speech::Unavailable;
+use crate::speech::counted;
 use crate::workspace::View;
 
 impl StudioApp {
@@ -85,66 +86,70 @@ impl StudioApp {
         let settings = SETTINGS + if touch { HIGHER_FOR_A_FINGER } else { 0.0 };
         let two_rows = 2.0 * row + ui.spacing().item_spacing.y;
         let list = (ui.available_height() - settings).max(two_rows);
-        let rack =
-            egui::ScrollArea::vertical()
-                .id_salt("track-rack")
-                .max_height(list)
-                .min_scrolled_height(two_rows)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    accessibility::following_the_focus(ui, |ui| {
-                        for index in 0..self.project.tracks.len() {
-                            let track = &self.project.tracks[index];
-                            let instrument = &self.project.instruments[track.instrument];
-                            let source = crate::instruments::Sound::from_source(
-                                &instrument.source,
-                                self.sound_base(),
+        let rack = egui::ScrollArea::vertical()
+            .id_salt("track-rack")
+            .max_height(list)
+            .min_scrolled_height(two_rows)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                accessibility::following_the_focus(ui, |ui| {
+                    for index in 0..self.project.tracks.len() {
+                        let track = &self.project.tracks[index];
+                        let instrument = &self.project.instruments[track.instrument];
+                        let source = crate::instruments::Sound::from_source(
+                            &instrument.source,
+                            self.sound_base(),
+                        )
+                        .name;
+                        let selected = self.roll.selected_track == index;
+                        let response = ui.add_sized(
+                            [ui.available_width(), row],
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{:02}   {}{}",
+                                    index + 1,
+                                    // Before the name, which is cut short where it is long.
+                                    if track.muted { "[M]  " } else { "" },
+                                    track.name
+                                ))
+                                .color(if selected {
+                                    theme::IVORY
+                                } else {
+                                    theme::TEXT
+                                }),
                             )
-                            .name;
-                            let selected = self.roll.selected_track == index;
-                            let response =
-                                ui.add_sized(
-                                    [ui.available_width(), row],
-                                    egui::Button::new(
-                                        RichText::new(format!(
-                                            "{:02}   {}{}",
-                                            index + 1,
-                                            track.name,
-                                            if track.muted { "  [M]" } else { "" }
-                                        ))
-                                        .color(if selected { theme::IVORY } else { theme::TEXT }),
-                                    )
-                                    .selected(selected)
-                                    .stroke(egui::Stroke::new(
-                                        1.0,
-                                        if selected {
-                                            theme::track_color(index)
-                                        } else {
-                                            theme::BORDER
-                                        },
-                                    )),
-                                );
-                            if selected {
-                                regions::prefer_stop(ui.ctx(), Region::SidePanel, response.id);
-                            }
-                            if response.clicked() {
-                                self.select_sound_track(index);
-                            }
-                            if response.double_clicked() {
-                                self.select_sound_track(index);
-                                if self.side_panel_covers {
-                                    self.close_the_side_panel(ui.ctx());
-                                }
-                                self.select_view(View::Notes);
-                            }
-                            response.on_hover_text(format!(
-                                "{} · {} notes",
-                                source,
-                                self.project.tracks[index].notes.len()
-                            ));
+                            .selected(selected)
+                            .truncate()
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                if selected {
+                                    theme::track_color(index)
+                                } else {
+                                    theme::BORDER
+                                },
+                            )),
+                        );
+                        if selected {
+                            regions::prefer_stop(ui.ctx(), Region::SidePanel, response.id);
                         }
-                    });
+                        if response.clicked() {
+                            self.select_sound_track(index);
+                        }
+                        if response.double_clicked() {
+                            self.select_sound_track(index);
+                            if self.side_panel_covers {
+                                self.close_the_side_panel(ui.ctx());
+                            }
+                            self.select_view(View::Notes);
+                        }
+                        response.on_hover_text(format!(
+                            "{} · {}",
+                            source,
+                            crate::speech::notes_counted(self.project.tracks[index].notes.len())
+                        ));
+                    }
                 });
+            });
         accessibility::name_scroll_bars(ui.ctx(), rack.id, "Track rack");
         ui.separator();
         let mut name_field = None;
@@ -231,11 +236,11 @@ impl StudioApp {
                                 .named("Bend range in semitones");
                             });
                             ui.label(format!(
-                                "{} bends · {} pressure events",
-                                track.pitch_bends.len(),
-                                track.aftertouch.len()
+                                "{} · {}",
+                                counted(track.pitch_bends.len(), "bend"),
+                                counted(track.aftertouch.len(), "pressure event")
                             ));
-                            ui.label(format!("{} controller events", track.controllers.len()));
+                            ui.label(counted(track.controllers.len(), "controller event"));
                         });
                     } else {
                         ui.label(

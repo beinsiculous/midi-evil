@@ -92,7 +92,7 @@ pub fn draw_ruler(
         ruler.left_center() + vec2(12.0, 0.0),
         Align2::LEFT_CENTER,
         "BARS / PARTS",
-        FontId::monospace(10.0),
+        FontId::monospace(theme::CAPTION),
         theme::MUTED,
     );
     let lane = Rect::from_min_max(
@@ -104,7 +104,7 @@ pub fn draw_ruler(
             Pos2::new(x(index * bar_ticks) + 6.0, ruler.center().y),
             Align2::LEFT_CENTER,
             format!("{:02}", index + 1),
-            FontId::monospace(11.0),
+            FontId::monospace(theme::CAPTION),
             theme::IVORY,
         );
     }
@@ -189,18 +189,19 @@ pub fn draw_track(
         0.0,
         color,
     );
-    painter.text(
-        rect.min + vec2(14.0, 15.0),
-        Align2::LEFT_TOP,
+    let name = theme::cut_to_fit(
+        painter,
         format!("{:02}  {}", track_index + 1, track.name),
-        FontId::proportional(14.0),
+        FontId::proportional(theme::BODY),
         theme::TEXT,
+        layout.lane_rect(track_index).left() - rect.left() - 22.0,
     );
+    painter.galley(rect.min + vec2(14.0, 15.0), name, theme::TEXT);
     painter.text(
         rect.min + vec2(14.0, 37.0),
         Align2::LEFT_TOP,
-        format!("{} unique notes", track.notes.len()),
-        FontId::monospace(10.0),
+        crate::speech::counted(track.notes.len(), "unique note"),
+        FontId::monospace(theme::CAPTION),
         theme::MUTED,
     );
     painter.text(
@@ -209,9 +210,9 @@ pub fn draw_track(
         if track.muted {
             "MUTED".into()
         } else {
-            format!("{} parts", track.parts.len())
+            crate::speech::counted(track.parts.len(), "part")
         },
-        FontId::proportional(11.0),
+        FontId::proportional(theme::CAPTION),
         theme::text_color(color),
     );
     let lane = layout.lane_rect(track_index);
@@ -315,13 +316,14 @@ pub fn draw_track(
             Stroke::new(if selected { 2.0 } else { 1.0 }, color),
             egui::StrokeKind::Inside,
         );
-        painter.text(
-            part_rect.left_top() + vec2(6.0, 5.0),
-            Align2::LEFT_TOP,
+        let label = theme::cut_to_fit(
+            painter,
             part_label(&pattern.name, part.pattern),
-            FontId::monospace(10.0),
+            FontId::monospace(theme::CAPTION),
             theme::IVORY,
+            part_rect.width() - 12.0,
         );
+        painter.galley(part_rect.left_top() + vec2(6.0, 5.0), label, theme::IVORY);
         let marks = match marks_of_selected.take_if(|_| selected) {
             Some(marks) => marks,
             None => note_marks.of_part(part_rect, pattern, *part, layout.pixels_per_tick),
@@ -335,7 +337,7 @@ pub fn draw_track(
             rect.min + vec2(14.0, 69.0),
             Align2::LEFT_TOP,
             NOT_ALL_NOTES_DRAWN,
-            FontId::proportional(11.0),
+            FontId::proportional(theme::CAPTION),
             theme::MUTED,
         );
     }
@@ -344,7 +346,7 @@ pub fn draw_track(
             lane.center(),
             Align2::CENTER_CENTER,
             "Empty · add a pattern part or edit the unique timeline",
-            FontId::proportional(12.0),
+            FontId::proportional(theme::CAPTION),
             theme::MUTED,
         );
     }
@@ -390,10 +392,11 @@ const PARTS_DRAWN_IN_A_LANE: usize = 500;
 /// How much of a pattern's name a part shows: a name is as long as its file made it.
 const PATTERN_NAME_SHOWN: usize = 64;
 
-/// What a part says of its pattern: the name, as far as it is shown, and the number.
+/// What a part says of its pattern: the number, which a narrow part keeps, and the name as far as
+/// it is shown.
 fn part_label(pattern_name: &str, pattern: usize) -> String {
     let name: String = pattern_name.chars().take(PATTERN_NAME_SHOWN).collect();
-    format!("{name}  ·  P{:03}", pattern + 1)
+    format!("P{:03} · {name}", pattern + 1)
 }
 
 /// Which of a lane's parts are drawn in one frame, in the order they are drawn: those that
@@ -1298,11 +1301,11 @@ mod tests {
 
     #[test]
     fn a_part_shows_as_much_of_its_patterns_name_as_a_label_holds() {
-        assert_eq!(part_label("Verse", 6), "Verse  ·  P007");
+        assert_eq!(part_label("Verse", 6), "P007 · Verse");
         let long = "é".repeat(1_000_000);
         assert_eq!(
             part_label(&long, 0),
-            format!("{}  ·  P001", "é".repeat(PATTERN_NAME_SHOWN))
+            format!("P001 · {}", "é".repeat(PATTERN_NAME_SHOWN))
         );
     }
 }

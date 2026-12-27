@@ -91,7 +91,7 @@ pub fn draw_notes(
                 note_rect.left_center() + Vec2::new(5.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 note_name(note.pitch),
-                egui::FontId::monospace(10.0),
+                egui::FontId::monospace(theme::CAPTION),
                 theme::INK,
             );
         }
@@ -153,7 +153,7 @@ pub fn draw_keyboard(painter: &egui::Painter, grid: Rect, visible: Pos2) {
                 key.right_center() - Vec2::new(5.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
                 octave_label(pitch),
-                egui::FontId::monospace(10.0),
+                egui::FontId::monospace(theme::CAPTION),
                 theme::BACKGROUND,
             );
         }
@@ -182,7 +182,7 @@ pub fn draw_ruler(
             Pos2::new(x + 6.0, ruler.center().y),
             egui::Align2::LEFT_CENTER,
             format!("{:02}", tick / bar + 1),
-            egui::FontId::monospace(11.0),
+            egui::FontId::monospace(theme::CAPTION),
             theme::IVORY,
         );
     }
@@ -192,7 +192,7 @@ pub fn draw_ruler(
         corner.center(),
         egui::Align2::CENTER_CENTER,
         "KEY",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(theme::CAPTION),
         theme::MUTED,
     );
 }

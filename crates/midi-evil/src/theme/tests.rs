@@ -160,3 +160,132 @@ fn no_source_writes_words_in_a_colour_too_dark_for_them() {
         assert!(found.is_empty(), "{}: {found:#?}", path.display());
     }
 }
+
+#[test]
+fn text_is_of_the_four_sizes_and_none_is_under_eleven_points() {
+    assert!(
+        [CAPTION, BODY, TITLE, DISPLAY]
+            .iter()
+            .all(|size| *size >= 11.0)
+    );
+    let context = egui::Context::default();
+    install(&context);
+    for (style, font) in &context.style_of(egui::Theme::Dark).text_styles {
+        let known = [CAPTION, BODY, TITLE, DISPLAY].contains(&font.size);
+        assert!(known, "{style} is {}", font.size);
+    }
+    let mut found = Vec::new();
+    for (path, source) in sources() {
+        for (number, line) in source.lines().enumerate() {
+            let sized = [
+                ".size(",
+                "FontId::proportional(",
+                "FontId::monospace(",
+                "FontId::new(",
+            ];
+            let by_hand = sized.iter().any(|call| {
+                line.split(call)
+                    .skip(1)
+                    .any(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
+            });
+            if by_hand {
+                found.push(format!(
+                    "{}:{}: {}",
+                    path.display(),
+                    number + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    assert!(found.is_empty(), "sizes set by hand: {found:#?}");
+}
+
+#[test]
+fn a_view_has_one_name_which_its_tab_has_in_capitals() {
+    for (view, tab) in crate::workspace::View::ALL {
+        assert_eq!(tab, view.name().to_uppercase());
+    }
+}
+
+#[test]
+fn one_of_anything_is_counted_as_one() {
+    use crate::speech::counted;
+    assert_eq!(counted(0, "part"), "0 parts");
+    assert_eq!(counted(1, "part"), "1 part");
+    assert_eq!(counted(2, "unique note"), "2 unique notes");
+}
+
+/// Hover texts that need no other home, each file's with where its words stand besides. Help that
+/// stands nowhere else is given with `explained`, which a screen reader and a finger have too.
+const HOVER_TEXTS: [(&str, usize, &str); 16] = [
+    ("app.rs", 1, "the button's description"),
+    (
+        "app/bars.rs",
+        4,
+        "the button's name, and chords of the Keyboard notes",
+    ),
+    ("app/chrome.rs", 1, "the status line, cut short"),
+    (
+        "app/sound_library.rs",
+        2,
+        "the sound's file, named in its row",
+    ),
+    (
+        "app/sounds.rs",
+        3,
+        "the button's name, and chords of the Keyboard notes",
+    ),
+    (
+        "app/track_rack.rs",
+        1,
+        "the track's sound and notes, in the rack and in Song",
+    ),
+    (
+        "app/transport_readout.rs",
+        3,
+        "the button's name, its chord and the readout's description",
+    ),
+    (
+        "controls/parameter.rs",
+        1,
+        "how a pointer moves it; its field is beside it",
+    ),
+    (
+        "controls/rocker.rs",
+        2,
+        "the switch's name, or its description while refused",
+    ),
+    (
+        "keyboard.rs",
+        5,
+        "the piano's description, and the Center buttons' names",
+    ),
+    ("lane.rs", 1, "a chord of the Keyboard notes"),
+    ("midi_input.rs", 1, "the button's name and description"),
+    ("mixer.rs", 1, "the levels' description"),
+    ("patch_lab/voice.rs", 1, "the envelope's caption"),
+    ("piano_roll/note_bar.rs", 1, "a chord of the Keyboard notes"),
+    ("piano_roll/toolbar.rs", 1, "a chord of the Keyboard notes"),
+];
+
+#[test]
+fn no_help_is_only_for_a_pointer_that_hovers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found: Vec<(String, usize)> = sources()
+        .into_iter()
+        .map(|(path, source)| {
+            let name = path.strip_prefix(&root).unwrap().to_string_lossy();
+            (
+                name.replace('\\', "/"),
+                source.matches(".on_hover_text(").count(),
+            )
+        })
+        .filter(|(name, count)| *count > 0 && name != "accessibility.rs")
+        .collect();
+    found.sort();
+    let listed: Vec<_> = (HOVER_TEXTS.iter())
+        .map(|(name, count, _)| ((*name).to_owned(), *count))
+        .collect();
+    assert_eq!(found, listed);
+}

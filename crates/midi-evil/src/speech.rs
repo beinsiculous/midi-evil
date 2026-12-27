@@ -138,13 +138,18 @@ pub fn roll_name(
     format!("Piano roll, {state}")
 }
 
+/// "1 part", "2 parts": how many there are of anything, wherever it is written or said.
+pub fn counted(count: usize, one: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {one}s")
+    }
+}
+
 /// "1 note", "5 notes".
 pub fn notes_counted(count: usize) -> String {
-    if count == 1 {
-        "1 note".to_owned()
-    } else {
-        format!("{count} notes")
-    }
+    counted(count, "note")
 }
 
 /// What one edit did, for the polite announcement. `None` when the roll's name alone says it.
@@ -668,7 +673,7 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         }
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
-        Shown::Automation => "The Notes view's automation lanes",
+        Shown::Automation => "The piano roll's automation lanes",
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",

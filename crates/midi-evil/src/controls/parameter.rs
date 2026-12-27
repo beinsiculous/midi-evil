@@ -160,6 +160,9 @@ pub(super) struct Parameter<'a, Number> {
     /// What the control's description says on the desktop, where a screen reader is given the
     /// value as a bare number, in place of the unit.
     pub help: Option<&'a str>,
+    /// What it does, where neither its name nor its value says: in its description everywhere,
+    /// and with how a pointer moves it.
+    pub explanation: Option<&'a str>,
     /// Whether a pointer on a slot sets the value; its keys do either way.
     pub pointer_moves_it: bool,
 }
@@ -182,6 +185,7 @@ impl<'a, Number: Numeric> Parameter<'a, Number> {
             steps_along_the_way_from: None,
             words: None,
             help: None,
+            explanation: None,
             pointer_moves_it: true,
         }
     }
@@ -463,12 +467,16 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 // Given here, or egui would describe both with the hover text: the name again,
                 // and how a pointer moves them, at every step. The browser says the unit with
                 // the value.
-                let description = if crate::platform::of(ui.ctx()).says_values_in_words() {
+                let counted = if crate::platform::of(ui.ctx()).says_values_in_words() {
                     String::new()
                 } else {
                     self.help
                         .map_or_else(|| speech::counted_in(self.unit), str::to_owned)
                 };
+                let description = [counted.as_str(), self.explanation.unwrap_or_default()]
+                    .join(" ")
+                    .trim()
+                    .to_owned();
                 for control in [id, readout.id] {
                     ui.ctx().accesskit_node_builder(control, |node| {
                         node.set_description(description.as_str());
@@ -491,10 +499,14 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
             },
         );
         ui.set_opacity(opacity);
-        inner.inner.on_hover_text(match face {
+        let moved_by = match face {
             Face::Dial { .. } => speech::dial_hint(self.name),
             Face::Fader { .. } | Face::Rail { .. } => speech::fader_hint(self.name),
             Face::Wheel { .. } => crate::speech::keyboard::WHEEL_HINT.to_owned(),
+        };
+        inner.inner.on_hover_text(match self.explanation {
+            Some(explanation) => format!("{explanation}\n{moved_by}"),
+            None => moved_by,
         })
     }
 

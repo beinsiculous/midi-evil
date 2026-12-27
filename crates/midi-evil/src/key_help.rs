@@ -306,7 +306,7 @@ impl Surface {
     pub fn title(self) -> &'static str {
         match self {
             Self::Application => "Anywhere",
-            Self::Song => "Song (the arranger)",
+            Self::Song => "Song",
             Self::Roll => "Piano roll",
             Self::Lane => "Automation lane",
             Self::Keyboard => "Keyboard and Synth (the piano)",
@@ -470,7 +470,7 @@ pub fn editor_description(surface: Surface, command_key: &str, platform: Platfor
         },
         match surface {
             Surface::Pads => "pads",
-            Surface::Song => "arranger",
+            Surface::Song => "song",
             Surface::Lane => "lane",
             Surface::Roll | Surface::Application | Surface::Keyboard | Surface::Parameters =>
                 "roll",

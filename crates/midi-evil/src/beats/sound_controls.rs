@@ -89,7 +89,7 @@ fn list(
     items: impl FnOnce(&mut egui::Ui),
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(caption).size(11.0));
+        ui.label(RichText::new(caption).size(theme::CAPTION));
         egui::ComboBox::from_id_salt(("pads-list", id_of(at), caption))
             .selected_text(chosen)
             .show_list(
@@ -205,7 +205,7 @@ impl BeatsPage {
                     .color(theme::MUTED),
             );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RATE").size(11.0));
+                ui.label(RichText::new("RATE").size(theme::CAPTION));
                 egui::ComboBox::from_id_salt("pad-repeat-rate")
                     .selected_text(speech::rate_item(self.rate))
                     .show_list(ui, speech::AUTO_BEAT_RATE, speech::AUTO_BEAT_RATES, |ui| {

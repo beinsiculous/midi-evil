@@ -246,7 +246,7 @@ fn what_was_held_as_the_page_was_left_is_let_go_and_only_what_came_after_strikes
     let list = harness.node("MIDI input port").0;
     harness.action(list, egui::accesskit::Action::Click, None);
     harness.run(vec![]);
-    harness.click("Keys");
+    harness.click("Keys, MIDI input");
     harness.run(vec![]);
     harness.run(vec![]);
     harness.run_holding(vec![plain(Key::Z)]);

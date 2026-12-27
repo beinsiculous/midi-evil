@@ -555,7 +555,7 @@ fn levels_button(
     // then, and the focus would be lost as the reading arrives.
     let response = ui
         .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
-            ui.add_sized([ui.available_width(), 24.0], egui::Button::new("LEVELS"))
+            ui.add_sized([ui.available_width(), 24.0], egui::Button::new("Levels"))
         })
         .inner;
     let name = announcer.on_demand_name(
@@ -916,7 +916,7 @@ fn small_level(ui: &mut egui::Ui, side: &str, level: f32) {
     ui.label(
         RichText::new(format!("{side}{}", db_text(level)))
             .monospace()
-            .size(11.0),
+            .size(theme::CAPTION),
     );
 }
 

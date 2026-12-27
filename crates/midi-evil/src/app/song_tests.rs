@@ -317,9 +317,10 @@ fn the_arranger_describes_every_chord_of_its_table_and_the_help_window_lists_eac
     harness.run(vec![]);
     let (_, notes) = harness.node("Keyboard notes, one chord a line");
     let text = notes.value().unwrap_or_default().to_owned();
-    for title in ["Anywhere", "Song (the arranger)", "Piano roll"] {
-        assert!(text.contains(title), "{title:?}");
+    for title in ["Anywhere", "Song", "Piano roll"] {
+        assert!(text.lines().any(|line| line == title), "{title:?}");
     }
+    assert!(description.ends_with("Tab leaves the song."));
     assert!(text.contains("Control+Shift+Z: redoes it"));
 }
 

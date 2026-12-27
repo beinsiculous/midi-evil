@@ -89,7 +89,10 @@ pub fn show(
             &selection,
             crate::layout::of(ui.ctx()).touch,
         );
-        ui.add(egui::Label::new(RichText::new(said).size(11.0).color(theme::MUTED)).truncate());
+        ui.add(
+            egui::Label::new(RichText::new(said).size(theme::CAPTION).color(theme::MUTED))
+                .truncate(),
+        );
     });
     if pressed.is_none() && changed.is_none() {
         return false;

@@ -688,7 +688,7 @@ fn a_sound_still_handed_over_stops_with_space_or_stop_and_play_during_it_renders
     assert_eq!(phase(&harness), PlayingState::Stopped);
 
     handing_over(&mut harness, &workers, 2);
-    let stopped = spoken_click(&mut harness, "STOP");
+    let stopped = spoken_click(&mut harness, "Stop");
     assert_eq!(stopped.announcement.as_deref(), Some("Render stopped."));
     assert_eq!(output.stops(), 2);
     assert_eq!(phase(&harness), PlayingState::Stopped);
@@ -1451,7 +1451,11 @@ fn stop_a_waiting_take(how: StopBy, handing_over: bool) {
             spoken(&mut harness, vec![plain(egui::Key::Space)]).announcement
         }
         StopBy::TransportButton => {
-            let button = if handing_over { "STOP" } else { "CANCEL" };
+            let button = if handing_over {
+                "Stop"
+            } else {
+                "Cancel the work"
+            };
             spoken_click(&mut harness, button).announcement
         }
     }

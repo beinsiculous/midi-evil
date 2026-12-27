@@ -77,7 +77,7 @@ fn captioned(
         response.rect.center_top() + egui::vec2(0.0, 3.0),
         egui::Align2::CENTER_TOP,
         caption,
-        egui::FontId::proportional(10.0),
+        egui::FontId::proportional(theme::CAPTION),
         theme::MUTED,
     );
     response
@@ -134,7 +134,7 @@ impl StudioApp {
                 self.mascot_button(ui);
                 ui.label(
                     RichText::new("MIDI EVIL")
-                        .size(20.0)
+                        .size(theme::DISPLAY)
                         .strong()
                         .color(theme::IVORY),
                 );
@@ -379,7 +379,8 @@ impl StudioApp {
                             .selected(self.view() == view)
                             .min_size(egui::vec2(height.max(TALL), height)),
                     )
-                    .unavailable_because(Unavailable::NoTrack);
+                    .unavailable_because(Unavailable::NoTrack)
+                    .named(view.name());
                 if self.view() == view {
                     self.shown_tab = Some(tab.id);
                 }
@@ -611,12 +612,12 @@ impl StudioApp {
             .changed();
             let field = egui::DragValue::new(&mut start).range(1..=65_536);
             changed |= captioned(ui, "START BAR", 60.0, field)
-                .on_hover_text("Start playback at the beginning of this bar")
+                .explained("Start playback at the beginning of this bar")
                 .named("Start bar")
                 .changed();
             let field = egui::DragValue::new(&mut end).range(1..=65_536);
             changed |= captioned(ui, "LOOP END", 56.0, field)
-                .on_hover_text("The last bar of the section")
+                .explained("The last bar of the section")
                 .named("Loop end bar")
                 .changed();
             if changed {

@@ -104,7 +104,9 @@ impl MidiInput {
                             .chosen
                             .as_ref()
                             .is_some_and(|chosen| chosen.id == port.id);
-                        if ui.list_label(chosen, &port.name).clicked() {
+                        // A device may have the name of anything else in sight, a view's too.
+                        let name = format!("{}, MIDI input", port.name);
+                        if ui.list_label(chosen, &port.name).named(name).clicked() {
                             choice = Some(Some(port.clone()));
                         }
                     }

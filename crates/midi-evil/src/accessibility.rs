@@ -17,9 +17,24 @@ pub trait Accessible: Sized {
 
     /// While the control is disabled, says why.
     fn unavailable_because(self, reason: Unavailable) -> Self;
+
+    /// Help that stands nowhere else: over the control for a pointer that hovers, and its
+    /// description for everyone else.
+    fn explained(self, help: &str) -> Self;
 }
 
 impl Accessible for egui::Response {
+    fn explained(self, help: &str) -> Self {
+        self.ctx.accesskit_node_builder(self.id, |node| {
+            // While it is refused, its description is why. One that is only its name again was
+            // egui's, from a hover text.
+            if node.description().is_none() || node.description() == node.label() {
+                node.set_description(help);
+            }
+        });
+        self.on_hover_text(help)
+    }
+
     fn named(self, name: impl Into<String>) -> Self {
         let name = name.into();
         self.ctx
@@ -165,6 +180,14 @@ impl Refusable {
     pub fn on_hover_text(mut self, text: impl Into<egui::WidgetText>) -> Self {
         if !self.reachable {
             self.response = self.response.on_hover_text(text);
+        }
+        self
+    }
+
+    /// The control's own help, as [`Accessible::explained`]; while it is refused, the reason stays.
+    pub fn explained(mut self, help: &str) -> Self {
+        if self.refused.is_none() {
+            self.response = self.response.explained(help);
         }
         self
     }

@@ -306,9 +306,8 @@ fn show_ramp(
         }
         Some(_) => None,
     };
-    let button = Refusable::add(ui, refused, egui::Button::new("Ramp to next")).on_hover_text(
-        "Replace this CC segment with linearly interpolated points on the ramp grid",
-    );
+    let button = Refusable::add(ui, refused, egui::Button::new("Ramp to next"))
+        .explained("Replace this CC segment with linearly interpolated points on the ramp grid");
     if let Some(reason) = button.refusal() {
         announcer.announce(reason);
     }
@@ -446,7 +445,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                         }
                     })
                     .response
-                    .on_hover_text("Note grid for points inserted by Ramp to next");
+                    .explained("Note grid for points inserted by Ramp to next");
             }
             _ => {}
         }

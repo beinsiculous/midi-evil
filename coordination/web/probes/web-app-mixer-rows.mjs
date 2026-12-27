@@ -23,7 +23,7 @@ async function intoTheMixer(probe) {
 }
 
 async function showTheMixer(probe) {
-  await pressByTab(probe, "MIXER, toggle button");
+  await pressByTab(probe, "Mixer, toggle button");
   return probe.pressUntil("Alt+PageDown", `${LEAD}, show inserts, toggle button`);
 }
 
@@ -51,13 +51,13 @@ const BARS_AGREE_SECONDS = 0.1;
 
 const pageNow = (probe) => probe.page.evaluate(() => performance.now());
 
-// PLAY pressed with Enter from the toolbar, so the Mixer stays shown; the page's clock just before.
+// Play pressed with Enter from the toolbar, so the Mixer stays shown; the page's clock just before.
 async function playInTheMixer(probe, project, tracks) {
   await expectFixture(probe, project, tracks);
-  await pressByTab(probe, "MIXER, toggle button");
-  await probe.pressUntil("Shift+Tab", "PLAY, button", 90);
+  await pressByTab(probe, "Mixer, toggle button");
+  await probe.pressUntil("Shift+Tab", "Play, button", 90);
   const pressedAt = await pageNow(probe);
-  await probe.press("Enter", "Enter on PLAY");
+  await probe.press("Enter", "Enter on Play");
   return pressedAt;
 }
 
@@ -282,7 +282,7 @@ export const MIXER_ROWS = {
       probe.check(plain(before.current).includes(NOTHING_PLAYED), `before Play the levels read ${before.current}`);
       probe.expectWrites(await probe.press("Enter", "Enter on the levels"), [NOTHING_PLAYED], "the levels pressed");
       await probe.pressUntil("Alt+PageDown", "Transport,");
-      await pressByTab(probe, "SONG, toggle button");
+      await pressByTab(probe, "Song, toggle button");
       await probe.pressUntil("Alt+PageDown", "Song,");
       await playAndHear(probe, "Space, to play");
       await probe.press("Space", "Space, to stop");
@@ -339,13 +339,13 @@ export const MIXER_ROWS = {
       const playing = await barsSince(probe, since);
       probe.check(playing.some(([, , filled]) => filled.every((share) => share > 0)), "no frame painted every bar while the song played");
       const pressedAt = await pageNow(probe);
-      await probe.press("Enter", "Enter on STOP");
+      await probe.press("Enter", "Enter on Stop");
       await probe.settle(300);
       // A frame of its own, since a stopped Mixer has no reason to draw one.
       await probe.press("Tab", "Tab, after Stop");
       const after = await barsSince(probe, pressedAt);
       const stopped = after.slice(after.findIndex(([, , , phase]) => phase === "stopped"));
-      probe.check(after.some(([, , , phase]) => phase === "stopped"), "no frame after Enter on STOP was stopped");
+      probe.check(after.some(([, , , phase]) => phase === "stopped"), "no frame after Enter on Stop was stopped");
       probe.check(stopped.length > 0, "no frame was painted after Stop");
       const left = stopped.filter(([, , filled]) => filled.some((share) => share > 0));
       probe.check(left.length === 0, `after Stop ${left.length} of ${stopped.length} frames still painted a bar: ${JSON.stringify(left[0]?.[2])}`);

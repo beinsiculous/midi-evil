@@ -226,3 +226,39 @@ Codex and Kimi, second round, on the mends. Kimi's three were three of Codex's f
 Codex, third round.
 - F1 ACCEPT. A row reaches one point further than the note drawn in it, and there a hidden note was
   hit directly. It has to be in sight as well. The test failed half a point under the ruler.
+
+## Batch 7, code review
+
+Codex and Kimi, each in a folder of its own. Codex, first round.
+- F1 ACCEPT. egui makes a hover text the control's description, so the switches kept their own name
+  as one, and a rail sets its own on both halves. A description that only repeats the name now gives
+  way to the help, and a rail is given its help itself. The test covers Sustain, and both halves of
+  the patch's bend range, on the desktop and in the browser.
+- F2 ACCEPT. A device's choice is called "Pads, MIDI input". The fixture is called Pads again, and a
+  test chooses it with the Pads tab in sight.
+- F3 ACCEPT. The button says what a press does: cancel what is being made, end the take, stop the
+  song, or render and play it.
+- F4 ACCEPT. The rack's mark for a muted track is before the name, which is cut short after it.
+- F5 ACCEPT. The letters on the sample's picture are explained in words under it.
+
+Kimi, first round.
+- F1 ACCEPT. The gate's patterns for a sentence with counts waited for "1 tracks". Those of the
+  exports, the takes and the recovered drafts take one or more. This would have failed only in the
+  browser gate.
+- F2 ACCEPT. The walk of every control asks for the tabs by the names they have now.
+- F3 ACCEPT, as Codex's F1.
+- F4 REBUT. The heading and the label it quotes are gone since batch 6: the roll's toolbar cuts the
+  name short in `piano_roll/toolbar.rs`. The review read another checkout of this repository.
+- F5 REBUT for the button, which went in batch 6 for the same reason. ACCEPT for what it led to: the
+  Keyboard notes still called the view "Song (the arranger)", and its description the arranger.
+- F6 ACCEPT. The rack counts bends, pressure events and controller events by the one rule.
+
+Codex, second round, on the mends.
+- F1 ACCEPT. Six more places in the MIDI rows chose the device by its old name. The name now has one
+  home there.
+- F2 ACCEPT. The test looks for the heading as a whole line, and for how the description ends.
+
+Kimi, second round, on the mends.
+- F1 and F3 ACCEPT, as Codex's.
+- F2 REBUT. The sample's picture is painted and has no node of its own, so it never had a description
+  to lose. The words under it are a node, and "About this sample" reads all the picture shows.

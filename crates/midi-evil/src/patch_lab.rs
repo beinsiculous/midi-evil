@@ -660,11 +660,11 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
                 &name(&speech::send_level(index)),
                 width,
             )
-            .unit(Unit::Percent),
-        )
-        .on_hover_text(
-            "Saved with the patch and applied when it is assigned; later mixer edits stay with \
+            .unit(Unit::Percent)
+            .explained(
+                "Saved with the patch and applied when it is assigned; later mixer edits stay with \
              the project",
+            ),
         );
     }
     ui.horizontal_wrapped(|ui| {
@@ -700,10 +700,10 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
             &name("bend range"),
             width,
         )
-        .unit(Unit::Semitones),
-    )
-    .on_hover_text(
+        .unit(Unit::Semitones)
+        .explained(
         "Standalone patch default. The track's Performance bend range controls the live keyboard.",
+    ),
     );
     ui.add(
         Rail::new(
@@ -714,9 +714,9 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
             &name("gain per octave"),
             width,
         )
-        .step(0.01),
-    )
-    .on_hover_text("Positive values favor low notes; zero keeps gain even across the keyboard");
+        .step(0.01)
+        .explained("Positive values favor low notes; zero keeps gain even across the keyboard"),
+    );
     ui.add(Rail::new(
         &mut patch.seed,
         0..=u32::MAX,

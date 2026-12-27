@@ -8,6 +8,7 @@ use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 use super::test_harness::*;
 use super::*;
 use crate::fingers::{FingerPhase, feed};
+use crate::platform::Platform;
 
 /// Windows of the desktop's, and what the browser's page leaves of the same two.
 const WIDE: [(f32, f32); 4] = [
@@ -599,6 +600,82 @@ fn a_transposition_is_pressed_again_and_again_in_its_menu_and_a_copy_closes_it()
     );
 }
 
+#[test]
+fn a_long_name_pushes_nothing_and_is_spoken_whole() {
+    let names = [
+        "A name of sixty letters that no strip or button could show it",
+        "夜明けのシンセサイザーと長い名前のトラック",
+        "Lead synthesizer, the left hand",
+        "Lead synthesizer, the right hand",
+    ];
+    let places = |named: bool| {
+        let notes = [note_at(60, 0, 480)];
+        let mut project = project_with(&[&notes[..]; 4]);
+        for (index, track) in project.tracks.iter_mut().enumerate() {
+            track.name = if named { names[index] } else { "a" }.to_owned();
+        }
+        let mut harness = Harness::new(project);
+        harness.app.select_view(View::Mixer);
+        harness.run(vec![]);
+        harness.run(vec![]);
+        if named {
+            let said: Vec<String> = (harness.nodes().iter())
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect();
+            for name in names {
+                assert!(said.iter().any(|label| label.contains(name)), "{name}");
+            }
+        }
+        ["Gain", "Add track", "Track name", "Undo", "Record"]
+            .into_iter()
+            .chain(["Track actions"])
+            .filter_map(|name| {
+                let nodes = harness.nodes();
+                let node = nodes.iter().find(|node| {
+                    node.label().is_some_and(|label| label.contains(name))
+                        && node.bounds().is_some()
+                })?;
+                node.bounds().map(|bounds| (name, format!("{bounds:?}")))
+            })
+            .collect::<Vec<_>>()
+    };
+    let short = places(false);
+    assert!(short.len() >= 4, "{short:?}");
+    assert_eq!(places(true), short);
+}
+
+/// What a control is for is in its description where neither its name nor its value says it, and
+/// in both halves of one that has two.
+#[test]
+fn a_switchs_and_a_rails_help_are_in_their_descriptions_on_both_platforms() {
+    for platform in [Platform::Desktop, Platform::Browser] {
+        let mut harness = match platform {
+            Platform::Desktop => Harness::new(project_with(&[&[]])),
+            Platform::Browser => super::front_end_tests::browser(project_with(&[&[]])),
+        };
+        let described = |harness: &Harness, name: &str, help: &str| {
+            let halves: Vec<_> = (harness.nodes().iter())
+                .filter(|node| node.label().is_some_and(|label| label.starts_with(name)))
+                .map(|node| node.description().unwrap_or_default().to_owned())
+                .collect();
+            assert!(!halves.is_empty(), "{platform:?}: no {name}");
+            for description in &halves {
+                assert!(description.contains(help), "{name}: {halves:?}");
+            }
+            halves.len()
+        };
+        harness.app.select_view(View::Keyboard);
+        at_width(&mut harness, 1_440.0);
+        described(&harness, "Sustain", "Hold released notes");
+        harness.app.select_view(View::Synth);
+        at_width(&mut harness, 1_440.0);
+        harness.click("Preset and output, hidden");
+        at_width(&mut harness, 1_440.0);
+        let halves = described(&harness, "Patch bend range", "Standalone patch default");
+        assert_eq!(halves, 2, "the slider and its number");
+    }
+}
+
 /// Draws at `width` until what follows the size has settled.
 fn at_width(harness: &mut Harness, width: f32) {
     harness.width = width;
@@ -673,12 +750,12 @@ fn a_row_that_folds_takes_no_focus_that_has_gone_elsewhere() {
     harness.app.select_view(View::Song);
     settle(&mut harness);
     at_width(&mut harness, 900.0);
-    let play = harness.node("PLAY").0;
+    let play = harness.node("Play").0;
     harness.action(play, Action::Focus, None);
     harness.run(vec![]);
     harness.app.select_view(View::Notes);
     settle(&mut harness);
-    assert_eq!(focused_label(&harness).as_deref(), Some("PLAY"));
+    assert_eq!(focused_label(&harness).as_deref(), Some("Play"));
 }
 
 #[test]

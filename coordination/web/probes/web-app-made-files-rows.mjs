@@ -56,9 +56,9 @@ const sentence = {
   couldNotImport: (name) => `Could not import ${name}: `,
   exporting: "Exporting in the background…",
   rendering: "Rendering in the background…",
-  exported: (name) => new RegExp(`Exported \\d+ notes from \\d+ tracks to ${name.replace(".", "\\.")}\\.`),
-  rendered: (name) => new RegExp(`Rendered \\d+ notes from \\d+ tracks to ${name.replace(".", "\\.")}`),
-  downloading: (name) => new RegExp(`Downloading ${name.replace(".", "\\.")}: \\d+ notes from \\d+ tracks`),
+  exported: (name) => new RegExp(`Exported \\d+ notes? from \\d+ tracks? to ${name.replace(".", "\\.")}\\.`),
+  rendered: (name) => new RegExp(`Rendered \\d+ notes? from \\d+ tracks? to ${name.replace(".", "\\.")}`),
+  downloading: (name) => new RegExp(`Downloading ${name.replace(".", "\\.")}: \\d+ notes? from \\d+ tracks?`),
   nothingExported: "Nothing exported.",
   renderStopped: "Render stopped.",
   projectsName: (name) => `${name} is a project's name; choose another.`,
@@ -530,7 +530,7 @@ const ROWS = {
       const before = await wasmMebibytes(probe);
       const since = await probe.page.evaluate(() => performance.now());
       const writes = await makeToAPrivateFile(probe, "Export MIDI…", "large.mid", sentence.exported("large.mid"), "the large export");
-      probe.check(matched(writes, new RegExp(`Exported ${EXPORT_NOTE_LIMIT} notes from 1 tracks to large\\.mid\\.`)), `the large export's counts: ${JSON.stringify(writes.slice(-2))}`);
+      probe.check(matched(writes, new RegExp(`Exported ${EXPORT_NOTE_LIMIT} notes from 1 track to large\\.mid\\.`)), `the large export's counts: ${JSON.stringify(writes.slice(-2))}`);
       const longest = await longestFrame(probe, since);
       const state = await published(probe);
       probe.log(`    the large export: longest frame ${Math.round(longest)} ms; wasm memory ${before.toFixed(1)} → ${(Number(state.wasmMemory) / 1048576).toFixed(1)} MiB; the worker's ${(Number(state.workerMemory ?? 0) / 1048576).toFixed(1)} MiB; ${await privateSize(probe, "large.mid")} bytes`);
@@ -556,10 +556,10 @@ const ROWS = {
     async run(probe) {
       const notice = sentence.nativeOnly(3);
       const writes = await makeToAPrivateFile(probe, "Export MIDI…", "automated.mid", sentence.exported("automated.mid"));
-      probe.check(matched(writes, `Exported 3 notes from 1 tracks to automated.mid.${notice}`), `the written export did not give the notice: ${JSON.stringify(writes.slice(-2))}`);
+      probe.check(matched(writes, `Exported 3 notes from 1 track to automated.mid.${notice}`), `the written export did not give the notice: ${JSON.stringify(writes.slice(-2))}`);
       await reopenWith(probe, "save-to=download");
       const downloaded = await makeByDownload(probe, "Export MIDI…");
-      probe.check(matched(downloaded.writes, `Downloading Untitled.mid: 3 notes from 1 tracks${notice}`), `the download did not give the notice: ${JSON.stringify(downloaded.writes.slice(-2))}`);
+      probe.check(matched(downloaded.writes, `Downloading Untitled.mid: 3 notes from 1 track${notice}`), `the download did not give the notice: ${JSON.stringify(downloaded.writes.slice(-2))}`);
     },
   },
 
@@ -751,9 +751,9 @@ const ROWS = {
       const again = await makeFromTheMenu(probe, "Render WAV…");
       await untilWritten(probe, sentence.rendering, "the render to cancel", writesOf(again));
       // From the toolbar's start, where the transport's button is a few presses on.
-      await probe.pressUntil("Tab", "CANCEL, button");
-      const cancelled = await probe.press("Enter", "Enter on CANCEL, during the render");
-      await untilWritten(probe, sentence.mayBeEmpty("cancelled.wav"), "CANCEL", writesOf(cancelled));
+      await probe.pressUntil("Tab", "Cancel the work, button");
+      const cancelled = await probe.press("Enter", "Enter on Cancel, during the render");
+      await untilWritten(probe, sentence.mayBeEmpty("cancelled.wav"), "Cancel", writesOf(cancelled));
       await expectEmpty(probe, "cancelled.wav", "the cancelled render");
       probe.check((await heldFiles(probe)) === 0, "a Blob is held after the cancelled render");
 

@@ -21,6 +21,26 @@ pub const PURPLE: Color32 = Color32::from_rgb(166, 128, 208);
 /// Words on a note, a lit pad or a held key.
 pub const INK: Color32 = Color32::from_rgb(8, 7, 11);
 
+/// The four sizes of text there are. A caption is the least that is read with ease, and nothing is
+/// written smaller.
+pub const CAPTION: f32 = 11.0;
+pub const BODY: f32 = 13.0;
+pub const TITLE: f32 = 16.0;
+pub const DISPLAY: f32 = 21.0;
+
+/// One line of painted words, cut with "…" where they are longer than `width`.
+pub fn cut_to_fit(
+    painter: &egui::Painter,
+    words: String,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut line = egui::text::LayoutJob::simple_singleline(words, font, color);
+    line.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    painter.layout_job(line)
+}
+
 pub fn install(context: &egui::Context) {
     let mut style = (*context.style_of(egui::Theme::Dark)).clone();
     let mut visuals = egui::Visuals::dark();
@@ -67,16 +87,19 @@ pub fn install(context: &egui::Context) {
     style.spacing.slider_width = 110.0;
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::proportional(14.0));
+        .insert(TextStyle::Body, FontId::proportional(BODY));
     style
         .text_styles
-        .insert(TextStyle::Button, FontId::proportional(13.0));
+        .insert(TextStyle::Button, FontId::proportional(BODY));
     style
         .text_styles
-        .insert(TextStyle::Small, FontId::proportional(11.0));
+        .insert(TextStyle::Small, FontId::proportional(CAPTION));
     style
         .text_styles
-        .insert(TextStyle::Heading, FontId::proportional(21.0));
+        .insert(TextStyle::Monospace, FontId::monospace(BODY));
+    style
+        .text_styles
+        .insert(TextStyle::Heading, FontId::proportional(TITLE));
     context.set_theme(egui::Theme::Dark);
     context.set_style_of(egui::Theme::Dark, style);
 }
@@ -116,7 +139,7 @@ pub fn text_within(
 }
 
 pub fn label(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(11.0).strong().color(MUTED));
+    ui.label(RichText::new(text).size(CAPTION).strong().color(MUTED));
 }
 
 pub fn section(ui: &mut egui::Ui, title: &str, accent: Color32, body: impl FnOnce(&mut egui::Ui)) {
@@ -129,7 +152,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, accent: Color32, body: impl FnOnc
             ui.set_min_width((ui.available_width() - 1.0).max(0.0));
             ui.label(
                 RichText::new(title)
-                    .size(12.0)
+                    .size(CAPTION)
                     .strong()
                     .color(text_color(accent)),
             );

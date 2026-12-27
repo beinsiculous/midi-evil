@@ -52,7 +52,7 @@ const ALWAYS: [(View, &[&str]); 5] = [
             "Track stems…",
             "Arrangement parts…",
             // Playing and recording.
-            "PLAY",
+            "Play",
             "Record",
             "Tempo in beats per minute",
             "Meter, beats per bar over 4",
@@ -602,7 +602,7 @@ fn no_command_of_a_part_is_lost() {
 #[test]
 fn no_command_that_waits_for_a_file_or_a_take_is_lost() {
     all_are_offered(When::FromMidi, View::Song, &["Relink MIDI…"]);
-    all_are_offered(When::Recording, View::Song, &["Stop take", "STOP"]);
+    all_are_offered(When::Recording, View::Song, &["Stop take", "Stop"]);
 }
 
 #[test]

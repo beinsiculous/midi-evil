@@ -81,7 +81,6 @@ pub fn show(
     let mut commands = Vec::new();
     let refused = view.structure_refused;
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Arranger");
         for (label, command) in [
             ("+ Pattern part", SongCommand::AddPatternPart),
             ("Duplicate loop", SongCommand::DuplicateLoop),
@@ -118,7 +117,7 @@ pub fn show(
         .show(ui, |ui| {
             canvas(ui, project, state, &view, announcer, &mut commands)
         });
-    accessibility::name_scroll_bars(ui.ctx(), lanes.id, "Arranger");
+    accessibility::name_scroll_bars(ui.ctx(), lanes.id, "Song");
     commands
 }
 
@@ -260,16 +259,16 @@ fn canvas(
     ui.add_space(16.0);
     theme::label(
         ui,
-        format!(
-            "{} TRACKS  /  {} SHARED PATTERNS  /  {} PARTS",
-            project.tracks.len(),
-            project.patterns.len(),
-            project
-                .tracks
-                .iter()
-                .map(|track| track.parts.len())
-                .sum::<usize>()
-        ),
+        [
+            (project.tracks.len(), "track"),
+            (project.patterns.len(), "shared pattern"),
+            (
+                (project.tracks.iter()).map(|track| track.parts.len()).sum(),
+                "part",
+            ),
+        ]
+        .map(|(count, one)| speech::counted(count, one).to_uppercase())
+        .join("  /  "),
     );
 }
 

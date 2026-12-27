@@ -213,7 +213,7 @@ fn show_voice_mode(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands) {
                 "POLY LIMIT",
                 &control_name(Owner::Voice, "count is limited"),
             )
-            .on_hover_text(
+            .explained(
                 "When limited, repeated pitches replace earlier voices. Otherwise pitches render \
                  independently, with 32 live voices.",
             )
@@ -482,7 +482,7 @@ fn show_sync(ui: &mut Ui, oscillators: &mut [Oscillator], sync: &mut evil_synth:
             "OSC A SOUNDS",
             &control_name(Owner::Sync, "Osc A master sounds"),
         )
-        .on_hover_text(
+        .explained(
             "With two or more oscillators, Osc A resets Osc B and also mixes at Osc A level; \
              turn off to zero Osc A level for silent-master hard sync",
         )
@@ -522,11 +522,11 @@ fn show_sync(ui: &mut Ui, oscillators: &mut [Oscillator], sync: &mut evil_synth:
             width,
         )
         .unit(Unit::Hertz)
-        .step(0.5),
-    )
-    .on_hover_text(
-        "High-pass filter per voice before the envelope to clean up collapsed sync waveforms; \
+        .step(0.5)
+        .explained(
+            "High-pass filter per voice before the envelope to clean up collapsed sync waveforms; \
          zero disables it",
+        ),
     );
 }
 
@@ -601,7 +601,7 @@ fn show_filter(ui: &mut Ui, filter: &mut evil_synth::Filter, highest_frequency: 
                 }
             })
             .response
-            .on_hover_text("Band-pass skirts are half the nominal slope.");
+            .explained("Band-pass skirts are half the nominal slope.");
         controls::switch(
             ui,
             "track-keys",

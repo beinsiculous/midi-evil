@@ -326,7 +326,7 @@ fn on_the_desktop_a_chord_with_an_extra_modifier_does_what_it_always_did() {
 #[test]
 fn on_the_desktop_play_is_a_button_and_undo_with_nothing_to_undo_is_disabled() {
     let harness = Harness::new(three_notes());
-    assert!(harness.enabled("PLAY"));
+    assert!(harness.enabled("Play"));
     assert!(!harness.enabled("Undo"));
 }
 

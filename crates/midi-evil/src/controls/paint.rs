@@ -67,7 +67,7 @@ pub(super) fn dial(ui: &Ui, response: &Response, fraction: f64, caption: &str) {
         rect.center_top() + vec2(0.0, 7.0),
         Align2::CENTER_CENTER,
         caption,
-        FontId::proportional(if small { 9.0 } else { 11.0 }),
+        FontId::proportional(theme::CAPTION),
         theme::TEXT,
     );
     focus_ring(ui, response);
@@ -112,9 +112,11 @@ pub(super) fn fader(ui: &Ui, response: &Response, fraction: f64) {
 
 /// A caption painted in the row it names, which a screen reader is told as part of the control.
 pub(super) fn caption(ui: &mut Ui, text: &str) {
-    let text = ui
-        .painter()
-        .layout_no_wrap(text.into(), FontId::proportional(11.0), theme::TEXT);
+    let text = ui.painter().layout_no_wrap(
+        text.into(),
+        FontId::proportional(theme::CAPTION),
+        theme::TEXT,
+    );
     let (_, rect) = ui.allocate_space(text.size());
     ui.painter().galley(rect.min, text, theme::TEXT);
 }

@@ -88,7 +88,7 @@ export async function untilSaid(probe, text, label, milliseconds = READY_MILLISE
 
 // The KEYBOARD tab, by Tab from wherever the focus is.
 export function showTheKeyboard(probe) {
-  return pressByTab(probe, "KEYBOARD, toggle button");
+  return pressByTab(probe, "Keyboard, toggle button");
 }
 
 // The fixture, the view, and its sound up.
@@ -658,7 +658,7 @@ export const KEYBOARD_ROWS = {
       await showTheKeyboard(probe);
       await untilStanding(probe, "ready");
       for (let visit = 1; visit <= 20; visit += 1) {
-        await probe.pressUntil("Shift+Tab", "SONG, toggle button", 90);
+        await probe.pressUntil("Shift+Tab", "Song, toggle button", 90);
         await probe.press("Enter", `Enter on SONG, visit ${visit}`);
         await showTheKeyboard(probe);
         await untilStanding(probe, "ready");
@@ -749,7 +749,7 @@ export const KEYBOARD_ROWS = {
       await probe.pressUntil("Shift+Tab", "Stop take, toggle button", 90);
       const said = await endTheTake(probe);
       probe.check(said.some((write) => write.includes(midiSentence.recorded(2, 0))), `Stop take said ${JSON.stringify(said)}, not that the take holds the two letters`);
-      await probe.pressUntil("Shift+Tab", "SONG, toggle button", 90);
+      await probe.pressUntil("Shift+Tab", "Song, toggle button", 90);
       await probe.press("Enter", "Enter on SONG");
       // The take comes round to its first bar after four seconds, so the later letter may stand first.
       const held = (await notesInTheRoll(probe)).find((note) => note.pitch === "C 3");
@@ -792,7 +792,7 @@ export const KEYBOARD_ROWS = {
       await expectASilent(probe, "A on a refused patch");
       await untilSaid(probe, TOO_LARGE, "a letter struck on a refused patch", 2000);
       const said = await endTheTake(probe);
-      probe.check(!said.some((write) => write.includes("Recorded 1 notes")), `the take holds a note nobody heard: ${JSON.stringify(said)}`);
+      probe.check(!said.some((write) => write.includes("Recorded 1 note")), `the take holds a note nobody heard: ${JSON.stringify(said)}`);
     },
   },
 
@@ -827,7 +827,7 @@ export const KEYBOARD_ROWS = {
     async run(probe) {
       await intoTheKeyboard(probe);
       await chooseTheTrack(probe, DRUM_TRACK);
-      await probe.pressUntil("Shift+Tab", "PADS, toggle button, pressed", 90);
+      await probe.pressUntil("Shift+Tab", "Pads, toggle button, pressed", 90);
       const shown = await showTheKeyboard(probe);
       await untilSaid(probe, SELECT_A_SYNTH, "the Keyboard shown with a drum track in hand", 2000, shown.writes);
       await expectASilent(probe, "A on a drum track");
@@ -851,7 +851,7 @@ export const KEYBOARD_ROWS = {
       }
       const said = await endTheTake(probe);
       probe.check(said.some((write) => write.includes(midiSentence.recorded(2, 0))), `Stop take said ${JSON.stringify(said)}, not that the take holds the two letters`);
-      await probe.pressUntil("Shift+Tab", "SONG, toggle button", 90);
+      await probe.pressUntil("Shift+Tab", "Song, toggle button", 90);
       await probe.press("Enter", "Enter on SONG");
       const pitches = (await notesInTheRoll(probe)).map((note) => note.pitch);
       probe.check(JSON.stringify(pitches) === JSON.stringify(["C 3", "D 3"]), `the roll holds ${JSON.stringify(pitches)}, not a C 3 and a D 3`);

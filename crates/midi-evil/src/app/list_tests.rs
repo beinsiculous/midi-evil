@@ -61,7 +61,7 @@ const LISTS: [List; 5] = [
     },
     List {
         control: "MIDI input port",
-        item: "Pads",
+        item: "Pads, MIDI input",
         shown_by: |harness| {
             let midi = ScriptedMidi::new(MidiStanding::Granted, MidiStanding::Granted);
             midi.set_ports(vec![port("a", "Keys"), port("b", "Pads")]);
@@ -135,6 +135,21 @@ fn open_and_close(harness: &mut Harness, list: &List, closing: Closing) -> Spoke
         }
     }
     spoken(harness, vec![])
+}
+
+/// A device called as a view is: the two are told apart by name, and the device's choice leaves the
+/// view as it was.
+#[test]
+fn a_midi_input_named_as_a_view_is_told_from_it() {
+    let list = (LISTS.iter())
+        .find(|list| list.control == "MIDI input port")
+        .unwrap();
+    let mut harness = showing(Platform::Desktop, list);
+    spoken_click(&mut harness, list.control);
+    spoken(&mut harness, vec![]);
+    harness.node("Pads");
+    spoken_click(&mut harness, list.item);
+    assert_eq!(harness.app.view(), View::Notes);
 }
 
 #[test]

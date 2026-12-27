@@ -18,7 +18,7 @@ const READY_MILLISECONDS = 8000;
 // The longest a frame may be held while a file is opened, loaded or saved.
 const FILE_BOUND_MILLISECONDS = 500;
 
-const TAB = "SYNTH, toggle button";
+const TAB = "Synth, toggle button";
 const VOICE_PAGE = "Voice and filter page, toggle button";
 const SAMPLES_PAGE = "Samples page, toggle button";
 const LETTERS = "Letter keys play notes";

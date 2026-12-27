@@ -17,9 +17,9 @@ root, with a debug build in `target/debug/`:
 
 ```sh
 coordination/web/probes/run-probe.sh --dump
-coordination/web/probes/run-probe.sh --press "PIANO ROLL" --key F6 --key F6 --key F6 \
+coordination/web/probes/run-probe.sh --press "Piano roll" --key F6 --key F6 --key F6 \
     --expect "Piano roll" --key Right --key ctrl+Right --key shift+Left
-coordination/web/probes/run-probe.sh --press "PIANO ROLL" --focus "Zoom" --key Right --listen 0.5
+coordination/web/probes/run-probe.sh --press "Piano roll" --focus "Zoom" --key Right --listen 0.5
 ```
 
 The application opens the tracked fixture
@@ -620,7 +620,7 @@ reads the browser's processes' resident memory from `/proc`. The rows: the longe
 admitted, every frame from Play to its first sound within 50 ms and the transport never reading
 playing before it is heard; the pad and ten parts, heard; the Bach invention rendered in a worker
 and in place and found equal sample for sample; a cancel during the render, and during a slowed
-hand-over by the STOP button, by Space, and Space twice; a hand-over longer than the device
+hand-over by the Stop button, by Space, and Space twice; a hand-over longer than the device
 watch's patience with the context held suspended through it, heard, its worker kept until the sound
 has settled and ended then; the page left during a hand-over, its worker ended at once and the sound
 still heard; Stop twenty times as the
@@ -663,7 +663,7 @@ two answers in both orders; Refresh during a take; a take, unquantized, whose fi
 the transport crosses into a beat — a position known to within one read of the transport, which
 the probe makes as fast as the page answers I — and is found in the roll within a tenth of a second
 of it, with the second a second later and the whole take one undo entry; Record over the browser's
-limit — the transport button then reading STOP and Space ending the take — with a context that
+limit — the transport button then reading Stop and Space ending the take — with a context that
 never starts and with a constructor that throws, each going on by the independent clock and saying
 why; R-20; the list changing around the chosen port; and the chosen port removed with a note held,
 taken out of the list and kept in it reading disconnected.

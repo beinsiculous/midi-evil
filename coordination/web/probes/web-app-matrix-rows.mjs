@@ -38,7 +38,7 @@ const bach = (probe) => intoTheRoll(probe, "bach-invention-02", 2);
 // then the region chord to the roll.
 export async function showTheLanes(probe, project, tracks) {
   await expectFixture(probe, project, tracks);
-  await pressByTab(probe, "PIANO ROLL, toggle button");
+  await pressByTab(probe, "Piano roll, toggle button");
   const shown = await pressByTab(probe, "Automation, toggle button");
   probe.check(plain(shown.current).startsWith("Automation, toggle button, pressed"), `after Enter on Automation the current element says ${shown.current}`);
   return probe.pressUntil("Alt+PageDown", "Piano roll");
@@ -516,8 +516,8 @@ export const MATRIX_ROWS = {
       await step(probe, "Enter", "Undo, button, unavailable. Nothing to undo.", ["Undid the last edit. unavailable"]);
       await probe.pressUntil("Shift+Tab", "Redo, button");
       await step(probe, "Enter", "Redo, button, unavailable. Nothing to redo.", ["Redid the edit. unavailable"]);
-      const play = await probe.pressUntil("Shift+Tab", "PLAY, button", 150);
-      probe.check(!plain(play.current).includes("unavailable"), `PLAY reads ${play.current}`);
+      const play = await probe.pressUntil("Shift+Tab", "Play, button", 150);
+      probe.check(!plain(play.current).includes("unavailable"), `Play reads ${play.current}`);
       const record = await probe.pressUntil("Tab", "Record, toggle button", 150);
       probe.check(!plain(record.current).includes("unavailable"), `Record reads ${record.current}`);
     },

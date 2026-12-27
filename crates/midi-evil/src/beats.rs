@@ -579,7 +579,7 @@ impl BeatsPage {
             }
             let silenced = crate::fingers::pressed(
                 &ui.button(speech::SILENCE_ALL)
-                    .on_hover_text(speech::SILENCE_HINT),
+                    .explained(speech::SILENCE_HINT),
             );
             /// What the letters' line needs to be read whole.
             const LETTERS: f32 = 270.0;

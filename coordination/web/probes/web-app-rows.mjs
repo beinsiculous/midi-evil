@@ -6,6 +6,11 @@ export function plain(text) {
   return text.replaceAll("\u00a0", " ").trimEnd();
 }
 
+// "1 note", "2 notes", as the application counts.
+export function counted(count, one) {
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
+}
+
 // Every stop of the editor as it now is: Tab from egui's focus to the editor's end, then Shift+Tab
 // back in and on to its first stop, so the whole ring is walked from wherever it starts. `each`
 // judges every stop's state. A walk that runs out of steps either way fails, as does one that
@@ -454,9 +459,9 @@ export const ROWS = {
     title: "Undo on a clean start: reached by Tab, described as unavailable with the reason, activated, the reason written, nothing changed; Play and Record on the way are not unavailable",
     async run(probe) {
       await newProjectFromTheMenu(probe);
-      let state = await probe.pressUntil("Tab", "PLAY");
-      await probe.expectFocus("PLAY, button");
-      probe.check(!plain(state.current).includes("unavailable"), `PLAY reads ${state.current}`);
+      let state = await probe.pressUntil("Tab", "Play");
+      await probe.expectFocus("Play, button");
+      probe.check(!plain(state.current).includes("unavailable"), `Play reads ${state.current}`);
       state = await probe.pressUntil("Tab", "Record");
       await probe.expectFocus("Record, toggle button, not pressed");
       probe.check(!plain(state.current).includes("unavailable"), `Record reads ${state.current}`);

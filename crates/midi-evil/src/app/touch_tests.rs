@@ -49,7 +49,7 @@ fn what_a_finger_presses_is_large_enough_on_every_view() {
         let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]]));
         crate::layout::main_pointer_is_a_finger(&harness.context);
         (harness.width, harness.height) = (width, height);
-        for (view, name) in View::ALL {
+        for (view, name) in View::ALL.map(|(view, _)| (view, view.name())) {
             harness.app.select_view(view);
             for _ in 0..4 {
                 harness.run(vec![]);
@@ -113,7 +113,7 @@ fn focused_name(harness: &Harness) -> Option<String> {
 fn the_focus_stays_on_its_control_when_the_form_changes() {
     let mut moved = Vec::new();
     let mut gone = std::collections::BTreeSet::new();
-    for (view, name) in View::ALL {
+    for (view, name) in View::ALL.map(|(view, _)| (view, view.name())) {
         let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]]));
         harness.app.select_view(view);
         for _ in 0..4 {
@@ -161,7 +161,7 @@ fn the_focus_stays_on_its_control_when_the_form_changes() {
         }
     }
     assert!(moved.is_empty(), "{moved:#?}");
-    let views = View::ALL.map(|(_, name)| name.to_owned());
+    let views = View::ALL.map(|(view, _)| view.name().to_owned());
     gone.retain(|control| !views.contains(control));
     let left_off = [
         // The rack's, which the Track panel has.

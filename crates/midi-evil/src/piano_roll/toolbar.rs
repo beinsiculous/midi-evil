@@ -14,7 +14,7 @@ use super::{
     cursor::{self, Followed},
     edits::{Outcome, RollCommand, Selection},
 };
-use crate::accessibility::{self, Refusable};
+use crate::accessibility::{self, Accessible, Refusable};
 use crate::layout::Foldable;
 use crate::speech::Unavailable;
 use crate::{announcer::Announcer, speech, theme};
@@ -86,7 +86,7 @@ pub fn show(
         let adding = egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
         if ui
             .add(adding)
-            .on_hover_text(
+            .explained(
                 "Clicking a note adds it to the selection or takes it out, and dragging over \
                  notes adds them, as with Shift held. Clicking empty space draws no note.",
             )

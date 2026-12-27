@@ -23,21 +23,27 @@ impl StudioApp {
         // A take runs the transport whether or not it has a preview to play.
         let active = self.render_job.is_some() || self.preview.is_some() || self.recorder.is_some();
         let label = if queued || making {
-            "CANCEL"
+            "Cancel"
         } else if cancelling {
-            "PLAY"
+            "Play"
         } else if self.render_job.is_some() {
-            "CANCEL"
+            "Cancel"
         } else if active {
-            "STOP"
+            "Stop"
         } else {
-            "PLAY"
+            "Play"
         };
         let platform = crate::platform::of(ui.ctx());
         let play_key = AppCommand::PlayOrStop
             .hover_shortcut(egui::Key::Space, platform)
             .map(|chord| format!(" · {chord} to play/stop"))
             .unwrap_or_default();
+        let does = match label {
+            "Cancel" => "Cancel what is being made",
+            "Stop" if self.recorder.is_some() => "End the take",
+            "Stop" => "Stop the song",
+            _ => "Render and play the song",
+        };
         let size = [88.0, ui.available_height()];
         let play = Refusable::add_sized(
             ui,
@@ -48,7 +54,13 @@ impl StudioApp {
                 label,
             ),
         )
-        .on_hover_text(format!("Render and play the song{play_key}"));
+        .on_hover_text(format!("{does}{play_key}"));
+        // A window may have a Cancel of its own in sight.
+        let play = if label == "Cancel" {
+            play.named("Cancel the work")
+        } else {
+            play
+        };
         if crate::fingers::pressed(&play.response) {
             if making {
                 self.cancel_the_workers_work();
@@ -144,7 +156,9 @@ impl StudioApp {
         if let Some(caught) = self.caught_in_the_take() {
             words = format!("{caught}  ·  {words}");
         }
-        let words = RichText::new(words).size(10.0).color(theme::MUTED);
+        let words = RichText::new(words)
+            .size(theme::CAPTION)
+            .color(theme::MUTED);
         Self::line_of_the_box(ui, "section-line", caption, false)
             .add(egui::Label::new(words).truncate());
         let margin = egui::Margin {
@@ -227,19 +241,28 @@ impl StudioApp {
     fn add_to_the_line(&self, ui: &mut egui::Ui, words: &str) {
         let (dot, _) = ui.allocate_exact_size(egui::vec2(3.0, 3.0), egui::Sense::hover());
         ui.painter().circle_filled(dot.center(), 1.2, theme::MUTED);
-        let words = RichText::new(words).size(11.0).color(theme::MUTED);
+        let words = RichText::new(words)
+            .size(theme::CAPTION)
+            .color(theme::MUTED);
         ui.add(egui::Label::new(words).truncate());
     }
 
     fn caught_in_the_take(&self) -> Option<String> {
-        self.recorder
-            .as_ref()
-            .map(|recorder| format!("{} EVENTS IN TAKE", recorder.pending_events()))
+        self.recorder.as_ref().map(|recorder| {
+            format!(
+                "{} IN TAKE",
+                speech::counted(recorder.pending_events(), "event").to_uppercase()
+            )
+        })
     }
 
     fn saved_or_not(&self) -> egui::Label {
         let words = if self.dirty { "MODIFIED" } else { "SAVED" };
-        egui::Label::new(RichText::new(words).size(11.0).color(theme::MUTED))
+        egui::Label::new(
+            RichText::new(words)
+                .size(theme::CAPTION)
+                .color(theme::MUTED),
+        )
     }
 
     fn section_in_words(&self) -> String {
@@ -262,7 +285,7 @@ impl StudioApp {
     ) {
         let field = egui::TextEdit::singleline(&mut self.project.name)
             .align(egui::Align2::LEFT_CENTER)
-            .font(egui::FontId::monospace(15.0))
+            .font(egui::FontId::monospace(theme::BODY))
             .text_color(theme::IVORY);
         self.dirty |= ui.add(shaped(field)).named("Project name").changed();
     }
@@ -277,7 +300,7 @@ impl StudioApp {
                 position / 10 % 100
             ))
             .monospace()
-            .size(14.0)
+            .size(theme::BODY)
             .color(theme::IVORY),
         );
     }
@@ -304,7 +327,7 @@ impl StudioApp {
         );
         let galley = ui.painter().layout_no_wrap(
             shown,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(theme::CAPTION),
             if active { theme::GREEN } else { theme::MUTED },
         );
         let (rect, _) =

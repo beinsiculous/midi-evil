@@ -98,7 +98,7 @@ impl StudioApp {
                                     crate::speech::sounds::BROWSER_FORGET_HOVER
                                 };
                                 if self.library_entry_of(sound).is_some()
-                                    && ui.small_button("Forget library entry").on_hover_text(forget_hover).clicked() {
+                                    && ui.small_button("Forget library entry").explained(forget_hover).clicked() {
                                     forgotten = Some(sound.clone());
                                 }
                             }

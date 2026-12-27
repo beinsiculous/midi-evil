@@ -464,7 +464,7 @@ impl StudioApp {
             recording.then_some(Unavailable::WhileRecording),
             egui::Button::new("Load files…"),
         )
-        .on_hover_text(if self.platform().remembers_sounds() {
+        .explained(if self.platform().remembers_sounds() {
             "Load one or more instruments; remember them in your library"
         } else {
             crate::speech::sounds::BROWSER_LOAD_HOVER

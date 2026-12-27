@@ -119,7 +119,7 @@ fn what_a_dialog_command_does_once_its_dialog_has_answered_is_said() {
     harness.app.export_midi_to(&midi);
     assert_eq!(
         harness.announcements_after_a_frame(),
-        ["Exported 1 notes from 1 tracks to song.mid."]
+        ["Exported 1 note from 1 track to song.mid."]
     );
     let wav = directory.path().join("song.wav");
     let heard = announcements_of_a_render(&mut harness, |app| {
@@ -132,7 +132,7 @@ fn what_a_dialog_command_does_once_its_dialog_has_answered_is_said() {
     assert!(
         heard
             .iter()
-            .any(|text| text.starts_with("Rendered 1 notes from 1 tracks to song.wav")),
+            .any(|text| text.starts_with("Rendered 1 note from 1 track to song.wav")),
         "{heard:?}"
     );
     let plan = evil_render::stem_export_plan(&harness.app.project, None).unwrap();
@@ -264,7 +264,7 @@ fn cancelled_exports_and_same_path_retry_do_not_repeat_composed_outcomes() {
             "{heard:?}"
         );
     }
-    let rendered = "Rendered 1 notes from 1 tracks to first.wav";
+    let rendered = "Rendered 1 note from 1 track to first.wav";
     assert_eq!(
         heard
             .iter()
@@ -275,7 +275,7 @@ fn cancelled_exports_and_same_path_retry_do_not_repeat_composed_outcomes() {
     );
     assert!(
         heard.iter().all(|text| {
-            !(text.contains("Published WAV export") && text.contains("Rendered 1 notes"))
+            !(text.contains("Published WAV export") && text.contains("Rendered 1 note"))
         }),
         "{heard:?}"
     );

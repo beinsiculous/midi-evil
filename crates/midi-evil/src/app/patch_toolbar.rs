@@ -1,4 +1,5 @@
 use super::{PatchLab, PatchLabAction, egui, patch_lab, theme};
+use crate::accessibility::Accessible;
 use crate::controls;
 use crate::speech::{Unavailable, synth as speech};
 
@@ -24,9 +25,8 @@ pub(super) fn show(ui: &mut egui::Ui, lab: &mut PatchLab) -> (Option<PatchLabAct
             .then_some(Unavailable::WhileTheMicrophoneRecords);
         let compare = egui::Button::new("Compare").selected(comparing);
         let (compare, pressed) = controls::command(ui, "compare", refused, compare, "Compare");
-        compare.on_hover_text(
-            "Audition the original preset; activate again to restore the parked edits",
-        );
+        compare
+            .explained("Audition the original preset; activate again to restore the parked edits");
         if pressed {
             action = Some(PatchLabAction::Compare);
         }
@@ -37,10 +37,10 @@ pub(super) fn show(ui: &mut egui::Ui, lab: &mut PatchLab) -> (Option<PatchLabAct
         }
         if comparing {
             ui.label(egui::RichText::new("ORIGINAL").small().color(theme::IVORY))
-                .on_hover_text("Comparing the original preset; edited version is parked");
+                .explained("Comparing the original preset; edited version is parked");
         } else if lab.has_unsaved_changes() {
             ui.label(egui::RichText::new("DRAFT").small().color(theme::IVORY))
-                .on_hover_text("Unsaved sound draft; Save & assign updates song playback");
+                .explained("Unsaved sound draft; Save & assign updates song playback");
         }
         ui.separator();
         patch_lab::tabs(ui, lab)

@@ -64,7 +64,7 @@ pub(super) fn paint_pad(
     // The number and its key are at the top and the name at the foot, however low the pad is.
     let low = rect.height() < LOW;
     let (edge, top, number, letter) = if low {
-        (8.0, 4.0, 14.0, 12.0)
+        (8.0, 4.0, theme::BODY, theme::CAPTION)
     } else {
         painter.rect_filled(
             Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(rect.width() - 16.0, 3.0)),
@@ -78,8 +78,12 @@ pub(super) fn paint_pad(
         (
             14.0,
             17.0,
-            if rect.height() < 120.0 { 19.0 } else { 26.0 },
-            13.0,
+            if rect.height() < 120.0 {
+                theme::TITLE
+            } else {
+                theme::DISPLAY
+            },
+            theme::BODY,
         )
     };
     painter.text(
@@ -98,11 +102,11 @@ pub(super) fn paint_pad(
     );
     let name = pad.map_or("Empty pad", |p| p.voice.name.as_str());
     let size = if low {
-        12.0
+        theme::CAPTION
     } else if rect.width() < 170.0 {
-        13.0
+        theme::BODY
     } else {
-        16.0
+        theme::TITLE
     };
     let mut text = egui::text::LayoutJob::single_section(
         name.to_owned(),
@@ -135,7 +139,7 @@ pub(super) fn paint_pad(
             rect.center(),
             Align2::CENTER_CENTER,
             "MUTED",
-            FontId::monospace(11.0),
+            FontId::monospace(theme::CAPTION),
             words,
         );
     }

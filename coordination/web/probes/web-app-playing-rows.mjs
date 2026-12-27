@@ -160,9 +160,9 @@ function consoleSince(probe, since) {
 async function tabToPlayUntouched(probe) {
   for (let count = 0; count < 40; count += 1) {
     const current = await probe.pressUntouched("Tab");
-    if (current.startsWith("PLAY, button")) return true;
+    if (current.startsWith("Play, button")) return true;
   }
-  probe.fail("Tab never reached PLAY on the untouched page");
+  probe.fail("Tab never reached Play on the untouched page");
   return false;
 }
 
@@ -201,25 +201,25 @@ export const PLAYING_ROWS = {
   },
 
   "play-by-a-click": {
-    title: "the same by the browser's own pointer, moved to PLAY and pressed, and to STOP: heard, then silent",
+    title: "the same by the browser's own pointer, moved to Play and pressed, and to Stop: heard, then silent",
     fixture: "long",
     async run(probe) {
       await arranger(probe, "long", 1);
       const clickedAt = await pageNow(probe);
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
-      await waitToHear(probe, clickedAt, "a click on PLAY");
+      await waitToHear(probe, clickedAt, "a click on Play");
       // A click leaves nothing of egui's focused; the region chord comes back to the arranger.
       await probe.pressUntil("Alt+PageDown", "Song,");
-      const playing = await readTransport(probe, "I, after a click on PLAY");
-      probe.check(playing.playing === "playing", `after a click on PLAY the transport reads ${playing.text}`);
+      const playing = await readTransport(probe, "I, after a click on Play");
+      probe.check(playing.playing === "playing", `after a click on Play the transport reads ${playing.text}`);
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
       await probe.settle();
       const stoppedAt = await pageNow(probe);
       await probe.pressUntil("Alt+PageDown", "Song,");
-      const stopped = await readTransport(probe, "I, after a click on STOP");
-      probe.check(stopped.playing === "stopped", `after a click on STOP the transport reads ${stopped.text}`);
+      const stopped = await readTransport(probe, "I, after a click on Stop");
+      probe.check(stopped.playing === "stopped", `after a click on Stop the transport reads ${stopped.text}`);
       await wait(700);
-      await expectSilence(probe, stoppedAt + 250, "a click on STOP");
+      await expectSilence(probe, stoppedAt + 250, "a click on Stop");
     },
   },
 
@@ -250,25 +250,25 @@ export const PLAYING_ROWS = {
   },
 
   "keys-alone": {
-    title: "keys alone: on a fresh page that has had no pointer event, Tab to PLAY and Space; the tap hears it",
+    title: "keys alone: on a fresh page that has had no pointer event, Tab to Play and Space; the tap hears it",
     fixture: "long",
     untouched: true,
     async run(probe) {
       if (!(await tabToPlayUntouched(probe))) return;
       const pressedAt = Date.now();
       await probe.pressUntouched("Space");
-      await expectHeardThroughTheConsole(probe, pressedAt, "Tab to PLAY and Space");
+      await expectHeardThroughTheConsole(probe, pressedAt, "Tab to Play and Space");
     },
   },
 
   "click-alone": {
-    title: "a click alone: on a fresh page, one click on PLAY; the tap hears it",
+    title: "a click alone: on a fresh page, one click on Play; the tap hears it",
     fixture: "long",
     untouched: true,
     async run(probe) {
       const clickedAt = Date.now();
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
-      await expectHeardThroughTheConsole(probe, clickedAt, "one click on PLAY");
+      await expectHeardThroughTheConsole(probe, clickedAt, "one click on Play");
     },
   },
 

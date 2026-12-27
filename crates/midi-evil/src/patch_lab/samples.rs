@@ -751,11 +751,11 @@ fn sample_waveform(ui: &mut Ui, sample: &SampleOscillator, peaks: &mut Peaks) {
             egui::pos2(x, plot.top() + 2.0),
             alignment,
             label,
-            egui::FontId::monospace(11.0),
+            egui::FontId::monospace(theme::CAPTION),
             theme::text_color(color),
         );
     }
-    response.on_hover_text("P and X: where it plays from and to. S and E: where it loops.");
+    theme::label(ui, "P TO X: PLAYED   ·   S TO E: LOOPED");
 }
 
 #[cfg(test)]

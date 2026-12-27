@@ -312,19 +312,19 @@ fn a_view_asked_for_by_name_takes_the_place_of_the_panel_over_it() {
     let mut harness = shown(View::Song, 820.0, 1_000.0);
     harness.click("Track: Track 1");
     settle(&mut harness);
-    let tab = harness.node("KEYBOARD").0;
+    let tab = harness.node("Keyboard").0;
     harness.action(tab, egui::accesskit::Action::Focus, None);
     harness.key(plain(Key::Enter));
     settle(&mut harness);
     assert_eq!(harness.app.side_panel, None);
     assert!(is_drawn(&harness, "Octave up"));
-    assert_eq!(focused_name(&harness), "KEYBOARD");
+    assert_eq!(focused_name(&harness), "Keyboard");
 
     // Beside the view there is nothing to uncover.
     let mut harness = shown(View::Song, 1_000.0, 1_000.0);
     harness.click("Track: Track 1");
     settle(&mut harness);
-    harness.click("KEYBOARD");
+    harness.click("Keyboard");
     settle(&mut harness);
     assert_eq!(harness.app.side_panel, Some(SidePanel::Track));
     assert!(is_drawn(&harness, "Octave up"));
