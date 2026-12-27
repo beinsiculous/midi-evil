@@ -1,7 +1,7 @@
 use super::{NEUTRAL_VALUES, detuned_osc, filter_performance_bay};
 use crate::{
     AuxEnvelope, Delay, DelayMode, Envelope, Filter, FilterMode, Lfo, LfoDestination, LfoPhaseSync,
-    LfoWaveform, OscillatorMode, OscillatorSync, Patch, PerformanceDestination, VoiceMode,
+    LfoWaveform, OscillatorMode, OscillatorSync, Patch, PerformanceDestination, Unison, VoiceMode,
     Waveform, Waveshaper,
 };
 
@@ -724,6 +724,316 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
                 (PerformanceDestination::OscSyncRatio, 2.0),
                 (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
                 (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        // Silent Osc A master clock driving unison crystal/even-saw hard-sync stabs
+        // with an upward pitch whip for high-mid dubstep tearout accents.
+        "tearout-screech" => Patch {
+            name: "Tearout Screech".to_owned(),
+            duration_seconds: 0.50,
+            gain: 0.52,
+            send_gains: [0.24, 0.18],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.035,
+            unison: Some(Unison {
+                voices: 3,
+                detune_cents: 15.0,
+            }),
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![
+                detuned_osc(Waveform::SquareTriangle, 0.0, 0.0),
+                detuned_osc(Waveform::FmCrystal, 0.74, -5.0),
+                detuned_osc(Waveform::SawEven, 0.46, 5.0),
+            ],
+            sync: Some(OscillatorSync {
+                ratio: 5.8,
+                modulation_octaves: true,
+                dc_block_hz: 20.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.30,
+                sustain_level: 0.76,
+                release_seconds: 0.22,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_600.0,
+                envelope_amount: 1.8,
+                resonance: 0.40,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.50,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.24,
+                sustain_level: 0.52,
+                release_seconds: 0.26,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.002,
+                    decay_seconds: 0.055,
+                    sustain_level: 0.0,
+                    release_seconds: 0.06,
+                },
+                pitch_depth_cents: 700.0,
+                sync_ratio_depth: 1.4,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 9.33,
+                beats_per_cycle: Some(0.25),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::Sine,
+                sync_ratio_depth: 0.9,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 7.2,
+                contour: -0.15,
+                level: 0.64,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.32,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.28,
+                mix: 0.24,
+                mode: DelayMode::PingPong,
+                tail_seconds: 2.5,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.5,
+                0.50,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.8),
+                (PerformanceDestination::WaveshaperDrive, 6.0),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Seven-voice detuned saw stack with an octave-up even-saw shimmer
+        // and dotted-eighth ping-pong delay for uplifting trance leads.
+        "supersaw-anthem" => Patch {
+            name: "Supersaw Anthem".to_owned(),
+            duration_seconds: 0.65,
+            gain: 0.48,
+            send_gains: [0.34, 0.24],
+            midi_program: Some(81),
+            voice_mode: VoiceMode::Poly,
+            unison: Some(Unison {
+                voices: 7,
+                detune_cents: 24.0,
+            }),
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.56, -8.0),
+                detuned_osc(Waveform::Saw, 0.54, 8.0),
+                detuned_osc(Waveform::SawEven, 0.34, 1_204.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.008,
+                decay_seconds: 0.45,
+                sustain_level: 0.86,
+                release_seconds: 0.48,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 3_600.0,
+                envelope_amount: 1.8,
+                resonance: 0.20,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.55,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.50,
+                sustain_level: 0.68,
+                release_seconds: 0.52,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.8,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 7.5,
+                fade_in_seconds: 0.16,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.2,
+                contour: 0.08,
+                level: 0.72,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.326,
+                beats_per_cycle: Some(0.75),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.38,
+                mix: 0.26,
+                mode: DelayMode::PingPong,
+                tail_seconds: 4.0,
+                ..Delay::default()
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.55,
+                (PerformanceDestination::OscDetune, 35.0),
+                (PerformanceDestination::WaveshaperDrive, 5.0),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Legato console woodwind combining reed and narrow pulse harmonics with
+        // delayed vibrato and warm stereo cross-echo for 16-bit RPG melodies.
+        "snes-hero-oboe" => Patch {
+            name: "Heroic Woodwind".to_owned(),
+            duration_seconds: 0.60,
+            gain: 0.62,
+            send_gains: [0.32, 0.28],
+            midi_program: Some(68),
+            voice_mode: VoiceMode::Legato,
+            glide_seconds: 0.032,
+            oscillators: vec![
+                detuned_osc(Waveform::Reed, 0.68, -3.0),
+                detuned_osc(Waveform::Pulse20, 0.36, 3.0),
+                detuned_osc(Waveform::TriangleBright, 0.24, 1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.018,
+                decay_seconds: 0.35,
+                sustain_level: 0.86,
+                release_seconds: 0.24,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 2_450.0,
+                envelope_amount: 1.3,
+                resonance: 0.24,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.65,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.025,
+                decay_seconds: 0.38,
+                sustain_level: 0.62,
+                release_seconds: 0.30,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 5.4,
+                phase_sync: LfoPhaseSync::Key,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 16.0,
+                fade_in_seconds: 0.22,
+                ..Lfo::default()
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.242,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.36,
+                mix: 0.26,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.0,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.50,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.65),
+                (PerformanceDestination::AmpAttack, 0.35),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Warm legato Harmon-muted jazz horn combining brass and reed formants
+        // with delayed breath vibrato and intimate stereo cross-echo.
+        "muted-jazz-horn" => Patch {
+            name: "Muted Jazz Horn".to_owned(),
+            duration_seconds: 0.62,
+            gain: 0.60,
+            send_gains: [0.26, 0.18],
+            midi_program: Some(59),
+            voice_mode: VoiceMode::Legato,
+            glide_seconds: 0.038,
+            velocity_filter_octaves: 0.65,
+            oscillators: vec![
+                detuned_osc(Waveform::Brass, 0.62, -3.0),
+                detuned_osc(Waveform::Reed, 0.46, 3.0),
+                detuned_osc(Waveform::TriangleBright, 0.22, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.026,
+                decay_seconds: 0.42,
+                sustain_level: 0.78,
+                release_seconds: 0.22,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1_380.0,
+                envelope_amount: 1.85,
+                resonance: 0.24,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.55,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.032,
+                decay_seconds: 0.30,
+                sustain_level: 0.52,
+                release_seconds: 0.26,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.035,
+                    decay_seconds: 0.24,
+                    sustain_level: 0.0,
+                    release_seconds: 0.14,
+                },
+                filter_cutoff_depth_octaves: 0.75,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 4.9,
+                phase_sync: LfoPhaseSync::Off,
+                destination: LfoDestination::Pitch,
+                waveform: LfoWaveform::Sine,
+                depth_cents: 11.0,
+                fade_in_seconds: 0.22,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.5,
+                contour: 0.10,
+                level: 0.76,
+            }),
+            delay: Some(Delay {
+                time_seconds: 0.366,
+                beats_per_cycle: Some(0.5),
+                maximum_time_seconds: Some(0.75),
+                feedback: 0.26,
+                mix: 0.18,
+                mode: DelayMode::StereoCross,
+                right_time_ratio: 0.75,
+                tail_seconds: 3.0,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.50,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.65),
+                (PerformanceDestination::WaveshaperDrive, 4.5),
+                (PerformanceDestination::Send1, 0.45),
             ),
             ..Patch::default()
         },

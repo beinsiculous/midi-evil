@@ -1,7 +1,7 @@
 use super::{NEUTRAL_VALUES, detuned_osc, filter_performance_bay};
 use crate::{
     AuxEnvelope, Envelope, Filter, FilterMode, Lfo, LfoDestination, LfoPhaseSync, LfoWaveform,
-    Patch, PerformanceDestination, VoiceMode, Waveform, Waveshaper,
+    OscillatorMode, OscillatorSync, Patch, PerformanceDestination, VoiceMode, Waveform, Waveshaper,
 };
 
 pub(super) fn preset(slug: &str) -> Option<Patch> {
@@ -446,6 +446,367 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
                 (PerformanceDestination::LfoDepth { lane: 0 }, 0.7),
                 (PerformanceDestination::LfoRate { lane: 0 }, 5.0),
                 (PerformanceDestination::Send1, 0.5),
+            ),
+            ..Patch::default()
+        },
+        // Sustained mono sub-bass with key-tracked low-pass filtering so low bass stays
+        // clean while higher audition notes remain audible.
+        "seismic-sub" => Patch {
+            name: "Seismic Sub".to_owned(),
+            duration_seconds: 0.65,
+            gain: 0.70,
+            midi_program: Some(39),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.045,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.78, -1_200.0),
+                detuned_osc(Waveform::TriangleSoft, 0.36, -1_200.0),
+                detuned_osc(Waveform::Sine, 0.16, 0.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.30,
+                sustain_level: 0.92,
+                release_seconds: 0.16,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 260.0,
+                envelope_amount: 0.65,
+                resonance: 0.08,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.80,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.28,
+                sustain_level: 0.70,
+                release_seconds: 0.18,
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 3.1,
+                contour: 0.08,
+                level: 0.78,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.5,
+                0.55,
+                (PerformanceDestination::WaveshaperDrive, 6.0),
+                (PerformanceDestination::FilterEnvelopeDecay, 0.5),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Silent Osc A master clock resetting synced formant and saw-triangle slaves
+        // across beat-locked triplet LFO sweeps for vowel-like growl motion.
+        "talking-growl" => Patch {
+            name: "Talking Growl".to_owned(),
+            duration_seconds: 0.60,
+            gain: 0.68,
+            send_gains: [0.08, 0.06],
+            midi_program: Some(39),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.05,
+            oscillator_mode: OscillatorMode::Sync,
+            oscillators: vec![
+                detuned_osc(Waveform::SquareTriangle, 0.0, -1_200.0),
+                detuned_osc(Waveform::FormantVoice, 0.76, -1_194.0),
+                detuned_osc(Waveform::SawTriangle, 0.44, -1_206.0),
+            ],
+            sync: Some(OscillatorSync {
+                ratio: 2.45,
+                modulation_octaves: true,
+                dc_block_hz: 16.0,
+            }),
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.35,
+                sustain_level: 0.88,
+                release_seconds: 0.14,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 620.0,
+                envelope_amount: 2.1,
+                resonance: 0.38,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.55,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.012,
+                decay_seconds: 0.28,
+                sustain_level: 0.45,
+                release_seconds: 0.16,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.008,
+                    decay_seconds: 0.24,
+                    sustain_level: 0.25,
+                    release_seconds: 0.14,
+                },
+                sync_ratio_depth: -1.15,
+                filter_cutoff_depth_octaves: 1.4,
+                ..AuxEnvelope::default()
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 7.0,
+                beats_per_cycle: Some(1.0 / 3.0),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::SyncRatio,
+                waveform: LfoWaveform::Sine,
+                sync_ratio_depth: 1.25,
+                ..Lfo::default()
+            }),
+            modulation: vec![Lfo {
+                rate_hz: 7.0,
+                beats_per_cycle: Some(1.0 / 3.0),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Triangle,
+                filter_cutoff_depth: 2.2,
+                ..Lfo::default()
+            }],
+            waveshaper: Some(Waveshaper {
+                drive: 8.8,
+                contour: 0.18,
+                level: 0.74,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                3.0,
+                0.50,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.8),
+                (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 1.0),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Beat-locked quarter-triplet low-pass wub for half-time bass grooves.
+        "triplet-wub" => Patch {
+            name: "Triplet Wub".to_owned(),
+            duration_seconds: 0.65,
+            gain: 0.68,
+            send_gains: [0.06, 0.05],
+            midi_program: Some(38),
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.055,
+            oscillators: vec![
+                detuned_osc(Waveform::BassHollow, 0.66, -1_193.0),
+                detuned_osc(Waveform::SawOdd, 0.54, -1_207.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.34,
+                sustain_level: 0.86,
+                release_seconds: 0.15,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 420.0,
+                envelope_amount: 1.45,
+                resonance: 0.36,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.55,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.006,
+                decay_seconds: 0.28,
+                sustain_level: 0.35,
+                release_seconds: 0.18,
+            }),
+            lfo: Some(Lfo {
+                rate_hz: 3.5,
+                beats_per_cycle: Some(2.0 / 3.0),
+                phase_sync: LfoPhaseSync::Beat,
+                destination: LfoDestination::FilterCutoff,
+                waveform: LfoWaveform::Sine,
+                filter_cutoff_depth: 2.85,
+                ..Lfo::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 7.8,
+                contour: 0.10,
+                level: 0.70,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.55,
+                (PerformanceDestination::LfoDepth { lane: 0 }, 0.8),
+                (PerformanceDestination::LfoBeatsPerCycle { lane: 0 }, 1.25),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Tight mono rolling 16th-note trance bass tuned down one octave internally
+        // so the saw/pulse bite locks cleanly beneath a four-on-the-floor kick.
+        "rolling-trance-bass" => Patch {
+            name: "Rolling Trance Bass".to_owned(),
+            duration_seconds: 0.45,
+            gain: 0.68,
+            midi_program: Some(38),
+            pitch_gain_per_octave: 0.18,
+            velocity_filter_octaves: 0.80,
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.0,
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.62, -1_200.0),
+                detuned_osc(Waveform::Pulse30, 0.44, -1_196.0),
+                detuned_osc(Waveform::BassWarm, 0.48, -1_200.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.001_5,
+                decay_seconds: 0.15,
+                sustain_level: 0.30,
+                release_seconds: 0.05,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 320.0,
+                envelope_amount: 2.1,
+                resonance: 0.18,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.78,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.001,
+                decay_seconds: 0.09,
+                sustain_level: 0.10,
+                release_seconds: 0.055,
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 4.4,
+                contour: 0.12,
+                level: 0.76,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.55,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.45),
+                (PerformanceDestination::WaveshaperDrive, 6.0),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Deep mono 16-bit bass pairing a clean octave-down sine fundamental with
+        // warm bass harmonics and a gentle filter-pop attack free of pitch chirp.
+        "dkc-slap-bass" => Patch {
+            name: "16-Bit Slap Bass".to_owned(),
+            duration_seconds: 0.48,
+            gain: 0.70,
+            midi_program: Some(36),
+            pitch_gain_per_octave: 0.22,
+            velocity_filter_octaves: 0.60,
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.008,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.76, -1_200.0),
+                detuned_osc(Waveform::BassWarm, 0.58, -1_200.0),
+                detuned_osc(Waveform::SawSoft, 0.34, -1_198.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.003,
+                decay_seconds: 0.26,
+                sustain_level: 0.64,
+                release_seconds: 0.085,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 430.0,
+                envelope_amount: 2.0,
+                resonance: 0.16,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.72,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.001,
+                decay_seconds: 0.13,
+                sustain_level: 0.22,
+                release_seconds: 0.09,
+            }),
+            aux_envelope: Some(AuxEnvelope {
+                envelope: Envelope {
+                    attack_seconds: 0.0,
+                    decay_seconds: 0.042,
+                    sustain_level: 0.0,
+                    release_seconds: 0.04,
+                },
+                pitch_depth_cents: 0.0,
+                filter_cutoff_depth_octaves: 1.1,
+                ..AuxEnvelope::default()
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.4,
+                contour: 0.08,
+                level: 0.78,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.8,
+                0.55,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.45),
+                (PerformanceDestination::WaveshaperDrive, 5.5),
+                (PerformanceDestination::Send1, 0.45),
+            ),
+            ..Patch::default()
+        },
+        // Round mono fretless bass tuned down one octave internally with smooth
+        // legato glide for relaxed neo-soul and chillhop pocket grooves.
+        "mellow-fretless-bass" => Patch {
+            name: "Mellow Fretless Bass".to_owned(),
+            duration_seconds: 0.52,
+            gain: 0.70,
+            midi_program: Some(35),
+            pitch_gain_per_octave: 0.20,
+            velocity_filter_octaves: 0.55,
+            voice_mode: VoiceMode::Mono,
+            glide_seconds: 0.042,
+            oscillators: vec![
+                detuned_osc(Waveform::Sine, 0.78, -1_200.0),
+                detuned_osc(Waveform::BassWarm, 0.52, -1_198.0),
+                detuned_osc(Waveform::TriangleSoft, 0.28, -1_202.0),
+            ],
+            envelope: Envelope {
+                attack_seconds: 0.004,
+                decay_seconds: 0.32,
+                sustain_level: 0.66,
+                release_seconds: 0.11,
+            },
+            filter: Some(Filter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 360.0,
+                envelope_amount: 1.55,
+                resonance: 0.14,
+                stages: 4,
+                key_tracking: true,
+                key_tracking_ratio: 0.72,
+            }),
+            filter_envelope: Some(Envelope {
+                attack_seconds: 0.002,
+                decay_seconds: 0.16,
+                sustain_level: 0.20,
+                release_seconds: 0.12,
+            }),
+            waveshaper: Some(Waveshaper {
+                drive: 2.3,
+                contour: 0.10,
+                level: 0.78,
+            }),
+            performance: filter_performance_bay(
+                NEUTRAL_VALUES,
+                2.6,
+                0.50,
+                (PerformanceDestination::FilterEnvelopeDecay, 0.45),
+                (PerformanceDestination::WaveshaperDrive, 4.5),
+                (PerformanceDestination::Send1, 0.45),
             ),
             ..Patch::default()
         },

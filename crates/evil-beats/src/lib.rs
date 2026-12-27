@@ -19,8 +19,9 @@ pub use kit::{DrumKit, KitPad, MAX_BANK_BYTES, PAD_COUNT};
 pub use machine::{DrumMachine, PadInput, PreparedPad};
 pub use presets::{
     KIT_PRESET_NAMES, acoustic_room_kit, analog_808_kit, analog_909_kit, arcade_fm_kit,
-    breakbeat_kit, chiptune_kit, glitch_kit, industrial_kit, kit_preset, kit_preset_label,
-    lofi_dust_kit, maxwell_kit, percussion_kit, synthwave_kit,
+    breakbeat_kit, chiptune_kit, dubstep_kit, glitch_kit, industrial_kit, kit_preset,
+    kit_preset_label, lofi_chillhop_kit, lofi_dust_kit, maxwell_kit, percussion_kit,
+    snes_16bit_kit, synthwave_kit, trance_kit,
 };
 pub use render::{KitHit, render_kit, render_kit_with_cancellation};
 pub use resampled::ResampledMachine;
