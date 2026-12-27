@@ -691,7 +691,7 @@ fn a_finger_has_a_white_key_to_itself_at_every_width_and_reaches_every_octave() 
         };
         let _ = crate::headless_frame::run(&context, input, |ui| {
             crate::layout::begin_frame(ui);
-            state.fit_the_octaves(ui);
+            state.fit_the_octaves(ui, ui.available_width());
         });
         assert_eq!(state.octaves, octaves, "{width}");
         while state.octave(true) != speech::HIGHEST_OCTAVE {}

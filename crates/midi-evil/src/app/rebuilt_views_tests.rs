@@ -6,6 +6,7 @@ use eframe::egui::accesskit::Action;
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 use super::test_harness::*;
+use super::touch_tests::PHONES;
 use super::*;
 use crate::fingers::{FingerPhase, feed};
 use crate::platform::Platform;
@@ -63,7 +64,7 @@ fn nothing_that_is_pressed_lies_over_anything_else_that_is() {
         if view == View::Song {
             continue;
         }
-        for size in WIDE.into_iter().chain(COMPACT) {
+        for size in WIDE.into_iter().chain(COMPACT).chain(PHONES) {
             for touch in [false, true] {
                 let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
                 let mut harness = shown_at(project, view, size, touch);
@@ -74,7 +75,8 @@ fn nothing_that_is_pressed_lies_over_anything_else_that_is() {
                     settle(&mut harness);
                 }
                 let places = pressed_places(&harness);
-                assert!(places.len() > 20, "{name}: {}", places.len());
+                let least = if PHONES.contains(&size) { 8 } else { 20 };
+                assert!(places.len() > least, "{name}: {}", places.len());
                 for (index, (id, place)) in places.iter().enumerate() {
                     for (other, over) in &places[..index] {
                         let shared = place.intersect(*over);
@@ -84,8 +86,10 @@ fn nothing_that_is_pressed_lies_over_anything_else_that_is() {
                                 node.label().map(|name| name.contains("scroll bar"))
                             }) == Some(true)
                         };
-                        // The roll's scroll bars float over it, as over every view's content.
-                        if view == View::Notes && (is_a_scroll_bar(id) || is_a_scroll_bar(other)) {
+                        // The roll's scroll bars float over it, as over every view's content, and
+                        // a view in a window as small as a phone scrolls.
+                        let scrolls = view == View::Notes || PHONES.contains(&size);
+                        if scrolls && (is_a_scroll_bar(id) || is_a_scroll_bar(other)) {
                             continue;
                         }
                         if shared.width() > 1.0 && shared.height() > 1.0 {

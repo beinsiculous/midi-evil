@@ -242,7 +242,21 @@ fn fader_height(ui: &egui::Ui) -> f32 {
     const REST: f32 = 325.0;
     /// The five of those that a finger's size makes higher.
     const HIGHER: f32 = 5.0;
-    let higher = crate::layout::of(ui.ctx()).target() - crate::layout::MOUSE_TARGET;
+    let layout = crate::layout::of(ui.ctx());
+    if layout.is_phone() {
+        /// On a phone the fader leaves room for the name, its own number and Mute, and the gaps
+        /// of a strip with those four in it.
+        const IN_SIGHT: f32 = 3.0;
+        const GAPS: f32 = 38.0;
+        /// What plays, said under the name.
+        const SOURCE: f32 = 18.0;
+        const LEAST: f32 = 48.0;
+        const MOST: f32 = 180.0;
+        let source = if layout.sideways { 0.0 } else { SOURCE };
+        let rest = IN_SIGHT * layout.target() + GAPS + source;
+        return (ui.available_height() - rest).clamp(LEAST, MOST);
+    }
+    let higher = layout.target() - crate::layout::MOUSE_TARGET;
     (ui.available_height() - REST - HIGHER * higher).clamp(LEAST, MOST)
 }
 
@@ -374,14 +388,16 @@ fn strips(
                     outcome.chosen_channel = Some(index);
                 }
                 controls.push(name_button);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(instrument_source(&instrument.source))
-                            .small()
-                            .color(theme::MUTED),
-                    )
-                    .truncate(),
-                );
+                if !crate::layout::of(ui.ctx()).sideways {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(instrument_source(&instrument.source))
+                                .small()
+                                .color(theme::MUTED),
+                        )
+                        .truncate(),
+                    );
+                }
                 let live = state.live_meter(channel_meters, index);
                 let last = state.channel_meter(index);
                 let peaks = live.map_or_else(
@@ -1106,7 +1122,11 @@ fn strip<R>(
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(4)
-        .inner_margin(10)
+        .inner_margin(if crate::layout::of(ui.ctx()).sideways {
+            egui::Margin::symmetric(10, 4)
+        } else {
+            egui::Margin::same(10)
+        })
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 // Three knobs stand side by side in it.

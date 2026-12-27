@@ -262,3 +262,70 @@ Kimi, second round, on the mends.
 - F1 and F3 ACCEPT, as Codex's.
 - F2 REBUT. The sample's picture is painted and has no node of its own, so it never had a description
   to lose. The words under it are a node, and "About this sample" reads all the picture shows.
+
+## Batch 8, code review
+
+Codex and Kimi, each in a folder of its own. Codex, first round, with pictures.
+- F1 ACCEPT. Every menu is held to the screen and scrolls. The test opens five on the lowest phone
+  and brings the last item of each into sight.
+- F2 ACCEPT. A phone's form always has the roll's operations in the Edit menu, however wide it is.
+  The list of commands is walked at 1200 by 400 as well.
+- F3 ACCEPT. Each view's tab has an id of its own, the same in every form, and gives the focus to the
+  list it goes into. Turning a phone now counts as a change of form for the focus too: the test
+  failed with nothing focused.
+- F4 ACCEPT. A phone's Automation panel scrolls.
+- F5 ACCEPT. The octaves are counted from the width the piano has. A test reads the keys at every
+  fourth width from 520 to 1096.
+
+Kimi, first round.
+- F1 ACCEPT. The desktop's recovery window scrolls on a small screen, as the browser's does.
+- F2 ACCEPT. Escape closes a panel over the view from a control of the bars too.
+- F3 ACCEPT. A part that goes by a command of its own menu leaves the focus on the song.
+- F4 REBUT. The height given is the most the window may have. egui makes a window that cannot be
+  resized as high as what it holds. A test now holds it under 620 points at 1440 by 900.
+
+Codex, second round, on the mends.
+- F1 ACCEPT. A press on the bar that scrolls a menu closed the menu. A menu of commands is closed by
+  its commands, by a press outside it and by Escape. The test failed with the menu gone.
+- F2 ACCEPT, with Kimi's.
+- F3 ACCEPT. The test goes to the real last item of each menu, by a press on its bar, and reads it
+  against the menu's own edges.
+
+Kimi, second round, on the mends.
+- F1 ACCEPT. Deleting or merging a part from its menu closes the menu and gives the focus to the song,
+  whether or not another part is chosen after it, and no other command does. The test deletes two.
+
+Codex, third round.
+- F1 ACCEPT. With a real press the song let go of the focus it had just been given. It is given after
+  the song is drawn. The test presses with a pointer, and failed with nothing focused.
+- F2 ACCEPT. The test merges a part from the menu as well.
+
+Found while putting the bundle on the site, after the reviews: at 1280 by 720 Full description left the
+editor there under 432 pixels, so a desktop took a phone's form. The description gives up lines before
+that now, on both pages, and the browser row measures it at that size.
+
+Found by the whole browser gate, all of them in the probes: the rows that click the Project menu and Play
+aimed where those buttons used to be, and the control that swallows a track's choice looked for the
+track's name with two spaces where it has three, so it stopped nothing.
+
+Last round, on what changed after the third.
+- Codex F1 and Kimi F1 ACCEPT. Full description still changed the form at 900 by 600, and at 1280 by
+  720 with the Keyboard notes open. The floor guessed from the window's height is gone: the notes and
+  the description give up their room before the editor does. The browser row has both sizes, and one of
+  a phone on its side, where the editor kept 64 pixels and now keeps 150.
+- Codex F2 ACCEPT. The test deletes the last part too, by the pointer and by the keyboard.
+
+The site's page (insiculous_web), Codex and Kimi.
+- Codex F1 REBUT. The lines under the editor are hidden on a phone by Jesse's own decision on the
+  plan. They stay the editor's description, and Full description shows them to whoever has a keyboard.
+- Codex F2 and Kimi F1 ACCEPT. With large text the header's link takes a row of its own.
+- Codex F3 ACCEPT, with the last round's.
+- Codex F4 and Kimi F2 ACCEPT. Both pages keep clear of the notch and the home bar at every size.
+- Codex F5 and Kimi F3 ACCEPT. The site's check presses at the middle of each button, looks for any
+  that meet, opens Full description, and has a phone and a tablet with insets and three larger text
+  sizes. With the old faults put back it fails.
+
+Found by the site's browser rows after those mends: at 320 by 568 with twice the text, Leave the editor
+was a third out of the window in Firefox, which does not scroll to a button that is in sight in part. The
+editor and the buttons are a little lower there now. The page group has a time limit of its own, for the
+three sizes its row gained.

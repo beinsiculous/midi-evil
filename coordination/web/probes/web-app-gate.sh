@@ -23,7 +23,9 @@
 # bound, WEB_APP_SOUNDS_TIMEOUT_SECONDS, default 3600, over twice the 1554 s its rows took in
 # Firefox; the site
 # group, two of whose rows wait out the page's own minute-long deadline,
-# WEB_APP_SITE_TIMEOUT_SECONDS, default 1200), and a group that runs out says its name:
+# WEB_APP_SITE_TIMEOUT_SECONDS, default 1200; the page group, one of whose rows reads the whole
+# description at eleven sizes, WEB_APP_PAGE_TIMEOUT_SECONDS, default 600), and a group that runs out
+# says its name:
 #   keys-and-bridge  the keys, the bridge, the focus boundary and the text entry, from the
 #                    application's own default project, on the visitor's bundle;
 #   matrix           the native gate's W0 and R rows in the browser, each from the fixture its
@@ -647,7 +649,7 @@ control failed-script-kept '<script>(() => { const addModule = AudioWorklet.prot
 control start-never-given-up '<script>(() => { const setTimer = window.setTimeout; window.setTimeout = (callback, milliseconds, ...rest) => milliseconds === 10000 ? 0 : setTimer(callback, milliseconds, ...rest); })();</script>' gate
 control late-registration-refused '<script>(() => { let current = AudioWorklet.prototype.addModule; Object.defineProperty(AudioWorklet.prototype, "addModule", { configurable: true, get: () => current, set: (replacement) => { current = function (...given) { const asked = performance.now(); return replacement.apply(this, given).then(() => { if (performance.now() - asked > 10000) throw new Error("the script registered late"); }); }; } }); })();</script>' gate
 control release-unread '<script>(() => { let release = ""; const addModule = AudioWorklet.prototype.addModule; AudioWorklet.prototype.addModule = function (address) { if (String(address).includes("live-worklet.js?")) release = String(address).split("?")[1]; return addModule.call(this, address); }; const Native = AudioWorkletNode; window.AudioWorkletNode = class extends Native { constructor(...given) { super(...given); this.port.addEventListener("message", ({ data }) => { if (data?.kind !== "up") return; data.script = release; data.module = new TextEncoder().encode(data.script); }); } }; })();</script>' gate
-control track-choice-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Enter" && current.startsWith("02  Low")) event.stopImmediatePropagation(); }, true);</script>' gate
+control track-choice-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if (event.key === "Enter" && current.startsWith("02   Low")) event.stopImmediatePropagation(); }, true);</script>' gate
 control sustain-swallowed '<script>window.addEventListener("keydown", (event) => { const current = document.getElementById("midi-evil-current").textContent; if ((event.key === "Enter" || event.key === " ") && current.startsWith("Sustain")) event.stopImmediatePropagation(); }, true);</script>' gate
 control live-sound-made-twice '<script>(() => { const Native = AudioWorkletNode; window.AudioWorkletNode = class extends Native { constructor(context, name, options) { super(context, name, options); if (name === "midi-evil-live") new Native(context, name, options).connect(context.destination); } }; })();</script>' gate
 control midi-key-ends-with-the-letter '<script>window.addEventListener("keyup", (event) => { if (event.key === "a") window.midiEvilMidi.send("stand-in-keys", [0x80, 48, 0]); }, true);</script>' gate
@@ -805,6 +807,7 @@ recover_timeout=${WEB_APP_RECOVER_TIMEOUT_SECONDS:-1500}
 zip_timeout=${WEB_APP_ZIP_TIMEOUT_SECONDS:-7200}
 sounds_timeout=${WEB_APP_SOUNDS_TIMEOUT_SECONDS:-3600}
 site_timeout=${WEB_APP_SITE_TIMEOUT_SECONDS:-1200}
+page_timeout=${WEB_APP_PAGE_TIMEOUT_SECONDS:-600}
 # The deadline of a group, which a control's row runs under too.
 seconds_for() {
     case $1 in
@@ -823,6 +826,7 @@ seconds_for() {
         zip) echo "$zip_timeout" ;;
         sounds) echo "$sounds_timeout" ;;
         site) echo "$site_timeout" ;;
+        page) echo "$page_timeout" ;;
         *) echo "$group_timeout" ;;
     esac
 }
@@ -1415,6 +1419,10 @@ for browser in $browsers; do
         "FAILED: a second finger on another pad: the tap heard nothing"
     must_fail keyboard "$browser" one-finger-only keyboard-by-two-fingers \
         "FAILED: two fingers: G is not heard"
+    must_fail keyboard "$browser" one-finger-only keyboard-on-a-phone \
+        "FAILED: 390 by 664, two fingers: G is not heard"
+    must_fail pads "$browser" one-finger-only pads-on-a-phone \
+        "FAILED: 390 by 664, a second finger, the first held: the tap heard nothing"
     must_fail keyboard "$browser" one-finger-only keyboard-under-a-panel \
         "FAILED: the More panel opened over the piano: the tap heard"
     must_fail keyboard "$browser" turning-unheard keyboard-turned-under-a-chord \

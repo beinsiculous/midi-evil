@@ -1148,6 +1148,15 @@ pub(super) fn plain(key: egui::Key) -> egui::Event {
 
 impl Harness {
     pub(super) fn new(project: Project) -> Self {
+        let mut harness = Self::unopened(project);
+        harness.app.select_view(View::Notes);
+        harness.run(vec![]);
+        harness.run(vec![]);
+        harness
+    }
+
+    /// Before its first frame, with no view asked for.
+    pub(super) fn unopened(project: Project) -> Self {
         let context = egui::Context::default();
         context.enable_accesskit();
         let dialogs = ScriptedDialogs::default();
@@ -1156,9 +1165,8 @@ impl Harness {
         app.project = project;
         app.reset_history();
         app.roll = RollState::default();
-        app.select_view(View::Notes);
         app.show_about = false;
-        let mut harness = Self {
+        Self {
             context,
             app,
             frame: eframe::Frame::_new_kittest(),
@@ -1167,10 +1175,7 @@ impl Harness {
             width: 1440.0,
             height: 900.0,
             dialogs,
-        };
-        harness.run(vec![]);
-        harness.run(vec![]);
-        harness
+        }
     }
 
     /// One frame. Every first press in it is released at the end of the frame, as a tap is:

@@ -9,16 +9,16 @@ pub(super) fn show(ui: &mut egui::Ui, lab: &mut PatchLab) -> (Option<PatchLabAct
     let comparing = lab.is_comparing();
     let mut action = None;
     let page = ui.horizontal_wrapped(|ui| {
-        let menu = ui.menu_button("Patch", |ui| {
+        let button = egui::Button::new("Patch");
+        let menu = controls::menu_of_commands(ui, button, speech::PATCH_MENU, |ui| {
             document_actions(ui, lab, &mut action);
             if action.is_some() {
                 ui.close();
             }
         });
-        crate::accessibility::name_menu(ui.ctx(), &menu.response, speech::PATCH_MENU);
         if action.is_some() {
             // The item that was chosen goes with its menu.
-            menu.response.request_focus();
+            menu.request_focus();
         }
         let refused = lab
             .recording_active()
@@ -41,6 +41,9 @@ pub(super) fn show(ui: &mut egui::Ui, lab: &mut PatchLab) -> (Option<PatchLabAct
         } else if lab.has_unsaved_changes() {
             ui.label(egui::RichText::new("DRAFT").small().color(theme::IVORY))
                 .explained("Unsaved sound draft; Save & assign updates song playback");
+        }
+        if crate::layout::of(ui.ctx()).is_phone() {
+            return patch_lab::page_list(ui, lab);
         }
         ui.separator();
         patch_lab::tabs(ui, lab)

@@ -936,6 +936,75 @@ export const KEYBOARD_ROWS = {
     },
   },
 
+  "keyboard-on-a-phone": {
+    title: "a phone upright and on its side, a small one and a large: two fingers are two notes; XY & bend, the More panel and the screen turned, each under a held chord, end it; the keys beside or under the pads play, and so does a letter with the keys away",
+    fixture: "keyboard",
+    deadlineSeconds: 180,
+    async run(probe) {
+      await probe.open(probe.url, { touch: true, viewport: { width: 1440, height: 900 } });
+      await intoTheKeyboard(probe);
+      await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
+      const fingers = await fingersOf(probe);
+      const tap = async (at) => {
+        await fingers.press(2, at);
+        await fingers.lift(2);
+        await probe.settle(300);
+      };
+      // Where each form draws the C and the G of its first octave, alone and beside the pads or
+      // under them, and its two buttons, in pixels of the page. The narrowest has no keys while
+      // the pads are out.
+      const forms = [
+        [{ width: 390, height: 664 }, { low: [30, 560], high: [245, 560], lowOut: [30, 560], highOut: [245, 560], deck: [315, 216], more: [360, 68] }],
+        [{ width: 664, height: 390 }, { low: [29, 320], high: [217, 320], lowOut: [368, 320], highOut: [545, 320], deck: [314, 112], more: [640, 66] }],
+        [{ width: 320, height: 568 }, { low: [26, 470], high: [204, 470], deck: [48, 264], more: [290, 68] }],
+        [{ width: 568, height: 320 }, { low: [48, 255], high: [363, 255], lowOut: [272, 255], highOut: [449, 255], deck: [321, 112], more: [540, 66] }],
+      ];
+      const marks = Object.fromEntries(forms.map(([size, places]) => [size.width, Object.fromEntries(Object.entries(places).map(([name, [x, y]]) => [name, { x, y }]))]));
+      // The first tap, on the line under the view, makes every size a finger's.
+      await probe.page.setViewportSize(forms[0][0]);
+      await tap({ x: 330, y: 604 });
+      const chord = async (label, low, high) => {
+        await fingers.press(1, low);
+        await fingers.press(3, high);
+        await expectTheChord(probe, label, true, true);
+      };
+      const letGoOfBoth = async (label) => {
+        await fingers.lift(1);
+        await fingers.lift(3);
+        await expectSilent(probe, label);
+      };
+      for (const [index, [size]] of forms.entries()) {
+        const where = `${size.width} by ${size.height}`;
+        const at = marks[size.width];
+        await probe.page.setViewportSize(size);
+        await probe.settle(300);
+        await chord(`${where}, two fingers`, at.low, at.high);
+        await letGoOfBoth(`${where}, both lifted`);
+        await chord(`${where}, before the pads are out`, at.low, at.high);
+        await tap(at.deck);
+        await expectSilent(probe, `${where}, the pads brought out under the chord`);
+        await letGoOfBoth(`${where}, both lifted from where the keys were`);
+        if (at.lowOut) {
+          await chord(`${where}, the pads out`, at.lowOut, at.highOut);
+          await letGoOfBoth(`${where}, both lifted, the pads out`);
+        } else {
+          await expectAHeardAt(probe, LEAD_A, `${where}, a letter with the keys away`);
+        }
+        await tap(at.deck);
+        await chord(`${where}, before More`, at.low, at.high);
+        await tap(at.more);
+        await expectSilent(probe, `${where}, the More panel opened over the keys`);
+        await letGoOfBoth(`${where}, both lifted from the panel`);
+        await tap(at.more);
+        await chord(`${where}, before the screen turns`, at.low, at.high);
+        await probe.page.setViewportSize({ width: size.height, height: size.width });
+        await expectSilent(probe, `${where}, turned under the chord`);
+        await letGoOfBoth(`${where}, both lifted, turned`);
+        if (index === forms.length - 1) await expectAHeardAt(probe, LEAD_A, "a letter at the end");
+      }
+    },
+  },
+
   "keyboard-walk": {
     title: "every stop of the view walked both ways: each named, no two alike, each reached again on the way back",
     fixture: "keyboard",

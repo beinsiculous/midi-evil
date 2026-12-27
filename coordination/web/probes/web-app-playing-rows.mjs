@@ -18,7 +18,7 @@ const SILENT = 1e-4;
 // Where Play is, at the gate's 1440 by 900 window: the toolbar's first block after the project
 // buttons, the same on every fixture. A row that clicks it passes only on what is then heard, so
 // a click that misses fails.
-const PLAY_AT = { x: 368, y: 103 };
+const PLAY_AT = { x: 330, y: 95 };
 // The notes of the long fixture, one a beat at 120 beats a minute.
 const NOTE_SPACING_SECONDS = 0.5;
 const ONSET_TOLERANCE_SECONDS = 0.025;

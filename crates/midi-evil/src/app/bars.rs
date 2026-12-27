@@ -1,11 +1,12 @@
-//! The bars above a view: two in a wide window, three in a narrower one, where what they leave
-//! off is in the More panel. Each group of controls has an id of its own, so the focus stays on
+//! The bars above a view: two in a wide window, three in a narrower one and one on a phone on its
+//! side, where what they leave off is in the More panel. Each group of controls has an id of its own, so the focus stays on
 //! its control when it moves to another bar.
 
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
+use crate::controls;
 use crate::key_help::{self, AppCommand};
-use crate::layout::{self, Layout};
+use crate::layout::{self, Form, Layout};
 use crate::platform::{self, Shown};
 use crate::regions::{self, Region};
 use crate::speech::Unavailable;
@@ -13,6 +14,10 @@ use crate::{theme, workspace::View};
 
 /// Between a bar's edge and what stands in it, above and below.
 const BAR_MARGIN: i8 = 4;
+/// Between two buttons of a phone's bar.
+const PHONE_GAP: f32 = 4.0;
+/// A phone on its side at least this wide has the sound's buttons in its bar.
+const SOUND_FITS: f32 = 720.0;
 /// The height of what stands in the first bar of a wide window, and in every bar for a finger.
 const TALL: f32 = 44.0;
 /// From this height a field has its caption inside it.
@@ -20,12 +25,52 @@ const CAPTION_FITS_INSIDE: f32 = 40.0;
 
 /// One bar, `height` high inside its margins.
 fn bar(ui: &mut egui::Ui, name: &str, height: f32, body: impl FnOnce(&mut egui::Ui)) {
+    let layout = layout::of(ui.ctx());
+    let (beside, above) = match (layout.is_phone(), layout.sideways) {
+        (false, _) => (12, BAR_MARGIN),
+        (true, false) => (6, 2),
+        (true, true) => (6, 0),
+    };
+    // The panel's height has its edges in it: the frame's line on both sides and the panel's own
+    // under it. A row with less room than its buttons need sets each lower than the one before.
+    const LINE: i8 = 1;
+    let mut frame = theme::panel();
+    let mut edges = 3 * LINE;
+    if layout.sideways {
+        frame = frame.stroke(egui::Stroke::NONE);
+        edges = LINE;
+    }
+    let around = (2 * above - edges).max(0);
+    let margin = egui::Margin {
+        left: beside,
+        right: beside,
+        top: around / 2,
+        bottom: around - around / 2,
+    };
     egui::Panel::top(egui::Id::unique(("bar", name)))
-        .exact_size(height + 2.0 * f32::from(BAR_MARGIN))
-        .frame(theme::panel().inner_margin(egui::Margin::symmetric(12, BAR_MARGIN)))
+        .exact_size(height + f32::from(around + edges))
+        .frame(frame.inner_margin(margin))
         .show(ui, |ui| {
+            if layout.is_phone() {
+                ui.spacing_mut().item_spacing.x = PHONE_GAP;
+            }
             regions::group(ui, Region::Toolbar, |ui| ui.horizontal_centered(body));
         });
+}
+
+/// The mark on a button that a list opens from it.
+fn a_list_opens(ui: &egui::Ui, button: &egui::Response) {
+    const HALF: f32 = 4.0;
+    let middle = button.rect.right_center() - egui::vec2(8.0, 0.0);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            middle + egui::vec2(-HALF, -HALF / 2.0),
+            middle + egui::vec2(HALF, -HALF / 2.0),
+            middle + egui::vec2(0.0, HALF / 2.0 + 1.0),
+        ],
+        theme::MUTED,
+        egui::Stroke::NONE,
+    ));
 }
 
 fn right_end_id(name: &str) -> egui::Id {
@@ -121,11 +166,79 @@ fn tall_row(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
 impl StudioApp {
     pub(super) fn bars(&mut self, ui: &mut egui::Ui) {
         let layout = layout::of(ui.ctx());
-        if layout.is_wide() {
-            self.wide_bars(ui, layout);
-        } else {
-            self.compact_bars(ui, layout);
+        match layout.form {
+            Form::Wide => self.wide_bars(ui, layout),
+            Form::Compact => self.compact_bars(ui, layout),
+            Form::Phone if layout.sideways => self.sideways_bar(ui, layout),
+            Form::Phone => self.phone_bars(ui, layout),
         }
+    }
+
+    /// Whether the bars have the sound's buttons. Where they do not, the rack has them.
+    pub(super) fn sound_is_in_the_bars(context: &egui::Context) -> bool {
+        let layout = layout::of(context);
+        match layout.form {
+            Form::Wide => false,
+            Form::Compact => true,
+            Form::Phone => !layout.sideways || context.content_rect().width() >= SOUND_FITS,
+        }
+    }
+
+    fn phone_bars(&mut self, ui: &mut egui::Ui, layout: Layout) {
+        let height = layout.target();
+        bar(ui, "first", height, |ui| {
+            layout::part(ui, "play-and-record", |ui| self.play_and_record(ui));
+            const UNDO_AND_MORE: &str = "undo-and-more";
+            let width = before_the_right_end(ui, UNDO_AND_MORE);
+            self.readout_box(ui, width);
+            at_the_right_end(ui, UNDO_AND_MORE, |ui| {
+                self.undo_button(ui);
+                self.panel_button(ui, SidePanel::More);
+            });
+        });
+        bar(ui, "second", height, |ui| {
+            layout::part(ui, "view-tabs", |ui| {
+                let third = (ui.available_width() - 2.0 * PHONE_GAP) / 3.0;
+                for (view, label) in View::ALL {
+                    if view.is_played() && platform::shows(ui.ctx(), Shown::View(view)) {
+                        let size = egui::vec2((third - 8.0).floor(), height);
+                        self.view_tab(ui, view, egui::Button::new(label), size);
+                    }
+                }
+                let size = egui::vec2(ui.available_width(), height);
+                self.view_list(ui, "Workstation", size, |view| !view.is_played());
+            });
+        });
+        bar(ui, "third", height, |ui| {
+            self.panel_button(ui, SidePanel::Track);
+            let width = ui.available_width();
+            self.sound_buttons(ui, width);
+        });
+    }
+
+    fn sideways_bar(&mut self, ui: &mut egui::Ui, layout: Layout) {
+        let height = layout.target();
+        bar(ui, "first", height, |ui| {
+            layout::part(ui, "view-tabs", |ui| {
+                self.view_list(ui, "View", egui::vec2(106.0, height), |_| true);
+            });
+            layout::part(ui, "play-and-record", |ui| self.play_and_record(ui));
+            /// What the position needs, where the sound takes the rest.
+            const POSITION: f32 = 64.0;
+            const THE_REST: &str = "right-of-the-position";
+            let rest = before_the_right_end(ui, THE_REST);
+            if Self::sound_is_in_the_bars(ui.ctx()) {
+                self.readout_box(ui, POSITION);
+                self.sound_buttons(ui, rest - POSITION - PHONE_GAP);
+            } else {
+                self.readout_box(ui, rest);
+            }
+            at_the_right_end(ui, THE_REST, |ui| {
+                self.undo_button(ui);
+                self.panel_button(ui, SidePanel::Track);
+                self.panel_button(ui, SidePanel::More);
+            });
+        });
     }
 
     fn wide_bars(&mut self, ui: &mut egui::Ui, layout: Layout) {
@@ -199,10 +312,27 @@ impl StudioApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 crate::accessibility::following_the_focus(ui, |ui| {
+                    let layout = layout::of(ui.ctx());
+                    if layout.sideways {
+                        // The status line's room is the view's there.
+                        ui.label(RichText::new(&self.status).color(theme::MUTED));
+                    }
+                    if layout.is_phone() {
+                        ui.horizontal(|ui| {
+                            self.project_and_save(ui);
+                            self.redo_button(ui);
+                        });
+                        ui.add_space(8.0);
+                    }
                     theme::label(ui, "SONG NAME");
                     self.song_name(ui, |field| field.desired_width(f32::INFINITY));
                     ui.add_space(8.0);
-                    tall_row(ui, |ui| self.meter_field(ui));
+                    tall_row(ui, |ui| {
+                        if layout.is_phone() {
+                            self.tempo_field(ui);
+                        }
+                        self.meter_field(ui);
+                    });
                     ui.add_space(8.0);
                     tall_row(ui, |ui| self.section_fields(ui));
                     ui.add_space(8.0);
@@ -231,7 +361,12 @@ impl StudioApp {
             .scope_builder(
                 egui::UiBuilder::new().scope_id(egui::Id::unique(("panel-button", panel))),
                 |ui| {
-                    ui.set_max_width(150.0);
+                    let layout = layout::of(ui.ctx());
+                    ui.set_max_width(match (layout.is_phone(), layout.sideways) {
+                        (false, _) => 150.0,
+                        (true, false) => 116.0,
+                        (true, true) => 84.0,
+                    });
                     ui.add(
                         egui::Button::new(words)
                             .selected(self.side_panel == Some(panel))
@@ -277,9 +412,10 @@ impl StudioApp {
             let here = self.side_panel_button == Some(widget)
                 || regions::region_of(context, widget) == Some(Region::SidePanel);
             self.side_panel_is_typed_in = here && typing;
-            self.side_panel_has_the_escape = here && !typing;
+            // In the view's place it is what there is to close, wherever the focus is.
+            self.side_panel_has_the_escape = (here || self.side_panel_covers) && !typing;
         } else if !context.input(|input| input.pointer.any_pressed()) {
-            self.side_panel_has_the_escape = was_typed_in || had_it;
+            self.side_panel_has_the_escape = was_typed_in || had_it || self.side_panel_covers;
         }
     }
 
@@ -356,6 +492,7 @@ impl StudioApp {
         const WITH_PICTURES: f32 = 660.0;
         let pictures = ui.available_width() >= WITH_PICTURES;
         let height = ui.available_height();
+        let sheet = self.controls.clone();
         layout::part(ui, "view-tabs", |ui| {
             for (index, (view, label)) in View::ALL.into_iter().enumerate() {
                 if !platform::shows(ui.ctx(), Shown::View(view)) {
@@ -367,36 +504,117 @@ impl StudioApp {
                     _ => index,
                 };
                 let button = if pictures {
-                    egui::Button::image_and_text(art::control(&self.controls, picture), label)
+                    egui::Button::image_and_text(art::control(&sheet, picture), label)
                 } else {
                     egui::Button::new(label)
                 };
-                let tab = ui
-                    .add_enabled(
-                        !matches!(view, View::Synth | View::Keyboard)
-                            || !self.project.tracks.is_empty(),
-                        button
-                            .selected(self.view() == view)
-                            .min_size(egui::vec2(height.max(TALL), height)),
-                    )
-                    .unavailable_because(Unavailable::NoTrack)
-                    .named(view.name());
-                if self.view() == view {
-                    self.shown_tab = Some(tab.id);
-                }
-                if tab.clicked() {
-                    if view == View::Synth
-                        && self
-                            .patch_lab
-                            .as_ref()
-                            .is_none_or(|lab| lab.track_index != self.roll.selected_track)
-                    {
-                        self.open_patch_lab();
-                    }
-                    self.go_to_the_view(view);
-                }
+                self.view_tab(ui, view, button, egui::vec2(height.max(TALL), height));
             }
         });
+    }
+
+    /// A view's own button in a row of them. It is the same control in each form, whichever
+    /// others stand before it.
+    fn view_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: View,
+        button: egui::Button<'_>,
+        least: egui::Vec2,
+    ) {
+        layout::part(ui, view.name(), |ui| {
+            let tab = self.a_view(ui, view, button, least);
+            ui.data_mut(|data| data.insert_temp(tab_memory(view), Some(tab.id)));
+        });
+    }
+
+    /// A view's button, in a row of them or in a list.
+    fn a_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: View,
+        button: egui::Button<'_>,
+        least: egui::Vec2,
+    ) -> egui::Response {
+        let tab = ui
+            .add_enabled(
+                !matches!(view, View::Synth | View::Keyboard) || !self.project.tracks.is_empty(),
+                button.selected(self.view() == view).min_size(least),
+            )
+            .unavailable_because(Unavailable::NoTrack)
+            .named(view.name());
+        if self.view() == view {
+            self.shown_tab = Some(tab.id);
+        }
+        if tab.clicked() {
+            if view == View::Synth
+                && self
+                    .patch_lab
+                    .as_ref()
+                    .is_none_or(|lab| lab.track_index != self.roll.selected_track)
+            {
+                self.open_patch_lab();
+            }
+            self.go_to_the_view(view);
+        }
+        tab
+    }
+
+    /// The views a phone has no tab of its own for, behind one button that says which is shown.
+    fn view_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        size: egui::Vec2,
+        listed: impl Fn(View) -> bool,
+    ) {
+        let shown = (View::ALL.into_iter()).find(|(view, _)| *view == self.view() && listed(*view));
+        let caption = shown.map_or_else(|| title.to_uppercase(), |(_, label)| label.to_owned());
+        let name = match shown {
+            Some((view, _)) => format!("{title}: {}", view.name()),
+            None => title.to_owned(),
+        };
+        let button = egui::Button::new(caption)
+            .selected(shown.is_some())
+            .min_size(size)
+            .truncate();
+        let mut chosen = false;
+        let menu = format!("{title} menu");
+        let response = layout::part(ui, title, |ui| {
+            controls::menu_of_commands(ui, button, &menu, |ui| {
+                for (view, label) in View::ALL {
+                    if !listed(view) || !platform::shows(ui.ctx(), Shown::View(view)) {
+                        continue;
+                    }
+                    let least = egui::vec2(140.0, layout::of(ui.ctx()).target());
+                    if self
+                        .a_view(ui, view, egui::Button::new(label), least)
+                        .clicked()
+                    {
+                        chosen = true;
+                        ui.close();
+                    }
+                }
+            })
+        });
+        let response = response.named(name);
+        a_list_opens(ui, &response);
+        // A view's own tab, in the form before, went into this list.
+        let was_on_its_tab = ui
+            .ctx()
+            .memory(|memory| memory.focused())
+            .is_some_and(|on| {
+                View::ALL
+                    .into_iter()
+                    .any(|(view, _)| listed(view) && tab_of(ui.ctx(), view) == Some(on))
+            });
+        if chosen || was_on_its_tab {
+            // The item goes with its menu.
+            response.request_focus();
+        }
+        if shown.is_some() {
+            self.shown_tab = Some(response.id);
+        }
     }
 
     fn mascot_button(&mut self, ui: &mut egui::Ui) {
@@ -451,7 +669,7 @@ impl StudioApp {
         let shows_export = shows(Shown::ExportMidi);
         let shows_renders = shows(Shown::WavRenders);
         let shows_stems_and_parts = shows(Shown::StemsAndParts);
-        let menu = ui.menu_button("Project", |ui| {
+        controls::menu_of_commands(ui, egui::Button::new("Project"), "Project menu", |ui| {
             let label = |title, gap, command| key_help::menu_label(title, gap, command, platform);
             let new = label("New", "                 ", AppCommand::NewProject);
             if ui.button(new).clicked() {
@@ -509,7 +727,6 @@ impl StudioApp {
                 self.open_about();
             }
         });
-        crate::accessibility::name_menu(ui.ctx(), &menu.response, "Project menu");
     }
 
     /// The Project menu's renders, which write a WAV file each; the stems and parts where they are
@@ -537,8 +754,13 @@ impl StudioApp {
     }
 
     fn undo_and_redo(&mut self, ui: &mut egui::Ui) {
+        self.undo_button(ui);
+        self.redo_button(ui);
+    }
+
+    fn undo_button(&mut self, ui: &mut egui::Ui) {
         let platform = crate::platform::of(ui.ctx());
-        layout::part(ui, "undo-and-redo", |ui| {
+        layout::part(ui, "undo", |ui| {
             let undo = Refusable::add(
                 ui,
                 (!self.history.can_undo()).then_some(Unavailable::NothingToUndo),
@@ -554,6 +776,12 @@ impl StudioApp {
                 self.undo();
             }
             self.report_refusal(&undo);
+        });
+    }
+
+    fn redo_button(&mut self, ui: &mut egui::Ui) {
+        let platform = crate::platform::of(ui.ctx());
+        layout::part(ui, "redo", |ui| {
             let redo = Refusable::add(
                 ui,
                 (!self.history.can_redo()).then_some(Unavailable::NothingToRedo),
@@ -602,7 +830,7 @@ impl StudioApp {
             let bar_ticks = piano_roll::bar_ticks(&self.project);
             let mut start = self.transport.start_bar(bar_ticks);
             let mut end = self.transport.end_bar(bar_ticks);
-            let mut changed = crate::controls::switch(
+            let mut changed = controls::switch(
                 ui,
                 "transport-repeat",
                 &mut self.transport.repeat,
@@ -635,7 +863,7 @@ impl StudioApp {
 
     fn snap_switch(&mut self, ui: &mut egui::Ui) {
         layout::part(ui, "snap", |ui| {
-            crate::controls::switch(
+            controls::switch(
                 ui,
                 "record-quantize",
                 &mut self.record_quantize,
@@ -644,4 +872,15 @@ impl StudioApp {
             );
         });
     }
+}
+
+/// Where the control that a view's own tab was, when it was last drawn, is kept.
+fn tab_memory(view: View) -> egui::Id {
+    egui::Id::unique(("view-tab", view.name()))
+}
+
+fn tab_of(context: &egui::Context, view: View) -> Option<egui::Id> {
+    context
+        .data(|data| data.get_temp(tab_memory(view)))
+        .flatten()
 }

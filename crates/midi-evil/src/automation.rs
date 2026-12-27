@@ -227,11 +227,13 @@ pub fn show(
         }
         "Shares piano-roll zoom"
     };
-    ui.label(
-        egui::RichText::new(speech::lane_hint(command_key, particulars))
-            .small()
-            .color(theme::MUTED),
-    );
+    if !crate::layout::of(ui.ctx()).is_phone() {
+        ui.label(
+            egui::RichText::new(speech::lane_hint(command_key, particulars))
+                .small()
+                .color(theme::MUTED),
+        );
+    }
     let pixels_per_tick = roll.pixels_per_tick(project.ticks_per_quarter.max(1));
     // Not "automation-lane": that is the lane kind's list, and a scroll area with its id
     // would take its focus.

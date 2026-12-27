@@ -301,7 +301,7 @@ export const WORKER_ROWS = {
         if (how === "Space") {
           await probe.page.keyboard.press("Space");
         } else {
-          await probe.page.mouse.click(368, 103);
+          await probe.page.mouse.click(330, 95);
         }
         await untilPhase(probe, "stopped", 1000, said);
         await untilWritten(probe, RENDER_STOPPED, 1000, said);

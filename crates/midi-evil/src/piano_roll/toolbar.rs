@@ -3,10 +3,7 @@
 //! because a browser may keep the chord; each button calls the same edit as its chord and is
 //! announced as it is.
 
-use eframe::egui::{
-    self, PopupCloseBehavior,
-    containers::menu::{MenuButton, MenuConfig},
-};
+use eframe::egui;
 use evil_project::{EventSequence, Note};
 
 use super::{
@@ -14,7 +11,8 @@ use super::{
     cursor::{self, Followed},
     edits::{Outcome, RollCommand, Selection},
 };
-use crate::accessibility::{self, Accessible, Refusable};
+use crate::accessibility::{Accessible, Refusable};
+use crate::controls;
 use crate::layout::Foldable;
 use crate::speech::Unavailable;
 use crate::{announcer::Announcer, speech, theme};
@@ -45,6 +43,8 @@ enum Pressed {
 /// The row's least width with every one of those in it, by a finger's sizes as by a mouse's. In
 /// less they are in the Edit menu.
 const IN_ONE_ROW: f32 = 1_080.0;
+/// The row's least width on a phone with Zoom in it. In less it is in the Edit menu.
+const WITH_ZOOM: f32 = 350.0;
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -61,47 +61,33 @@ pub fn show(
         .is_empty()
         .then_some(Unavailable::NothingCopied);
     ui.horizontal(|ui| {
-        let in_one_row = ui.available_width() >= IN_ONE_ROW;
-        let zoom = state.zoom;
-        let slider = ui.add(egui::Slider::new(&mut state.zoom, 0.25..=3.0).text("Zoom"));
-        if slider.interact_pointer_pos().is_some() && crate::layout::press_is_cut(ui.ctx()) {
-            // egui's slider follows the pointer in the frame its drag ends.
-            state.zoom = zoom;
+        let layout = crate::layout::of(ui.ctx());
+        let phone = layout.is_phone();
+        // A low window has a phone's form however wide it is, and the note's menu in this row.
+        let in_one_row = !phone && ui.available_width() >= IN_ONE_ROW;
+        let zoom_in_the_row = !phone || ui.available_width() >= WITH_ZOOM;
+        if phone {
+            ui.spacing_mut().item_spacing.x = 4.0;
         }
-        ui.separator();
-        for (candidate, label) in [
-            (RollCommand::Add, "Add"),
-            (RollCommand::SelectAll, "Select all"),
-        ] {
-            if ui
-                .add(crate::layout::short_button(ui.ctx(), label))
-                .on_hover_text(chord_hint(candidate))
-                .clicked()
-            {
-                command = Some(candidate);
-            }
+        if zoom_in_the_row {
+            zoom(ui, state, !phone);
         }
-        // Framed like its neighbours whether on or off, so it reads as a control; the selected
-        // state is what a screen reader hears as pressed.
-        let adding = egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
-        if ui
-            .add(adding)
-            .explained(
-                "Clicking a note adds it to the selection or takes it out, and dragging over \
-                 notes adds them, as with Shift held. Clicking empty space draws no note.",
-            )
-            .clicked()
-        {
-            state.adding_to_selection = !state.adding_to_selection;
+        if !phone {
+            ui.separator();
         }
-        ui.separator();
+        command_button(ui, RollCommand::Add, "Add", &mut command);
+        if !phone {
+            command_button(ui, RollCommand::SelectAll, "Select all", &mut command);
+            add_to_selection(ui, state);
+            ui.separator();
+        }
         // Of their own ids, which the other arrangement's do not shift.
         crate::layout::part(ui, "roll-operations", |ui| {
             let mut drawn = Foldable::default();
             if in_one_row {
                 ui.horizontal(|ui| {
                     quantize(ui, &mut pressed, &mut drawn);
-                    let transpose = menu(ui, "Transpose", |ui| {
+                    let transpose = controls::menu_that_stays(ui, "Transpose", |ui| {
                         transpositions(ui, &mut pressed, &mut drawn);
                     });
                     drawn.control("Transpose", &transpose);
@@ -112,7 +98,14 @@ pub fn show(
                     }
                 });
             } else {
-                let edit = menu(ui, "Edit", |ui| {
+                let edit = controls::menu_that_stays(ui, "Edit", |ui| {
+                    if !zoom_in_the_row {
+                        zoom(ui, state, true);
+                    }
+                    if phone {
+                        command_button(ui, RollCommand::SelectAll, "Select all", &mut command);
+                        add_to_selection(ui, state);
+                    }
                     quantize(ui, &mut pressed, &mut drawn);
                     theme::label(ui, "TRANSPOSE");
                     transpositions(ui, &mut pressed, &mut drawn);
@@ -129,6 +122,9 @@ pub fn show(
             }
             drawn.keep_the_focus(ui.ctx(), "roll-operations");
         });
+        if layout.sideways {
+            super::note_bar::in_the_toolbar(ui, edited, sequence, state, announcer);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(automation) = header.automation {
                 let shown = egui::Button::new("Automation").selected(*automation);
@@ -153,14 +149,55 @@ pub fn show(
     }
 }
 
-/// A menu that stays open while its items are pressed, since a transposition is pressed again and
-/// again.
-fn menu(ui: &mut egui::Ui, caption: &str, items: impl FnOnce(&mut egui::Ui)) -> egui::Response {
-    let button = crate::layout::short_button(ui.ctx(), caption);
-    let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    let (response, _) = MenuButton::from_button(button).config(stays).ui(ui, items);
-    accessibility::name_menu(ui.ctx(), &response, &format!("{caption} menu"));
-    response
+/// How much of the song a point is; `in_numbers` with its value and its name beside it.
+fn zoom(ui: &mut egui::Ui, state: &mut RollState, in_numbers: bool) {
+    let zoom = state.zoom;
+    let slider = egui::Slider::new(&mut state.zoom, 0.25..=3.0);
+    let slider = ui
+        .scope(|ui| {
+            if in_numbers {
+                ui.add(slider.text("Zoom"))
+            } else {
+                ui.spacing_mut().slider_width = 72.0;
+                ui.add(slider.show_value(false)).named("Zoom")
+            }
+        })
+        .inner;
+    if slider.interact_pointer_pos().is_some() && crate::layout::press_is_cut(ui.ctx()) {
+        // egui's slider follows the pointer in the frame its drag ends.
+        state.zoom = zoom;
+    }
+}
+
+fn command_button(
+    ui: &mut egui::Ui,
+    candidate: RollCommand,
+    label: &str,
+    command: &mut Option<RollCommand>,
+) {
+    if ui
+        .add(crate::layout::short_button(ui.ctx(), label))
+        .on_hover_text(chord_hint(candidate))
+        .clicked()
+    {
+        *command = Some(candidate);
+    }
+}
+
+fn add_to_selection(ui: &mut egui::Ui, state: &mut RollState) {
+    // Framed like its neighbours whether on or off, so it reads as a control; the selected
+    // state is what a screen reader hears as pressed.
+    let adding = egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
+    if ui
+        .add(adding)
+        .explained(
+            "Clicking a note adds it to the selection or takes it out, and dragging over \
+             notes adds them, as with Shift held. Clicking empty space draws no note.",
+        )
+        .clicked()
+    {
+        state.adding_to_selection = !state.adding_to_selection;
+    }
 }
 
 fn quantize(ui: &mut egui::Ui, pressed: &mut Option<Pressed>, drawn: &mut Foldable) {

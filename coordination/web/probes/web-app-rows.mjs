@@ -82,12 +82,41 @@ export async function enterTheEditor(probe) {
 // is closed, and the document is a new, clean one.
 export async function newProjectFromTheMenu(probe) {
   await enterTheEditor(probe);
+  const phone = await isAPhone(probe);
+  if (phone) {
+    // A phone opens on its keys and has the project behind More.
+    await showOnAPhone(probe, "Song");
+    await probe.pressUntil("Tab", "More, toggle button");
+    await probe.press("Enter", "Enter on More");
+  }
   await probe.pressUntil("Tab", "Project, button");
   const opened = await probe.press("Enter");
   probe.check(plain(opened.current).includes("menu open"), "the Project menu does not say it is open");
   await probe.pressUntil("Tab", "New, button");
   const created = await probe.press("Enter");
   probe.expectWrites(created, ["New project, 1 track."], "Project › New");
+  if (phone) await probe.press("Escape", "Escape from the More panel");
+}
+
+// Whether the editor has a phone's arrangement: its own rule, from the room the page leaves it.
+export async function isAPhone(probe) {
+  const { width, height } = await probe.page.evaluate(() => {
+    const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+    return { width: canvas.width, height: canvas.height };
+  });
+  return width < 600 || height < 432;
+}
+
+// One of the views a phone lists behind Workstation, or on its side all of them behind View.
+export async function showOnAPhone(probe, view) {
+  const list = (await probe.page.evaluate(() => {
+    const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+    return canvas.width >= 520 && canvas.height < 432;
+  })) ? "View" : "Workstation";
+  await probe.pressUntil("Tab", list, 120);
+  await probe.press("Enter", `Enter on ${list}`);
+  await probe.pressUntil("Tab", `${view}, `);
+  await probe.press("Enter", `Enter on ${view}`);
 }
 
 // From a new project, the region chord to the arranger, and Enter: the track's unique timeline in
@@ -315,7 +344,7 @@ export const ROWS = {
       probe.expectWrites(state, [], "leaving");
       state = await probe.press("Shift+Tab", "Shift+Tab back");
       probe.expectWrites(state, [], "returning");
-      await probe.expectFocus("Length in ticks");
+      await probe.expectFocus("Length in ticks", "Length in ticks");
     },
   },
 

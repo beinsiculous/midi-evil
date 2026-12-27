@@ -576,18 +576,36 @@ impl StudioApp {
         /// The view's least height for the small piano's keys beside the sound's own controls.
         const WITH_KEYS: f32 = 440.0;
         let with_keys = ui.available_height() >= WITH_KEYS;
-        let unplayed = egui::Panel::bottom("synth-keyboard")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin {
-                        top: 6,
-                        ..Default::default()
-                    }),
-            )
-            .show(ui, |ui| self.compact_keyboard(ui, with_keys))
-            .inner;
-        let action = self.patch_editor(ui, &mut lab);
+        /// On a phone on its side, the button they are behind at the end of the toolbar.
+        const BEHIND_A_BUTTON: egui::Vec2 = egui::vec2(58.0, crate::layout::TOUCH_TARGET);
+        let sideways = crate::layout::of(ui.ctx()).sideways;
+        let unplayed = if sideways {
+            let right = ui.available_rect_before_wrap().right_top();
+            let place = egui::Rect::from_min_size(
+                right - egui::vec2(BEHIND_A_BUTTON.x, 0.0),
+                BEHIND_A_BUTTON,
+            );
+            let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            self.compact_keyboard(&mut corner, false)
+        } else {
+            egui::Panel::bottom("synth-keyboard")
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BACKGROUND)
+                        .inner_margin(egui::Margin {
+                            top: 6,
+                            ..Default::default()
+                        }),
+                )
+                .show(ui, |ui| self.compact_keyboard(ui, with_keys))
+                .inner
+        };
+        let taken = if sideways {
+            BEHIND_A_BUTTON.x + 4.0
+        } else {
+            0.0
+        };
+        let action = self.patch_editor(ui, &mut lab, taken);
         if let Some(reason) = crate::controls::take_refusal(ui.ctx()) {
             self.report(reason);
         }
@@ -640,11 +658,21 @@ impl StudioApp {
         }
     }
 
-    /// The draft's toolbar and the page shown, giving the command either was asked for.
-    fn patch_editor(&mut self, ui: &mut egui::Ui, lab: &mut PatchLab) -> Option<PatchLabAction> {
+    /// The draft's toolbar, but for what of its row is `taken` at the right, and the page shown,
+    /// giving the command either was asked for.
+    fn patch_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        lab: &mut PatchLab,
+        taken: f32,
+    ) -> Option<PatchLabAction> {
         // The toolbar outlives the draft: New must not take the focus from its own button.
-        let (mut action, page) =
-            crate::controls::owner(ui, "patch-toolbar", |ui| patch_toolbar::show(ui, lab));
+        let (mut action, page) = crate::controls::owner(ui, "patch-toolbar", |ui| {
+            crate::layout::part(ui, "patch-toolbar-row", |ui| {
+                ui.set_max_width(ui.available_width() - taken);
+                patch_toolbar::show(ui, lab)
+            })
+        });
         regions::prefer_stop(ui.ctx(), Region::Editor, page);
         let editor = egui::ScrollArea::vertical()
             .id_salt(("patch-controls", lab.page))
@@ -1840,6 +1868,7 @@ impl StudioApp {
         let previous_base = self.patch_base().to_path_buf();
         crate::fingers::begin_frame(root.ctx());
         crate::layout::begin_frame(root);
+        self.open_on_a_view();
         self.begin_project_frame();
         // Poll background renders, audio completion and incoming launch requests while idle.
         root.ctx()
@@ -1930,7 +1959,11 @@ impl StudioApp {
                     .max_rect(above),
                 |root| {
                     egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
+                        .frame(
+                            egui::Frame::new()
+                                .fill(theme::BACKGROUND)
+                                .inner_margin(crate::layout::of(root.ctx()).view_margin()),
+                        )
                         .show(root, |ui| {
                             regions::group(ui, Region::Editor, |ui| self.editor(ui));
                         });
@@ -1967,6 +2000,7 @@ impl StudioApp {
         crate::accessibility::name_window(root.ctx());
         self.announcer.end_frame(root.ctx());
         regions::end_frame(root.ctx());
+        crate::controls::escape_from_a_menu_goes_to_its_button(root.ctx());
         let has_focus = |widget: Option<egui::Id>| {
             widget.is_some_and(|widget| root.ctx().memory(|memory| memory.has_focus(widget)))
         };

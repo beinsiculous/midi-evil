@@ -44,9 +44,21 @@ impl StudioApp {
     }
 
     pub(super) fn note_bar(&mut self, ui: &mut egui::Ui) {
+        let layout = crate::layout::of(ui.ctx());
+        if layout.sideways {
+            return;
+        }
+        let margin = if layout.is_phone() {
+            egui::Margin::symmetric(8, 2)
+        } else {
+            egui::Margin::symmetric(12, 6)
+        };
         egui::Panel::bottom("note-bar")
-            .frame(theme::panel().inner_margin(egui::Margin::symmetric(12, 6)))
+            .frame(theme::panel().inner_margin(margin))
             .show(ui, |ui| {
+                if layout.is_phone() {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                }
                 regions::group(ui, Region::Editor, |ui| {
                     let context =
                         piano_roll::sequence_context(&self.project, &self.roll, self.document);
@@ -80,24 +92,53 @@ impl StudioApp {
         if !self.automation_panel_shown() {
             return;
         }
-        egui::Panel::bottom("automation")
-            .resizable(crate::platform::shows(
-                ui.ctx(),
-                crate::platform::Shown::ResizingPanels,
-            ))
-            .default_size(220.0)
-            .min_size(150.0)
-            .max_size(360.0)
+        let layout = crate::layout::of(ui.ctx());
+        let panel = if layout.is_phone() {
+            // On a phone on its side the roll keeps its toolbar, whose Automation closes this.
+            let toolbar = layout.target() + 2.0 * layout.view_margin().topf();
+            let room = ui.available_height();
+            let share = if layout.sideways {
+                room - toolbar
+            } else {
+                room * 0.55
+            };
+            egui::Panel::bottom("automation").exact_size(share.max(0.0))
+        } else {
+            egui::Panel::bottom("automation")
+                .default_size(220.0)
+                .min_size(150.0)
+                .max_size(360.0)
+        };
+        panel
+            .resizable(
+                !layout.is_phone()
+                    && crate::platform::shows(ui.ctx(), crate::platform::Shown::ResizingPanels),
+            )
             .show(ui, |ui| {
                 regions::group(ui, Region::Automation, |ui| {
-                    if let Some(status) = automation::show(
-                        ui,
-                        &mut self.project,
-                        &mut self.automation,
-                        &self.roll,
-                        self.document,
-                        &mut self.announcer,
-                    ) {
+                    let phone = layout.is_phone();
+                    let mut lane = |ui: &mut egui::Ui| {
+                        automation::show(
+                            ui,
+                            &mut self.project,
+                            &mut self.automation,
+                            &self.roll,
+                            self.document,
+                            &mut self.announcer,
+                        )
+                    };
+                    // A phone has less room than the lane and what edits its points.
+                    let status = if phone {
+                        let scroll = egui::ScrollArea::vertical()
+                            .id_salt("automation-on-a-phone")
+                            .auto_shrink(false)
+                            .show(ui, |ui| crate::accessibility::following_the_focus(ui, lane));
+                        crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, "Automation");
+                        scroll.inner
+                    } else {
+                        lane(ui)
+                    };
+                    if let Some(status) = status {
                         self.dirty = true;
                         self.status = status;
                     }

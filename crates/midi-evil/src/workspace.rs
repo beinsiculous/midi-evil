@@ -22,6 +22,11 @@ impl View {
         }
     }
 
+    /// Played with the fingers. A phone keeps a button for each of these in sight.
+    pub fn is_played(self) -> bool {
+        matches!(self, Self::Keyboard | Self::Pads)
+    }
+
     pub const ALL: [(Self, &'static str); 6] = [
         (Self::Song, "SONG"),
         (Self::Notes, "PIANO ROLL"),

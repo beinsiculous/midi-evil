@@ -2,10 +2,7 @@
 //! reason while there is none so that no button leaves from under the focus, and then the
 //! cursor's note, field by field. While there is no note, how to get one stands in its place.
 
-use eframe::egui::{
-    self, PopupCloseBehavior, RichText,
-    containers::menu::{MenuButton, MenuConfig},
-};
+use eframe::egui::{self, RichText};
 use evil_project::{EventSequence, Note};
 
 use super::{
@@ -13,7 +10,7 @@ use super::{
     edits::{RollCommand, Selection},
     toolbar::chord_hint,
 };
-use crate::accessibility::{self, Accessible, Refusable};
+use crate::accessibility::{Accessible, Refusable};
 use crate::layout::Foldable;
 use crate::{announcer::Announcer, speech, theme};
 
@@ -29,6 +26,15 @@ const COMMANDS: [(RollCommand, &str); 6] = [
 /// What the four fields and their captions take. With less left of the row they are in a menu.
 const FIELDS: f32 = 480.0;
 
+/// Which commands stand in the row. The rest are in the Note menu, and on a phone every one is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InTheRow {
+    All,
+    /// Delete and then as many as fit of those a finger placing a note presses again and again.
+    WhatFits,
+    Delete,
+}
+
 /// Shows the bar and returns whether it changed a note.
 pub fn show(
     ui: &mut egui::Ui,
@@ -38,52 +44,102 @@ pub fn show(
     announcer: &mut Announcer,
 ) -> bool {
     super::reconcile(sequence, state, edited, announcer);
+    let row = if crate::layout::of(ui.ctx()).is_phone() {
+        InTheRow::WhatFits
+    } else {
+        InTheRow::All
+    };
+    ui.horizontal(|ui| commands_and_fields(ui, edited, sequence, state, announcer, row))
+        .inner
+}
+
+/// The Note menu and Delete in the toolbar's row: a phone on its side has no room for the bar.
+pub fn in_the_toolbar(
+    ui: &mut egui::Ui,
+    edited: &EditedSequence,
+    sequence: &mut dyn EventSequence,
+    state: &mut RollState,
+    announcer: &mut Announcer,
+) {
+    commands_and_fields(ui, edited, sequence, state, announcer, InTheRow::Delete);
+}
+
+fn commands_and_fields(
+    ui: &mut egui::Ui,
+    edited: &EditedSequence,
+    sequence: &mut dyn EventSequence,
+    state: &mut RollState,
+    announcer: &mut Announcer,
+    row: InTheRow,
+) -> bool {
     let selection = state.cursor.selection(edited.context).clone();
     let cursor = selection
         .cursor()
         .and_then(|index| sequence.notes().get(index).map(|note| (index, *note)));
     let mut pressed = None;
-    let mut changed = None;
-    ui.horizontal(|ui| {
-        for (command, label) in COMMANDS {
-            let refused = (command.needs_a_selection() && cursor.is_none())
-                .then_some(speech::Unavailable::NoNoteSelected);
-            let button = Refusable::add(ui, refused, egui::Button::new(label))
-                .on_hover_text(chord_hint(command));
-            if button.clicked() {
-                pressed = Some(command);
-            }
-            if let Some(reason) = button.refusal() {
-                announcer.announce(reason);
-            }
+    let mut edited_note = cursor.map(|(_, note)| note);
+    let mut command = |ui: &mut egui::Ui, (command, label): (RollCommand, &str)| {
+        let refused = (command.needs_a_selection() && cursor.is_none())
+            .then_some(speech::Unavailable::NoNoteSelected);
+        let button = Refusable::add(ui, refused, egui::Button::new(label))
+            .on_hover_text(chord_hint(command));
+        if button.clicked() {
+            pressed = Some(command);
+        }
+        if let Some(reason) = button.refusal() {
+            announcer.announce(reason);
+        }
+    };
+    if row == InTheRow::All {
+        for each in COMMANDS {
+            command(ui, each);
         }
         ui.separator();
-        if let Some((_, note)) = cursor {
-            let mut edited_note = note;
-            crate::layout::part(ui, "note-fields", |ui| {
-                let mut drawn = Foldable::default();
-                if ui.available_width() >= FIELDS {
-                    ui.horizontal(|ui| fields(ui, &mut edited_note, edited, &mut drawn));
-                } else {
-                    let button = crate::layout::short_button(ui.ctx(), "Note");
-                    let stays =
-                        MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-                    let (menu, _) = MenuButton::from_button(button).config(stays).ui(ui, |ui| {
-                        // A menu's own style takes the box from a field.
-                        ui.reset_style();
+    }
+    if row != InTheRow::All || edited_note.is_some() {
+        crate::layout::part(ui, "note-fields", |ui| {
+            let mut drawn = Foldable::default();
+            if row == InTheRow::All && ui.available_width() >= FIELDS {
+                if let Some(note) = &mut edited_note {
+                    ui.horizontal(|ui| fields(ui, note, edited, &mut drawn));
+                }
+            } else {
+                let menu = crate::controls::menu_that_stays(ui, "Note", |ui| {
+                    if let Some(note) = &mut edited_note {
                         egui::Grid::new("note-fields")
                             .num_columns(2)
+                            .show(ui, |ui| fields(ui, note, edited, &mut drawn));
+                    }
+                    if row != InTheRow::All {
+                        egui::Grid::new("note-commands")
+                            .num_columns(3)
                             .show(ui, |ui| {
-                                fields(ui, &mut edited_note, edited, &mut drawn);
+                                for (place, each) in COMMANDS.into_iter().enumerate() {
+                                    command(ui, each);
+                                    if place % 3 == 2 {
+                                        ui.end_row();
+                                    }
+                                }
                             });
-                    });
-                    accessibility::name_menu(ui.ctx(), &menu, "Note menu");
-                    drawn.opener(&menu);
+                    }
+                });
+                drawn.opener(&menu);
+            }
+            drawn.keep_the_focus(ui.ctx(), "note-fields");
+        });
+    }
+    if row != InTheRow::All {
+        let [_, again @ .., delete] = COMMANDS;
+        command(ui, delete);
+        if row == InTheRow::WhatFits {
+            for each in again {
+                if ui.available_width() < width_of(ui, each.1) {
+                    break;
                 }
-                drawn.keep_the_focus(ui.ctx(), "note-fields");
-            });
-            changed = (edited_note != note).then_some(edited_note);
+                command(ui, each);
+            }
         }
+    } else {
         let said = hint(
             state.adding_to_selection,
             &selection,
@@ -93,7 +149,8 @@ pub fn show(
             egui::Label::new(RichText::new(said).size(theme::CAPTION).color(theme::MUTED))
                 .truncate(),
         );
-    });
+    }
+    let changed = edited_note.filter(|note| cursor.is_some_and(|(_, before)| before != *note));
     if pressed.is_none() && changed.is_none() {
         return false;
     }
@@ -109,6 +166,15 @@ pub fn show(
             .set_selection(edited.context, selection, sequence.notes());
     }
     sequence.notes() != before
+}
+
+/// What a button with these words takes of a row.
+fn width_of(ui: &egui::Ui, words: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap(words.to_owned(), font, egui::Color32::PLACEHOLDER);
+    words.size().x + 2.0 * ui.spacing().button_padding.x
 }
 
 fn fields(ui: &mut egui::Ui, note: &mut Note, edited: &EditedSequence, drawn: &mut Foldable) {

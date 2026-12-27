@@ -183,34 +183,38 @@ impl StudioApp {
         let opening = question.buttons.is_none();
         let takes_focus = !self.files_broken(super::files_elsewhere::Broken::QuestionTakesNoFocus);
         let modal = egui::Modal::new(window_id()).show(context, |ui| {
-            ui.set_max_width(420.0);
-            ui.label(
-                RichText::new(title)
-                    .size(theme::TITLE)
-                    .strong()
-                    .color(theme::IVORY),
-            );
-            ui.add_space(6.0);
-            ui.label(sentence.as_str());
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let yes = ui.button("Yes");
-                let no = ui.button("No");
-                // In the frame it opens, a walk egui began before the question can still hand
-                // focus on to the first button drawn: No takes it then whoever has it.
-                if (opening || !(yes.has_focus() || no.has_focus())) && takes_focus {
-                    no.request_focus();
-                }
-                let reply = if yes.clicked() {
-                    Some(Reply::Yes)
-                } else if no.clicked() {
-                    Some(Reply::No)
-                } else {
-                    None
-                };
-                (reply, (yes.id, no.id))
+            const WIDTH: f32 = 420.0;
+            const FRAME: f32 = 40.0;
+            ui.set_max_width(WIDTH.min(ui.ctx().content_rect().width() - FRAME));
+            crate::layout::window_body(ui, "question", |ui| {
+                ui.label(
+                    RichText::new(title)
+                        .size(theme::TITLE)
+                        .strong()
+                        .color(theme::IVORY),
+                );
+                ui.add_space(6.0);
+                ui.label(sentence.as_str());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let yes = ui.button("Yes");
+                    let no = ui.button("No");
+                    // In the frame it opens, a walk egui began before the question can still hand
+                    // focus on to the first button drawn: No takes it then whoever has it.
+                    if (opening || !(yes.has_focus() || no.has_focus())) && takes_focus {
+                        no.request_focus();
+                    }
+                    let reply = if yes.clicked() {
+                        Some(Reply::Yes)
+                    } else if no.clicked() {
+                        Some(Reply::No)
+                    } else {
+                        None
+                    };
+                    (reply, (yes.id, no.id))
+                })
+                .inner
             })
-            .inner
         });
         let (reply, buttons) = modal.inner;
         if let Some(question) = &mut self.question {

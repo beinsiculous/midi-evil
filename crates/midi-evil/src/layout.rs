@@ -12,6 +12,9 @@ const PHONE_WIDTH: f32 = 600.0;
 /// desktop's smallest window leaves the editor a little more than this inside the page.
 const PHONE_HEIGHT: f32 = 432.0;
 const WIDE_WIDTH: f32 = 1_120.0;
+/// From this width a low window is a phone on its side, whose one bar fits. In less, a page's
+/// larger text has left an upright phone little height.
+const SIDEWAYS_WIDTH: f32 = 520.0;
 
 /// The least side of what a finger presses.
 pub const TOUCH_TARGET: f32 = 44.0;
@@ -49,6 +52,19 @@ impl Layout {
         self.form == Form::Wide
     }
 
+    pub fn is_phone(self) -> bool {
+        self.form == Form::Phone
+    }
+
+    /// Between a view and what is around it.
+    pub fn view_margin(self) -> egui::Margin {
+        match self.form {
+            Form::Phone if self.sideways => egui::Margin::symmetric(6, 1),
+            Form::Phone => egui::Margin::symmetric(8, 6),
+            Form::Wide | Form::Compact => egui::Margin::same(16),
+        }
+    }
+
     /// The least size of a button that its words or its picture do not make large enough: a
     /// finger's, and none for a mouse.
     pub fn least_button(self) -> Vec2 {
@@ -71,8 +87,8 @@ impl Layout {
 
 /// The layout for `space`, which is what is left after the safe-area insets.
 pub fn pick(space: Vec2, touch: bool) -> Layout {
-    let sideways = space.y < PHONE_HEIGHT;
-    let form = if sideways || space.x < PHONE_WIDTH {
+    let low = space.y < PHONE_HEIGHT;
+    let form = if low || space.x < PHONE_WIDTH {
         Form::Phone
     } else if space.x >= WIDE_WIDTH {
         Form::Wide
@@ -82,8 +98,72 @@ pub fn pick(space: Vec2, touch: bool) -> Layout {
     Layout {
         form,
         touch,
-        sideways,
+        sideways: low && space.x >= SIDEWAYS_WIDTH,
     }
+}
+
+/// A window of about this size, held to what the screen has clear of a notch and scrolled where it
+/// needs more.
+pub fn held_to_the_screen<'a>(
+    context: &egui::Context,
+    window: egui::Window<'a>,
+    wanted: Vec2,
+) -> egui::Window<'a> {
+    const CLEAR: f32 = 8.0;
+    let screen = context.content_rect().shrink(CLEAR);
+    let frame = egui::Frame::window(&context.global_style())
+        .total_margin()
+        .sum();
+    let title = egui::vec2(0.0, of(context).target() + 8.0);
+    let room = (screen.size() - frame - title).max(Vec2::splat(TOUCH_TARGET));
+    window
+        .default_size(wanted.min(room))
+        .max_size(room)
+        .constrain_to(screen)
+}
+
+/// What a window holds. On a phone it scrolls as one, so nothing in it is beyond the screen.
+pub fn window_body<R>(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if !of(ui.ctx()).is_phone() {
+        return part(ui, name, body);
+    }
+    let most = ui.ctx().content_rect().height() - 2.0 * TOUCH_TARGET;
+    show_there_is_more(ui);
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt(("window", name))
+        .max_height(most)
+        // As high as what it holds from its first frame, and not as the window happened to be.
+        .min_scrolled_height(most)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            crate::accessibility::following_the_focus(ui, |ui| part(ui, name, body))
+        });
+    crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, name);
+    scroll.inner
+}
+
+/// The bar of what scrolls is in sight before it is touched: a finger has no pointer to bring it
+/// out, and items can end just where the screen does.
+fn show_there_is_more(ui: &mut egui::Ui) {
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.dormant_handle_opacity = 0.8;
+    scroll.floating_width = scroll.floating_width.max(4.0);
+}
+
+/// What a menu holds. It scrolls where the screen is lower than its items, as a phone's on its side
+/// is: egui keeps a menu on the screen and cuts what is too much for it.
+pub fn menu_body<R>(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let frame = egui::Frame::popup(ui.style()).total_margin().sum().y;
+    let most = ui.ctx().content_rect().height() - frame;
+    show_there_is_more(ui);
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt(("menu", name))
+        .max_height(most)
+        // Not only as high as what is left under its button.
+        .min_scrolled_height(most)
+        .show(ui, |ui| crate::accessibility::following_the_focus(ui, body));
+    crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, name);
+    scroll.inner
 }
 
 /// A button whose words are too short to make it as wide as a finger needs.
@@ -308,10 +388,9 @@ pub fn begin_frame(root: &mut egui::Ui) {
         || context.text_edit_focused();
     if settled.layout != Some(wanted) {
         if settled.layout.is_none() || !in_hand {
-            if settled
-                .layout
-                .is_some_and(|before| before.form != wanted.form)
-            {
+            if settled.layout.is_some_and(|before| {
+                (before.form, before.sideways) != (wanted.form, wanted.sideways)
+            }) {
                 settled.focus = focus_with_its_opener(context);
                 egui::Popup::close_all(context);
             }
@@ -328,16 +407,21 @@ pub fn begin_frame(root: &mut egui::Ui) {
 
 fn focus_with_its_opener(context: &egui::Context) -> Option<Focus> {
     let on = context.memory(|memory| memory.focused())?;
-    let opener = context.viewport(|viewport| {
+    let opener = opener_of_the_menu_with(context, on);
+    Some(Focus { on, opener })
+}
+
+/// The button whose menu this widget is in, as the last whole frame drew them.
+pub fn opener_of_the_menu_with(context: &egui::Context, widget: egui::Id) -> Option<egui::Id> {
+    context.viewport(|viewport| {
         let widgets = &viewport.prev_pass.widgets;
-        let menu = widgets.get(on)?.layer_id.id;
+        let menu = widgets.get(widget)?.layer_id.id;
         widgets
             .layers()
             .flat_map(|(_, widgets)| widgets.iter())
             .map(|widget| widget.id)
             .find(|widget| widget.with("popup") == menu)
-    });
-    Some(Focus { on, opener })
+    })
 }
 
 /// After everything is drawn: in the frame the form changed, the focus stays on its control where

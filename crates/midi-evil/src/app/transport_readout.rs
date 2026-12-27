@@ -44,15 +44,18 @@ impl StudioApp {
             "Stop" => "Stop the song",
             _ => "Render and play the song",
         };
-        let size = [88.0, ui.available_height()];
+        let phone = crate::layout::of(ui.ctx()).is_phone();
+        let size = [if phone { 62.0 } else { 88.0 }, ui.available_height()];
         let play = Refusable::add_sized(
             ui,
             size,
             None,
-            egui::Button::image_and_text(
-                art::control(&self.controls, if active { 5 } else { 4 }),
-                label,
-            ),
+            if phone {
+                egui::Button::new(label)
+            } else {
+                let picture = art::control(&self.controls, if active { 5 } else { 4 });
+                egui::Button::image_and_text(picture, label)
+            },
         )
         .on_hover_text(format!("{does}{play_key}"));
         // A window may have a Cancel of its own in sight.
@@ -79,7 +82,7 @@ impl StudioApp {
         self.report_refusal(&play);
         let record = ui
             .add_sized(
-                size,
+                [if phone { 74.0 } else { size[0] }, size[1]],
                 egui::Button::new(if self.recorder.is_some() {
                     "Stop take"
                 } else {
@@ -98,7 +101,10 @@ impl StudioApp {
     /// under them for a mouse, and for a finger beside them, each as high as the box.
     pub(super) fn readout_box(&mut self, ui: &mut egui::Ui, width: f32) {
         let layout = crate::layout::of(ui.ctx());
-        let size = egui::vec2(width.max(0.0), ui.available_height());
+        let mut size = egui::vec2(width.max(0.0), ui.available_height());
+        if layout.is_phone() {
+            size.y = size.y.min(layout.target());
+        }
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         ui.painter().rect_filled(rect, 3.0, theme::BACKGROUND);
         if size.y <= 40.0 || !layout.is_wide() {
@@ -317,17 +323,24 @@ impl StudioApp {
             .rendering
             .and_then(speech::rendering_shown)
             .unwrap_or_else(|| format!("BAR {bar} BEAT {beat}"));
-        let shown = format!(
-            "{}  ·  {place}",
-            if state.playing == PlayingState::Stopped {
+        /// The least that holds what the transport is doing beside where it is. In less, Play and
+        /// Record say what it is doing.
+        const BOTH: f32 = 130.0;
+        let (shown, size) = if ui.available_width() >= BOTH {
+            let doing = if state.playing == PlayingState::Stopped {
                 "READY".to_owned()
             } else {
                 state.playing.word().to_uppercase()
-            }
-        );
+            };
+            (format!("{doing}  ·  {place}"), theme::CAPTION)
+        } else if state.rendering.is_some() {
+            (place, theme::CAPTION)
+        } else {
+            (format!("{bar} . {beat}"), theme::BODY)
+        };
         let galley = ui.painter().layout_no_wrap(
             shown,
-            egui::FontId::proportional(theme::CAPTION),
+            egui::FontId::proportional(size),
             if active { theme::GREEN } else { theme::MUTED },
         );
         let (rect, _) =

@@ -232,21 +232,29 @@ fn show_voice_mode(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands) {
                 ));
             }
         }
-        ui.label("Osc A/B mode");
+        const CAPTION: &str = "Osc A/B mode";
         let mut mode = patch.effective_oscillator_mode();
         let previous_mode = mode;
-        ComboBox::from_id_salt("oscillator_mode")
-            .selected_text(speech::oscillator_mode(mode))
-            .show_list(ui, "Osc A/B mode", "Osc A/B modes", |ui| {
-                for value in [
-                    OscillatorMode::Mix,
-                    OscillatorMode::Sync,
-                    OscillatorMode::Ring,
-                    OscillatorMode::Ring2,
-                ] {
-                    ui.list_value(&mut mode, value, speech::oscillator_mode(value));
-                }
-            });
+        /// The caption and its box, which go to the next row together.
+        const BOTH: f32 = 210.0;
+        if ui.available_size_before_wrap().x < BOTH {
+            ui.end_row();
+        }
+        ui.horizontal(|ui| {
+            ui.label(CAPTION);
+            ComboBox::from_id_salt("oscillator_mode")
+                .selected_text(speech::oscillator_mode(mode))
+                .show_list(ui, "Osc A/B mode", "Osc A/B modes", |ui| {
+                    for value in [
+                        OscillatorMode::Mix,
+                        OscillatorMode::Sync,
+                        OscillatorMode::Ring,
+                        OscillatorMode::Ring2,
+                    ] {
+                        ui.list_value(&mut mode, value, speech::oscillator_mode(value));
+                    }
+                });
+        });
         if mode != previous_mode {
             patch.oscillator_mode = mode;
             patch.sync =

@@ -134,6 +134,10 @@ pub struct BeatsPage {
     no_bank: Option<NoBank>,
     /// What takes the focus once it is drawn.
     focus_next: Option<FocusNext>,
+    /// On a phone, the bank and the controls are in the pads' place.
+    controls_shown: bool,
+    /// The button that puts them there, once drawn.
+    controls_button: Option<egui::Id>,
     selected: usize,
     page: Page,
     velocity: u8,
@@ -236,6 +240,8 @@ impl BeatsPage {
             sample_limit: None,
             no_bank: None,
             focus_next: None,
+            controls_shown: false,
+            controls_button: None,
             selected: 0,
             page: Page::Play,
             velocity: 100,
@@ -465,6 +471,10 @@ impl BeatsPage {
             .then_some(crate::files_elsewhere::BANK_SAMPLE_LIMIT);
         let mut heard = Heard::default();
         let escaped = self.is_escaped(ui, behind_a_popup);
+        if crate::layout::of(ui.ctx()).is_phone() {
+            let silence_asked = self.show_on_a_phone(ui, announcer, &mut heard);
+            return self.after_the_drawing(ui, heard, escaped, silence_asked, dialogs, output);
+        }
         let silence_asked = self.header(ui);
         self.show_the_sound(ui, &mut heard.said);
         ui.add_space(6.0);
@@ -487,6 +497,93 @@ impl BeatsPage {
             ui.add_space(8.0);
             self.pads(ui, grid_size, announcer, heard.action.is_some());
         });
+        self.after_the_drawing(ui, heard, escaped, silence_asked, dialogs, output)
+    }
+
+    /// The view on a phone: two buttons, over the pads or on a phone on its side beside them, and
+    /// the pads in all the rest, or the bank and its controls in the pads' place. Says whether
+    /// Silence all was pressed.
+    fn show_on_a_phone(
+        &mut self,
+        ui: &mut egui::Ui,
+        announcer: &mut Announcer,
+        heard: &mut Heard,
+    ) -> bool {
+        /// The column of buttons beside the pads.
+        const BESIDE: f32 = 104.0;
+        const GAP: f32 = 4.0;
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let whole = ui.available_size();
+        let sideways = crate::layout::of(ui.ctx()).sideways;
+        let mut silence_asked = false;
+        let buttons = |page: &mut Self, ui: &mut egui::Ui, silence_asked: &mut bool| {
+            crate::layout::part(ui, "pads-buttons", |ui| {
+                let words = if sideways {
+                    "Bank"
+                } else {
+                    "Bank and controls"
+                };
+                let least = vec2(if sideways { BESIDE } else { 0.0 }, 0.0)
+                    .max(crate::layout::of(ui.ctx()).least_button());
+                let controls = ui.add(
+                    egui::Button::new(words)
+                        .selected(page.controls_shown)
+                        .min_size(least),
+                );
+                page.controls_button = Some(controls.id);
+                if controls.clicked() {
+                    page.controls_shown = !page.controls_shown;
+                    // What had the focus may be what goes.
+                    controls.request_focus();
+                    ui.ctx().request_repaint();
+                }
+                *silence_asked = crate::fingers::pressed(
+                    &ui.add(egui::Button::new(speech::SILENCE_ALL).min_size(least))
+                        .explained(speech::SILENCE_HINT),
+                );
+            });
+        };
+        let mut rest = |page: &mut Self, ui: &mut egui::Ui, heard: &mut Heard, size: egui::Vec2| {
+            if page.controls_shown {
+                ui.vertical(|ui| {
+                    ui.set_width(size.x);
+                    page.letters_and_pages(ui);
+                    let height = ui.available_height();
+                    page.sound_controls(ui, height, heard);
+                });
+                page.play_out_of_sight(ui);
+            } else {
+                page.pads(ui, size, announcer, heard.action.is_some());
+            }
+        };
+        if sideways {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(BESIDE);
+                    buttons(self, ui, &mut silence_asked);
+                    self.show_the_sound(ui, &mut heard.said);
+                });
+                rest(self, ui, heard, vec2(whole.x - BESIDE - GAP, whole.y));
+            });
+        } else {
+            ui.horizontal(|ui| buttons(self, ui, &mut silence_asked));
+            self.show_the_sound(ui, &mut heard.said);
+            let size = ui.available_size();
+            rest(self, ui, heard, size);
+        }
+        silence_asked
+    }
+
+    /// What was struck, silenced and asked for in this frame, once everything is drawn.
+    fn after_the_drawing(
+        &mut self,
+        ui: &mut egui::Ui,
+        mut heard: Heard,
+        escaped: bool,
+        silence_asked: bool,
+        dialogs: &mut dyn Dialogs,
+        output: &mut dyn LiveOutput,
+    ) -> Outcome {
         // A window that loses the focus hears no key let go.
         if escaped || silence_asked || !ui.input(|input| input.focused) {
             let was_heard = self.silence();
@@ -506,7 +603,7 @@ impl BeatsPage {
             .focus_next
             .take_if(|next| *next == FocusNext::Pads)
             .is_some()
-            && let Some(pads) = self.widget_id
+            && let Some(pads) = self.widget_id.or(self.controls_button)
         {
             ui.memory_mut(|memory| memory.request_focus(pads));
         }
@@ -527,11 +624,7 @@ impl BeatsPage {
         self.tempo_bpm = surroundings.tempo;
         let mut said = Vec::new();
         let escaped = self.is_escaped(ui, surroundings.behind_a_popup);
-        self.holds.enter_released();
-        self.had_focus = false;
-        self.hear_the_letters(ui);
-        self.holds.pointer_on(None, self.velocity);
-        self.holds.fingers_let_go();
+        self.play_out_of_sight(ui);
         if (escaped || !ui.input(|input| input.focused)) && self.silence() && escaped {
             said.push(speech::SILENCED.to_owned());
         }
@@ -542,6 +635,17 @@ impl BeatsPage {
             said: (!said.is_empty()).then(|| said.join(" ")),
             asked: None,
         }
+    }
+
+    /// Without the pads on the screen: what the pointer and fingers held is let go, and the
+    /// letters are heard.
+    fn play_out_of_sight(&mut self, ui: &egui::Ui) {
+        self.widget_id = None;
+        self.holds.enter_released();
+        self.had_focus = false;
+        self.hear_the_letters(ui);
+        self.holds.pointer_on(None, self.velocity);
+        self.holds.fingers_let_go();
     }
 
     /// Whether an Escape of this frame is for the pads.
@@ -559,24 +663,7 @@ impl BeatsPage {
     /// all, which it says was pressed.
     fn header(&mut self, ui: &mut egui::Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
-            crate::controls::switch(
-                ui,
-                "pads-letters",
-                &mut self.letters_play,
-                "LETTER KEYS",
-                speech::LETTER_KEYS_PLAY,
-            );
-            ui.separator();
-            for (page, text, name) in [
-                (Page::Play, "PLAY", speech::PLAY_PAGE),
-                (Page::Edit, "EDIT PAD", speech::EDIT_PAGE),
-                (Page::Mix, "OUTPUT", speech::OUTPUT_PAGE),
-            ] {
-                let button = egui::Button::new(text).selected(self.page == page);
-                if ui.add(button).named(name).clicked() {
-                    self.page = page;
-                }
-            }
+            self.letters_and_pages_in_a_row(ui);
             let silenced = crate::fingers::pressed(
                 &ui.button(speech::SILENCE_ALL)
                     .explained(speech::SILENCE_HINT),
@@ -596,6 +683,31 @@ impl BeatsPage {
             silenced
         })
         .inner
+    }
+
+    fn letters_and_pages(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| self.letters_and_pages_in_a_row(ui));
+    }
+
+    fn letters_and_pages_in_a_row(&mut self, ui: &mut egui::Ui) {
+        crate::controls::switch(
+            ui,
+            "pads-letters",
+            &mut self.letters_play,
+            "LETTER KEYS",
+            speech::LETTER_KEYS_PLAY,
+        );
+        ui.separator();
+        for (page, text, name) in [
+            (Page::Play, "PLAY", speech::PLAY_PAGE),
+            (Page::Edit, "EDIT PAD", speech::EDIT_PAGE),
+            (Page::Mix, "OUTPUT", speech::OUTPUT_PAGE),
+        ] {
+            let button = egui::Button::new(text).selected(self.page == page);
+            if ui.add(button).named(name).clicked() {
+                self.page = page;
+            }
+        }
     }
 
     /// The four by four, one stop with a cursor. It is drawn after the controls, so a digit typed

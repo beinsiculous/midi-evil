@@ -18,9 +18,8 @@ sound and exports do not change. One codebase and no separate mobile build.
 ## Today, and what it becomes
 
 Today's pictures are the site's bundle v11 in Chromium with the Bach invention open. The new ones
-are mockups at the application's own point sizes, inside the site's page. `mockups/mockups.mjs`
-draws them and prints what it measured. A mockup shows where things go and what fits. It does not
-promise how a control is painted, and Song's lanes are squeezed in it to show the whole piece.
+are the finished application in the bundle's own page, with the same song. They took the place of the
+mockups this plan was approved on, which `mockups/mockups.mjs` still draws.
 
 | Size | Today | New |
 | --- | --- | --- |
@@ -29,6 +28,9 @@ promise how a control is painted, and Song's lanes are squeezed in it to show th
 | 820x1180 | ![today](pictures/today-820x1180.webp) | ![new](pictures/new-820x1180.webp) |
 | 390x664 | ![today](pictures/today-390x664.webp) | ![new](pictures/new-390x664.webp) |
 | 664x390 | ![today](pictures/today-664x390.webp) | ![new](pictures/new-664x390.webp) |
+| 1920x1080 | ![today](pictures/today-1920x1080.webp) | ![new](pictures/new-1920x1080.webp) |
+| 900x600 | ![today](pictures/today-900x600.webp) | ![new](pictures/new-900x600.webp) |
+| 1180x820 | not photographed | ![new](pictures/new-1180x820.webp) |
 | 320x568 | not photographed | ![new](pictures/new-320x568.webp) |
 | 568x320 | not photographed | ![new](pictures/new-568x320.webp) |
 
@@ -276,6 +278,25 @@ a cache goes on using v11. Going back is reverting the page and leaving v12's
 folder in place, for pages cached from the new site. Batch 9 lists everything the page loads and
 checks that each address is versioned or hashed, and tries an old page on the new site and the new
 page after going back.
+
+**As built, where it differs from the above.**
+
+- On its side the narrowest phone (568 by 320) shows a strip's name, fader and number, and Mute needs
+  a scroll. From 664 by 390 it is in sight.
+- In a view lower than 320 points, as at 320 by 568, velocity is on the deck with XY & bend, and its
+  row is the keys'. At that size the deck takes the keys' place whole instead of half of it.
+- The keys reach 6 points into the view's side margins, which is what gives 320 wide its seven keys
+  of 44.
+- On its side the bar has the sound's buttons from 720 wide, and below that they are in the Track
+  panel. The Synth's keyboard controls are behind one button, Keys, at the end of its toolbar.
+- A pad on its side is 44 high with gaps of 1, not 2.
+- With Full description open the editor keeps 230 pixels upright, where its bars are 144, and 150 on
+  its side.
+- What a picture showed only then: a bar's height counts the lines around it, so every bar was 3
+  points too low for its own buttons, in Wide with a finger too.
+- Two rules the browser rows asked for, everywhere and not only on a phone: Escape out of a menu
+  leaves the focus on the menu's button, and Escape closes a panel that is over the view wherever the
+  focus is.
 
 **#114 stays open** until Jesse has tried a real phone. If touch screen readers turn out not to
 work, that is recorded there, not claimed.

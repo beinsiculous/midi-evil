@@ -3,6 +3,7 @@
 use super::bars::SidePanel;
 use super::*;
 use crate::accessibility::{self, Accessible, Refusable};
+use crate::controls;
 use crate::platform::{self, Shown};
 use crate::regions::{self, Region};
 use crate::speech::Unavailable;
@@ -156,7 +157,7 @@ impl StudioApp {
         let mut mute_toggled = false;
         // In the Mixer the track's strip has these three.
         let shows_channel = self.view() != View::Mixer;
-        let sound_stands_here = crate::layout::of(ui.ctx()).is_wide();
+        let sound_stands_here = !Self::sound_is_in_the_bars(ui.ctx());
         let sounds_counted = self.sounds_counted();
         let settings = egui::ScrollArea::vertical()
             .id_salt("track-settings")
@@ -264,15 +265,19 @@ impl StudioApp {
         let refused = self.structure_refused();
         let add = Refusable::add(ui, refused, egui::Button::new("+ Add track"));
         if refused.is_none() {
-            egui::Popup::menu(&add.response).show(|ui| {
-                if ui.button("Synth track").clicked() {
-                    ui.close();
-                    self.add_track();
-                }
-                if ui.button("Drum track").clicked() {
-                    ui.close();
-                    self.add_drum_track();
-                }
+            let menu = egui::Popup::menu(&add.response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            menu.show(|ui| {
+                crate::layout::menu_body(ui, "+ Add track menu", |ui| {
+                    if ui.button("Synth track").clicked() {
+                        ui.close();
+                        self.add_track();
+                    }
+                    if ui.button("Drum track").clicked() {
+                        ui.close();
+                        self.add_drum_track();
+                    }
+                })
             });
         }
         self.report_refusal(&add);
@@ -283,31 +288,28 @@ impl StudioApp {
         if self.project.tracks.is_empty() {
             return;
         }
-        let actions = ui
-            .add_enabled_ui(self.structure_refused().is_none(), |ui| {
-                ui.menu_button("Track actions", |ui| {
-                    if ui.button("Duplicate track").clicked() {
-                        ui.close();
-                        self.duplicate_selected_track();
-                    }
-                    if ui.button("Move up").clicked() {
-                        ui.close();
-                        self.move_selected_track(-1);
-                    }
-                    if ui.button("Move down").clicked() {
-                        ui.close();
-                        self.move_selected_track(1);
-                    }
-                    ui.separator();
-                    if ui.button("Delete track").clicked() {
-                        ui.close();
-                        self.remove_selected_track();
-                    }
-                })
-                .response
-                .unavailable_because(Unavailable::WhileRecording)
+        ui.add_enabled_ui(self.structure_refused().is_none(), |ui| {
+            let button = egui::Button::new("Track actions");
+            controls::menu_of_commands(ui, button, "Track actions menu", |ui| {
+                if ui.button("Duplicate track").clicked() {
+                    ui.close();
+                    self.duplicate_selected_track();
+                }
+                if ui.button("Move up").clicked() {
+                    ui.close();
+                    self.move_selected_track(-1);
+                }
+                if ui.button("Move down").clicked() {
+                    ui.close();
+                    self.move_selected_track(1);
+                }
+                ui.separator();
+                if ui.button("Delete track").clicked() {
+                    ui.close();
+                    self.remove_selected_track();
+                }
             })
-            .inner;
-        accessibility::name_menu(ui.ctx(), &actions, "Track actions menu");
+            .unavailable_because(Unavailable::WhileRecording)
+        });
     }
 }

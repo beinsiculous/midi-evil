@@ -466,6 +466,29 @@ fn duplicate_file_name(file_name: &str) -> String {
 }
 
 /// The buttons that show a page each, in the row the caller has begun. Gives the one of the page shown.
+/// The pages as a list in what is left of the row, where a row of buttons has no room.
+pub fn page_list(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
+    const LEAST: f32 = 120.0;
+    if ui.available_size_before_wrap().x < LEAST {
+        ui.end_row();
+    }
+    crate::layout::part(ui, "patch-page-list", |ui| {
+        let left = ui.available_size_before_wrap().x;
+        ComboBox::from_id_salt("patch-page")
+            .width(left.max(LEAST) - 2.0 * ui.spacing().button_padding.x)
+            .truncate()
+            .selected_text(lab.page.caption())
+            .show_list(ui, "Page", "Pages", |ui| {
+                for page in PatchPage::ALL {
+                    ui.list_value(&mut lab.page, page, page.caption())
+                        .named(speech::page_name(page));
+                }
+            })
+            .response
+            .id
+    })
+}
+
 pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
     let mut shown = egui::Id::NULL;
     for page in PatchPage::ALL {

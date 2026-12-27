@@ -63,6 +63,14 @@ for (const size of sizes.length ? sizes : ["1440x900", "1280x720", "820x1180", "
   for (const view of wanted) {
     await page.evaluate(() => document.getElementById("midi-evil-canvas").focus());
     const isButton = new RegExp(`${VIEWS[view].source}.*\\bbutton`, "i");
+    // A phone lists the views it has no button for.
+    if (width < 600 || height < 595) {
+      const list = height < 595 && width >= 520 ? /^View\b.*\bbutton/ : /^Workstation\b.*\bbutton/;
+      if (list.source.includes("View") || !["keyboard", "pads"].includes(view)) {
+        await walkTo(list);
+        await press("Enter");
+      }
+    }
     if (!(await walkTo(isButton))) {
       console.error(`${size}: ${view} was not reached; the last stop says ${await current()}`);
       continue;

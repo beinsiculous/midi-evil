@@ -4,20 +4,28 @@ use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, pos2, vec2};
 use evil_beats::{KitPad, PAD_COUNT};
 
 /// The gap between two pads.
+/// Between two pads, and in a grid too low for that where each pad keeps a finger's height.
 const GAP: f32 = 10.0;
+const LOW_GAP: f32 = 1.0;
+const LOW_GRID: f32 = 4.0 * crate::layout::TOUCH_TARGET + 3.0 * GAP;
 /// A pad lower than this has its number and its name on one line each, smaller.
 const LOW: f32 = 90.0;
 
 /// Where a pad is drawn on the four by four that fills `grid`, the first at the bottom left.
 pub(super) fn pad_rect(grid: Rect, slot: usize) -> Rect {
-    let size = (grid.size() - vec2(GAP, GAP) * 3.0) / 4.0;
+    let gap = if grid.height() < LOW_GRID {
+        LOW_GAP
+    } else {
+        GAP
+    };
+    let size = (grid.size() - vec2(gap, gap) * 3.0) / 4.0;
     let from_the_left = (slot % 4) as f32;
     let from_the_top = (3 - slot / 4) as f32;
     Rect::from_min_size(
         grid.min
             + vec2(
-                from_the_left * (size.x + GAP),
-                from_the_top * (size.y + GAP),
+                from_the_left * (size.x + gap),
+                from_the_top * (size.y + gap),
             ),
         size,
     )

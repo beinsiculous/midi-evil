@@ -369,6 +369,15 @@ const CONTROL_LANE: &[&str] = &[
 
 /// What opens more of a view, by how the name it is pressed by begins: menus, pages and panels.
 const OPENERS: &[&str] = &[
+    "Workstation",
+    "View: ",
+    "Page",
+    "XY & bend",
+    "Bank and controls",
+    "Bank",
+    "Keys",
+    "Part",
+    "LFO 2, hidden",
     "Sound: ",
     "Track: ",
     "More",
@@ -388,13 +397,6 @@ const OPENERS: &[&str] = &[
     "Preset and output, hidden",
     "Edit pad page",
     "Output page",
-];
-
-/// What is folded away on one of those pages or panels, each opened by itself.
-const FOLDS: &[(&str, &str)] = &[
-    ("Modulation page", "LFO 2, hidden"),
-    ("Track: ", "+ Add track"),
-    ("Track: ", "Track actions"),
 ];
 
 /// The second homes that went when each command was given one.
@@ -452,39 +454,37 @@ fn settle(harness: &mut Harness) {
     }
 }
 
-/// Everything this view shows, with each of its menus, pages and panels opened in turn. Each is
-/// opened in a workstation of its own, so that none is hidden by the one before it.
-fn everything_on(when: When, view: View, width: f32) -> BTreeSet<String> {
+/// Everything this view shows, with each of its menus, pages and panels opened in turn, and what
+/// opens from those. Each is opened in a workstation of its own, so that none is hidden by the one
+/// before it.
+fn everything_on(when: When, view: View, size: (f32, f32)) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
-    shown(&harness_when(when, view, width), &mut seen);
-    for (opener, name) in OPENERS
-        .iter()
-        .filter_map(|opener| Some((*opener, named_like(&seen, opener)?)))
-        .collect::<Vec<_>>()
-    {
-        let opened = || {
-            let mut harness = harness_when(when, view, width);
-            let node = harness.node(&name).0;
+    let mut opened = BTreeSet::new();
+    let mut ways: Vec<Vec<String>> = vec![vec![]];
+    while let Some(way) = ways.pop() {
+        let mut harness = harness_when(when, view, size);
+        for name in &way {
+            let node = harness.node(name).0;
             harness.action(node, Action::Click, None);
             settle(&mut harness);
-            harness
-        };
-        shown(&opened(), &mut seen);
-        for (_, fold) in FOLDS.iter().filter(|(page, _)| *page == opener) {
-            let mut harness = opened();
-            let mut here = BTreeSet::new();
-            shown(&harness, &mut here);
-            if here.contains(*fold) {
-                harness.click(fold);
-                settle(&mut harness);
-                shown(&harness, &mut seen);
+        }
+        let mut here = BTreeSet::new();
+        shown(&harness, &mut here);
+        for opener in OPENERS {
+            if let Some(name) = named_like(&here, opener)
+                && opened.insert(name.clone())
+            {
+                let mut further = way.clone();
+                further.push(name);
+                ways.push(further);
             }
         }
+        seen.append(&mut here);
     }
     seen
 }
 
-fn harness_when(when: When, view: View, width: f32) -> Harness {
+fn harness_when(when: When, view: View, (width, height): (f32, f32)) -> Harness {
     let mut harness = match when {
         When::Always => Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]])),
         When::PartChosen => {
@@ -540,35 +540,46 @@ fn harness_when(when: When, view: View, width: f32) -> Harness {
         }
     };
     harness.width = width;
+    harness.height = height;
     harness.app.select_view(view);
     settle(&mut harness);
     harness
 }
 
-/// Every one of these is offered in this view, in a wide window and in the smallest there is.
+/// A wide window, the smallest a desktop has, and phones upright and on their sides, as much of
+/// each as the page leaves the editor.
+const SIZES: [(f32, f32); 7] = [
+    (1_440.0, 900.0),
+    (900.0, 600.0),
+    (390.0, 572.0),
+    (320.0, 476.0),
+    (664.0, 298.0),
+    (568.0, 228.0),
+    // Low as a phone on its side is, and wider than any.
+    (1_200.0, 400.0),
+];
+
+/// Every one of these is offered in this view, at every size.
 fn all_are_offered(when: When, view: View, names: &[&str]) {
-    for width in [1_440.0, 900.0] {
-        let seen = everything_on(when, view, width);
+    for size in SIZES {
+        let seen = everything_on(when, view, size);
         let lost: Vec<_> = names.iter().filter(|name| !seen.contains(**name)).collect();
-        assert!(
-            lost.is_empty(),
-            "{view:?}, {when:?}, {width} wide: {lost:#?}"
-        );
+        assert!(lost.is_empty(), "{view:?}, {when:?}, {size:?}: {lost:#?}");
     }
 }
 
 #[test]
 fn no_view_has_a_second_home_for_a_command() {
     for (view, _) in View::ALL {
-        for width in [1_440.0, 900.0] {
+        for size in SIZES {
             let when = if view == View::Pads {
                 When::DrumTrack
             } else {
                 When::Always
             };
-            let seen = everything_on(when, view, width);
+            let seen = everything_on(when, view, size);
             let back: Vec<_> = GONE.iter().filter(|name| seen.contains(**name)).collect();
-            assert!(back.is_empty(), "{view:?}, {width} wide: {back:?}");
+            assert!(back.is_empty(), "{view:?}, {size:?}: {back:?}");
             for rack_only in ["Gain", "Pan", "Mute track"] {
                 assert_eq!(
                     seen.contains(rack_only),

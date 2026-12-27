@@ -13,6 +13,7 @@ use crate::dialogs::{Dialogs, FileDialog};
 use crate::speech::recovery as said;
 
 const WINDOW_TITLE: &str = "Recover rhythm from WAV";
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(440.0, 300.0);
 
 fn window_id() -> egui::Id {
     egui::Id::unique("recover-rhythm")
@@ -102,12 +103,12 @@ impl RecoveryWindow {
         let mut open = self.open;
         let mut open_draft = None;
         if open {
-            egui::Window::new(WINDOW_TITLE)
+            let window = egui::Window::new(WINDOW_TITLE)
                 .id(window_id())
                 .open(&mut open)
-                .collapsible(false)
-                .default_width(440.0)
-                .show(context, |ui| {
+                .collapsible(false);
+            crate::layout::held_to_the_screen(context, window, WINDOW_SIZE).show(context, |ui| {
+                crate::layout::window_body(ui, WINDOW_TITLE, |ui| {
                     introduction(ui);
                     ui.add_enabled_ui(self.worker.is_none(), |ui| {
                         if ui.button("Choose WAV…").clicked()
@@ -156,7 +157,8 @@ impl RecoveryWindow {
                             open_draft = Some(PathBuf::from(&report.output));
                         }
                     }
-                });
+                })
+            });
         }
         crate::accessibility::name_window_title_bar(context, window_id(), WINDOW_TITLE);
         self.open = open;
@@ -179,14 +181,14 @@ impl RecoveryWindow {
         }
         let mut open = true;
         let mut command = None;
-        egui::Window::new(WINDOW_TITLE)
+        let window = egui::Window::new(WINDOW_TITLE)
             .id(window_id())
             .enabled(enabled)
             .movable(movable)
             .open(&mut open)
-            .collapsible(false)
-            .default_width(440.0)
-            .show(context, |ui| {
+            .collapsible(false);
+        crate::layout::held_to_the_screen(context, window, WINDOW_SIZE).show(context, |ui| {
+            crate::layout::window_body(ui, WINDOW_TITLE, |ui| {
                 introduction(ui);
                 ui.add_enabled_ui(!view.drafting, |ui| {
                     if ui.button("Choose WAV…").clicked() {
@@ -218,7 +220,8 @@ impl RecoveryWindow {
                         command = Some(RecoveryCommand::OpenDraft);
                     }
                 }
-            });
+            })
+        });
         crate::accessibility::name_window_title_bar(context, window_id(), WINDOW_TITLE);
         if !open {
             self.open = false;

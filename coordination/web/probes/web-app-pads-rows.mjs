@@ -820,6 +820,59 @@ export const PADS_ROWS = {
     },
   },
 
+  "pads-on-a-phone": {
+    title: "a phone upright and on its side: two fingers on two pads are two strikes; the bank and its controls come in the pads' place under a held pad, where a letter still plays, and go again",
+    fixture: "pads",
+    deadlineSeconds: 120,
+    async run(probe) {
+      await probe.open(probe.url, { touch: true });
+      await intoThePads(probe);
+      await expectKeyHeard(probe, "z", "a letter, which wakes the sound");
+      const fingers = await fingersOf(probe);
+      // Two pads and the button of the bank, in pixels of the page.
+      const forms = [
+        [{ width: 390, height: 664 }, { first: [50, 540], second: [240, 540], bank: [66, 216] }],
+        [{ width: 568, height: 320 }, { first: [170, 270], second: [395, 270], bank: [58, 112] }],
+      ];
+      const place = ([x, y]) => ({ x, y });
+      const now = async () => plain((await probe.read()).current);
+      const strikeWith = async (finger, at, label) => {
+        await wait(900);
+        const peak = await loudestAfter(probe, () => fingers.press(finger, place(at)));
+        probe.log(`    ${label}: loudest ${peak.toFixed(4)}`);
+        probe.check(peak > HEARD, `${label}: the tap heard nothing (loudest ${peak.toFixed(5)})`);
+        return (await now()).slice(0, 12);
+      };
+      await probe.page.setViewportSize(forms[0][0]);
+      await fingers.press(1, { x: 330, y: 604 });
+      await fingers.lift(1);
+      await probe.settle(300);
+      for (const [size, at] of forms) {
+        const where = `${size.width} by ${size.height}`;
+        await probe.page.setViewportSize(size);
+        await probe.settle(300);
+        const under = await strikeWith(1, at.first, `${where}, the first finger`);
+        const other = await strikeWith(2, at.second, `${where}, a second finger, the first held`);
+        probe.check(/^Pad \d+, /.test(under) && /^Pad \d+, /.test(other) && under !== other, `${where}: the fingers were not on two pads: ${JSON.stringify([under, other])}`);
+        await fingers.lift(2);
+        await fingers.press(2, place(at.bank));
+        await fingers.lift(2);
+        await probe.settle(300);
+        const opened = await now();
+        probe.check(/^Bank.*toggle button, pressed/.test(opened), `${where}: after a finger on the bank's button the current element says ${opened.slice(0, 80)}`);
+        await fingers.lift(1);
+        await expectKeySilent(probe, "p", `${where}, a key that is no pad's`);
+        await expectKeyHeard(probe, "z", `${where}, a letter with the pads away`);
+        await fingers.press(2, place(at.bank));
+        await fingers.lift(2);
+        await probe.settle(300);
+        const back = await strikeWith(1, at.first, `${where}, the pads back`);
+        probe.check(back === under, `${where}: the pads back, the finger is on ${back} and was on ${under}`);
+        await fingers.lift(1);
+      }
+    },
+  },
+
   "pads-walk": {
     title: "every stop of the view's three pages walked both ways: each named, no two of a page alike, each reached again on the way back",
     fixture: "pads",

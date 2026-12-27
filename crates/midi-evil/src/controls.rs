@@ -2,6 +2,7 @@
 mod finger_choice;
 mod knob;
 mod list;
+mod menu;
 mod paint;
 mod parameter;
 mod readout;
@@ -10,6 +11,7 @@ mod unavailable;
 
 pub use knob::{Fader, Knob, Rail, Wheel, WheelPointer};
 pub use list::{ListItems, ShowList};
+pub use menu::{escape_from_a_menu_goes_to_its_button, menu_of_commands, menu_that_stays};
 pub use parameter::{PARAMETER_KEYS, ParameterKey, Unit, parameter_key};
 pub use rocker::switch;
 pub use unavailable::{
