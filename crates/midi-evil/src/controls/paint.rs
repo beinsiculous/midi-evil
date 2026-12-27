@@ -16,7 +16,7 @@ pub(super) fn dial(ui: &Ui, response: &Response, fraction: f64, caption: &str) {
     painter.rect_stroke(
         socket,
         2,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::CONTROL_OUTLINE),
         egui::StrokeKind::Inside,
     );
     for mark in 0..=8 {
@@ -85,7 +85,7 @@ pub(super) fn fader(ui: &Ui, response: &Response, fraction: f64) {
     painter.rect_stroke(
         slot,
         2,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::CONTROL_OUTLINE),
         egui::StrokeKind::Inside,
     );
     let cap_center = Pos2::new(
@@ -131,7 +131,7 @@ pub(super) fn rail(ui: &Ui, response: &Response, fraction: f64) {
     painter.rect_stroke(
         slot,
         2,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::CONTROL_OUTLINE),
         egui::StrokeKind::Inside,
     );
     let cap = Rect::from_center_size(
@@ -182,7 +182,7 @@ pub(super) fn wheel(ui: &Ui, response: &Response, fraction: f64) {
     painter.rect_stroke(
         rect,
         5.0,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::CONTROL_OUTLINE),
         egui::StrokeKind::Inside,
     );
     for ridge in 1..12 {

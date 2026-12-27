@@ -142,7 +142,7 @@ impl RecoveryWindow {
                         analyzing(ui);
                     }
                     if let Some(error) = &self.error {
-                        ui.colored_label(crate::theme::RED, error);
+                        ui.colored_label(crate::theme::RED_TEXT, error);
                     }
                     if let Some(report) = &self.report {
                         ui.separator();
@@ -229,7 +229,13 @@ impl RecoveryWindow {
 
     /// The tempo, detected or given, and the grid: what a draft is made at.
     fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.detect_tempo, "Detect tempo automatically");
+        crate::controls::switch(
+            ui,
+            "detect-tempo",
+            &mut self.detect_tempo,
+            "Detect tempo automatically",
+            "Detect tempo automatically",
+        );
         ui.add_enabled(
             !self.detect_tempo,
             egui::DragValue::new(&mut self.tempo_bpm)

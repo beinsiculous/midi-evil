@@ -346,11 +346,12 @@ fn part_inspector(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 theme::label(ui, "SELECTED PART");
-                ui.add(
+                let name = ui.add(
                     egui::TextEdit::singleline(&mut project.patterns[pattern_index].name)
                         .desired_width(150.0),
                 )
                 .named("Pattern name");
+                theme::outline_field(ui, &name);
                 ui.label("Start");
                 let start = Refusable::add(
                     ui,

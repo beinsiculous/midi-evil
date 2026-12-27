@@ -14,6 +14,15 @@ const LANE_GAP: f32 = 6.0;
 /// How far a part, and the marks of a track's own notes, stay from the lane's top and bottom.
 const PART_INSET: f32 = 8.0;
 
+/// How much of its track's colour a part is filled with, and the selected one.
+const PART: f32 = 0.2;
+const SELECTED_PART: f32 = 0.32;
+
+/// The opaque face of a part on a lane, in its track's colour.
+fn part_face(color: Color32, selected: bool) -> Color32 {
+    theme::BACKGROUND.blend(color.gamma_multiply(if selected { SELECTED_PART } else { PART }))
+}
+
 /// Where the lanes and the parts are on the canvas.
 #[derive(Debug, Clone, Copy)]
 pub struct Layout {
@@ -203,29 +212,10 @@ pub fn draw_track(
             format!("{} parts", track.parts.len())
         },
         FontId::proportional(11.0),
-        color,
+        theme::text_color(color),
     );
     let lane = layout.lane_rect(track_index);
     painter.rect_filled(lane, 2.0, theme::BACKGROUND);
-    if on_track && cursor.is_some_and(|cursor| cursor.part.is_none()) {
-        // The cursor on the track's own timeline: the lane itself is what it is on.
-        painter.rect_stroke(lane, 2.0, Stroke::new(2.0, color), egui::StrokeKind::Inside);
-    }
-    draw_playhead(painter, lane, 0.0, playhead_tick, layout.pixels_per_tick);
-    let (bar_count, bar_ticks) = bars;
-    for index in bars_to_draw(
-        bar_count,
-        bar_ticks,
-        lane,
-        painter.clip_rect(),
-        layout.pixels_per_tick,
-    ) {
-        let x = lane.left() + (index * bar_ticks) as f32 * layout.pixels_per_tick;
-        painter.line_segment(
-            [Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())],
-            Stroke::new(1.0, theme::BORDER),
-        );
-    }
     let mut note_marks = NoteMarks::new(painter.clip_rect(), painter.pixels_per_point(), color);
     let selected_part = cursor
         .filter(|_| on_track)
@@ -259,7 +249,6 @@ pub fn draw_track(
         painter.clip_rect(),
         &drawn,
     );
-    // Under the parts, whose fills let them show through.
     let own_marks = note_marks.of_the_tracks_own_notes(
         lane,
         &track.notes,
@@ -270,9 +259,6 @@ pub fn draw_track(
         }),
         layout.pixels_per_tick,
     );
-    if !own_marks.is_empty() {
-        painter.add(own_marks);
-    }
     // Every visible part keeps its fill; only the detailed parts need a shape of their own.
     let fills = part_fills(
         track
@@ -282,21 +268,47 @@ pub fn draw_track(
         painter.clip_rect(),
         &drawn,
         painter.pixels_per_point(),
-        color.gamma_multiply(0.2),
+        part_face(color, false),
     );
     if !fills.is_empty() {
         painter.add(fills);
+    }
+    // The faces are opaque, so that parts on top of one another are no brighter than one, and
+    // are all painted before anything that is to be seen on them.
+    for &part_index in &drawn {
+        painter.rect_filled(
+            layout.part_rect(track_index, track.parts[part_index]),
+            3.0,
+            part_face(color, selected_part == Some(part_index)),
+        );
+    }
+    if on_track && cursor.is_some_and(|cursor| cursor.part.is_none()) {
+        // The cursor on the track's own timeline: the lane itself is what it is on.
+        painter.rect_stroke(lane, 2.0, Stroke::new(2.0, color), egui::StrokeKind::Inside);
+    }
+    draw_playhead(painter, lane, 0.0, playhead_tick, layout.pixels_per_tick);
+    let (bar_count, bar_ticks) = bars;
+    for index in bars_to_draw(
+        bar_count,
+        bar_ticks,
+        lane,
+        painter.clip_rect(),
+        layout.pixels_per_tick,
+    ) {
+        let x = lane.left() + (index * bar_ticks) as f32 * layout.pixels_per_tick;
+        painter.line_segment(
+            [Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())],
+            Stroke::new(1.0, theme::BORDER),
+        );
+    }
+    if !own_marks.is_empty() {
+        painter.add(own_marks);
     }
     for part_index in drawn {
         let part = &track.parts[part_index];
         let pattern = &project.patterns[part.pattern];
         let selected = selected_part == Some(part_index);
         let part_rect = layout.part_rect(track_index, *part);
-        painter.rect_filled(
-            part_rect,
-            3.0,
-            color.gamma_multiply(if selected { 0.38 } else { 0.2 }),
-        );
         painter.rect_stroke(
             part_rect,
             3.0,
@@ -1176,6 +1188,26 @@ mod tests {
         };
         assert!(!says(&[]));
         assert!(says(&[(0, 60)]));
+    }
+
+    #[test]
+    fn a_parts_name_reads_and_its_notes_are_seen_on_its_fill() {
+        for color in (0..6).map(theme::track_color).chain([theme::MUTED]) {
+            for selected in [false, true] {
+                let face = part_face(color, selected);
+                assert!(face.is_opaque(), "parts on top of one another add up");
+                let name = theme::contrast(theme::IVORY, face);
+                assert!(
+                    name >= 4.5,
+                    "the name on {color:?}, selected {selected}: {name:.2}"
+                );
+                let notes = theme::contrast(color, face);
+                assert!(
+                    notes >= 3.0,
+                    "notes on {color:?}, selected {selected}: {notes:.2}"
+                );
+            }
+        }
     }
 
     #[test]

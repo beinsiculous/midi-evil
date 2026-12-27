@@ -6,7 +6,7 @@
 // walks to each view's button by Tab and reads the page's own current element to know it is there,
 // so it needs no coordinates and goes on working as the layout changes. A size narrower than 600
 // or shorter than 500 is opened as a touch screen. VIEWS names some of the views,
-// comma-separated; PLAYWRIGHT_FROM is a package.json whose node_modules holds Playwright.
+// comma-separated; HOLD is a key to hold for a second picture of each; PLAYWRIGHT_FROM is a package.json whose node_modules holds Playwright.
 // It judges nothing: a person or a reviewer looks at what it writes.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -65,6 +65,12 @@ for (const size of sizes.length ? sizes : ["1440x900", "1280x720", "820x1180", "
     await press("Enter");
     await page.waitForTimeout(900);
     await shoot(view);
+    if (process.env.HOLD) {
+      await page.keyboard.down(process.env.HOLD);
+      await page.waitForTimeout(400);
+      await shoot(`${view}-held`);
+      await page.keyboard.up(process.env.HOLD);
+    }
     console.log(`${size} ${view}`);
   }
   await context.close();

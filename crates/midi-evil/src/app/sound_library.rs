@@ -52,9 +52,10 @@ impl StudioApp {
             .default_pos(context.content_rect().center() - egui::vec2(270.0, 250.0))
             .collapsible(false)
             .show(context, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sounds.query)
+                let query = ui.add(egui::TextEdit::singleline(&mut self.sounds.query)
                     .hint_text("Search sounds or file paths…").desired_width(f32::INFINITY))
                     .named("Search sounds or file paths");
+                theme::outline_field(ui, &query);
                 ui.horizontal_wrapped(|ui| {
                     for (collection, title) in [(Collection::All, "All sounds"), (Collection::Factory, "Factory"), (Collection::User, "User loaded")] {
                         #[expect(clippy::disallowed_methods, reason = "a collection's tab, not a list's item")]

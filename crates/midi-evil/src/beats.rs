@@ -709,9 +709,12 @@ impl BeatsPage {
             );
         }
         if response.has_focus() {
-            let outline = Stroke::new(2.0, theme::IVORY);
-            for (rect, radius) in [(grid, 0.0), (pad_rect(grid, self.cursor_slot), 5.0)] {
-                painter.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
+            // The dark line within the light one is seen on a pad as light as the ring itself.
+            for (width, color) in [(4.0, theme::INK), (2.0, theme::IVORY)] {
+                let outline = Stroke::new(width, color);
+                for (rect, radius) in [(grid, 0.0), (pad_rect(grid, self.cursor_slot), 5.0)] {
+                    painter.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
+                }
             }
         } else {
             self.cursor_slot = self.selected;
@@ -773,7 +776,7 @@ impl BeatsPage {
             return;
         };
         ui.scope(|ui| {
-            ui.colored_label(theme::RED, why);
+            ui.colored_label(theme::RED_TEXT, why);
             if self.live_sound.has_failed()
                 && ui
                     .button(crate::speech::keyboard::RETRY_INSTRUMENT)

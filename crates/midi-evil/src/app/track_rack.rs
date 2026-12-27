@@ -158,13 +158,14 @@ impl StudioApp {
                     if let Some(track) = self.project.tracks.get_mut(self.roll.selected_track) {
                         let instrument = &mut self.project.instruments[track.instrument];
                         theme::label(ui, "SELECTED TRACK");
-                        name_field = Some(
-                            ui.add(
+                        let name = ui
+                            .add(
                                 egui::TextEdit::singleline(&mut track.name)
                                     .desired_width(f32::INFINITY),
                             )
-                            .named("Track name"),
-                        );
+                            .named("Track name");
+                        theme::outline_field(ui, &name);
+                        name_field = Some(name);
                         ui.add_space(4.0);
                         ui.add_space(8.0);
                         theme::label(ui, "CHANNEL");

@@ -92,7 +92,7 @@ pub fn draw_notes(
                 egui::Align2::LEFT_CENTER,
                 note_name(note.pitch),
                 egui::FontId::monospace(10.0),
-                theme::BACKGROUND,
+                theme::INK,
             );
         }
     }

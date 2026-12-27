@@ -175,7 +175,7 @@ impl StudioApp {
             return false;
         }
         if let Some(error) = &self.keyboard_error {
-            ui.colored_label(theme::RED, error);
+            ui.colored_label(theme::RED_TEXT, error);
             let retry = ui.button(speech::RETRY_INSTRUMENT);
             if retry.clicked() {
                 self.keyboard_binding = None;
@@ -269,7 +269,7 @@ impl StudioApp {
         }
         ui.scope(|ui| {
             if let Some(why) = why {
-                ui.colored_label(theme::RED, why);
+                ui.colored_label(theme::RED_TEXT, why);
                 if self.keyboard_sound.has_failed() && ui.button(speech::RETRY_INSTRUMENT).clicked()
                 {
                     let said = self.keyboard_sound.retry();

@@ -39,7 +39,7 @@ pub fn switch(
         painter.rect_stroke(
             socket,
             1,
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::CONTROL_OUTLINE),
             egui::StrokeKind::Inside,
         );
         let handle = Rect::from_min_size(

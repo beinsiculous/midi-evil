@@ -71,3 +71,10 @@ Kimi alone, on the mended code.
 - F2 ACCEPT. A part of an empty pattern takes no room from the track's own notes.
 - F3 REBUT. In a lane that has used all its looks, a part too short to reach any of its notes can
   bring up the line. Being sure would take the looks the lane has run out of; the code says so.
+
+## Batch 2, code review
+
+Codex and Kimi, each in a folder of its own.
+- Codex F1 ACCEPT. The pads' focus ring has a dark line inside the light one.
+- Codex F2 ACCEPT. Parts have opaque faces, painted before anything seen on them.
+- Kimi: no findings.

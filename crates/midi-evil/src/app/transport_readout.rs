@@ -80,7 +80,7 @@ impl StudioApp {
         }
         egui::Frame::new()
             .fill(theme::BACKGROUND)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::CONTROL_OUTLINE))
             .corner_radius(3)
             .inner_margin(egui::Margin::symmetric(10, 5))
             .show(ui, |ui| {

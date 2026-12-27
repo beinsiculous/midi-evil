@@ -147,6 +147,7 @@ impl BeatsPage {
         let name = ui
             .text_edit_singleline(&mut self.kit.name)
             .named(speech::BANK_NAME);
+        theme::outline_field(ui, &name);
         heard.bank_changed |= name.changed();
         if self
             .focus_next
@@ -241,13 +242,14 @@ impl BeatsPage {
         let slot = self.selected;
         if let Some(pad) = &mut self.kit.pads[slot] {
             // Each pad's name is a field of its own, with its own cursor and undo.
-            heard.pad_changed |= ui
+            let name = ui
                 .add(
                     egui::TextEdit::singleline(&mut pad.voice.name)
                         .id(egui::Id::unique(("pad-name", slot))),
                 )
-                .named(speech::control_name(Place::Pad(slot), Control::Name))
-                .changed();
+                .named(speech::control_name(Place::Pad(slot), Control::Name));
+            theme::outline_field(ui, &name);
+            heard.pad_changed |= name.changed();
             waveform(ui, &self.peaks[slot], 54.0, theme::track_color(slot / 4));
             let voice = &pad.voice;
             ui.label(

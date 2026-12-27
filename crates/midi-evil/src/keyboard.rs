@@ -1180,9 +1180,15 @@ fn xy_pad(
         Align2::LEFT_CENTER,
         title,
         FontId::monospace(12.0),
-        color,
+        theme::text_color(color),
     );
     painter.rect_filled(pad, 2.0, theme::BACKGROUND);
+    painter.rect_stroke(
+        pad,
+        2.0,
+        Stroke::new(1.0, theme::CONTROL_OUTLINE),
+        egui::StrokeKind::Outside,
+    );
     for i in 1..8 {
         let fraction = i as f32 / 8.0;
         let x = pad.left() + pad.width() * fraction;
@@ -1345,11 +1351,7 @@ fn draw_key(
             },
         ),
     );
-    let text_color = if key.black || down {
-        theme::TEXT
-    } else {
-        theme::PANEL
-    };
+    let text_color = theme::words_on(fill);
     if key.pitch.is_multiple_of(12) {
         painter.text(
             rect.center_bottom() - vec2(0.0, 21.0),
@@ -1373,7 +1375,7 @@ fn draw_key(
             Align2::CENTER_BOTTOM,
             label,
             FontId::monospace(10.0),
-            text_color.gamma_multiply(0.7),
+            text_color,
         );
     }
 }

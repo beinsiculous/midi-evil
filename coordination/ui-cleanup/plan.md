@@ -288,8 +288,8 @@ work, that is recorded there, not claimed.
 | BORDER today | 1.73 | 1.58 | 1.38 |
 | CONTROL_OUTLINE (124, 110, 138), new | 3.97 | 3.62 | 3.17 |
 
-- RED stays for shapes, notes and outlines. RED_TEXT is for words, and `track_text_color` gives a
-  track's text colour.
+- RED stays for shapes, notes and outlines. RED_TEXT is for words, and `text_color` gives a
+  palette colour as words are written in it. INK is for words on a note, a lit pad or a held key.
 - On hovered, pressed and selected surfaces only TEXT and IVORY are used for words, since MUTED
   falls to 4.46 there.
 - **The decision #122 asks for:** a button is known by its words, so its border may stay faint.

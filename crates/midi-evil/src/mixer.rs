@@ -888,7 +888,11 @@ fn channel_level_meters(
 /// "OK" or "CLIP" in words, so the meter's colour is never all that says the render clipped.
 fn clip_label(ui: &mut egui::Ui, clipped: bool) {
     let word = speech::clip_word(clipped);
-    let colour = if clipped { theme::RED } else { theme::GREEN };
+    let colour = if clipped {
+        theme::RED_TEXT
+    } else {
+        theme::GREEN
+    };
     ui.label(RichText::new(word).small().strong().color(colour));
 }
 
@@ -915,7 +919,7 @@ fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixA
             ui.label(
                 RichText::new(format!("CLIP · {} hot frames", analysis.clipped_frames))
                     .strong()
-                    .color(theme::RED),
+                    .color(theme::RED_TEXT),
             );
         } else {
             ui.label(RichText::new("NO CLIPPING").color(theme::GREEN));
