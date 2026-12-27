@@ -1,803 +1,669 @@
-use evil_synth::{Envelope, Filter, FilterMode, Oscillator, Patch, Waveform, render};
+//! Built-in deterministic drum-kit registry and family submodules.
 
-use crate::{DrumKit, DrumPad, Error, KitPad};
+mod acoustic;
+mod analog;
+mod breaks;
+mod classic;
+mod dsp;
+mod electronic;
+mod experimental;
 
-/// Original deterministic synthesized percussion. No third-party samples.
-pub fn maxwell_kit() -> Result<DrumKit, Error> {
-    use Waveform::*;
-    let specs = [
-        ("Reactor Kick", Sine, 160.0, 40.0, 0.38, 0.04),
-        ("Lab Snare", Triangle, 220.0, 140.0, 0.20, 0.8),
-        ("Closed Hat", Square, 6500.0, 6200.0, 0.055, 1.0),
-        ("Open Hat", Square, 6700.0, 6000.0, 0.42, 1.0),
-        ("Low Tom", Sine, 150.0, 65.0, 0.35, 0.03),
-        ("Mid Tom", Sine, 230.0, 100.0, 0.28, 0.04),
-        ("High Tom", Sine, 340.0, 160.0, 0.23, 0.04),
-        ("Clap Trap", Noise, 1000.0, 1000.0, 0.16, 0.0),
-        ("Rim Circuit", Triangle, 1700.0, 1000.0, 0.035, 0.25),
-        ("Cowbell", Square, 560.0, 560.0, 0.18, 0.0),
-        ("Shaker", Noise, 8000.0, 8000.0, 0.11, 0.0),
-        ("Tambourine", Square, 4200.0, 4100.0, 0.22, 0.7),
-        ("Bit Click", Square, 1500.0, 400.0, 0.045, 0.0),
-        ("Laser Zap", Sine, 2200.0, 80.0, 0.27, 0.0),
-        ("Reverse Ion", Triangle, 100.0, 1600.0, 0.32, 0.15),
-        ("Crash Test", Square, 7200.0, 7100.0, 1.1, 1.0),
-    ];
-    let mut kit = DrumKit::empty("Maxwell / Lab Kit");
-    for (index, (name, waveform, start, end, duration, noise)) in specs.into_iter().enumerate() {
-        let mut oscillators = vec![Oscillator {
-            waveform,
-            start_frequency_hz: start,
-            end_frequency_hz: end,
-            amplitude: if noise > 0.5 { 0.22 } else { 0.8 },
-            ..Oscillator::default()
-        }];
-        if noise > 0.0 {
-            oscillators.push(Oscillator {
-                waveform: Noise,
-                amplitude: noise,
-                ..Oscillator::default()
-            });
-        }
-        if index == 9 {
-            oscillators.push(Oscillator {
-                waveform: Square,
-                start_frequency_hz: 845.0,
-                end_frequency_hz: 845.0,
-                amplitude: 0.4,
-                ..Oscillator::default()
-            });
-        }
-        let mut patch = Patch {
-            name: name.into(),
-            duration_seconds: duration,
-            oscillators,
-            seed: 0x4d41_5800 + index as u32,
-            gain: 0.75,
-            envelope: Envelope {
-                attack_seconds: 0.001,
-                decay_seconds: duration,
-                sustain_level: 0.0,
-                release_seconds: 0.02,
-            },
-            ..Patch::default()
-        };
-        if [2, 3, 7, 10, 11, 15].contains(&index) {
-            patch.filter = Some(Filter {
-                mode: FilterMode::HighPass,
-                cutoff_hz: if index == 7 { 900.0 } else { 4000.0 },
-                ..Filter::default()
-            });
-        }
-        let mut sound = render(&patch)?;
-        if index == 7 {
-            for (frame, sample) in sound.samples.iter_mut().enumerate() {
-                let time = frame as f32 / sound.sample_rate as f32;
-                if time < 0.045 {
-                    *sample *= (1.0 - (time % 0.015) / 0.015).powi(2);
-                }
-            }
-        }
-        if index == 14 {
-            sound.samples.reverse();
-        }
-        let mut voice = DrumPad::new(sound.samples, sound.sample_rate);
-        voice.name = name.into();
-        kit.pads[index] = Some(KitPad::new(voice));
-    }
-    Ok(kit)
-}
+pub use acoustic::{acoustic_room_kit, percussion_kit};
+pub use analog::{analog_808_kit, analog_909_kit};
+pub use breaks::{breakbeat_kit, lofi_dust_kit};
+pub use classic::{chiptune_kit, maxwell_kit};
+pub use electronic::{arcade_fm_kit, synthwave_kit};
+pub use experimental::{glitch_kit, industrial_kit};
 
-const CHIP_SAMPLE_RATE: u32 = 44_100;
+use crate::{DrumKit, Error};
 
-#[derive(Clone, Copy)]
-enum ChipKind {
-    Kick,
-    Snare,
-    Hat {
-        open: bool,
-    },
-    Cowbell,
-    Tom {
-        start_hz: f32,
-        end_hz: f32,
-        decay: f32,
-        tail: f32,
-    },
-    Rim,
-    Ride,
-    Tambourine,
-    Crash,
-    Clap,
-    Beep {
-        frequency_hz: f32,
-        decay: f32,
-        tail: f32,
-        residual: f32,
-    },
-    Clave {
-        frequency_hz: f32,
-        decay: f32,
-        tail: f32,
-        residual: f32,
-    },
-}
-
-struct ChipSpec {
-    name: &'static str,
-    frames: usize,
-    target_rms: f32,
-    seed: u32,
-    kind: ChipKind,
-}
-
-// Durations, pitches, envelopes, levels and spectra are original synthesis
-// parameters guided by local measurements. No factory sample data is embedded.
-const CHIP_SPECS: [ChipSpec; 16] = [
-    ChipSpec {
-        name: "BD 8b",
-        frames: 6_304,
-        target_rms: 0.171_208,
-        seed: 0x4348_0000,
-        kind: ChipKind::Kick,
-    },
-    ChipSpec {
-        name: "Snare 8b",
-        frames: 8_864,
-        target_rms: 0.152_063,
-        seed: 0x4348_0001,
-        kind: ChipKind::Snare,
-    },
-    ChipSpec {
-        name: "HH-CL 8b",
-        frames: 8_280,
-        target_rms: 0.125_504,
-        seed: 0x4348_0002,
-        kind: ChipKind::Hat { open: false },
-    },
-    ChipSpec {
-        name: "HH-OP 8b",
-        frames: 10_944,
-        target_rms: 0.189_112,
-        seed: 0x4348_0003,
-        kind: ChipKind::Hat { open: true },
-    },
-    ChipSpec {
-        name: "CB 8b",
-        frames: 11_090,
-        target_rms: 0.089_390,
-        seed: 0x4348_0004,
-        kind: ChipKind::Cowbell,
-    },
-    ChipSpec {
-        name: "TomHi 8b",
-        frames: 6_704,
-        target_rms: 0.235_845,
-        seed: 0x4348_0005,
-        kind: ChipKind::Tom {
-            start_hz: 260.0,
-            end_hz: 217.3,
-            decay: 0.041,
-            tail: 0.108,
-        },
-    },
-    ChipSpec {
-        name: "TomLo 8b",
-        frames: 4_060,
-        target_rms: 0.262_306,
-        seed: 0x4348_0006,
-        kind: ChipKind::Tom {
-            start_hz: 145.0,
-            end_hz: 108.7,
-            decay: 0.0125,
-            tail: 0.044,
-        },
-    },
-    ChipSpec {
-        name: "Rim 8b",
-        frames: 5_224,
-        target_rms: 0.106_090,
-        seed: 0x4348_0007,
-        kind: ChipKind::Rim,
-    },
-    ChipSpec {
-        name: "Ride 8b",
-        frames: 9_264,
-        target_rms: 0.125_838,
-        seed: 0x4348_0008,
-        kind: ChipKind::Ride,
-    },
-    ChipSpec {
-        name: "Tamb 8b",
-        frames: 1_944,
-        target_rms: 0.261_338,
-        seed: 0x4348_0009,
-        kind: ChipKind::Tambourine,
-    },
-    ChipSpec {
-        name: "Crash 8b",
-        frames: 34_368,
-        target_rms: 0.137_535,
-        seed: 0x4348_000a,
-        kind: ChipKind::Crash,
-    },
-    ChipSpec {
-        name: "Clap 8b",
-        frames: 2_476,
-        target_rms: 0.222_463,
-        seed: 0x4348_000b,
-        kind: ChipKind::Clap,
-    },
-    ChipSpec {
-        name: "BeepHi 8b",
-        frames: 10_264,
-        target_rms: 0.111_868,
-        seed: 0x4348_000c,
-        kind: ChipKind::Beep {
-            frequency_hz: 350.0,
-            decay: 0.060,
-            tail: 0.179,
-            residual: 0.0,
-        },
-    },
-    ChipSpec {
-        name: "BeepLo 8b",
-        frames: 17_616,
-        target_rms: 0.102_618,
-        seed: 0x4348_000d,
-        kind: ChipKind::Beep {
-            frequency_hz: 87.5,
-            decay: 0.008,
-            tail: 0.155,
-            residual: 0.025,
-        },
-    },
-    ChipSpec {
-        name: "CL Hi 8b",
-        frames: 2_692,
-        target_rms: 0.240_062,
-        seed: 0x4348_000e,
-        kind: ChipKind::Clave {
-            frequency_hz: 1_575.0,
-            decay: 0.008,
-            tail: 0.023,
-            residual: 0.0,
-        },
-    },
-    ChipSpec {
-        name: "CL Lo 8b",
-        frames: 6_656,
-        target_rms: 0.221_267,
-        seed: 0x4348_000f,
-        kind: ChipKind::Clave {
-            frequency_hz: 787.5,
-            decay: 0.015,
-            tail: 0.090,
-            residual: 0.008,
-        },
-    },
+/// Append-only canonical list of built-in drum-kit slugs.
+/// Existing indices must remain fixed so projects, probes, and browser order stay stable.
+pub const KIT_PRESET_NAMES: &[&str] = &[
+    "maxwell",
+    "chiptune",
+    "breakbeat",
+    "analog-808",
+    "analog-909",
+    "acoustic-room",
+    "synthwave",
+    "industrial",
+    "lofi-dust",
+    "arcade-fm",
+    "percussion",
+    "glitch",
 ];
 
-struct ChipNoise(u32);
-
-impl ChipNoise {
-    fn next(&mut self) -> f32 {
-        let mut state = self.0;
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        self.0 = state;
-        (state >> 8) as f32 / 8_388_607.5 - 1.0
+/// Short Sound Browser label for an exact lowercase built-in kit slug.
+/// This performs no synthesis so discovery and membership checks stay free.
+pub fn kit_preset_label(slug: &str) -> Option<&'static str> {
+    match slug {
+        "maxwell" => Some("Maxwell"),
+        "chiptune" => Some("Chiptune"),
+        "breakbeat" => Some("Breakbeat"),
+        "analog-808" => Some("Sub 808"),
+        "analog-909" => Some("Punch 909"),
+        "acoustic-room" => Some("Studio Room"),
+        "synthwave" => Some("Neon 80s"),
+        "industrial" => Some("Foundry"),
+        "lofi-dust" => Some("Lo-Fi Dust"),
+        "arcade-fm" => Some("Arcade FM"),
+        "percussion" => Some("Percussion"),
+        "glitch" => Some("Micro Glitch"),
+        _ => None,
     }
 }
 
-fn sine(phase: f32) -> f32 {
-    (phase * std::f32::consts::TAU).sin()
-}
-
-fn pulse(phase: f32, width: f32) -> f32 {
-    if phase.fract() < width { 1.0 } else { -1.0 }
-}
-
-fn triangle(phase: f32) -> f32 {
-    1.0 - 4.0 * (phase.fract() - 0.5).abs()
-}
-
-fn swept_phase(time: f32, start_hz: f32, end_hz: f32, sweep_seconds: f32) -> f32 {
-    end_hz * time + (start_hz - end_hz) * sweep_seconds * (1.0 - (-time / sweep_seconds).exp())
-}
-
-fn end_gate(time: f32, tail: f32) -> f32 {
-    ((tail - time) / 0.002).clamp(0.0, 1.0)
-}
-
-fn high_pass(samples: &mut [f32], cutoff_hz: f32) {
-    let dt = 1.0 / CHIP_SAMPLE_RATE as f32;
-    let rc = 1.0 / (std::f32::consts::TAU * cutoff_hz);
-    let alpha = rc / (rc + dt);
-    let mut previous_input = 0.0;
-    let mut previous_output = 0.0;
-    for sample in samples {
-        let output = alpha * (previous_output + *sample - previous_input);
-        previous_input = *sample;
-        previous_output = output;
-        *sample = output;
+/// Build the drum kit for an exact lowercase built-in slug.
+/// Matching is case-sensitive so capitalized names still resolve as external kit files.
+pub fn kit_preset(slug: &str) -> Result<DrumKit, Error> {
+    match slug {
+        "maxwell" => maxwell_kit(),
+        "chiptune" => chiptune_kit(),
+        "breakbeat" => breakbeat_kit(),
+        "analog-808" => analog_808_kit(),
+        "analog-909" => analog_909_kit(),
+        "acoustic-room" => acoustic_room_kit(),
+        "synthwave" => synthwave_kit(),
+        "industrial" => industrial_kit(),
+        "lofi-dust" => lofi_dust_kit(),
+        "arcade-fm" => arcade_fm_kit(),
+        "percussion" => percussion_kit(),
+        "glitch" => glitch_kit(),
+        _ => Err(Error::UnknownPreset(slug.to_owned())),
     }
-}
-
-fn low_pass(samples: &mut [f32], cutoff_hz: f32) {
-    let dt = 1.0 / CHIP_SAMPLE_RATE as f32;
-    let rc = 1.0 / (std::f32::consts::TAU * cutoff_hz);
-    let alpha = dt / (rc + dt);
-    let mut previous_output = 0.0;
-    for sample in samples {
-        previous_output += alpha * (*sample - previous_output);
-        *sample = previous_output;
-    }
-}
-
-fn synthesize_chip(spec: &ChipSpec) -> Vec<f32> {
-    let mut noise = ChipNoise(spec.seed);
-    let mut noise: Vec<f32> = (0..spec.frames).map(|_| noise.next()).collect();
-    let mut samples = vec![0.0; spec.frames];
-    for (frame, sample) in samples.iter_mut().enumerate() {
-        let time = frame as f32 / CHIP_SAMPLE_RATE as f32;
-        *sample = match spec.kind {
-            ChipKind::Kick => {
-                let phase = swept_phase(time, 130.0, 62.0, 0.012);
-                let body = sine(phase) + 0.25 * pulse(phase, 0.5);
-                let envelope = (-(time / 0.009).powf(1.4)).exp();
-                body * envelope + 0.16 * noise[frame] * (-time / 0.001).exp()
-            }
-            ChipKind::Snare => {
-                if frame == 0 {
-                    high_pass(&mut noise, 3_500.0);
-                    low_pass(&mut noise, 16_000.0);
-                }
-                let envelope = (-time / 0.060).exp() * end_gate(time, 0.167);
-                (0.85 * noise[frame]
-                    + 0.03 * pulse(185.0 * time, 0.5)
-                    + 0.08 * sine(1_796.0 * time))
-                    * envelope
-            }
-            ChipKind::Hat { open } => {
-                if frame == 0 {
-                    high_pass(&mut noise, if open { 4_000.0 } else { 6_500.0 });
-                }
-                let (decay, tail, level) = if open {
-                    (0.120, 0.230, 0.42)
-                } else {
-                    (0.020, 0.065, 0.65)
-                };
-                let metallic = if open {
-                    0.18 * pulse(6_121.0 * time, 0.5)
-                        + 0.14 * pulse(7_869.8 * time, 0.5)
-                        + 0.12 * pulse(9_618.7 * time, 0.5)
-                        + 0.12 * pulse(4_372.1 * time, 0.5)
-                        + 0.08 * pulse(11_367.5 * time, 0.5)
-                } else {
-                    0.30 * pulse(6_998.5 * time, 0.5)
-                        + 0.10 * pulse(8_745.4 * time, 0.5)
-                        + 0.08 * pulse(5_246.2 * time, 0.5)
-                };
-                (level * noise[frame] + metallic) * (-time / decay).exp() * end_gate(time, tail)
-            }
-            ChipKind::Cowbell => {
-                (pulse(1_769.7 * time, 0.25) + 0.20 * sine(1_769.7 * time))
-                    * (-time / 0.012).exp()
-                    * end_gate(time, 0.209)
-                    + 0.012 * sine(1_769.7 * time) * end_gate(time, 0.209)
-            }
-            ChipKind::Tom {
-                start_hz,
-                end_hz,
-                decay,
-                tail,
-            } => {
-                let phase = swept_phase(time, start_hz, end_hz, 0.018);
-                (pulse(phase, 0.5) + 0.50 * triangle(phase) + 0.03 * noise[frame])
-                    * (-time / decay).exp()
-                    * end_gate(time, tail)
-            }
-            ChipKind::Rim => {
-                let envelope = (-time / 0.005).exp() + 0.020;
-                (sine(447.7 * time)
-                    + 0.70 * triangle(818.9 * time)
-                    + 0.55 * sine(548.7 * time)
-                    + 0.20 * noise[frame] * (-time / 0.001).exp())
-                    * envelope
-                    * end_gate(time, 0.080)
-            }
-            ChipKind::Ride | ChipKind::Tambourine | ChipKind::Crash => {
-                if frame == 0 {
-                    high_pass(
-                        &mut noise,
-                        if matches!(spec.kind, ChipKind::Crash) {
-                            2_000.0
-                        } else {
-                            4_000.0
-                        },
-                    );
-                }
-                let (decay, tail, residual, noise_level) = match spec.kind {
-                    ChipKind::Ride => (0.022, 0.196, 0.020, 0.35),
-                    ChipKind::Tambourine => (0.060, 0.043, 0.0, 0.55),
-                    ChipKind::Crash => (0.300, 0.727, 0.0, 0.65),
-                    _ => unreachable!(),
-                };
-                let metallic = match spec.kind {
-                    ChipKind::Crash => {
-                        0.20 * pulse(4_666.9 * time, 0.5)
-                            + 0.18 * pulse(4_506.5 * time, 0.5)
-                            + 0.14 * pulse(2_175.0 * time, 0.5)
-                            + 0.12 * pulse(3_359.3 * time, 0.5)
-                    }
-                    _ => {
-                        0.24 * pulse(5_060.3 * time, 0.5)
-                            + 0.18 * pulse(5_126.9 * time, 0.5)
-                            + 0.12 * pulse(6_869.2 * time, 0.5)
-                    }
-                };
-                let low = if matches!(spec.kind, ChipKind::Ride) {
-                    0.25 * triangle(600.0 * time)
-                } else if matches!(spec.kind, ChipKind::Tambourine) {
-                    0.12 * triangle(567.1 * time)
-                } else {
-                    0.0
-                };
-                (noise_level * noise[frame] + metallic + low)
-                    * ((-time / decay).exp() + residual)
-                    * end_gate(time, tail)
-            }
-            ChipKind::Clap => {
-                if frame == 0 {
-                    high_pass(&mut noise, 1_400.0);
-                    low_pass(&mut noise, 9_000.0);
-                }
-                let bursts = [0.0, 0.011, 0.022]
-                    .into_iter()
-                    .map(|offset| {
-                        let local = time - offset;
-                        if local >= 0.0 {
-                            (-local / 0.004).exp()
-                        } else {
-                            0.0
-                        }
-                    })
-                    .sum::<f32>();
-                let tones = 0.01 * sine(1_407.1 * time)
-                    + 0.015 * sine(1_852.3 * time)
-                    + 0.025 * sine(3_099.1 * time)
-                    + 0.03 * sine(4_880.2 * time);
-                (0.55 * noise[frame] * (bursts + 0.35 * (-time / 0.035).exp()) + tones)
-                    * end_gate(time, 0.0545)
-            }
-            ChipKind::Beep {
-                frequency_hz,
-                decay,
-                tail,
-                residual,
-            } => {
-                (pulse(frequency_hz * time, 0.35) + 0.20 * sine(frequency_hz * time))
-                    * ((-time / decay).exp() + residual)
-                    * end_gate(time, tail)
-            }
-            ChipKind::Clave {
-                frequency_hz,
-                decay,
-                tail,
-                residual,
-            } => {
-                (pulse(frequency_hz * time, 0.5) + 0.25 * sine(frequency_hz * time))
-                    * ((-time / decay).exp() + residual)
-                    * end_gate(time, tail)
-            }
-        };
-    }
-
-    match spec.kind {
-        ChipKind::Crash => low_pass(&mut samples, 5_000.0),
-        ChipKind::Ride | ChipKind::Tambourine => low_pass(&mut samples, 6_500.0),
-        ChipKind::Clap => low_pass(&mut samples, 7_500.0),
-        ChipKind::Hat { open: true } => low_pass(&mut samples, 15_000.0),
-        _ => {}
-    }
-    let drive = match spec.kind {
-        ChipKind::Kick => 1.4,
-        ChipKind::Hat { open: true } => 1.8,
-        ChipKind::Hat { open: false } => 1.3,
-        ChipKind::Rim => 1.6,
-        ChipKind::Clap => 1.5,
-        _ => 1.0,
-    };
-    if drive != 1.0 {
-        for sample in &mut samples {
-            *sample = (*sample * drive).tanh();
-        }
-    }
-
-    let peak = samples
-        .iter()
-        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-    if peak > 0.0 {
-        for sample in &mut samples {
-            *sample *= 0.98 / peak;
-        }
-    }
-    let rms =
-        (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt();
-    if rms > 0.0 {
-        let scale = (spec.target_rms / rms).min(0.99 / 0.98);
-        for sample in &mut samples {
-            *sample = (*sample * scale).clamp(-0.99, 0.99);
-        }
-    }
-    for sample in &mut samples {
-        *sample = (*sample * 127.0).round() / 127.0;
-    }
-    samples
-}
-
-/// Original deterministic 8-bit-style percussion guided by measured Chiptune
-/// character. All audio is synthesized locally; no reference WAVs are required.
-pub fn chiptune_kit() -> Result<DrumKit, Error> {
-    let mut kit = DrumKit::empty("MIDI Evil / Chiptune");
-    for (index, spec) in CHIP_SPECS.iter().enumerate() {
-        let mut voice = DrumPad::new(synthesize_chip(spec), CHIP_SAMPLE_RATE);
-        voice.name = spec.name.into();
-        voice.envelope.release_seconds = 0.0;
-        let mut pad = KitPad::new(voice);
-        if matches!(spec.kind, ChipKind::Hat { .. }) {
-            pad.choke_group = 1;
-        }
-        kit.pads[index] = Some(pad);
-    }
-    kit.validate()?;
-    Ok(kit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::path::Path;
 
-    use sha2::{Digest, Sha256};
+    use crate::{DrumKit, KitHit, PAD_COUNT, SampleDirection, render_kit};
 
-    const TICKS_PER_SECOND: f64 = 512.0;
+    const AUDITION_SAMPLE_RATE: u32 = 48_000;
+    const BANK_SAMPLE_BUDGET: usize = 800_000;
 
-    fn dense_start_tick(index: usize) -> u32 {
-        (index as f64 * 1.536).round() as u32
+    fn sample_rms(samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let energy = samples.iter().map(|sample| sample * sample).sum::<f32>();
+        (energy / samples.len() as f32).sqrt()
     }
 
-    fn dense_chiptune_hits() -> Vec<crate::KitHit> {
-        (0..256)
-            .map(|index| crate::KitHit {
-                pad_index: (index * 7 + index / 16) % 16,
-                start_seconds: f64::from(dense_start_tick(index)) / TICKS_PER_SECOND,
-                duration_seconds: None,
-                velocity: 72 + (index % 56) as u8,
-            })
-            .collect()
+    fn zero_crossing_rate(samples: &[f32]) -> f32 {
+        if samples.len() < 2 {
+            return 0.0;
+        }
+        let crossings = samples
+            .windows(2)
+            .filter(|pair| (pair[0] >= 0.0) != (pair[1] >= 0.0))
+            .count();
+        crossings as f32 / (samples.len() - 1) as f32
     }
 
-    fn below_limit_chiptune_hits() -> Vec<crate::KitHit> {
-        dense_chiptune_hits()
-            .into_iter()
-            .enumerate()
-            .map(|(index, mut hit)| {
-                hit.start_seconds = index as f64 * 64.0 / TICKS_PER_SECOND;
-                hit
-            })
-            .collect()
+    fn energy_centroid_seconds(samples: &[f32], sample_rate: u32) -> f32 {
+        let mut weighted_sum = 0.0_f64;
+        let mut total_energy = 0.0_f64;
+        for (frame_index, &sample) in samples.iter().enumerate() {
+            let energy = f64::from(sample) * f64::from(sample);
+            weighted_sum += energy * frame_index as f64;
+            total_energy += energy;
+        }
+        if total_energy == 0.0 {
+            return 0.0;
+        }
+        (weighted_sum / total_energy / f64::from(sample_rate)) as f32
     }
 
     #[test]
-    fn chiptune_kit_is_original_deterministic_complete_and_source_independent() {
-        let kit = chiptune_kit().unwrap();
-        assert_eq!(kit, chiptune_kit().unwrap());
-        kit.validate().unwrap();
-        assert!(kit.pads.iter().all(Option::is_some));
-        assert!(kit.buses.iter().all(|bus| bus.filter.is_none()));
-        for (index, (pad, spec)) in kit.pads.iter().flatten().zip(&CHIP_SPECS).enumerate() {
-            assert_eq!(pad.voice.name, spec.name);
-            assert_eq!(pad.voice.samples.len(), spec.frames);
-            assert!(pad.voice.samples.iter().any(|sample| sample.abs() > 0.001));
+    fn registry_is_append_only_exact_lowercase_and_free_of_external_references() {
+        assert_eq!(KIT_PRESET_NAMES.len(), 12);
+        assert_eq!(KIT_PRESET_NAMES[0], "maxwell");
+        assert_eq!(KIT_PRESET_NAMES[1], "chiptune");
+        assert_eq!(kit_preset_label("maxwell"), Some("Maxwell"));
+        assert_eq!(kit_preset_label("chiptune"), Some("Chiptune"));
+
+        for invalid in [
+            "Maxwell",
+            "Chiptune",
+            "Breakbeat",
+            "Analog-808",
+            "unknown",
+            "",
+        ] {
+            assert_eq!(kit_preset_label(invalid), None, "label for {invalid:?}");
             assert!(
-                pad.voice
-                    .samples
-                    .iter()
-                    .all(|sample| sample.is_finite() && sample.abs() <= 1.0)
+                matches!(kit_preset(invalid), Err(Error::UnknownPreset(_))),
+                "preset for {invalid:?}"
             );
-            assert_eq!(pad.voice.sample_rate, CHIP_SAMPLE_RATE);
-            assert_eq!(pad.voice.tuning_semitones, 0.0);
-            assert_eq!(pad.pan, 0.0);
-            assert_eq!(pad.choke_group, u8::from(matches!(index, 2 | 3)));
-            assert_eq!(pad.bus_sends, [0.0; 3]);
-            assert_eq!(pad.voice.filter, None);
-            assert_eq!(pad.voice.playback_range(), 0..spec.frames);
-            assert_eq!(pad.voice.direction, crate::SampleDirection::Forward);
-            assert!(!pad.voice.loop_enabled);
-            assert_eq!(pad.voice.envelope.attack_seconds, 0.0);
-            assert_eq!(pad.voice.envelope.decay_seconds, 0.0);
-            assert_eq!(pad.voice.envelope.sustain_level, 1.0);
-            assert_eq!(pad.voice.envelope.release_seconds, 0.0);
         }
-        let serialized = kit.to_json().unwrap();
-        assert!(!serialized.contains(concat!(".", "wav")));
-        let source = include_str!("presets.rs");
-        for needle in [
+
+        let mut seen_slugs = HashSet::new();
+        let mut seen_labels = HashSet::new();
+        let source_forbidden = [
             concat!(".", "wine"),
             concat!("Program", "Data"),
             concat!("TRG ", "Banks"),
             concat!("/", "home", "/"),
+            concat!("/", "Users", "/"),
             concat!("Package", ".trg"),
+        ];
+        for source in [
+            include_str!("presets.rs"),
+            include_str!("presets/dsp.rs"),
+            include_str!("presets/classic.rs"),
+            include_str!("presets/breaks.rs"),
+            include_str!("presets/analog.rs"),
+            include_str!("presets/acoustic.rs"),
+            include_str!("presets/electronic.rs"),
+            include_str!("presets/experimental.rs"),
         ] {
-            assert!(!serialized.contains(needle));
-            assert!(!source.contains(needle));
+            for needle in source_forbidden {
+                assert!(!source.contains(needle), "preset source contains {needle}");
+            }
         }
+
+        for &slug in KIT_PRESET_NAMES {
+            assert!(seen_slugs.insert(slug), "duplicate slug {slug}");
+            assert!(
+                !slug.is_empty()
+                    && slug.bytes().all(|byte| byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'),
+                "invalid slug {slug}"
+            );
+            let label = kit_preset_label(slug).expect("label for registered slug");
+            assert!(!label.trim().is_empty());
+            assert!(seen_labels.insert(label), "duplicate label {label}");
+
+            let first = kit_preset(slug).unwrap();
+            let second = kit_preset(slug).unwrap();
+            assert_eq!(first, second, "{slug} must be deterministic");
+            first.validate().unwrap();
+            let json = first.to_json().unwrap();
+            assert_eq!(
+                DrumKit::from_json(&json).unwrap(),
+                first,
+                "{slug} JSON round-trip"
+            );
+            assert_eq!(
+                DrumKit::from_bytes_within(json.as_bytes(), first.sample_count()).unwrap(),
+                first,
+                "{slug} counted byte round-trip"
+            );
+            assert!(
+                first.sample_count() <= BANK_SAMPLE_BUDGET,
+                "{slug} has {} samples",
+                first.sample_count()
+            );
+            assert!(
+                !json.contains(concat!(".", "wav")),
+                "{slug} references a WAV"
+            );
+            for needle in source_forbidden {
+                assert!(!json.contains(needle), "{slug} JSON contains {needle}");
+            }
+
+            let mut pad_names = HashSet::new();
+            for (slot, maybe_pad) in first.pads.iter().enumerate() {
+                let pad = maybe_pad
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{slug} pad {slot} is empty"));
+                assert!(!pad.muted, "{slug} pad {slot} is muted");
+                assert!(!pad.voice.loop_enabled, "{slug} pad {slot} loops");
+                assert!(pad.gate_seconds.is_none(), "{slug} pad {slot} has gate");
+                assert!(
+                    !pad.voice.name.trim().is_empty(),
+                    "{slug} pad {slot} unnamed"
+                );
+                assert!(
+                    pad_names.insert(pad.voice.name.clone()),
+                    "{slug} duplicate pad name {}",
+                    pad.voice.name
+                );
+
+                let duration_seconds =
+                    pad.voice.samples.len() as f32 / pad.voice.sample_rate as f32;
+                assert!(
+                    (0.030..=1.45).contains(&duration_seconds),
+                    "{slug} pad {slot} ({}) duration {duration_seconds:.3}s out of bounds",
+                    pad.voice.name
+                );
+
+                let all_samples = pad.voice.samples.iter().chain(
+                    pad.voice
+                        .right_samples
+                        .iter()
+                        .flat_map(|right| right.iter()),
+                );
+                let mut peak = 0.0_f32;
+                let mut sum = 0.0_f64;
+                let mut count = 0_usize;
+                for &sample in all_samples {
+                    assert!(
+                        sample.is_finite() && (-1.0..=1.0).contains(&sample),
+                        "{slug} pad {slot} sample out of bounds: {sample}"
+                    );
+                    peak = peak.max(sample.abs());
+                    sum += f64::from(sample);
+                    count += 1;
+                }
+                let rms = sample_rms(&pad.voice.samples);
+                let mean = (sum / count as f64).abs();
+                assert!(peak >= 0.15, "{slug} pad {slot} peak too quiet: {peak}");
+                assert!(rms >= 0.008, "{slug} pad {slot} rms too quiet: {rms}");
+                let dc_limit = if slug == "maxwell" {
+                    0.30
+                } else if slug == "chiptune" {
+                    0.02
+                } else {
+                    0.005
+                };
+                assert!(mean < dc_limit, "{slug} pad {slot} DC offset {mean}");
+            }
+
+            if slug != "maxwell" {
+                assert_eq!(
+                    first.pads[2].as_ref().unwrap().choke_group,
+                    1,
+                    "{slug} slot 2"
+                );
+                assert_eq!(
+                    first.pads[3].as_ref().unwrap().choke_group,
+                    1,
+                    "{slug} slot 3"
+                );
+            }
+        }
+
+        let acoustic = kit_preset("acoustic-room").unwrap();
+        assert_eq!(acoustic.pads[12].as_ref().unwrap().choke_group, 1);
+        assert!(acoustic.buses.iter().any(|bus| bus.filter.is_some()));
+        assert!(
+            acoustic
+                .pads
+                .iter()
+                .flatten()
+                .any(|pad| pad.voice.filter.is_some()
+                    && pad.bus_sends.iter().any(|&send| send > 0.0))
+        );
+
+        let percussion = kit_preset("percussion").unwrap();
+        assert_eq!(percussion.pads[14].as_ref().unwrap().choke_group, 2);
+        assert_eq!(percussion.pads[15].as_ref().unwrap().choke_group, 2);
+
+        let industrial = kit_preset("industrial").unwrap();
+        assert!(
+            industrial
+                .pads
+                .iter()
+                .flatten()
+                .any(|pad| pad.voice.direction == SampleDirection::Reverse)
+        );
+        let glitch = kit_preset("glitch").unwrap();
+        assert!(
+            glitch
+                .pads
+                .iter()
+                .flatten()
+                .any(|pad| pad.voice.direction == SampleDirection::Reverse)
+        );
+        assert!(glitch.pads[12].as_ref().unwrap().voice.is_stereo());
+        assert!(glitch.pads[15].as_ref().unwrap().voice.is_stereo());
+        assert!(
+            kit_preset("analog-909").unwrap().pads[15]
+                .as_ref()
+                .unwrap()
+                .voice
+                .is_stereo()
+        );
+
+        let breakbeat = kit_preset("breakbeat").unwrap();
+        let kick = &breakbeat.pads[0].as_ref().unwrap().voice;
+        let early_end = (0.035 * kick.sample_rate as f32) as usize;
+        let late_start = (0.100 * kick.sample_rate as f32) as usize;
+        let late_end = ((0.160 * kick.sample_rate as f32) as usize).min(kick.samples.len());
+        let early_rms = sample_rms(&kick.samples[..early_end]);
+        let late_rms = sample_rms(&kick.samples[late_start..late_end]);
+        assert!(
+            early_rms > late_rms * 2.5,
+            "breakbeat kick should punch immediately: early={early_rms:.4}, late={late_rms:.4}"
+        );
     }
 
     #[test]
-    fn chiptune_dense_overlapping_hits_are_bounded_finite_and_reproducible() {
-        let kit = chiptune_kit().unwrap();
-        let hits = dense_chiptune_hits();
-        let first = crate::render_kit(&kit, &hits, CHIP_SAMPLE_RATE).unwrap();
-        let second = crate::render_kit(&kit, &hits, CHIP_SAMPLE_RATE).unwrap();
-        assert_eq!(first.sample_rate, second.sample_rate);
-        assert_eq!(first.left, second.left);
-        assert_eq!(first.right, second.right);
-        assert!(first.left.len() > CHIP_SAMPLE_RATE as usize);
-        assert!(first.left.iter().any(|sample| sample.abs() > 0.001));
-        assert!(first.left.iter().chain(&first.right).all(
-            |sample| sample.is_finite() && sample.abs() <= crate::VOICE_LIMIT as f32 * kit.gain
-        ));
-        assert_eq!(first.left, first.right);
-    }
-
-    #[test]
-    fn chiptune_dense_variants_share_ticks_and_below_limit_stays_below_eight_voices() {
-        let stress = dense_chiptune_hits();
-        let below_limit = below_limit_chiptune_hits();
-        assert_eq!(stress.len(), 256);
-        assert_eq!(below_limit.len(), 256);
-        let expected_ticks = [0, 2, 3, 5, 6, 8];
-        for (index, expected) in expected_ticks.into_iter().enumerate() {
-            assert_eq!(dense_start_tick(index), expected);
-        }
-        for (index, (stress_hit, below_hit)) in stress.iter().zip(&below_limit).enumerate() {
-            assert_eq!(stress_hit.pad_index, below_hit.pad_index);
-            assert_eq!(stress_hit.velocity, below_hit.velocity);
-            assert_eq!(stress_hit.duration_seconds, None);
-            assert_eq!(below_hit.duration_seconds, None);
-            assert_eq!(
-                stress_hit.start_seconds * TICKS_PER_SECOND,
-                dense_start_tick(index) as f64
-            );
-            assert_eq!(
-                below_hit.start_seconds * TICKS_PER_SECOND,
-                index as f64 * 64.0
-            );
-        }
-        let maximum_active = below_limit
+    fn all_factory_kits_and_pads_are_pairwise_distinct() {
+        let kits = KIT_PRESET_NAMES
             .iter()
-            .enumerate()
-            .map(|(index, hit)| {
-                below_limit[..index]
+            .map(|&slug| (slug, kit_preset(slug).unwrap()))
+            .collect::<Vec<_>>();
+
+        let mut seen_buffers = HashSet::new();
+        for (slug, kit) in &kits {
+            for (slot, pad) in kit.pads.iter().flatten().enumerate() {
+                let bytes = pad
+                    .voice
+                    .samples
                     .iter()
-                    .filter(|previous| {
-                        previous.start_seconds
-                            + CHIP_SPECS[previous.pad_index].frames as f64
-                                / f64::from(CHIP_SAMPLE_RATE)
-                            > hit.start_seconds
-                    })
-                    .count()
-                    + 1
+                    .flat_map(|sample| sample.to_bits().to_le_bytes())
+                    .collect::<Vec<_>>();
+                assert!(
+                    seen_buffers.insert(bytes),
+                    "duplicate audio buffer found at {slug} pad {slot}"
+                );
+            }
+        }
+
+        let core_slots = [0_usize, 1, 2, 3, 4, 15];
+        let profiles = kits
+            .iter()
+            .map(|(slug, kit)| {
+                let mut zero_crossing_sum = 0.0_f32;
+                let mut centroid_sum = 0.0_f32;
+                let mut duration_sum = 0.0_f32;
+                let mut stereo_count = 0.0_f32;
+                for &slot in &core_slots {
+                    let voice = &kit.pads[slot].as_ref().unwrap().voice;
+                    zero_crossing_sum += zero_crossing_rate(&voice.samples);
+                    centroid_sum += energy_centroid_seconds(&voice.samples, voice.sample_rate);
+                    duration_sum += voice.samples.len() as f32 / voice.sample_rate as f32;
+                    if voice.is_stereo() {
+                        stereo_count += 1.0;
+                    }
+                }
+                let divisor = core_slots.len() as f32;
+                (
+                    *slug,
+                    [
+                        zero_crossing_sum / divisor,
+                        centroid_sum / divisor,
+                        duration_sum / divisor,
+                        stereo_count / divisor,
+                    ],
+                )
             })
-            .max()
-            .unwrap();
-        assert!(maximum_active < 8);
+            .collect::<Vec<_>>();
+
+        for first_index in 0..profiles.len() {
+            for second_index in (first_index + 1)..profiles.len() {
+                let (first_slug, first_profile) = profiles[first_index];
+                let (second_slug, second_profile) = profiles[second_index];
+                let distance = first_profile
+                    .iter()
+                    .zip(&second_profile)
+                    .map(|(left, right)| (left - right).abs())
+                    .sum::<f32>();
+                assert!(
+                    distance > 0.02,
+                    "kits {first_slug} and {second_slug} profiles are too similar: {distance:.4}"
+                );
+            }
+        }
     }
 
-    fn write_dense_artifact(
-        root: &Path,
-        kit: &DrumKit,
-        variant: &str,
-        render_name: &str,
-        report_name: &str,
-        hits: &[crate::KitHit],
-    ) {
-        let mut sound = crate::render_kit(kit, hits, CHIP_SAMPLE_RATE).unwrap();
-        let peak = sound
-            .left
-            .iter()
-            .chain(&sound.right)
-            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-        let scale = (0.99 / peak).min(1.0);
-        for sample in sound.left.iter_mut().chain(&mut sound.right) {
-            *sample *= scale;
+    fn slugify_pad_name(name: &str) -> String {
+        let mut out = String::new();
+        let mut last_dash = false;
+        for character in name.chars() {
+            if character.is_ascii_alphanumeric() {
+                out.push(character.to_ascii_lowercase());
+                last_dash = false;
+            } else if !last_dash && !out.is_empty() {
+                out.push('-');
+                last_dash = true;
+            }
         }
-        let render_path = root.join(render_name);
-        sound.write_wav(&render_path).unwrap();
-        let render_hash: String = Sha256::digest(std::fs::read(&render_path).unwrap())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let report = serde_json::json!({
-            "schema": "midi-evil-chiptune-dense-native-v2",
-            "variant": variant,
-            "kit": "chiptune.evilkit",
-            "native_render": render_name,
-            "native_render_sha256": render_hash,
-            "sample_rate_hz": CHIP_SAMPLE_RATE,
-            "tempo_bpm": 120.0,
-            "swing": 0.5,
-            "ticks_per_quarter_note": 256,
-            "pattern_length_ticks": if variant == "stress" { 1024 } else { 16384 },
-            "unclipped_mix_peak": peak,
-            "wav_normalization_scale": scale,
-            "hits": hits.iter().map(|hit| serde_json::json!({
-                "pad_index": hit.pad_index,
-                "note": 48 + hit.pad_index,
-                "start_tick": (hit.start_seconds * TICKS_PER_SECOND).round() as u32,
-                "duration_ticks": 1,
-                "start_seconds": hit.start_seconds,
-                "duration_seconds": hit.duration_seconds,
-                "velocity": hit.velocity,
-            })).collect::<Vec<_>>(),
+        out.trim_end_matches('-').to_owned()
+    }
+
+    fn demo_tempo_bpm(slug: &str) -> f64 {
+        match slug {
+            "breakbeat" => 172.0,
+            "lofi-dust" => 84.0,
+            "synthwave" => 104.0,
+            "percussion" => 116.0,
+            "analog-808" => 126.0,
+            "analog-909" => 132.0,
+            "industrial" => 128.0,
+            "glitch" => 138.0,
+            "arcade-fm" => 145.0,
+            "acoustic-room" => 112.0,
+            _ => 120.0,
+        }
+    }
+
+    fn demo_hits(slug: &str) -> Vec<KitHit> {
+        let step_seconds = 60.0 / demo_tempo_bpm(slug) / 4.0;
+        let mut hits = Vec::new();
+        let mut push = |pad_index: usize, step: usize, velocity: u8| {
+            hits.push(KitHit {
+                pad_index,
+                start_seconds: step as f64 * step_seconds,
+                duration_seconds: None,
+                velocity,
+            });
+        };
+
+        // Bar 1: groove establishing primary kick, snare, closed/open hats, and percussion.
+        match slug {
+            "breakbeat" => {
+                for step in [0, 10, 16, 26] {
+                    push(0, step, 122);
+                }
+                for step in [4, 12, 20, 28] {
+                    push(1, step, 118);
+                }
+                for step in [7, 9, 15, 23, 25] {
+                    push(7, step, 68);
+                }
+                for step in [0, 2, 4, 6, 8, 12, 16, 18, 20, 22, 24] {
+                    push(2, step, if step % 4 == 0 { 96 } else { 72 });
+                }
+                for step in [14, 30] {
+                    push(3, step, 96);
+                }
+                push(15, 0, 92);
+                push(12, 16, 110);
+                push(13, 6, 94);
+                push(10, 2, 80);
+                push(10, 10, 80);
+                push(11, 18, 76);
+                push(9, 22, 84);
+                push(8, 24, 92);
+                push(14, 29, 104);
+                push(14, 30, 112);
+                push(6, 27, 100);
+                push(5, 28, 104);
+                push(4, 31, 110);
+            }
+            "percussion" => {
+                for step in [0, 6, 12, 16, 22] {
+                    push(0, step, 116);
+                }
+                for step in [4, 10, 20, 26] {
+                    push(1, step, 110);
+                }
+                for step in [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26] {
+                    push(2, step, if step % 4 == 0 { 92 } else { 64 });
+                }
+                push(3, 15, 96);
+                push(3, 27, 94);
+                push(4, 18, 104);
+                push(5, 19, 100);
+                push(6, 24, 102);
+                push(7, 25, 108);
+                push(8, 0, 102);
+                push(8, 3, 98);
+                push(8, 6, 100);
+                push(8, 10, 96);
+                push(8, 12, 102);
+                push(9, 16, 92);
+                push(10, 8, 92);
+                push(11, 14, 94);
+                push(12, 28, 102);
+                push(13, 29, 98);
+                push(14, 30, 96);
+                push(15, 31, 108);
+            }
+            _ => {
+                let kick_steps: &[usize] = if slug == "lofi-dust" {
+                    &[0, 7, 10, 16, 23]
+                } else {
+                    &[0, 4, 8, 12, 16, 20, 24]
+                };
+                for &step in kick_steps {
+                    push(0, step, 120);
+                }
+                for step in [4, 12, 20, 28] {
+                    push(1, step, 116);
+                }
+                for step in [0, 2, 6, 8, 10, 14, 16, 18, 22, 24] {
+                    push(2, step, if step % 4 == 2 { 94 } else { 72 });
+                }
+                for step in [14, 26] {
+                    push(3, step, 96);
+                }
+                push(15, 0, 88);
+                push(7, 12, 92);
+                push(8, 18, 90);
+                push(9, 6, 84);
+                push(10, 10, 82);
+                push(11, 22, 80);
+                push(12, 16, 98);
+                push(13, 24, 96);
+                push(14, 27, 100);
+                push(6, 28, 98);
+                push(5, 29, 102);
+                push(4, 30, 108);
+                push(15, 31, 96);
+            }
+        }
+        hits.sort_by(|left, right| left.start_seconds.total_cmp(&right.start_seconds));
+        hits
+    }
+
+    #[test]
+    #[ignore = "writes per-kit audition pattern WAVs and pad WAVs under target/drumkits"]
+    fn write_factory_drumkit_audition_wavs() {
+        use evil_synth::{RenderedSound, StereoSound};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/drumkits");
+        std::fs::create_dir_all(&root).unwrap();
+        let gap_frames = (0.35 * AUDITION_SAMPLE_RATE as f64).round() as usize;
+        let mut showcase_left = Vec::new();
+        let mut showcase_right = Vec::new();
+        let mut manifest_kits = Vec::new();
+
+        for (index, &slug) in KIT_PRESET_NAMES.iter().enumerate() {
+            let kit = kit_preset(slug).unwrap();
+            let label = kit_preset_label(slug).unwrap();
+            let directory = root.join(format!("{index:02}-{slug}"));
+            let pads_directory = directory.join("pads");
+            std::fs::create_dir_all(&pads_directory).unwrap();
+            std::fs::write(directory.join("kit.evilkit"), kit.to_json().unwrap()).unwrap();
+
+            let mut pad_entries = Vec::new();
+            for (slot, pad) in kit.pads.iter().flatten().enumerate() {
+                let file_name = format!("pad-{slot:02}-{}.wav", slugify_pad_name(&pad.voice.name));
+                let path = pads_directory.join(&file_name);
+                if let Some(right) = &pad.voice.right_samples {
+                    StereoSound {
+                        left: pad.voice.samples.to_vec(),
+                        right: right.to_vec(),
+                        sample_rate: pad.voice.sample_rate,
+                    }
+                    .write_wav(&path)
+                    .unwrap();
+                } else {
+                    RenderedSound {
+                        samples: pad.voice.samples.to_vec(),
+                        sample_rate: pad.voice.sample_rate,
+                    }
+                    .write_wav(&path)
+                    .unwrap();
+                }
+                pad_entries.push(serde_json::json!({
+                    "slot": slot,
+                    "name": pad.voice.name,
+                    "file": file_name,
+                    "frames": pad.voice.samples.len(),
+                    "sample_rate": pad.voice.sample_rate,
+                    "stereo": pad.voice.is_stereo(),
+                    "pan": pad.pan,
+                    "choke_group": pad.choke_group,
+                }));
+            }
+
+            let hits = demo_hits(slug);
+            let covered_pads = hits
+                .iter()
+                .map(|hit| hit.pad_index)
+                .collect::<HashSet<_>>()
+                .len();
+            assert_eq!(covered_pads, PAD_COUNT, "{slug} demo must hit all 16 pads");
+
+            let demo = render_kit(&kit, &hits, AUDITION_SAMPLE_RATE).unwrap();
+            let unclipped_peak = demo
+                .left
+                .iter()
+                .chain(&demo.right)
+                .fold(0.0_f32, |maximum, &sample| maximum.max(sample.abs()));
+            let scale = (0.94 / unclipped_peak.max(1e-6)).min(1.0);
+            let scaled = StereoSound {
+                left: demo.left.iter().map(|sample| sample * scale).collect(),
+                right: demo.right.iter().map(|sample| sample * scale).collect(),
+                sample_rate: AUDITION_SAMPLE_RATE,
+            };
+            scaled.write_wav(directory.join("demo.wav")).unwrap();
+
+            let start_seconds = showcase_left.len() as f64 / f64::from(AUDITION_SAMPLE_RATE);
+            showcase_left.extend_from_slice(&scaled.left);
+            showcase_right.extend_from_slice(&scaled.right);
+            let end_seconds = showcase_left.len() as f64 / f64::from(AUDITION_SAMPLE_RATE);
+            showcase_left.resize(showcase_left.len() + gap_frames, 0.0);
+            showcase_right.resize(showcase_right.len() + gap_frames, 0.0);
+
+            let left_rms = sample_rms(&scaled.left);
+            let right_rms = sample_rms(&scaled.right);
+            manifest_kits.push(serde_json::json!({
+                "index": index,
+                "slug": slug,
+                "label": label,
+                "kit_name": kit.name,
+                "tempo_bpm": demo_tempo_bpm(slug),
+                "sample_count": kit.sample_count(),
+                "unclipped_peak": unclipped_peak,
+                "scale_applied": scale,
+                "demo_rms": (left_rms + right_rms) * 0.5,
+                "showcase_start_seconds": start_seconds,
+                "showcase_end_seconds": end_seconds,
+                "pads": pad_entries,
+            }));
+        }
+
+        let showcase = StereoSound {
+            left: showcase_left,
+            right: showcase_right,
+            sample_rate: AUDITION_SAMPLE_RATE,
+        };
+        showcase
+            .write_wav(root.join("all-kits-showcase.wav"))
+            .unwrap();
+        let manifest = serde_json::json!({
+            "schema": "midi-evil-factory-drumkits-audition-v1",
+            "sample_rate": AUDITION_SAMPLE_RATE,
+            "kit_count": KIT_PRESET_NAMES.len(),
+            "showcase_file": "all-kits-showcase.wav",
+            "showcase_duration_seconds": showcase.left.len() as f64 / f64::from(AUDITION_SAMPLE_RATE),
+            "kits": manifest_kits,
         });
         std::fs::write(
-            root.join(report_name),
-            serde_json::to_vec_pretty(&report).unwrap(),
+            root.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
         )
         .unwrap();
-    }
-
-    #[test]
-    #[ignore = "writes reproducible local Chiptune calibration artifacts"]
-    fn write_chiptune_comparison_artifacts() {
-        use evil_synth::RenderedSound;
-
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chiptune");
-        let pads_directory = root.join("pads");
-        std::fs::create_dir_all(&pads_directory).unwrap();
-        let kit = chiptune_kit().unwrap();
-        let kit_path = root.join("chiptune.evilkit");
-        std::fs::write(&kit_path, kit.to_json().unwrap()).unwrap();
-        let portable_kit = DrumKit::read(&kit_path).unwrap();
-        assert_eq!(portable_kit, kit);
-        for (index, pad) in kit.pads.iter().flatten().enumerate() {
-            RenderedSound {
-                samples: pad.voice.samples.to_vec(),
-                sample_rate: pad.voice.sample_rate,
-            }
-            .write_wav(pads_directory.join(format!("pad-{index:02}.wav")))
-            .unwrap();
-        }
-        write_dense_artifact(
-            &root,
-            &portable_kit,
-            "stress",
-            "dense-native.wav",
-            "dense-pattern.json",
-            &dense_chiptune_hits(),
-        );
-        write_dense_artifact(
-            &root,
-            &portable_kit,
-            "below_limit",
-            "below-limit-native.wav",
-            "below-limit-pattern.json",
-            &below_limit_chiptune_hits(),
-        );
-    }
-
-    #[test]
-    fn starter_kit_is_original_deterministic_and_all_pads_sound() {
-        let a = maxwell_kit().unwrap();
-        assert_eq!(a, maxwell_kit().unwrap());
-        a.validate().unwrap();
-        for pad in a.pads.iter().flatten() {
-            assert!(pad.voice.samples.iter().any(|sample| sample.abs() > 0.001));
-        }
     }
 }

@@ -362,14 +362,8 @@ impl Making {
     /// The file written, with what the desktop says of it.
     pub fn written(self, name: &str, figures: &MadeFigures) -> String {
         match self {
-            Self::Midi => figures.midi_suffix(format!(
-                "Exported {} notes from {} tracks to {name}.",
-                figures.note_count, figures.track_count
-            )),
-            Self::Wav => figures.render_suffix(format!(
-                "Rendered {} notes from {} tracks to {name}",
-                figures.note_count, figures.track_count
-            )),
+            Self::Midi => figures.midi_suffix(format!("Exported {} to {name}.", figures.counted())),
+            Self::Wav => figures.render_suffix(format!("Rendered {} to {name}", figures.counted())),
             Self::Zip(batch) => format!(
                 "{}.",
                 figures.zip_suffix(format!(
@@ -383,10 +377,7 @@ impl Making {
 
     /// The file handed to the browser to download, which is all the page can know of it.
     pub fn downloading(self, name: &str, figures: &MadeFigures) -> String {
-        let counted = format!(
-            "{} notes from {} tracks",
-            figures.note_count, figures.track_count
-        );
+        let counted = figures.counted();
         let said = match self {
             Self::Midi => figures.midi_suffix(format!("Downloading {name}: {counted}")),
             Self::Wav => figures.render_suffix(format!("Downloading {name}: {counted}")),
@@ -412,8 +403,8 @@ impl Making {
 /// `count` entries of `batch`, as a zip's sentences name them.
 fn entries(batch: ZipBatch, count: usize) -> String {
     match batch {
-        ZipBatch::Stems => format!("{count} track stems"),
-        ZipBatch::Parts => format!("{count} arrangement parts"),
+        ZipBatch::Stems => super::counted(count, "track stem"),
+        ZipBatch::Parts => super::counted(count, "arrangement part"),
     }
 }
 
@@ -424,8 +415,8 @@ pub const NOTHING_TO_EXPORT: &str = "No track or arrangement part with notes to 
 /// A zip refused, before its place or by its worker, in a sentence of its own.
 pub fn zip_refused(batch: ZipBatch, refusal: ZipRefusal) -> String {
     let (what, counted) = match batch {
-        ZipBatch::Stems => ("stems", "tracks"),
-        ZipBatch::Parts => ("parts", "arrangement parts"),
+        ZipBatch::Stems => ("stems", "track"),
+        ZipBatch::Parts => ("parts", "arrangement part"),
     };
     match refusal {
         ZipRefusal::TooLarge { limit_bytes } => format!(
@@ -433,7 +424,10 @@ pub fn zip_refused(batch: ZipBatch, refusal: ZipRefusal) -> String {
             limit(limit_bytes)
         ),
         ZipRefusal::TooManyEntries { limit } => {
-            format!("More than {limit} {counted}; the browser's zip does not hold them.")
+            format!(
+                "More than {}; the browser's zip does not hold them.",
+                super::counted(limit as usize, counted)
+            )
         }
         ZipRefusal::NothingToExport => NOTHING_TO_EXPORT.to_owned(),
         ZipRefusal::NoRoom => {
@@ -471,6 +465,15 @@ pub struct MadeFigures {
 }
 
 impl MadeFigures {
+    /// "3 notes from 1 track".
+    fn counted(&self) -> String {
+        format!(
+            "{} from {}",
+            super::notes_counted(self.note_count),
+            super::counted(self.track_count, "track")
+        )
+    }
+
     /// A zip's: the entries skipped for having no notes, then what the renders left out, summed.
     fn zip_suffix(&self, said: String) -> String {
         let said = if self.entries_skipped > 0 {

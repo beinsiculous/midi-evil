@@ -348,7 +348,9 @@ fn pointer_edits(
     let snap = lane.edited.grid.snap;
     let last_tick = lane.timeline_ticks.saturating_sub(1).min(lane.last_tick());
     let mut changed = false;
+    let cut = crate::layout::press_is_cut(ui.ctx());
     if response.drag_started()
+        && !cut
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
     {
         let hit = scale.point_at(points, origin);
@@ -382,6 +384,7 @@ fn pointer_edits(
         editor.dragging = false;
     }
     if response.clicked_by(egui::PointerButton::Primary)
+        && !cut
         && let Some(pointer) = response.interact_pointer_pos()
     {
         match scale.point_at(points, pointer) {

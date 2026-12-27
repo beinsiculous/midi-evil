@@ -199,7 +199,7 @@ async function openSaying(probe, path, text, label) {
   return untilWritten(probe, text, label, writes);
 }
 
-// Shift+Tab from the editor to the sound bar's Load files…, which Enter presses.
+// Shift+Tab from the editor to the rack's Load files…, which Enter presses.
 async function toLoadFiles(probe) {
   if (!inTheEditor(probe)) await enterTheEditor(probe);
   if (plain(probe.last.current).startsWith("Load files…, button")) return probe.last;
@@ -367,7 +367,7 @@ function workerMemoriesHeard(probe) {
   return probe.page.evaluate(() => window.midiEvilSoundsMemories.map((bytes) => bytes / 1048576));
 }
 
-// The sound library opened from the sound bar, and closed by its button.
+// The sound library opened from the rack, and closed by its button.
 async function openTheLibrary(probe) {
   await probe.pressUntil("Shift+Tab", "Sound: ", 40);
   await probe.press("Enter", "Enter on the sound, opening the library");
@@ -387,7 +387,7 @@ async function forgetInTheLibrary(probe, name) {
   await closeTheLibrary(probe);
 }
 
-// What the sound bar says of the selected track's sound.
+// What the rack says of the selected track's sound.
 async function soundShown(probe) {
   const shown = await probe.pressUntil("Shift+Tab", "Sound: ", 40);
   return plain(shown.current);

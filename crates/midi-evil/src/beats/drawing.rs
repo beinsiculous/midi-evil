@@ -4,18 +4,28 @@ use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, pos2, vec2};
 use evil_beats::{KitPad, PAD_COUNT};
 
 /// The gap between two pads.
+/// Between two pads, and in a grid too low for that where each pad keeps a finger's height.
 const GAP: f32 = 10.0;
+const LOW_GAP: f32 = 1.0;
+const LOW_GRID: f32 = 4.0 * crate::layout::TOUCH_TARGET + 3.0 * GAP;
+/// A pad lower than this has its number and its name on one line each, smaller.
+const LOW: f32 = 90.0;
 
 /// Where a pad is drawn on the four by four that fills `grid`, the first at the bottom left.
 pub(super) fn pad_rect(grid: Rect, slot: usize) -> Rect {
-    let size = (grid.size() - vec2(GAP, GAP) * 3.0) / 4.0;
+    let gap = if grid.height() < LOW_GRID {
+        LOW_GAP
+    } else {
+        GAP
+    };
+    let size = (grid.size() - vec2(gap, gap) * 3.0) / 4.0;
     let from_the_left = (slot % 4) as f32;
     let from_the_top = (3 - slot / 4) as f32;
     Rect::from_min_size(
         grid.min
             + vec2(
-                from_the_left * (size.x + GAP),
-                from_the_top * (size.y + GAP),
+                from_the_left * (size.x + gap),
+                from_the_top * (size.y + gap),
             ),
         size,
     )
@@ -40,11 +50,8 @@ pub(super) fn paint_pad(
     } else {
         theme::track_color(slot / 4)
     };
-    let fill = if lit {
-        color.gamma_multiply(0.65)
-    } else {
-        Color32::from_rgb(color.r() / 5 + 16, color.g() / 5 + 12, color.b() / 5 + 20)
-    };
+    let fill = pad_fill(color, lit);
+    let words = theme::words_on(fill);
     painter.rect_filled(rect.translate(vec2(0.0, 3.0)), 5.0, theme::BACKGROUND);
     painter.rect_filled(rect, 5.0, fill);
     painter.rect_stroke(
@@ -52,7 +59,9 @@ pub(super) fn paint_pad(
         5.0,
         Stroke::new(
             if selected || lit { 2.0 } else { 1.0 },
-            if selected || lit {
+            if lit {
+                words
+            } else if selected {
                 color
             } else {
                 theme::BORDER
@@ -60,50 +69,96 @@ pub(super) fn paint_pad(
         ),
         egui::StrokeKind::Inside,
     );
-    painter.rect_filled(
-        Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(rect.width() - 16.0, 3.0)),
-        1.0,
-        color.gamma_multiply(if lit { 1.0 } else { 0.5 }),
-    );
+    // The number and its key are at the top and the name at the foot, however low the pad is.
+    let low = rect.height() < LOW;
+    let (edge, top, number, letter) = if low {
+        (8.0, 4.0, theme::BODY, theme::CAPTION)
+    } else {
+        painter.rect_filled(
+            Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(rect.width() - 16.0, 3.0)),
+            1.0,
+            if lit {
+                words
+            } else {
+                color.gamma_multiply(0.5)
+            },
+        );
+        (
+            14.0,
+            17.0,
+            if rect.height() < 120.0 {
+                theme::TITLE
+            } else {
+                theme::DISPLAY
+            },
+            theme::BODY,
+        )
+    };
     painter.text(
-        rect.min + vec2(14.0, 17.0),
+        rect.min + vec2(edge, top),
         Align2::LEFT_TOP,
         format!("{:02}", slot + 1),
-        FontId::monospace(if rect.height() < 120.0 { 19.0 } else { 26.0 }),
-        color,
+        FontId::monospace(number),
+        if lit { words } else { theme::text_color(color) },
     );
     painter.text(
-        rect.right_top() + vec2(-14.0, 19.0),
+        rect.right_top() + vec2(-edge, top + 1.0),
         Align2::RIGHT_TOP,
         KEYS[slot].1,
-        FontId::monospace(13.0),
-        theme::TEXT,
+        FontId::monospace(letter),
+        words,
     );
     let name = pad.map_or("Empty pad", |p| p.voice.name.as_str());
-    let text = painter.layout(
-        name.into(),
-        FontId::proportional(if rect.width() < 170.0 { 13.0 } else { 16.0 }),
-        theme::TEXT,
-        rect.width() - 26.0,
+    let size = if low {
+        theme::CAPTION
+    } else if rect.width() < 170.0 {
+        theme::BODY
+    } else {
+        theme::TITLE
+    };
+    let mut text = egui::text::LayoutJob::single_section(
+        name.to_owned(),
+        egui::TextFormat::simple(FontId::proportional(size), words),
     );
+    text.wrap = egui::text::TextWrapping {
+        max_width: rect.width() - 2.0 * edge,
+        max_rows: if low { 1 } else { 2 },
+        ..Default::default()
+    };
+    let text = painter.layout_job(text);
+    let foot = if low { 4.0 } else { 12.0 };
     painter.galley(
-        pos2(rect.left() + 13.0, rect.bottom() - text.size().y - 18.0),
+        pos2(rect.left() + edge, rect.bottom() - text.size().y - foot),
         text,
-        theme::TEXT,
+        words,
     );
     if rect.height() > 135.0 && pad.is_some() {
         let wave =
             Rect::from_min_size(rect.min + vec2(14.0, 62.0), vec2(rect.width() - 28.0, 22.0));
-        paint_waveform(&painter, wave, peaks, color.gamma_multiply(0.5));
+        paint_waveform(
+            &painter,
+            wave,
+            peaks,
+            if lit { words } else { color }.gamma_multiply(0.5),
+        );
     }
     if pad.is_some_and(|p| p.muted) {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
             "MUTED",
-            FontId::monospace(11.0),
-            theme::MUTED,
+            FontId::monospace(theme::CAPTION),
+            words,
         );
+    }
+}
+
+/// A pad's face in its bank's colour: dim, and the colour itself while it sounds.
+fn pad_fill(color: Color32, lit: bool) -> Color32 {
+    if lit {
+        color
+    } else {
+        Color32::from_rgb(color.r() / 5 + 16, color.g() / 5 + 12, color.b() / 5 + 20)
     }
 }
 
@@ -137,5 +192,29 @@ fn paint_waveform(painter: &egui::Painter, rect: Rect, samples: &[f32], color: C
             ],
             Stroke::new(1.0, color),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pads_words_read_on_it_lit_and_unlit_in_every_colour() {
+        for color in (0..4).map(theme::track_color).chain([theme::MUTED]) {
+            for lit in [false, true] {
+                let face = pad_fill(color, lit);
+                let words = theme::contrast(theme::words_on(face), face);
+                assert!(words >= 4.5, "{color:?}, lit {lit}: {words:.2}");
+                let ring = [theme::IVORY, theme::INK].map(|line| theme::contrast(line, face));
+                assert!(
+                    ring[0].max(ring[1]) >= 3.0,
+                    "the ring on {color:?}, lit {lit}"
+                );
+            }
+            let face = pad_fill(color, false);
+            let number = theme::contrast(theme::text_color(color), face);
+            assert!(number >= 4.5, "the number on {color:?}: {number:.2}");
+        }
     }
 }

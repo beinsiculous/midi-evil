@@ -3,7 +3,7 @@
 // what they judge. web-app-probe.mjs runs them.
 
 import { playAndHear } from "./web-app-playing-rows.mjs";
-import { enterTheEditor, newProjectFromTheMenu, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { enterTheEditor, isAPhone, newProjectFromTheMenu, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // What the browser build leaves out, as the desktop names each on its control, and the stops only
 // a pointer could drag. A current element beginning with any of these is a removed thing reached.
@@ -36,6 +36,9 @@ const KEPT_BY_A_BROWSER = ["F6", "Alt+Left", "Alt+Right", "Control+N", "Control+
 
 // A stop whose description takes one line at every size the layout row opens.
 const SHORT_STOP = "Project, button";
+// The same on a phone, whose Project is behind More.
+const SHORT_STOP_ON_A_PHONE = "More, toggle button";
+const shortStop = async (probe) => ((await isAPhone(probe)) ? SHORT_STOP_ON_A_PHONE : SHORT_STOP);
 
 // What the current element and the canvas above it measure at a stop called `at`: the canvas's
 // height; the current element's, in lines of its own line height; and the lines its text takes and
@@ -157,22 +160,22 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Automation, toggle button", 150);
       await probe.press("Enter", "Enter on the Notes view's Automation toggle");
       await walk(probe, "the Notes view with the Automation panel", seen);
-      await probe.pressUntil("Tab", "MIXER, toggle button", 150);
+      await probe.pressUntil("Tab", "Mixer, toggle button", 150);
       await probe.press("Enter");
       await walk(probe, "the Mixer view", seen);
-      await probe.pressUntil("Tab", "PADS, toggle button", 150);
+      await probe.pressUntil("Tab", "Pads, toggle button", 150);
       await probe.press("Enter");
       await walk(probe, "the Pads view", seen);
-      await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
+      await probe.pressUntil("Tab", "Piano roll, toggle button", 150);
       await probe.press("Enter");
-      await probe.pressUntil("Tab", "SYNTH, toggle button", 150);
+      await probe.pressUntil("Tab", "Synth, toggle button", 150);
       await probe.press("Enter");
       await probe.pressUntil("Tab", "Samples page, toggle button", 200);
       await probe.press("Enter");
       await walk(probe, "the Synth view's Samples page", seen);
-      await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
+      await probe.pressUntil("Tab", "Piano roll, toggle button", 150);
       await probe.press("Enter");
-      for (const menu of ["Project", "+ Track", "Track actions"]) {
+      for (const menu of ["Project", "+ Add track", "Track actions"]) {
         await probe.pressUntil("Tab", `${menu}, button`, 150);
         await probe.press("Enter");
         await walk(probe, `the ${menu} menu`, seen);
@@ -185,7 +188,7 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Sound: ", 150);
       await probe.press("Enter");
       await walk(probe, "the Keyboard notes and the Sound library windows", seen);
-      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Mixer & FX", "Master gain", "Output levels", "KEYBOARD", "PADS", "SYNTH", "Open Evil Synth", "Resample section into Osc A", "Add a Maxwell drum-kit track", "Letter keys play pads"]) {
+      for (const present of ["Synth track", "Drum track", "Track actions", "Undo", "Project", "+ Add track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Master gain", "Output levels", "Keyboard, toggle button", "Pads, toggle button", "Synth, toggle button", "Resample section into Osc A", "Letter keys play pads"]) {
         probe.check(seen.some((text) => text.startsWith(present)), `the walk never reached ${present}, which must be there`);
       }
     },
@@ -197,7 +200,7 @@ export const PAGE_ROWS = {
     async run(probe) {
       await newProjectFromTheMenu(probe);
       for (const view of ["Song,", "Piano roll"]) {
-        await probe.pressUntil("Tab", "+ Track, button", 150);
+        await probe.pressUntil("Tab", "+ Add track, button", 150);
         await probe.press("Enter");
         await probe.pressUntil("Tab", "Synth track");
         const added = await probe.press("Enter");
@@ -314,6 +317,7 @@ export const PAGE_ROWS = {
 
   "layout": {
     group: "page",
+    deadlineSeconds: 150,
     title: "the layout at 1366 by 768, at the page's text size and at twice it, at 683 by 384, a 1366 by 768 window at twice the zoom, at 320 by 568, a phone, and at 568 by 320, a phone on its side, the notes closed and open: the current element is two lines high, and four on the phone upright, whether its text takes one line or more, with each stop's name, role and state in sight, the transport's the widest, so the canvas keeps one height from a one-line description to the arranger's and the roll's longer ones; the current element and Leave the editor stay in the window, Leave the editor is reached by Tab, and the canvas keeps 240 pixels wherever the window has them",
     opens: false,
     async run(probe) {
@@ -345,8 +349,9 @@ export const PAGE_ROWS = {
           // keep one height across all four.
           await newProjectFromTheMenu(probe);
           const echoes = [];
-          await probe.pressUntil("Tab", SHORT_STOP);
-          echoes.push(await measureTheEcho(probe, SHORT_STOP));
+          const short = await shortStop(probe);
+          await probe.pressUntil("Tab", short);
+          echoes.push(await measureTheEcho(probe, short));
           await probe.pressUntil("Alt+PageDown", "Transport,");
           echoes.push(await measureTheEcho(probe, "the transport"));
           await probe.pressUntil("Alt+PageDown", "Song,");
@@ -355,7 +360,7 @@ export const PAGE_ROWS = {
           probe.check(plain(roll.current).startsWith("Piano roll, empty"), `${where}: Enter in the arranger did not open the roll: ${roll.current.slice(0, 80)}`);
           echoes.push(await measureTheEcho(probe, "the roll"));
           for (const echo of echoes) probe.log(`    ${where}, ${echo.at}: ${JSON.stringify(echo)}`);
-          probe.check(echoes[0].textLines === 1, `${where}: the description at ${SHORT_STOP} takes ${echoes[0].textLines} lines, not one, so the row cannot show the canvas holding its height`);
+          probe.check(echoes[0].textLines === 1, `${where}: the description at ${short} takes ${echoes[0].textLines} lines, not one, so the row cannot show the canvas holding its height`);
           probe.check(echoes.slice(1).some((echo) => echo.textLines >= 2), `${where}: none of the transport's, the arranger's and the roll's descriptions takes two lines, so the row cannot show the canvas holding its height`);
           for (const echo of echoes) {
             probe.check(Math.abs(echo.currentLines - reservedLines) < 0.01, `${where}, ${echo.at}: the current element is ${echo.currentLines} lines high, not ${reservedLines}, for a description that takes ${echo.textLines}`);
@@ -401,7 +406,7 @@ export const PAGE_ROWS = {
 
   "full-description": {
     group: "page",
-    deadlineSeconds: 120,
+    deadlineSeconds: 240,
     title: "Full description, beside Leave the editor: opened, the whole of the current element can be read by sight at every size, by Page Down with the focus still in the editor, a text field included; the canvas keeps one height as the focus moves, both buttons stay in the window, and closed again the page is as it was",
     opens: false,
     async run(probe) {
@@ -424,11 +429,15 @@ export const PAGE_ROWS = {
       });
       for (const [width, height, textSize, notesOpen] of [
         [1366, 768, "100%", false],
+        [1280, 720, "100%", false],
+        [1280, 720, "100%", true],
+        [900, 600, "100%", false],
         [640, 360, "100%", false],
         [640, 360, "100%", true],
         [320, 568, "100%", false],
         [320, 568, "125%", true],
         [320, 568, "200%", false],
+        [568, 320, "100%", false],
         [568, 320, "100%", true],
       ]) {
         const where = `${width} by ${height}, text at ${textSize}, notes ${notesOpen ? "open" : "closed"}`;
@@ -458,11 +467,18 @@ export const PAGE_ROWS = {
         probe.check(state.activeId === "midi-evil-canvas" && state.edge !== "first", `${where}: Shift+Tab from the open description reached ${state.activeId}, edge ${state.edge}, not the editor's last stop`);
         const heights = [];
         for (const [chord, stop, element] of [
-          ["Tab", SHORT_STOP, "midi-evil-canvas"],
+          ["Tab", await shortStop(probe), "midi-evil-canvas"],
           ["Tab", "Project name", "midi-evil-text-entry"],
           ["Alt+PageDown", "Transport,", "midi-evil-canvas"],
           ["Alt+PageDown", "Song,", "midi-evil-canvas"],
         ]) {
+          // The song's name is in the bars of a wide window, and else in the More panel, which two
+          // Escapes leave: the field's own, and the panel's.
+          const inMore = stop === "Project name" && width < 1120;
+          if (inMore) {
+            await probe.pressUntil("Tab", "More, toggle button");
+            await probe.press("Enter", "Enter on More");
+          }
           state = await probe.pressUntil(chord, stop);
           let now = await measure();
           heights.push(now.canvas);
@@ -484,6 +500,10 @@ export const PAGE_ROWS = {
             now = await measure();
           }
           probe.check(now.top === 0, `${where}, ${stop}: Page Up did not come back to the beginning`);
+          if (inMore) {
+            await probe.press("Escape", "Escape from the field");
+            await probe.press("Escape", "Escape from the More panel");
+          }
         }
         // A name can be long and have no spaces, and no key scrolls the description sideways.
         const sideways = await probe.page.evaluate(() => {
@@ -499,6 +519,10 @@ export const PAGE_ROWS = {
         probe.log(`    ${where}: closed ${JSON.stringify(closed)}, open ${JSON.stringify(open)}`);
         probe.check(heights.every((one) => one === heights[0]), `${where}: with the description open the canvas was ${heights.join(", ")} pixels high`);
         probe.check(open.canvas > 0, `${where}: the canvas has no height`);
+        // Lower, the editor would take a phone's form when the description opens.
+        if (closed.canvas >= 432) probe.check(open.canvas >= 432, `${where}: the open description leaves the canvas ${open.canvas} pixels, under a phone's 432`);
+        // On its side a phone's editor keeps its bar and as much again under it.
+        if (height <= 480 && !notesOpen) probe.check(open.canvas >= 140, `${where}: the open description leaves the canvas ${open.canvas} pixels`);
         probe.check(open.currentBottom <= open.leaveTop && open.buttonsBottom <= open.height, `${where}: the description ends at ${open.currentBottom} and the buttons at ${open.buttonsBottom} of a ${open.height}-pixel window`);
         // A phone upright at twice the text holds the page only once the description is open:
         // closed, the canvas's floor puts the buttons below the window, and focusing one scrolls.

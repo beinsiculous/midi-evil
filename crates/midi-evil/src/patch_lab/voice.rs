@@ -213,7 +213,7 @@ fn show_voice_mode(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands) {
                 "POLY LIMIT",
                 &control_name(Owner::Voice, "count is limited"),
             )
-            .on_hover_text(
+            .explained(
                 "When limited, repeated pitches replace earlier voices. Otherwise pitches render \
                  independently, with 32 live voices.",
             )
@@ -232,21 +232,29 @@ fn show_voice_mode(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands) {
                 ));
             }
         }
-        ui.label("Osc A/B mode");
+        const CAPTION: &str = "Osc A/B mode";
         let mut mode = patch.effective_oscillator_mode();
         let previous_mode = mode;
-        ComboBox::from_id_salt("oscillator_mode")
-            .selected_text(speech::oscillator_mode(mode))
-            .show_list(ui, "Osc A/B mode", "Osc A/B modes", |ui| {
-                for value in [
-                    OscillatorMode::Mix,
-                    OscillatorMode::Sync,
-                    OscillatorMode::Ring,
-                    OscillatorMode::Ring2,
-                ] {
-                    ui.list_value(&mut mode, value, speech::oscillator_mode(value));
-                }
-            });
+        /// The caption and its box, which go to the next row together.
+        const BOTH: f32 = 210.0;
+        if ui.available_size_before_wrap().x < BOTH {
+            ui.end_row();
+        }
+        ui.horizontal(|ui| {
+            ui.label(CAPTION);
+            ComboBox::from_id_salt("oscillator_mode")
+                .selected_text(speech::oscillator_mode(mode))
+                .show_list(ui, "Osc A/B mode", "Osc A/B modes", |ui| {
+                    for value in [
+                        OscillatorMode::Mix,
+                        OscillatorMode::Sync,
+                        OscillatorMode::Ring,
+                        OscillatorMode::Ring2,
+                    ] {
+                        ui.list_value(&mut mode, value, speech::oscillator_mode(value));
+                    }
+                });
+        });
         if mode != previous_mode {
             patch.oscillator_mode = mode;
             patch.sync =
@@ -433,7 +441,11 @@ pub(super) fn show_voice(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands
     if patch.uses_sync() {
         // A patch may sync without saying how. A route to the ratio plays only once the settings
         // are written, which can change its sound, so writing them here is an edit like another.
-        show_sync(ui, patch.sync.get_or_insert_with(Default::default));
+        show_sync(
+            ui,
+            &mut patch.oscillators,
+            patch.sync.get_or_insert_with(Default::default),
+        );
     }
 
     ui.heading("Unison");
@@ -467,8 +479,28 @@ pub(super) fn show_voice(ui: &mut Ui, patch: &mut Patch, commands: &mut Commands
     show_modal_partials(ui, patch, commands);
 }
 
-fn show_sync(ui: &mut Ui, sync: &mut evil_synth::OscillatorSync) {
+fn show_sync(ui: &mut Ui, oscillators: &mut [Oscillator], sync: &mut evil_synth::OscillatorSync) {
     ui.heading("Oscillator sync");
+    if let [master, _, ..] = oscillators {
+        let mut master_sounds = master.amplitude > 0.0;
+        if controls::switch(
+            ui,
+            "sync-master-sounds",
+            &mut master_sounds,
+            "OSC A SOUNDS",
+            &control_name(Owner::Sync, "Osc A master sounds"),
+        )
+        .explained(
+            "With two or more oscillators, Osc A resets Osc B and also mixes at Osc A level; \
+             turn off to zero Osc A level for silent-master hard sync",
+        )
+        .changed()
+        {
+            master.amplitude = if master_sounds { 0.5 } else { 0.0 };
+        }
+    } else {
+        ui.label("Single oscillator: Osc A syncs to its own fundamental with no unsynced master.");
+    }
     let width = rail_width(ui);
     ui.add(
         Rail::new(
@@ -498,11 +530,11 @@ fn show_sync(ui: &mut Ui, sync: &mut evil_synth::OscillatorSync) {
             width,
         )
         .unit(Unit::Hertz)
-        .step(0.5),
-    )
-    .on_hover_text(
-        "High-pass filter per voice before the envelope to clean up collapsed sync waveforms; \
+        .step(0.5)
+        .explained(
+            "High-pass filter per voice before the envelope to clean up collapsed sync waveforms; \
          zero disables it",
+        ),
     );
 }
 
@@ -577,7 +609,7 @@ fn show_filter(ui: &mut Ui, filter: &mut evil_synth::Filter, highest_frequency: 
                 }
             })
             .response
-            .on_hover_text("Band-pass skirts are half the nominal slope.");
+            .explained("Band-pass skirts are half the nominal slope.");
         controls::switch(
             ui,
             "track-keys",

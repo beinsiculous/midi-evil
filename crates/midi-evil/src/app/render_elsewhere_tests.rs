@@ -688,7 +688,7 @@ fn a_sound_still_handed_over_stops_with_space_or_stop_and_play_during_it_renders
     assert_eq!(phase(&harness), PlayingState::Stopped);
 
     handing_over(&mut harness, &workers, 2);
-    let stopped = spoken_click(&mut harness, "STOP");
+    let stopped = spoken_click(&mut harness, "Stop");
     assert_eq!(stopped.announcement.as_deref(), Some("Render stopped."));
     assert_eq!(output.stops(), 2);
     assert_eq!(phase(&harness), PlayingState::Stopped);
@@ -800,16 +800,21 @@ fn a_take_waits_for_its_song_takes_nothing_meanwhile_and_begins_on_its_clock() {
     assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 0);
 
     // The song started a second and a half ago, by the preview's own clock.
-    output.0.borrow_mut().position = Duration::from_millis(1_500);
+    let position = Duration::from_millis(1_500);
+    output.0.borrow_mut().position = position;
+    let before = web_time::Instant::now();
     output.set(PreviewStart::Started);
     assert_eq!(
         frame(&mut harness),
         ["Recording the unique timeline with the independent recording clock."]
     );
+    let after = web_time::Instant::now();
     assert_eq!(phase(&harness), PlayingState::Recording);
     // A second and a half at 120 beats a minute is three beats of 480 ticks.
-    let tick = harness.app.recording_tick();
-    assert!((1_400..=1_560).contains(&tick), "{tick}");
+    let started_at = harness.app.recording_started_at.unwrap();
+    let hand_over_instant = started_at + position;
+    assert!((before..=after).contains(&hand_over_instant));
+    assert_eq!(harness.app.recording_tick_at(hand_over_instant), 1_440);
     send_note(&midi, "a", 64);
     frame(&mut harness);
     assert_eq!(harness.app.recorder.as_ref().unwrap().pending_events(), 1);
@@ -1446,7 +1451,11 @@ fn stop_a_waiting_take(how: StopBy, handing_over: bool) {
             spoken(&mut harness, vec![plain(egui::Key::Space)]).announcement
         }
         StopBy::TransportButton => {
-            let button = if handing_over { "STOP" } else { "CANCEL" };
+            let button = if handing_over {
+                "Stop"
+            } else {
+                "Cancel the work"
+            };
             spoken_click(&mut harness, button).announcement
         }
     }

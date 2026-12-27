@@ -6,7 +6,7 @@
 // Enter. web-app-probe.mjs runs them on the gate's bundle: the W0 and R rows as the matrix group,
 // the surfaces' sequences as a group of their own, each under its own deadline.
 
-import { enterTheEditor, escapeThenChoose, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { enterTheEditor, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // The project the row opened: its name in the Project name field and its track count in the
 // arranger's name. Leaves egui's focus on the arranger.
@@ -34,14 +34,13 @@ async function intoTheRoll(probe, project, tracks) {
 
 const bach = (probe) => intoTheRoll(probe, "bach-invention-02", 2);
 
-// What the side panel's Automation button says, the focus staying on it.
-export const PANEL_SHOWN = "The Automation panel is shown, below the piano roll.";
-
-// The fixture, then the side panel's Automation button, which shows the Notes view with the
-// Automation panel below the roll; then the region chord to the roll.
+// The fixture, the Notes view by its tab, and the Automation panel below the roll by its button;
+// then the region chord to the roll.
 export async function showTheLanes(probe, project, tracks) {
   await expectFixture(probe, project, tracks);
-  await pressByTab(probe, "Automation, button", [PANEL_SHOWN]);
+  await pressByTab(probe, "Piano roll, toggle button");
+  const shown = await pressByTab(probe, "Automation, toggle button");
+  probe.check(plain(shown.current).startsWith("Automation, toggle button, pressed"), `after Enter on Automation the current element says ${shown.current}`);
   return probe.pressUntil("Alt+PageDown", "Piano roll");
 }
 
@@ -57,12 +56,15 @@ export async function step(probe, chord, current, writes = null) {
 
 // A button of the editor's, reached from the roll by Shift+Tab and pressed with Enter; then Tab
 // back to the roll, whose name is returned.
-async function pressFromTheRoll(probe, name, writes = null) {
-  await probe.pressUntil("Shift+Tab", `${name}, button`);
+async function pressFromTheRoll(probe, name, writes = null, [there, back] = ["Shift+Tab", "Tab"]) {
+  await probe.pressUntil(there, `${name}, button`);
   const pressed = await probe.press("Enter", `Enter on ${name}`);
   if (writes !== null) probe.expectWrites(pressed, writes, name);
-  return probe.pressUntil("Tab", "Piano roll");
+  return probe.pressUntil(back, "Piano roll");
 }
+
+// The same for a button of the note bar, which is under the roll.
+const pressUnderTheRoll = (probe, name, writes = null) => pressFromTheRoll(probe, name, writes, ["Tab", "Shift+Tab"]);
 
 // A control anywhere, reached by Tab from where egui's focus is, and pressed with Enter.
 export async function pressByTab(probe, name, writes = null) {
@@ -174,7 +176,7 @@ export const MATRIX_ROWS = {
   },
 
   "r1-identical-twins": {
-    title: "R-1: two identical notes; the inspector changes one's velocity over several frames; the cursor never moves to the twin",
+    title: "R-1: two identical notes; the note bar changes one's velocity over several frames; the cursor never moves to the twin",
     fixture: "twins",
     async run(probe) {
       await intoTheRoll(probe, "twins", 1);
@@ -364,32 +366,30 @@ export const MATRIX_ROWS = {
   },
 
   "r14-one-note-buttons": {
-    title: "R-14: every one-note edit from its toolbar button, with the cursor on a note",
+    title: "R-14: every one-note edit from its button, with the cursor on a note",
     fixture: "bach",
     async run(probe) {
       await bach(probe);
       await step(probe, "ArrowRight", "Piano roll, C 5, bar 1 beat 1.5");
-      let roll = await pressFromTheRoll(probe, "Later");
+      let roll = await pressUnderTheRoll(probe, "Later");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75"), `after Later: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Later");
+      roll = await pressUnderTheRoll(probe, "Later");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 2, "), `after Later again: ${roll.current}`);
       await step(probe, "ArrowLeft", "Piano roll, B 4, bar 1 beat 1.75");
       await step(probe, "ArrowRight", "Piano roll, C 5, bar 1 beat 2, ");
-      roll = await pressFromTheRoll(probe, "Earlier");
+      roll = await pressUnderTheRoll(probe, "Earlier");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75"), `after Earlier: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Longer");
+      roll = await pressUnderTheRoll(probe, "Longer");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75, 0.5 beats"), `after Longer: ${roll.current}`);
-      roll = await pressFromTheRoll(probe, "Shorter");
+      roll = await pressUnderTheRoll(probe, "Shorter");
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 1.75, 0.25 beats"), `after Shorter: ${roll.current}`);
       roll = await pressFromTheRoll(probe, "Add", ["Added."]);
       probe.check(plain(roll.current).includes("C 5, bar 1 beat 2, 1 beat"), `after Add: ${roll.current}`);
-      await pressFromTheRoll(probe, "Delete", ["Removed."]);
+      await pressUnderTheRoll(probe, "Delete", ["Removed."]);
       await pressFromTheRoll(probe, "Add", ["Added."]);
-      await probe.pressUntil("Tab", "Delete note, button");
-      await step(probe, "Enter", null, ["Removed."]);
-      await probe.pressUntil("Shift+Tab", "Piano roll");
+      await pressUnderTheRoll(probe, "Delete", ["Removed."]);
       await step(probe, "Escape", "Piano roll, no note selected");
-      await probe.pressUntil("Shift+Tab", "Earlier, button");
+      await probe.pressUntil("Tab", "Earlier, button");
       await step(probe, "Enter", "Earlier, button, unavailable", ["Select a note first."]);
       await probe.pressUntil("Tab", "Delete, button");
       await step(probe, "Enter", "Delete, button, unavailable", ["Select a note first."]);
@@ -497,13 +497,13 @@ export const MATRIX_ROWS = {
     fixture: "bach",
     async run(probe) {
       await bach(probe);
-      await probe.pressUntil("Shift+Tab", "Earlier, button");
+      await probe.pressUntil("Tab", "Earlier, button");
       await probe.expectFocus("Earlier, button, unavailable. Select a note first.");
-      await probe.pressUntil("Tab", "Piano roll");
+      await probe.pressUntil("Shift+Tab", "Piano roll");
       await probe.press("ArrowRight");
-      const earlier = await probe.pressUntil("Shift+Tab", "Earlier, button");
+      const earlier = await probe.pressUntil("Tab", "Earlier, button");
       probe.check(!plain(earlier.current).includes("unavailable"), `with a note selected Earlier reads ${earlier.current}`);
-      await probe.pressUntil("Tab", "Piano roll");
+      await probe.pressUntil("Shift+Tab", "Piano roll");
       await probe.press("Control+ArrowRight");
       const undo = await probe.pressUntil("Shift+Tab", "Undo, button");
       probe.check(!plain(undo.current).includes("unavailable"), `after an edit Undo reads ${undo.current}`);
@@ -516,8 +516,8 @@ export const MATRIX_ROWS = {
       await step(probe, "Enter", "Undo, button, unavailable. Nothing to undo.", ["Undid the last edit. unavailable"]);
       await probe.pressUntil("Shift+Tab", "Redo, button");
       await step(probe, "Enter", "Redo, button, unavailable. Nothing to redo.", ["Redid the edit. unavailable"]);
-      const play = await probe.pressUntil("Shift+Tab", "PLAY, button", 150);
-      probe.check(!plain(play.current).includes("unavailable"), `PLAY reads ${play.current}`);
+      const play = await probe.pressUntil("Shift+Tab", "Play, button", 150);
+      probe.check(!plain(play.current).includes("unavailable"), `Play reads ${play.current}`);
       const record = await probe.pressUntil("Tab", "Record, toggle button", 150);
       probe.check(!plain(record.current).includes("unavailable"), `Record reads ${record.current}`);
     },
@@ -605,12 +605,15 @@ export const MATRIX_ROWS = {
     async run(probe) {
       await intoTheRoll(probe, "three-notes", 1);
       await pressFromTheRoll(probe, "Quantize", ["Quantized all 3 notes."]);
-      await pressFromTheRoll(probe, "+12", ["Moved all 3 notes an octave up."]);
+      // The transpositions are in a menu that stays open while they are pressed.
+      await probe.pressUntil("Shift+Tab", "Transpose, button");
+      await probe.press("Enter");
+      await probe.pressUntil("Tab", "+12, button");
+      await step(probe, "Enter", "+12, button", ["Moved all 3 notes an octave up."]);
+      await step(probe, "Escape", "Transpose, button");
+      await probe.pressUntil("Tab", "Piano roll");
       await pressFromTheRoll(probe, "Copy", ["Copied 3 notes."]);
       await pressFromTheRoll(probe, "Paste", ["Pasted."]);
-      await probe.pressUntil("Shift+Tab", "Arranger, button");
-      // The button goes with the Notes view, and the focus with it: one write says both.
-      await step(probe, "Enter", null, ["The arranger is shown; Alt+Page Down reaches it. Nothing in the editor has focus"]);
     },
   },
 
@@ -634,14 +637,18 @@ export const MATRIX_ROWS = {
     },
   },
 
-  "sound-track-list": {
+  "rack-track-choice": {
     group: "surfaces",
-    title: "the sound bar's track list, closed by Escape and by a choice made with Enter: the list closes and the focus is back on it, reading the track chosen",
+    title: "a track chosen in the rack with Enter: the focus stays on it, and it says it is the one pressed and the other that it is not",
     fixture: "two-tracks",
     async run(probe) {
       await expectFixture(probe, "two-tracks", 2);
-      await probe.pressUntil("Shift+Tab", "Track whose sound is shown, combo box, one");
-      await escapeThenChoose(probe, "Track whose sound is shown", "02  two", "two");
+      const second = await probe.pressUntil("Shift+Tab", "02 ");
+      probe.check(plain(second.current).startsWith("02   two, toggle button, not pressed"), `before it is chosen the second track says ${second.current}`);
+      const chosen = await probe.press("Enter");
+      probe.check(plain(chosen.current).startsWith("02   two, toggle button, pressed"), `once chosen the second track says ${chosen.current}`);
+      const first = await probe.pressUntil("Shift+Tab", "01 ");
+      probe.check(plain(first.current).startsWith("01   one, toggle button, not pressed"), `the first track, no longer chosen, says ${first.current}`);
     },
   },
 
@@ -662,7 +669,7 @@ export const MATRIX_ROWS = {
         await pressByTab(probe, item, [said]);
       }
       await probe.pressUntil("Alt+PageDown", "Song,");
-      await probe.pressUntil("Shift+Tab", "+ Track");
+      await probe.pressUntil("Shift+Tab", "+ Add track, button");
       await probe.press("Enter");
       await pressByTab(probe, "Drum track", ["Added Drums 3, a drum track with the Maxwell kit sound."]);
       await probe.pressUntil("Alt+PageDown", "Pad 1,");

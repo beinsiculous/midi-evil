@@ -107,7 +107,9 @@ fn pulse_is_drafted_by_the_workers_own_work_and_adopted_unsaved_as_the_expected_
         "Analyzing the audio and creating the draft…"
     );
     assert!(harness.app.drafting());
-    harness.node("CANCEL");
+    let cancel = harness.node("Cancel the work").1;
+    let does = cancel.description().unwrap_or_default();
+    assert!(does.starts_with("Cancel what is being made"), "{does}");
     let mut heard = Vec::new();
     for _ in 0..200 {
         if !harness.app.drafting() {
@@ -362,7 +364,7 @@ fn the_windows_cancel_plays_button_space_and_closing_the_window_each_end_the_dra
     assert!(!harness.app.drafting());
     harness.run(vec![]);
     create(&mut harness);
-    harness.click("CANCEL");
+    harness.click("Cancel the work");
     assert_eq!(harness.app.status, "Draft cancelled.");
     assert_eq!(maker.script().drafts_cancelled, 2);
     create(&mut harness);

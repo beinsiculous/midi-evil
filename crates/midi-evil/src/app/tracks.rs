@@ -151,13 +151,13 @@ impl StudioApp {
         if response.gained_focus() {
             self.track_name_before_edit = Some((index, self.project.tracks[index].name.clone()));
         }
-        if response.lost_focus() {
+        if !response.has_focus() {
             self.finish_track_rename();
         }
     }
 
     /// Says the rename in progress, if it changed the name, and ends it.
-    fn finish_track_rename(&mut self) {
+    pub(super) fn finish_track_rename(&mut self) {
         if let Some((edited, before)) = self.track_name_before_edit.take()
             && let Some(track) = self.project.tracks.get(edited)
             && track.name != before

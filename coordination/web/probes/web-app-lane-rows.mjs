@@ -1,6 +1,6 @@
 // The automation lanes in the browser: the native gate's lane rows, and what only the browser can
-// show of them. Each row opens its fixture on the gate's bundle, shows the panel with the side
-// panel's Automation button, and reaches the lane by the browser's region chord or by Tab. Every
+// show of them. Each row opens its fixture on the gate's bundle, shows the panel with the
+// Notes view's Automation button, and reaches the lane by the browser's region chord or by Tab. Every
 // row waits on what the page says, never on time alone. The twenty-thousand-point lane is made by
 // the gate's bundle from `?generate=lane-points-20000`, a pitch bend every 120 ticks, so nothing
 // of its size is checked in.

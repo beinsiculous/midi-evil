@@ -43,6 +43,7 @@ fn sticky_keyboard_and_ruler_do_not_create_notes_but_the_grid_does() {
                     &edited,
                     &mut project.tracks[0],
                     &mut state,
+                    Default::default(),
                     &mut announcer,
                 );
             },

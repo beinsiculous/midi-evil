@@ -89,7 +89,7 @@ fn list(
     items: impl FnOnce(&mut egui::Ui),
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(caption).size(11.0));
+        ui.label(RichText::new(caption).size(theme::CAPTION));
         egui::ComboBox::from_id_salt(("pads-list", id_of(at), caption))
             .selected_text(chosen)
             .show_list(
@@ -109,16 +109,20 @@ impl BeatsPage {
         body_height: f32,
         heard: &mut Heard,
     ) {
+        crate::layout::scroll_bars_beside(ui);
         let scroll = egui::ScrollArea::vertical()
             .id_salt("beats-controls")
             .max_height(body_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 accessibility::following_the_focus(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let width = if body_height < 500.0 { 105.0 } else { 150.0 };
-                        ui.image((self.badge.id(), vec2(width, width * 0.6)));
-                    });
+                    // In a low view its room is the controls'.
+                    if body_height >= 420.0 {
+                        ui.vertical_centered(|ui| {
+                            let width = if body_height < 560.0 { 105.0 } else { 150.0 };
+                            ui.image((self.badge.id(), vec2(width, width * 0.6)));
+                        });
+                    }
                     self.bank_controls(ui, heard);
                     match self.page {
                         Page::Play => self.play_page(ui, heard),
@@ -145,8 +149,9 @@ impl BeatsPage {
         };
         theme::label(ui, bank_label);
         let name = ui
-            .text_edit_singleline(&mut self.kit.name)
+            .add(egui::TextEdit::singleline(&mut self.kit.name).align(egui::Align2::LEFT_CENTER))
             .named(speech::BANK_NAME);
+        theme::outline_field(ui, &name);
         heard.bank_changed |= name.changed();
         if self
             .focus_next
@@ -200,7 +205,7 @@ impl BeatsPage {
                     .color(theme::MUTED),
             );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RATE").size(11.0));
+                ui.label(RichText::new("RATE").size(theme::CAPTION));
                 egui::ComboBox::from_id_salt("pad-repeat-rate")
                     .selected_text(speech::rate_item(self.rate))
                     .show_list(ui, speech::AUTO_BEAT_RATE, speech::AUTO_BEAT_RATES, |ui| {
@@ -241,13 +246,15 @@ impl BeatsPage {
         let slot = self.selected;
         if let Some(pad) = &mut self.kit.pads[slot] {
             // Each pad's name is a field of its own, with its own cursor and undo.
-            heard.pad_changed |= ui
+            let name = ui
                 .add(
                     egui::TextEdit::singleline(&mut pad.voice.name)
+                        .align(egui::Align2::LEFT_CENTER)
                         .id(egui::Id::unique(("pad-name", slot))),
                 )
-                .named(speech::control_name(Place::Pad(slot), Control::Name))
-                .changed();
+                .named(speech::control_name(Place::Pad(slot), Control::Name));
+            theme::outline_field(ui, &name);
+            heard.pad_changed |= name.changed();
             waveform(ui, &self.peaks[slot], 54.0, theme::track_color(slot / 4));
             let voice = &pad.voice;
             ui.label(

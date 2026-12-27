@@ -774,3 +774,35 @@ fn a_repeat_is_placed_where_it_sounded_whatever_the_context_did_since() {
         }
     }
 }
+
+#[test]
+fn every_factory_drum_kit_fits_and_loads_in_the_live_worklet() {
+    const LIVE_BANK_BYTES: usize = 2_880_000 * std::mem::size_of::<f32>();
+    for &slug in evil_beats::KIT_PRESET_NAMES {
+        let kit = evil_beats::kit_preset(slug).unwrap();
+        let mut page: Page<&str> = Page::new(LIVE_BANK_BYTES, LIVE_BANK_BYTES);
+        let attempt = page.begin(RATE);
+        assert!(page.show_pads(&kit, at(0.0)).is_empty(), "{slug}");
+        let mut engine = Engine::default();
+        for message in page.up(attempt) {
+            engine
+                .message_room(message.bytes.len())
+                .unwrap()
+                .copy_from_slice(&message.bytes);
+            for samples in &message.samples {
+                engine
+                    .sample_room(samples.len())
+                    .unwrap()
+                    .copy_from_slice(samples);
+            }
+            assert_eq!(engine.take(), Ok(()), "{slug} refused by worklet");
+            if let Some(number) = message.number {
+                assert!(page.answered(attempt, number, Ok(())).is_empty(), "{slug}");
+            }
+        }
+        assert!(
+            matches!(page.pads_standing(), Standing::Ready),
+            "{slug} did not become ready"
+        );
+    }
+}

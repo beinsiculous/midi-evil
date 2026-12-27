@@ -6,6 +6,7 @@
 // the same scope the native test of the same fixture renders, by the entries both read from one
 // tracked file. web-app-probe.mjs runs them, in the zip group.
 
+import { counted } from "./web-app-rows.mjs";
 import { execFileSync } from "node:child_process";
 import {
   closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, statfsSync, writeFileSync,
@@ -60,9 +61,9 @@ const AT_THE_LIMIT_MILLISECONDS = 1200000;
 // The sentences crates/midi-evil/src/speech/files.rs says of the zips.
 const sentence = {
   rendering: "Rendering in the background…",
-  stems: (count, name) => `Rendered ${count} track stems to ${name}`,
-  parts: (count, name) => `Rendered ${count} arrangement parts to ${name}`,
-  downloading: (name, count) => `Downloading ${name}: ${count} track stems`,
+  stems: (count, name) => `Rendered ${counted(count, "track stem")} to ${name}`,
+  parts: (count, name) => `Rendered ${counted(count, "arrangement part")} to ${name}`,
+  downloading: (name, count) => `Downloading ${name}: ${counted(count, "track stem")}`,
   skipped: (count) => `, skipped ${count} with no notes`,
   controllers: "CC/RPN event(s) preserved for MIDI export but not rendered",
   nothing: "No track or arrangement part with notes to export.",

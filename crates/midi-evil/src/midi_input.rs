@@ -73,37 +73,52 @@ impl MidiInput {
         }
     }
 
+    /// As if this port had been chosen and had opened.
+    #[cfg(test)]
+    pub(crate) fn pretend_chosen(&mut self, name: &str) {
+        self.chosen = Some(MidiPort {
+            id: name.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let mut choice = None;
-        let combo = egui::ComboBox::from_id_salt("midi-input-port")
-            .selected_text(
-                self.chosen
-                    .as_ref()
-                    .map_or("MIDI input: off", |port| port.name.as_str()),
-            )
-            .show_list(ui, "MIDI input port", "MIDI inputs", |ui| {
-                if ui.list_label(self.chosen.is_none(), "Off").clicked() {
-                    choice = Some(None);
-                }
-                for port in &self.ports {
-                    let chosen = self
-                        .chosen
+        // A device's name can be longer than a bar: it is cut short here, and said whole.
+        const NAME: f32 = 128.0;
+        let combo = crate::layout::part(ui, "midi-input-list", |ui| {
+            ui.set_max_width(NAME);
+            egui::ComboBox::from_id_salt("midi-input-port")
+                .truncate()
+                .selected_text(
+                    self.chosen
                         .as_ref()
-                        .is_some_and(|chosen| chosen.id == port.id);
-                    if ui.list_label(chosen, &port.name).clicked() {
-                        choice = Some(Some(port.clone()));
+                        .map_or("MIDI input: off", |port| port.name.as_str()),
+                )
+                .show_list(ui, "MIDI input port", "MIDI inputs", |ui| {
+                    if ui.list_label(self.chosen.is_none(), "Off").clicked() {
+                        choice = Some(None);
                     }
-                }
-            })
-            .response;
+                    for port in &self.ports {
+                        let chosen = self
+                            .chosen
+                            .as_ref()
+                            .is_some_and(|chosen| chosen.id == port.id);
+                        // A device may have the name of anything else in sight, a view's too.
+                        let name = format!("{}, MIDI input", port.name);
+                        if ui.list_label(chosen, &port.name).named(name).clicked() {
+                            choice = Some(Some(port.clone()));
+                        }
+                    }
+                })
+                .response
+        });
         self.describe(&combo);
         let refresh = ui
-            .button("↻")
-            .on_hover_text("Refresh MIDI inputs")
+            .add(crate::layout::short_button(ui.ctx(), "↻"))
+            .on_hover_text(format!("Refresh MIDI inputs\n{}", self.message))
             .named("Refresh MIDI inputs");
         self.describe(&refresh);
-        ui.label(egui::RichText::new(&self.message).small())
-            .on_hover_text(&self.message);
         // Every choice is a new one, the same port again included: whatever the last choice
         // opened is ended before the next is made.
         if let Some(port) = choice {
@@ -112,6 +127,19 @@ impl MidiInput {
         if refresh.clicked() {
             self.refresh();
         }
+    }
+
+    /// What the control says, in as much of `width` as it takes.
+    pub fn show_message(&self, ui: &mut egui::Ui, width: f32) {
+        ui.scope(|ui| {
+            ui.set_max_width(width.min(ui.available_width()));
+            let words = egui::RichText::new(&self.message).small();
+            if width.is_finite() {
+                ui.add(egui::Label::new(words).truncate());
+            } else {
+                ui.label(words);
+            }
+        });
     }
 
     /// Reads where things stand, as the application does on every wake: an answer the browser

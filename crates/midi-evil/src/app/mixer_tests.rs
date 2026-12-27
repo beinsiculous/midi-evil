@@ -28,7 +28,7 @@ fn one_track() -> Project {
 }
 
 /// One track whose instrument holds a Bitcrush and two Delays.
-fn three_inserts() -> Project {
+pub(super) fn three_inserts() -> Project {
     let mut project = one_track();
     project.instruments[0].inserts = vec![
         InsertEffect::Bitcrush(Bitcrush::default()),
@@ -423,12 +423,8 @@ fn an_up_after_a_tab_from_a_button_in_one_frame_steps_the_control_tab_reached() 
     let mut harness = shown_in_the_mixer(one_track());
     focus(&mut harness, "Track 1, channel 1, show inserts");
     one_frame_then_settle(&mut harness, vec![plain(Key::Tab), plain(Key::ArrowUp)]);
-    assert_eq!(focused_name(&harness), "Track 1 pan");
-    assert!(
-        harness.app.project.instruments[0].pan > 0.0,
-        "{}",
-        harness.app.project.instruments[0].pan
-    );
+    assert_eq!(focused_name(&harness), "Track 1 gain");
+    assert_gain(&harness, 0.51);
 }
 
 #[test]
@@ -956,14 +952,13 @@ fn the_levels_read_nothing_then_the_last_render_then_nothing_once_the_tracks_cha
 #[test]
 fn a_list_chosen_from_by_a_press_closes_and_the_next_key_reaches_the_application() {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]]));
-    harness.click("Track whose sound is shown");
+    harness.click("MIDI input port");
     harness.run(vec![]);
-    press_and_settle(&mut harness, "02  Track 2");
-    assert_eq!(harness.app.roll.selected_track, 1);
+    press_and_settle(&mut harness, "Off");
     assert!(!egui::Popup::is_any_open(&harness.context));
-    assert_eq!(focused_name(&harness), "Track whose sound is shown");
+    assert_eq!(focused_name(&harness), "MIDI input port");
     harness.key(plain(Key::F6));
-    assert_ne!(focused_name(&harness), "Track whose sound is shown");
+    assert_ne!(focused_name(&harness), "MIDI input port");
 }
 
 #[test]
@@ -994,11 +989,7 @@ fn the_browser_draws_the_moving_meters_and_the_last_renders_levels_as_the_deskto
         crate::platform::install(&harness.context, platform);
         rendered_now(&mut harness);
         harness.run(vec![]);
-        for text in [
-            "OUTPUT METERS",
-            "LAST RENDER · PRE-SATURATOR",
-            "NO CLIPPING",
-        ] {
+        for text in ["OUTPUT", "LAST RENDER", "NO CLIPPING"] {
             assert!(
                 harness
                     .nodes()
@@ -1210,7 +1201,7 @@ fn every_typed_field_reached_by_tab_is_in_sight_and_ready_for_typing() {
         "Track 1 gain, value",
         "Insert 3, Delay, feedback, value",
         "Send B return, value",
-        "Pan, value",
+        "Track 1 pan, value",
     ] {
         assert!(
             fields.contains(expected),

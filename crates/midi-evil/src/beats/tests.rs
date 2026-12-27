@@ -69,6 +69,9 @@ struct Alone {
     dialogs: crate::dialogs::DesktopDialogs,
     output: Box<dyn LiveOutput>,
     time: f64,
+    /// Drawn as the application is behind a question.
+    disabled: bool,
+    drawn: egui::FullOutput,
 }
 
 impl Alone {
@@ -85,6 +88,8 @@ impl Alone {
             dialogs: crate::dialogs::DesktopDialogs,
             output: Box::new(crate::live_player::DeviceLiveOutput),
             time: 0.0,
+            disabled: false,
+            drawn: Default::default(),
         };
         alone.frame(vec![]);
         alone
@@ -104,8 +109,10 @@ impl Alone {
             dialogs,
             output,
             time,
+            disabled,
+            drawn,
         } = self;
-        let _ = crate::headless_frame::run(
+        *drawn = crate::headless_frame::run(
             context,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
@@ -115,6 +122,10 @@ impl Alone {
                 ..Default::default()
             },
             |ui| {
+                crate::fingers::begin_frame(ui.ctx());
+                if *disabled {
+                    ui.disable();
+                }
                 crate::controls::begin_frame(ui.ctx(), 1);
                 outcome = Some(page.show(
                     ui,
@@ -135,6 +146,24 @@ impl Alone {
     /// The slots of the hits a take would be given.
     fn hits(&mut self, events: Vec<Event>) -> Vec<u8> {
         self.frame(events).hits.iter().map(|hit| hit.slot).collect()
+    }
+
+    /// A control's node and its middle.
+    fn control(&mut self, name: &str) -> (egui::accesskit::NodeId, Pos2) {
+        self.context.enable_accesskit();
+        self.frame(vec![]);
+        let update = self.drawn.platform_output.accesskit_update.as_ref();
+        let nodes = &update.unwrap().nodes;
+        let (id, node) = nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no control named {name:?}"));
+        let bounds = node.bounds().unwrap();
+        let middle = Pos2::new(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        (*id, middle)
     }
 
     fn middle_of(&self, slot: usize) -> Pos2 {
@@ -319,4 +348,123 @@ fn an_assistive_technologys_press_strikes_the_chosen_pad_once() {
     });
     assert_eq!(alone.hits(vec![press]), [9]);
     assert_eq!(alone.page.onsets(SIXTEENTH * 3), 1);
+}
+
+fn finger(alone: &Alone, finger: i32, phase: FingerPhase, at: Pos2) {
+    crate::fingers::feed(&alone.context).finger(finger, phase, at);
+}
+
+#[test]
+fn every_finger_strikes_its_pad_and_two_on_one_pad_play_a_roll() {
+    let mut alone = Alone::new();
+    let [first, second] = [5, 10].map(|slot| alone.middle_of(slot));
+    finger(&alone, 1, FingerPhase::Pressed, first);
+    finger(&alone, 2, FingerPhase::Pressed, second);
+    assert_eq!(alone.hits(vec![]), [5, 10]);
+    assert_eq!(alone.page.holds.held(), 1 << 5 | 1 << 10);
+    // The second finger's whole tap between two frames, and its next, while the first stays.
+    for _ in 0..2 {
+        finger(&alone, 3, FingerPhase::Pressed, first);
+        finger(&alone, 3, FingerPhase::Lifted, first);
+    }
+    assert_eq!(alone.hits(vec![]), [5, 5]);
+    assert_eq!(alone.page.holds.held(), 1 << 5 | 1 << 10);
+    finger(&alone, 2, FingerPhase::Moved, alone.middle_of(11));
+    assert_eq!(alone.hits(vec![]), [11], "a slide strikes the next pad");
+    assert_eq!((alone.page.selected, alone.page.cursor_slot), (11, 11));
+    finger(&alone, 1, FingerPhase::Moved, first + vec2(1.0, 1.0));
+    alone.hits(vec![]);
+    assert_eq!(alone.page.cursor_slot, 11, "one that stays on its pad");
+    finger(&alone, 1, FingerPhase::Lifted, first);
+    finger(&alone, 2, FingerPhase::Cancelled, second);
+    assert!(alone.hits(vec![]).is_empty());
+    assert_eq!(alone.page.holds.held(), 0);
+}
+
+#[test]
+fn two_quick_taps_play_and_do_not_open_the_pads_page_and_the_pointer_strikes_nothing_more() {
+    let mut alone = Alone::new();
+    let at = alone.middle_of(5);
+    for _ in 0..2 {
+        finger(&alone, 1, FingerPhase::Pressed, at);
+        assert_eq!(
+            alone.hits(vec![Event::PointerMoved(at), button(at, true)]),
+            [5]
+        );
+        finger(&alone, 1, FingerPhase::Lifted, at);
+        assert!(alone.hits(vec![button(at, false)]).is_empty());
+    }
+    assert!(alone.page.page == Page::Play);
+    assert_eq!(alone.page.selected, 5);
+}
+
+#[test]
+fn a_finger_silenced_or_come_from_elsewhere_strikes_nothing_until_it_lifts() {
+    let mut alone = Alone::new();
+    let at = alone.middle_of(5);
+    finger(&alone, 1, FingerPhase::Pressed, at);
+    assert_eq!(alone.hits(vec![]), [5]);
+    alone.page.silence();
+    finger(&alone, 1, FingerPhase::Moved, alone.middle_of(6));
+    assert!(alone.hits(vec![]).is_empty());
+    finger(&alone, 2, FingerPhase::Pressed, Pos2::new(2.0, 890.0));
+    finger(&alone, 2, FingerPhase::Moved, at);
+    assert!(alone.hits(vec![]).is_empty());
+    // One held as a question opens slides behind it, and on once it is answered.
+    finger(&alone, 3, FingerPhase::Pressed, at);
+    assert_eq!(alone.hits(vec![]), [5]);
+    for (disabled, slot) in [(true, 6), (false, 7)] {
+        alone.disabled = disabled;
+        finger(&alone, 3, FingerPhase::Moved, alone.middle_of(slot));
+        assert!(alone.hits(vec![]).is_empty());
+    }
+}
+
+#[test]
+fn silence_all_answers_a_second_finger() {
+    let mut alone = Alone::new();
+    finger(&alone, 1, FingerPhase::Pressed, alone.middle_of(5));
+    assert_eq!(alone.hits(vec![]), [5]);
+    let button = alone.control(speech::SILENCE_ALL).1;
+    finger(&alone, 2, FingerPhase::Pressed, button);
+    finger(&alone, 2, FingerPhase::Lifted, button);
+    assert!(alone.hits(vec![]).is_empty());
+    finger(&alone, 1, FingerPhase::Moved, alone.middle_of(6));
+    assert!(alone.hits(vec![]).is_empty(), "the held finger was let go");
+}
+
+#[test]
+fn a_finger_between_two_pads_holds_neither_and_strikes_the_one_it_comes_back_to() {
+    let mut alone = Alone::new();
+    let [five, six] = [5, 6].map(|slot| alone.middle_of(slot));
+    finger(&alone, 1, FingerPhase::Pressed, five);
+    assert_eq!(alone.hits(vec![]), [5]);
+    for aside in [five + (six - five) / 2.0, Pos2::new(2.0, 2.0)] {
+        finger(&alone, 1, FingerPhase::Moved, aside);
+        assert!(alone.hits(vec![]).is_empty());
+        assert_eq!(alone.page.holds.held(), 0, "at {aside}");
+        finger(&alone, 1, FingerPhase::Moved, five);
+        assert_eq!(alone.hits(vec![]), [5]);
+    }
+}
+
+#[test]
+fn a_finger_sliding_as_a_pad_is_cleared_leaves_the_edit_on_its_pad() {
+    let mut alone = Alone::new();
+    finger(&alone, 1, FingerPhase::Pressed, alone.middle_of(0));
+    assert_eq!(alone.hits(vec![]), [0]);
+    alone.page.page = Page::Edit;
+    let clear = alone.control("Clear pad").0;
+    assert!(alone.page.kit.pads[0].is_some() && alone.page.kit.pads[1].is_some());
+    finger(&alone, 1, FingerPhase::Moved, alone.middle_of(1));
+    alone.frame(vec![Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: clear,
+            data: None,
+        },
+    )]);
+    assert!(alone.page.kit.pads[0].is_none(), "the pad it was asked for");
+    assert!(alone.page.kit.pads[1].is_some());
 }

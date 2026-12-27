@@ -26,7 +26,7 @@ fn drum_and_synth_project() -> Project {
 }
 
 /// Every name in the tree, across every view, the Synth view on each of its pages, the Project menu, the
-/// About window, the Keyboard notes, the sound library and the export row, with a note under the cursor and a
+/// About window, the Keyboard notes, the sound library and both side panels, with a note under the cursor and a
 /// drum track and a synth track each selected in turn.
 fn every_name(harness: &mut Harness) -> Vec<String> {
     let mut names = Vec::new();
@@ -41,7 +41,6 @@ fn every_name(harness: &mut Harness) -> Vec<String> {
         );
     };
     harness.app.source_midi = Some(PathBuf::from("song.mid"));
-    harness.app.show_export = true;
     harness.app.show_automation = true;
     for track in [0, 1] {
         harness.app.select_sound_track(track);
@@ -93,7 +92,7 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         );
     }
     for name in [
-        "Add a synth track",
+        "+ Add track",
         "Track actions",
         "Undo",
         "Keyboard notes…",
@@ -103,10 +102,6 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Export MIDI…",
         "Render WAV…",
         "Render section WAV…",
-        "Export",
-        "Standard MIDI…",
-        "Stereo WAV…",
-        "Section WAV…",
         "Recover rhythm from WAV…",
         "Track stems…",
         "Arrangement parts…",
@@ -115,18 +110,13 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Previous point",
         "Next point",
         "Add point",
-        "MIXER",
-        "KEYBOARD",
+        "Mixer",
+        "Keyboard",
         "Letter keys play notes",
-        "PADS",
-        "Add a Maxwell drum-kit track",
-        "Open Pads",
-        "Mixer & FX",
+        "Pads",
         "Drums gain",
         "Output levels: Nothing played yet.",
-        "SYNTH",
-        "Open Evil Synth",
-        "Edit / save synth patch",
+        "Synth",
         "Save & assign…",
         "Resample section into Osc A",
     ] {

@@ -110,15 +110,12 @@ fn an_edit(lab: &mut PatchLab) {
 fn a_patch_is_opened_as_a_draft_and_its_file_let_go() {
     let (mut harness, files) = shown();
     let project = harness.app.project.clone();
-    if !harness
-        .nodes()
-        .iter()
-        .any(|node| node.label() == Some("Load patch…"))
-    {
-        click(&mut harness, "Patch menu");
-    }
+    click(&mut harness, "Patch");
+    frame(&mut harness);
     click(&mut harness, "Load patch…");
     assert_eq!(files.script().picks, [vec!["json".to_owned()]]);
+    // The menu has gone, and its button has the focus.
+    assert_eq!(said(&mut harness), "Patch, button");
     let bytes = bytes_of(&named("Mine"));
     pick(&mut harness, &files, "mine.json", &bytes);
     assert_eq!(said(&mut harness), "Opening mine.json…");
@@ -773,6 +770,8 @@ fn a_duplicate_made_while_a_save_is_written_stays_a_duplicate_and_unsaved() {
     frame(&mut harness);
     begin_saving(&mut harness);
     place(&mut harness, &files, "Lead.json");
+    click(&mut harness, "Patch");
+    frame(&mut harness);
     click(&mut harness, "Duplicate");
     let named = lab(&mut harness).file_name.clone();
     assert!(named.ends_with("-copy.json"), "{named}");

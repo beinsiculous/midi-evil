@@ -505,3 +505,82 @@ fn a_chord_on_thirty_seconds_of_stereo_is_struck_in_less_than_half_a_block() {
     assert!(best < half_a_block, "{best:?}");
     assert!(both.loudest(20) > 0.05);
 }
+
+#[test]
+fn a_high_base_frequency_transposed_down_matches_the_unclamped_pitch_at_44100_hz() {
+    let high = |pitch_tracking| Patch {
+        sample_rate: 48_000,
+        pitch_tracking,
+        oscillators: vec![Oscillator {
+            start_frequency_hz: 23_500.0,
+            end_frequency_hz: 23_500.0,
+            ..Oscillator::default()
+        }],
+        ..held()
+    };
+    let patch = high(true);
+    let mut both = Both::up(&patch, 44_100);
+    assert_eq!(both.page.standing(), Standing::Ready);
+    both.play(
+        &patch,
+        false,
+        &[Note::On {
+            pitch: 45,
+            velocity: 100,
+        }],
+    );
+    let mut expected = evil_synth::LiveSynth::new(Patch {
+        sample_rate: 44_100,
+        oscillators: vec![Oscillator {
+            start_frequency_hz: 5_875.0,
+            end_frequency_hz: 5_875.0,
+            ..Oscillator::default()
+        }],
+        ..held()
+    })
+    .unwrap();
+    expected
+        .set_controls(LiveControls::for_patch(&patch))
+        .unwrap();
+    expected.note_on(69, 100).unwrap();
+    both.engine.render();
+    let expected_block: Vec<_> = (0..BLOCK_FRAMES)
+        .map(|_| expected.next_frame()[0])
+        .collect();
+    assert_eq!(both.engine.left(), expected_block.as_slice());
+
+    // Note 69 still clamps safely at 0.49 of the browser rate, and non-tracking oscillators hold.
+    both.play(
+        &patch,
+        false,
+        &[
+            Note::Panic,
+            Note::On {
+                pitch: 69,
+                velocity: 100,
+            },
+        ],
+    );
+    both.engine.render();
+    assert!(both.engine.left().iter().all(|sample| sample.is_finite()));
+    let fixed = turned_patch(&high(false), 44_100);
+    assert_eq!(fixed.oscillators[0].start_frequency_hz, 44_100.0 * 0.49);
+    let mut ring2 = high(true);
+    ring2.oscillator_mode = evil_synth::OscillatorMode::Ring2;
+    ring2.oscillators.push(ring2.oscillators[0].clone());
+    assert_eq!(
+        turned_patch(&ring2, 44_100).oscillators[0].start_frequency_hz,
+        23_500.0
+    );
+    assert_eq!(
+        turned_patch(&ring2, 44_100).oscillators[1].start_frequency_hz,
+        44_100.0 * 0.49
+    );
+
+    let mut invalid = patch;
+    invalid.oscillators[0].start_frequency_hz = 25_000.0;
+    assert!(matches!(
+        Both::up(&invalid, 44_100).page.standing(),
+        Standing::Refused(_)
+    ));
+}

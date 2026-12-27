@@ -227,11 +227,13 @@ pub fn show(
         }
         "Shares piano-roll zoom"
     };
-    ui.label(
-        egui::RichText::new(speech::lane_hint(command_key, particulars))
-            .small()
-            .color(theme::MUTED),
-    );
+    if !crate::layout::of(ui.ctx()).is_phone() {
+        ui.label(
+            egui::RichText::new(speech::lane_hint(command_key, particulars))
+                .small()
+                .color(theme::MUTED),
+        );
+    }
     let pixels_per_tick = roll.pixels_per_tick(project.ticks_per_quarter.max(1));
     // Not "automation-lane": that is the lane kind's list, and a scroll area with its id
     // would take its focus.
@@ -306,9 +308,8 @@ fn show_ramp(
         }
         Some(_) => None,
     };
-    let button = Refusable::add(ui, refused, egui::Button::new("Ramp to next")).on_hover_text(
-        "Replace this CC segment with linearly interpolated points on the ramp grid",
-    );
+    let button = Refusable::add(ui, refused, egui::Button::new("Ramp to next"))
+        .explained("Replace this CC segment with linearly interpolated points on the ramp grid");
     if let Some(reason) = button.refusal() {
         announcer.announce(reason);
     }
@@ -446,7 +447,7 @@ fn show_lane_controls(ui: &mut egui::Ui, state: &mut AutomationState) {
                         }
                     })
                     .response
-                    .on_hover_text("Note grid for points inserted by Ramp to next");
+                    .explained("Note grid for points inserted by Ramp to next");
             }
             _ => {}
         }

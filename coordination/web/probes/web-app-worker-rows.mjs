@@ -292,7 +292,7 @@ export const WORKER_ROWS = {
     deadlineSeconds: 240,
     async run(probe) {
       await expectFixture(probe, "bach-invention-02", 2);
-      for (const how of ["the STOP button", "Space"]) {
+      for (const how of ["the Stop button", "Space"]) {
         const playedAt = await pageNow(probe);
         await probe.page.keyboard.press("Space");
         await untilPhase(probe, "handing-over");
@@ -301,7 +301,7 @@ export const WORKER_ROWS = {
         if (how === "Space") {
           await probe.page.keyboard.press("Space");
         } else {
-          await probe.page.mouse.click(368, 103);
+          await probe.page.mouse.click(330, 95);
         }
         await untilPhase(probe, "stopped", 1000, said);
         await untilWritten(probe, RENDER_STOPPED, 1000, said);

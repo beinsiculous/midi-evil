@@ -29,10 +29,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn track_count(project: &Project) -> String {
-    match project.tracks.len() {
-        1 => "1 track".to_owned(),
-        count => format!("{count} tracks"),
-    }
+    crate::speech::counted(project.tracks.len(), "track")
 }
 
 /// Whether a command may replace the project, and whether doing so discards anything.
@@ -286,9 +283,9 @@ impl StudioApp {
             }
             self.report(automation::midi_export_status(
                 format!(
-                    "Saved {} and exported {} notes to {}.",
+                    "Saved {} and exported {} to {}.",
                     file_name(&path),
-                    report.note_count,
+                    crate::speech::notes_counted(report.note_count),
                     file_name(&midi_path)
                 ),
                 report.native_only_mixer_automation_events,
@@ -352,9 +349,9 @@ impl StudioApp {
         {
             Ok(report) => self.report(automation::midi_export_status(
                 format!(
-                    "Exported {} notes from {} tracks to {}.",
-                    report.note_count,
-                    report.track_count,
+                    "Exported {} from {} to {}.",
+                    crate::speech::notes_counted(report.note_count),
+                    crate::speech::counted(report.track_count, "track"),
                     file_name(output)
                 ),
                 report.native_only_mixer_automation_events,
@@ -447,27 +444,27 @@ impl StudioApp {
         let stem = self.project.name.clone();
         self.document_replaced(Some(&stem));
         self.dirty = true;
-        let preserved = |count: usize, what: &str| {
+        let preserved = |count: usize, one: &str, then: &str| {
             if count > 0 {
-                format!("; {count} {what}")
+                format!("; {} {then}", crate::speech::counted(count, one))
             } else {
                 String::new()
             }
         };
         self.report(format!(
-            "{}Imported {}, {}, {} notes{}{}{}{}.",
+            "{}Imported {}, {}, {}{}{}{}{}.",
             discard.prefix(),
             file_name,
             track_count(&self.project),
-            self.project
-                .tracks
-                .iter()
-                .map(|track| track.notes.len())
-                .sum::<usize>(),
-            preserved(bends, "pitch-bend events preserved"),
-            preserved(pressure, "aftertouch events preserved"),
-            preserved(controllers, "controller events preserved"),
-            preserved(skipped, "controller or automation events not rendered"),
+            crate::speech::notes_counted(
+                (self.project.tracks.iter())
+                    .map(|track| track.notes.len())
+                    .sum()
+            ),
+            preserved(bends, "pitch-bend event", "preserved"),
+            preserved(pressure, "aftertouch event", "preserved"),
+            preserved(controllers, "controller event", "preserved"),
+            preserved(skipped, "controller or automation event", "not rendered"),
         ));
     }
 

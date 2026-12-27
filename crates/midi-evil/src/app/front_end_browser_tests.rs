@@ -105,10 +105,10 @@ fn in_the_browser_play_is_a_stop_that_plays_and_undo_says_why_it_does_nothing() 
     }
     let play = reached
         .iter()
-        .find(|(name, _)| name == "PLAY")
+        .find(|(name, _)| name == "Play")
         .expect("Play is a Tab stop");
     assert!(!play.1.contains("unavailable"), "{}", play.1);
-    spoken_click(&mut harness, "PLAY");
+    spoken_click(&mut harness, "Play");
     assert!(harness.transport_started_then_stopped(), "the click plays");
     spoken(&mut harness, vec![plain(egui::Key::Escape)]);
     spoken(&mut harness, vec![plain(egui::Key::Space)]);
@@ -117,6 +117,24 @@ fn in_the_browser_play_is_a_stop_that_plays_and_undo_says_why_it_does_nothing() 
     let undo = spoken_click(&mut harness, "Undo");
     assert_eq!(undo.happened.outcome.as_deref(), Some("Nothing to undo."));
     assert_eq!(harness.app.project, project);
+}
+
+#[test]
+fn in_the_browser_play_answers_a_second_finger() {
+    use crate::fingers::{FingerPhase, feed};
+    let mut harness = browser(three_notes());
+    harness.run(vec![]);
+    let bounds = harness.node("Play").1.bounds().unwrap();
+    let play = egui::pos2(
+        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    );
+    let fingers = feed(&harness.context);
+    fingers.finger(1, FingerPhase::Pressed, egui::pos2(600.0, 500.0));
+    fingers.finger(2, FingerPhase::Pressed, play);
+    fingers.finger(2, FingerPhase::Lifted, play);
+    harness.run(vec![]);
+    assert!(harness.transport_started_then_stopped());
 }
 
 #[test]
@@ -545,13 +563,13 @@ fn in_the_browser_a_control_refused_while_recording_is_reached_and_says_why() {
         if frame
             .focused
             .as_ref()
-            .is_some_and(|control| control.name == "Add a synth track")
+            .is_some_and(|control| control.name == "+ Add track")
         {
             reached = Some(frame.current);
             break;
         }
     }
-    let current = reached.expect("Tab reaches the track rack's + while recording");
+    let current = reached.expect("Tab reaches + Add track while recording");
     assert!(
         current.ends_with("unavailable. Not while recording."),
         "{current}"

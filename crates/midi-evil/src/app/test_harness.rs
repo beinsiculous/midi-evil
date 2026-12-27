@@ -1079,6 +1079,7 @@ pub(super) struct Harness {
     pub(super) output: egui::FullOutput,
     /// The window's width in points; the narrowest the window allows is 900.
     pub(super) width: f32,
+    pub(super) height: f32,
     /// The application's dialogs: what each was asked, and the answers queued for the next.
     pub(super) dialogs: ScriptedDialogs,
 }
@@ -1147,6 +1148,15 @@ pub(super) fn plain(key: egui::Key) -> egui::Event {
 
 impl Harness {
     pub(super) fn new(project: Project) -> Self {
+        let mut harness = Self::unopened(project);
+        harness.app.select_view(View::Notes);
+        harness.run(vec![]);
+        harness.run(vec![]);
+        harness
+    }
+
+    /// Before its first frame, with no view asked for.
+    pub(super) fn unopened(project: Project) -> Self {
         let context = egui::Context::default();
         context.enable_accesskit();
         let dialogs = ScriptedDialogs::default();
@@ -1155,20 +1165,17 @@ impl Harness {
         app.project = project;
         app.reset_history();
         app.roll = RollState::default();
-        app.select_view(View::Notes);
         app.show_about = false;
-        let mut harness = Self {
+        Self {
             context,
             app,
             frame: eframe::Frame::_new_kittest(),
             time: 0.0,
             output: egui::FullOutput::default(),
             width: 1440.0,
+            height: 900.0,
             dialogs,
-        };
-        harness.run(vec![]);
-        harness.run(vec![]);
-        harness
+        }
     }
 
     /// One frame. Every first press in it is released at the end of the frame, as a tap is:
@@ -1206,12 +1213,13 @@ impl Harness {
             frame,
             time,
             width,
+            height,
             ..
         } = self;
         let mut raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(*width, 900.0),
+                egui::vec2(*width, *height),
             )),
             time: Some(*time),
             events,
@@ -1398,7 +1406,7 @@ impl Harness {
                 )],
                 ..Default::default()
             },
-            |ui| self.app.toolbar(ui),
+            |ui| crate::layout::within_the_safe_area(ui, |ui| self.app.bars(ui)),
         );
     }
 

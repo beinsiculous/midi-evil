@@ -4,7 +4,7 @@
 # everything it started. The desktop's accessibility bus and settings, and any MIDI Evil the person
 # has open, are never touched. The exit status is the probe's.
 #
-#   coordination/web/probes/run-probe.sh --press "PIANO ROLL" --key Tab --key shift+Tab
+#   coordination/web/probes/run-probe.sh --press "Piano roll" --key Tab --key shift+Tab
 #
 # MIDI_EVIL_BINARY (default target/debug/midi-evil) and MIDI_EVIL_FILE (default the tracked Bach
 # fixture) choose what is started.

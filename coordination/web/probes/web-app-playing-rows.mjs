@@ -18,7 +18,7 @@ const SILENT = 1e-4;
 // Where Play is, at the gate's 1440 by 900 window: the toolbar's first block after the project
 // buttons, the same on every fixture. A row that clicks it passes only on what is then heard, so
 // a click that misses fails.
-const PLAY_AT = { x: 368, y: 103 };
+const PLAY_AT = { x: 330, y: 95 };
 // The notes of the long fixture, one a beat at 120 beats a minute.
 const NOTE_SPACING_SECONDS = 0.5;
 const ONSET_TOLERANCE_SECONDS = 0.025;
@@ -160,9 +160,9 @@ function consoleSince(probe, since) {
 async function tabToPlayUntouched(probe) {
   for (let count = 0; count < 40; count += 1) {
     const current = await probe.pressUntouched("Tab");
-    if (current.startsWith("PLAY, button")) return true;
+    if (current.startsWith("Play, button")) return true;
   }
-  probe.fail("Tab never reached PLAY on the untouched page");
+  probe.fail("Tab never reached Play on the untouched page");
   return false;
 }
 
@@ -201,25 +201,25 @@ export const PLAYING_ROWS = {
   },
 
   "play-by-a-click": {
-    title: "the same by the browser's own pointer, moved to PLAY and pressed, and to STOP: heard, then silent",
+    title: "the same by the browser's own pointer, moved to Play and pressed, and to Stop: heard, then silent",
     fixture: "long",
     async run(probe) {
       await arranger(probe, "long", 1);
       const clickedAt = await pageNow(probe);
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
-      await waitToHear(probe, clickedAt, "a click on PLAY");
+      await waitToHear(probe, clickedAt, "a click on Play");
       // A click leaves nothing of egui's focused; the region chord comes back to the arranger.
       await probe.pressUntil("Alt+PageDown", "Song,");
-      const playing = await readTransport(probe, "I, after a click on PLAY");
-      probe.check(playing.playing === "playing", `after a click on PLAY the transport reads ${playing.text}`);
+      const playing = await readTransport(probe, "I, after a click on Play");
+      probe.check(playing.playing === "playing", `after a click on Play the transport reads ${playing.text}`);
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
       await probe.settle();
       const stoppedAt = await pageNow(probe);
       await probe.pressUntil("Alt+PageDown", "Song,");
-      const stopped = await readTransport(probe, "I, after a click on STOP");
-      probe.check(stopped.playing === "stopped", `after a click on STOP the transport reads ${stopped.text}`);
+      const stopped = await readTransport(probe, "I, after a click on Stop");
+      probe.check(stopped.playing === "stopped", `after a click on Stop the transport reads ${stopped.text}`);
       await wait(700);
-      await expectSilence(probe, stoppedAt + 250, "a click on STOP");
+      await expectSilence(probe, stoppedAt + 250, "a click on Stop");
     },
   },
 
@@ -250,25 +250,25 @@ export const PLAYING_ROWS = {
   },
 
   "keys-alone": {
-    title: "keys alone: on a fresh page that has had no pointer event, Tab to PLAY and Space; the tap hears it",
+    title: "keys alone: on a fresh page that has had no pointer event, Tab to Play and Space; the tap hears it",
     fixture: "long",
     untouched: true,
     async run(probe) {
       if (!(await tabToPlayUntouched(probe))) return;
       const pressedAt = Date.now();
       await probe.pressUntouched("Space");
-      await expectHeardThroughTheConsole(probe, pressedAt, "Tab to PLAY and Space");
+      await expectHeardThroughTheConsole(probe, pressedAt, "Tab to Play and Space");
     },
   },
 
   "click-alone": {
-    title: "a click alone: on a fresh page, one click on PLAY; the tap hears it",
+    title: "a click alone: on a fresh page, one click on Play; the tap hears it",
     fixture: "long",
     untouched: true,
     async run(probe) {
       const clickedAt = Date.now();
       await probe.page.mouse.click(PLAY_AT.x, PLAY_AT.y);
-      await expectHeardThroughTheConsole(probe, clickedAt, "one click on PLAY");
+      await expectHeardThroughTheConsole(probe, clickedAt, "one click on Play");
     },
   },
 
@@ -338,15 +338,14 @@ export const PLAYING_ROWS = {
       await wait(7500);
       const ended = await readTransport(probe, "I, after the end");
       probe.check(ended.playing === "stopped", `after the song's end the transport reads ${ended.text}`);
-      // Repeat section, bars 1 to 2: the first bar again and again.
+      // Repeat section, from bar 1 to the end of bar 1: two seconds at this tempo.
       await probe.pressUntil("Shift+Tab", "Repeat section");
       const checked = await probe.press("Space", "Space on Repeat section");
       probe.check(plain(checked.current).startsWith("Repeat section, check box, checked"), `the check box reads ${checked.current}`);
       await probe.pressUntil("Alt+PageDown", "Song,");
-      // The loop is the start bar and the one after it, four seconds at this tempo.
       await playAndHear(probe, "Space, a repeat");
-      const early = await readUntilPast(probe, 3);
-      await wait(1500);
+      const early = await readUntilPast(probe, 1);
+      await wait(1000);
       const later = await readTransport(probe, "I, past the repeat's end");
       probe.log(`    the repeat read ${early.text}, then ${later.text}`);
       probe.check(later.playing === "playing", `past its end the repeat reads ${later.text}`);

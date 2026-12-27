@@ -1,8 +1,12 @@
-//! Which pads the view's four sources hold — the letters, Enter on the pads, the pointer and a
-//! MIDI device — and the strikes their presses make. As on the keyboard, a source pressing what
+//! Which pads the view's five sources hold — the letters, Enter on the pads, the pointer, the
+//! fingers and a MIDI device — and the strikes their presses make. As on the keyboard, a source pressing what
 //! another holds joins it and strikes nothing, and one letting go lets go of nothing another
 //! holds. A source pressing again what it holds itself strikes: its key came up and went down.
 //! Letting go never ends a pad's sound, which runs its own length; it ends the auto beat's repeats.
+
+use std::collections::BTreeMap;
+
+use crate::fingers::FingerId;
 
 /// One press that sounds, in the order they came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +25,9 @@ pub struct PadHolds {
     pointer: Option<usize>,
     /// Silenced under the pointer, which strikes it again only once it has left it or let go.
     pointer_silenced: Option<usize>,
+    /// The pad each finger that came down on them is on. The fingers are one source, so a second
+    /// one on a pad strikes it again: two fingers play a roll.
+    fingers: BTreeMap<FingerId, Option<usize>>,
     device: u16,
     /// Of the device's latest press, which its repeats are played at.
     device_velocity: u8,
@@ -38,7 +45,11 @@ fn bit_of(slot: Option<usize>) -> u16 {
 impl PadHolds {
     /// Every pad some source holds, a bit each.
     pub fn held(&self) -> u16 {
-        self.letters | bit_of(self.enter) | bit_of(self.pointer) | self.device
+        self.letters
+            | bit_of(self.enter)
+            | bit_of(self.pointer)
+            | self.under_fingers()
+            | self.device
     }
 
     /// The velocity held pads repeat at: the device's while it holds one, or else the view's own.
@@ -71,7 +82,7 @@ impl PadHolds {
 
     /// A letter went down; its repeats while it is held are not presses.
     pub fn letter_pressed(&mut self, slot: usize, velocity: u8) {
-        let others = bit_of(self.enter) | bit_of(self.pointer) | self.device;
+        let others = bit_of(self.enter) | bit_of(self.pointer) | self.device | self.under_fingers();
         self.strike_unless_held(others, slot, velocity, false);
         self.letters |= bit(slot);
     }
@@ -86,7 +97,7 @@ impl PadHolds {
     }
 
     pub fn enter_pressed(&mut self, slot: usize, velocity: u8) {
-        let others = self.letters | bit_of(self.pointer) | self.device;
+        let others = self.letters | bit_of(self.pointer) | self.device | self.under_fingers();
         self.strike_unless_held(others, slot, velocity, false);
         self.enter = Some(slot);
     }
@@ -104,14 +115,52 @@ impl PadHolds {
         if let Some(slot) = slot
             && self.pointer != Some(slot)
         {
-            let others = self.letters | bit_of(self.enter) | self.device;
+            let others = self.letters | bit_of(self.enter) | self.device | self.under_fingers();
             self.strike_unless_held(others, slot, velocity, false);
         }
         self.pointer = slot;
     }
 
+    fn under_fingers(&self) -> u16 {
+        self.fingers
+            .values()
+            .fold(0, |held, &slot| held | bit_of(slot))
+    }
+
+    /// A finger came down on this pad, or between two.
+    pub fn finger_pressed(&mut self, finger: FingerId, slot: Option<usize>, velocity: u8) {
+        self.fingers.insert(finger, None);
+        self.finger_moved(finger, slot, velocity);
+    }
+
+    /// A finger that came down on the pads is on this one now; sliding onto a pad strikes it. One
+    /// that came down elsewhere, or was silenced, plays nothing. Says the pad it came onto.
+    pub fn finger_moved(
+        &mut self,
+        finger: FingerId,
+        slot: Option<usize>,
+        velocity: u8,
+    ) -> Option<usize> {
+        let before = self.fingers.get_mut(&finger)?;
+        let left = std::mem::replace(before, slot);
+        let onto = slot.filter(|_| left != slot)?;
+        let others = self.letters | bit_of(self.enter) | bit_of(self.pointer) | self.device;
+        self.strike_unless_held(others, onto, velocity, false);
+        Some(onto)
+    }
+
+    pub fn finger_lifted(&mut self, finger: FingerId) {
+        self.fingers.remove(&finger);
+    }
+
+    /// Lets every finger go. One still down plays nothing until it has lifted.
+    pub fn fingers_let_go(&mut self) {
+        self.fingers.clear();
+    }
+
     pub fn device_pressed(&mut self, slot: usize, velocity: u8) {
-        let others = self.letters | bit_of(self.enter) | bit_of(self.pointer);
+        let others =
+            self.letters | bit_of(self.enter) | bit_of(self.pointer) | self.under_fingers();
         self.strike_unless_held(others, slot, velocity, true);
         self.device |= bit(slot);
         self.device_velocity = velocity;

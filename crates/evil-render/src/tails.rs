@@ -89,7 +89,7 @@ fn built_in_costs_found(kind: SourceKind, reference: &str) -> Option<SoundCosts>
             #[cfg(test)]
             KITS_BUILT.with(|built| built.set(built.get() + 1));
             built_in_kit(reference)
-                .and_then(|built_in| built_in().ok())
+                .and_then(|built_in| evil_beats::kit_preset(built_in).ok())
                 .map(|kit| SoundCosts::of_kit(&kit))
         }
     }

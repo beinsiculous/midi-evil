@@ -7,6 +7,8 @@ use crate::platform::{self, Shown};
 
 pub(super) struct SelectedView {
     view: View,
+    /// The first frame is over, or a view was asked for before it.
+    opened: bool,
     /// The context the application draws in, whose platform says which views are shown.
     context: egui::Context,
 }
@@ -15,6 +17,7 @@ impl SelectedView {
     pub(super) fn new(context: &egui::Context) -> Self {
         Self {
             view: View::default(),
+            opened: false,
             context: context.clone(),
         }
     }
@@ -40,11 +43,21 @@ impl StudioApp {
         self.view.context.request_repaint();
     }
 
+    /// In the first frame, once the layout is picked: a phone opens on the keys, unless a view was
+    /// asked for already.
+    pub(super) fn open_on_a_view(&mut self) {
+        if !self.view.opened && crate::layout::of(&self.view.context).is_phone() {
+            self.select_view(View::Keyboard);
+        }
+        self.view.opened = true;
+    }
+
     /// Shows `view` when this platform shows it, and otherwise stays where it is; says whether
     /// `view` is what is shown now.
     pub(super) fn select_view(&mut self, view: View) -> bool {
         if platform::shows(&self.view.context, Shown::View(view)) {
             self.view.view = view;
+            self.view.opened = true;
         }
         self.view.view == view
     }

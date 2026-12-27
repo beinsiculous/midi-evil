@@ -6,6 +6,11 @@ export function plain(text) {
   return text.replaceAll("\u00a0", " ").trimEnd();
 }
 
+// "1 note", "2 notes", as the application counts.
+export function counted(count, one) {
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
+}
+
 // Every stop of the editor as it now is: Tab from egui's focus to the editor's end, then Shift+Tab
 // back in and on to its first stop, so the whole ring is walked from wherever it starts. `each`
 // judges every stop's state. A walk that runs out of steps either way fails, as does one that
@@ -77,12 +82,41 @@ export async function enterTheEditor(probe) {
 // is closed, and the document is a new, clean one.
 export async function newProjectFromTheMenu(probe) {
   await enterTheEditor(probe);
+  const phone = await isAPhone(probe);
+  if (phone) {
+    // A phone opens on its keys and has the project behind More.
+    await showOnAPhone(probe, "Song");
+    await probe.pressUntil("Tab", "More, toggle button");
+    await probe.press("Enter", "Enter on More");
+  }
   await probe.pressUntil("Tab", "Project, button");
   const opened = await probe.press("Enter");
   probe.check(plain(opened.current).includes("menu open"), "the Project menu does not say it is open");
   await probe.pressUntil("Tab", "New, button");
   const created = await probe.press("Enter");
   probe.expectWrites(created, ["New project, 1 track."], "Project › New");
+  if (phone) await probe.press("Escape", "Escape from the More panel");
+}
+
+// Whether the editor has a phone's arrangement: its own rule, from the room the page leaves it.
+export async function isAPhone(probe) {
+  const { width, height } = await probe.page.evaluate(() => {
+    const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+    return { width: canvas.width, height: canvas.height };
+  });
+  return width < 600 || height < 432;
+}
+
+// One of the views a phone lists behind Workstation, or on its side all of them behind View.
+export async function showOnAPhone(probe, view) {
+  const list = (await probe.page.evaluate(() => {
+    const canvas = document.getElementById("midi-evil-canvas").getBoundingClientRect();
+    return canvas.width >= 520 && canvas.height < 432;
+  })) ? "View" : "Workstation";
+  await probe.pressUntil("Tab", list, 120);
+  await probe.press("Enter", `Enter on ${list}`);
+  await probe.pressUntil("Tab", `${view}, `);
+  await probe.press("Enter", `Enter on ${view}`);
 }
 
 // From a new project, the region chord to the arranger, and Enter: the track's unique timeline in
@@ -147,10 +181,11 @@ export const ROWS = {
     asksHowThePageSaves: true,
     async run(probe) {
       await newProjectFromTheMenu(probe);
-      await probe.pressUntil("Tab", "Add a synth track");
+      await probe.pressUntil("Tab", "+ Add track, button");
+      await probe.press("Enter");
+      await probe.pressUntil("Tab", "Synth track, button");
       probe.expectWrites(await probe.press("Enter"), ["Added Track 2, a synth track"], "add an instrument");
-      // The sound bar's buttons come before the track rack's in Tab's walk.
-      await probe.pressUntil("Shift+Tab", "Next sound");
+      await probe.pressUntil("Tab", "Next sound");
       probe.expectWrites(await probe.press("Enter"), ["synth sounds"], "Next sound");
       await probe.pressUntil("Shift+Tab", "Previous sound");
       probe.expectWrites(await probe.press("Enter"), ["synth sounds"], "Previous sound");
@@ -302,14 +337,14 @@ export const ROWS = {
     async run(probe) {
       await openTheRoll(probe);
       await addNotes(probe, 2);
-      // The note inspector is under the roll, and its last button is the view's last stop.
-      await probe.pressUntil("Tab", "Delete note, button");
+      // The note bar is under the roll, and its last field is the view's last stop.
+      await probe.pressUntil("Tab", "Length in ticks");
       let state = await probe.press("Tab", "Tab from the last stop");
       probe.check(state.activeId === "midi-evil-leave", "Tab from the last stop did not leave the editor");
       probe.expectWrites(state, [], "leaving");
       state = await probe.press("Shift+Tab", "Shift+Tab back");
       probe.expectWrites(state, [], "returning");
-      await probe.expectFocus("Delete note, button");
+      await probe.expectFocus("Length in ticks", "Length in ticks");
     },
   },
 
@@ -453,9 +488,9 @@ export const ROWS = {
     title: "Undo on a clean start: reached by Tab, described as unavailable with the reason, activated, the reason written, nothing changed; Play and Record on the way are not unavailable",
     async run(probe) {
       await newProjectFromTheMenu(probe);
-      let state = await probe.pressUntil("Tab", "PLAY");
-      await probe.expectFocus("PLAY, button");
-      probe.check(!plain(state.current).includes("unavailable"), `PLAY reads ${state.current}`);
+      let state = await probe.pressUntil("Tab", "Play");
+      await probe.expectFocus("Play, button");
+      probe.check(!plain(state.current).includes("unavailable"), `Play reads ${state.current}`);
       state = await probe.pressUntil("Tab", "Record");
       await probe.expectFocus("Record, toggle button, not pressed");
       probe.check(!plain(state.current).includes("unavailable"), `Record reads ${state.current}`);

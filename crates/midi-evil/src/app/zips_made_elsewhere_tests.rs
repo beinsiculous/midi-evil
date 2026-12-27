@@ -237,7 +237,7 @@ fn parts_are_ordered_as_parts_and_a_download_says_it_is_handed_over() {
     });
     assert_eq!(
         said(&mut harness),
-        "Downloading Parts.zip: 1 arrangement parts, skipped 1 with no notes."
+        "Downloading Parts.zip: 1 arrangement part, skipped 1 with no notes."
     );
 }
 
@@ -283,7 +283,7 @@ fn a_zip_over_a_limit_or_the_workers_bound_is_refused_before_a_place_in_its_sent
     stems(&mut harness);
     assert_eq!(
         harness.app.status,
-        "More than 1 tracks; the browser's zip does not hold them."
+        "More than 1 track; the browser's zip does not hold them."
     );
     assert!(files.script().saves.is_empty());
     // A part a minute long is ten mebibytes of sound.
@@ -320,7 +320,7 @@ fn the_workers_refusals_and_failures_end_the_zip_and_say_the_place_may_be_empty(
         ),
         (
             ZipRefusal::TooManyEntries { limit: 1 },
-            "More than 1 tracks; the browser's zip does not hold them.",
+            "More than 1 track; the browser's zip does not hold them.",
         ),
         (
             ZipRefusal::NoRoom,
@@ -360,7 +360,7 @@ fn stopping_a_zip_ends_its_worker_and_says_render_stopped() {
     stems(&mut harness);
     chosen(&mut harness, &files, "Stems.zip");
     harness.run(vec![]);
-    harness.node("CANCEL");
+    harness.node("Cancel the work");
     let stopped = spoken(&mut harness, vec![plain(egui::Key::Space)]).announcement;
     assert_eq!(
         stopped.as_deref(),

@@ -35,6 +35,13 @@ cargo test -p midi-evil --features harness
 cargo clippy -p midi-evil --features harness --all-targets -- -D warnings
 ```
 
+No default check runs `midi-evil`'s own tests behind its `gate` feature either (`scripts/test_wasm.sh` runs `app::fixture_tests`). Run them after changing tracked fixtures or gate code:
+
+```bash
+cargo test -p midi-evil --features gate --lib
+cargo clippy -p midi-evil --features gate --all-targets -- -D warnings
+```
+
 Format changes before committing:
 
 ```bash

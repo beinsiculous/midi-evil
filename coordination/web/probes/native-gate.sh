@@ -132,7 +132,7 @@ refusal_row "refusal: the probe's own check, called without the launcher" \
 
 ################ W0's sequence, the transport's step now included, and its five edges
 run_imported "W0 main sequence, with R-5: read the transport, read a note, change its pitch, start and length, delete it, leave and return" \
-    --press "PIANO ROLL" \
+    --press "Piano roll" \
     --key F6 --expect-region Toolbar \
     --expect "Transport, stopped, tempo 64 beats per minute, 4 4 time, bar 1 beat 1, position 0 minutes, 0 seconds" \
     --expect-description "Enter reads the transport again" \
@@ -151,7 +151,7 @@ run_imported "W0 main sequence, with R-5: read the transport, read a note, chang
     --expect-announcement "Transport, stopped, tempo 64 beats per minute, 4 4 time, bar 1 beat 1, position 0 minutes, 0 seconds"
 
 run "W0 edge: Up on a note at pitch 127" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "C 5, bar 1 beat 1.5" \
     --key shift+Up --key shift+Up --key shift+Up --key shift+Up --expect "C 9," \
     --key shift+Up --expect "Piano roll, G 9, bar 1 beat 1.5" \
@@ -159,14 +159,14 @@ run "W0 edge: Up on a note at pitch 127" \
     --key Up --expect-same-name --expect-announcement "Cannot go higher."
 
 run "W0 edge: Control+Left on a note at tick 0" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "C 5, bar 1 beat 1.5" \
     --key ctrl+Left --key ctrl+Left --expect "Piano roll, C 5, bar 1 beat 1, " \
     --key ctrl+Left --expect-same-name --expect-announcement "Cannot move earlier." \
     --key ctrl+Left --expect-same-name --expect-announcement "Cannot move earlier."
 
 run "W0 edge: Enter then Delete in an empty pattern" \
-    --press "+ Pattern part" --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "+ Pattern part" --press "Piano roll" "${reach_roll[@]}" \
     --expect "Piano roll, empty" \
     --key Enter --expect "Piano roll, C 4, pattern bar 1 beat 1, 1 beat, velocity 100" \
     --expect-announcement "Added." \
@@ -175,7 +175,7 @@ run "W0 edge: Enter then Delete in an empty pattern" \
     --key Delete --expect-same-name --expect-announcement "Nothing here yet."
 
 run "W0 edge: Enter after the last note of a full shared pattern" \
-    --press "+ Pattern part" --press "Duplicate loop" --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "+ Pattern part" --press "Duplicate loop" --press "Piano roll" "${reach_roll[@]}" \
     --expect "Piano roll, empty" \
     --key Enter --key Enter --key Enter \
     --key Enter --expect "Piano roll, C 4, pattern bar 1 beat 4, 1 beat, velocity 100" \
@@ -189,7 +189,7 @@ run "W0 edge: Enter after the last note of a full shared pattern" \
 # delete must take B 4, which leaves C 5 as the first note. The status line saying the notes were
 # edited shows the clean changed the list.
 run "W0 edge, and R-17's first fixture: select a note, Clean overlaps re-sorts it, return, delete the same note" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --key Right --expect "Piano roll, B 4, bar 1 beat 1.75, " \
     --key ctrl+Left --key ctrl+Left --expect "Piano roll, B 4, bar 1 beat 1.25, " \
     --press "Clean overlaps" --expect-node "Unique timeline notes edited" \
@@ -198,8 +198,8 @@ run "W0 edge, and R-17's first fixture: select a note, Clean overlaps re-sorts i
     --key Left --expect-same-name --expect-announcement "Nothing before this one."
 
 ################ the rows found by the review of W0
-run_with twins "R-1: two identical notes; the inspector changes one's velocity over several frames; the cursor never moves to the twin" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+run_with twins "R-1: two identical notes; the note bar changes one's velocity over several frames; the cursor never moves to the twin" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100" \
     --set-value Velocity:99 --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 99" \
     --set-value Velocity:98 --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 98" \
@@ -208,12 +208,12 @@ run_with twins "R-1: two identical notes; the inspector changes one's velocity o
     --key Left --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 97"
 
 run "R-2: F6 to the roll and an arrow right after it (the very next frame: the crate's tests)" \
-    --press "PIANO ROLL" --burst "F6 F6 F6 Right" \
+    --press "Piano roll" --burst "F6 F6 F6 Right" \
     --expect "Piano roll, C 5, bar 1 beat 1.5" --expect-region Editor \
     --key Right --expect "Piano roll, B 4, bar 1 beat 1.75"
 
 run_with bass "R-3: a bass part; F6 from the roll reaches the toolbar and Shift+F6 returns" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 2, bar 1 beat 1" \
     --key F6 --expect-region Toolbar --expect-not "Piano roll" \
     --key shift+F6 --expect "Piano roll, C 2, bar 1 beat 1" --expect-region Editor
@@ -223,7 +223,7 @@ run_with bass "R-3: a bass part; F6 from the roll reaches the toolbar and Shift+
 # point is what Delete takes is the crate's tests'
 # (the_automation_lane_takes_delete_only_with_focus_which_a_click_gives_it and its mixer twin).
 run_with lane-point "R-4: the roll focused beside an automation lane with a point; Delete takes the note, the point stays" \
-    --press "PIANO ROLL" --press-in "Side panel|Automation" "${reach_roll[@]}" \
+    --press "Piano roll" --press "Automation" "${reach_roll[@]}" \
     --expect-node "Automation lane, Pitch bend, 1 point" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1" \
     --key Delete --expect "Piano roll, D 4, bar 1 beat 2" --expect-announcement "Removed." \
@@ -238,7 +238,7 @@ run_with lane-point "R-4: the roll focused beside an automation lane with a poin
 # announcement below; a pointer's click and drag, a dragged field and the twenty-thousand-point
 # hold are the crate's tests alone.
 reach_lane=(--key F6 --expect "Automation lane, Pitch bend" --expect-region "Automation panel")
-to_lanes=(--press "PIANO ROLL" --press-in "Side panel|Automation")
+to_lanes=(--press "Piano roll" --press "Automation")
 
 run_with lanes "L-1: F6 to the roll, F6 on to the pitch-bend lane; Right, End and Home, and the edges of both" \
     "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
@@ -318,12 +318,12 @@ run_with lane-point "L-6, R-4 reversed: the lane focused beside the roll's curso
     --expect-node "Piano roll, C 4, bar 1 beat 1"
 
 run "R-6: in an empty pattern, add a note and undo the add: the selection was reset" \
-    --press "+ Pattern part" --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "+ Pattern part" --press "Piano roll" "${reach_roll[@]}" \
     --key Enter --expect "Piano roll, C 4, pattern bar 1 beat 1" \
     --key ctrl+z --expect "Piano roll, empty" --expect-announcement "The selection was reset."
 
 run "R-7: Right held across twenty notes, and Up held at the top" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --hold Right:19 --expect-hold-name-changes 0 --expect-release-name-changes 1 \
     --expect "Piano roll, D 5, bar 2 beat 2.25" \
     --key shift+Up --key shift+Up --key shift+Up --key shift+Up --key shift+Up \
@@ -333,13 +333,13 @@ run "R-7: Right held across twenty notes, and Up held at the top" \
     --hold Up:5 --expect-announcement-count "Cannot go higher.:1"
 
 run "R-8: delete the last track from the Notes view; F6's editor stop is the add-a-track button" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --press "Track actions" --press "Delete track" \
     --press "Track actions" --press "Delete track" \
     --key shift+F6 --expect "+ Add a track to begin composing" --expect-region Editor
 
 run_with twins "R-9: identical notes; select the first, add after it, undo: back on the first (which twin Delete takes: the crate's tests)" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, 1 beat" \
     --key Enter --expect "Piano roll, C 4, bar 1 beat 2, 1 beat" --expect-announcement "Added." \
     --key ctrl+z --expect "Piano roll, C 4, bar 1 beat 1, 1 beat" \
@@ -347,7 +347,7 @@ run_with twins "R-9: identical notes; select the first, add after it, undo: back
     --key Delete --expect "Piano roll, empty" --expect-announcement "Removed."
 
 run "R-10: the roll's description names every chord of the model" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --expect-description "Left previous note" --expect-description "Right next note" \
     --expect-description "Home first note" --expect-description "End last note" \
     --expect-description "Up a semitone higher" --expect-description "Down a semitone lower" \
@@ -365,7 +365,7 @@ run "R-10: the roll's description names every chord of the model" \
 # getting nothing; their disabled state itself is asserted in the crate's tests
 # (the_one_note_buttons_edit_the_cursors_note_and_are_disabled_without_one).
 run "R-14: every one-note edit from its toolbar button, with the roll focused" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 5, bar 1 beat 1.5" \
     --press "Later" --expect "Piano roll, C 5, bar 1 beat 1.75" \
     --press "Later" --expect "Piano roll, C 5, bar 1 beat 2, " \
@@ -381,7 +381,7 @@ run "R-14: every one-note edit from its toolbar button, with the roll focused" \
     --press "Delete" --expect-same-name --expect-announcement-count "Removed.:0"
 
 run_with two-tracks "R-15: duplicate a track, select the copy's note, undo the duplication" \
-    --press "PIANO ROLL" --press "Track actions" --press "Duplicate track" "${reach_roll[@]}" \
+    --press "Piano roll" --press "Track actions" --press "Duplicate track" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1" \
     --key ctrl+z --expect "Piano roll, no note selected" \
     --expect-announcement "The selection was reset." \
@@ -389,14 +389,14 @@ run_with two-tracks "R-15: duplicate a track, select the copy's note, undo the d
     --press "02   two" --key F6 --key F6 --key F6 --key Right --expect "Piano roll, E 4, bar 1 beat 1"
 
 run_with three-notes "R-16: cursor on the first of three; Control+Right past the second; undo" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, " \
     --key ctrl+Right --expect "Piano roll, C 4, bar 1 beat 1.25, " \
     --key ctrl+z --expect "Piano roll, C 4, bar 1 beat 1, " \
     --key Right --expect "Piano roll, D 4, bar 1 beat 1.125, "
 
 run_with same-pitch-overlap "R-17, second fixture: a same-pitch overlap that Clean shortens; the cursor follows by start and pitch" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, 2 beats" \
     --press "Clean overlaps" --expect-node "Unique timeline notes edited" \
     --expect-announcement "Cleaned the overlaps of all 2 notes." \
@@ -407,7 +407,7 @@ run_with same-pitch-overlap "R-17, second fixture: a same-pitch overlap that Cle
 # frame by construction (two_keys_in_one_frame_act_in_the_order_they_arrived,
 # an_arrow_in_the_frame_after_f6_moves_the_cursor_and_focus_stays); these rows show the net result.
 run "R-18: three orders of two keys sent back to back (one frame: the crate's tests)" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 5, bar 1 beat 1.5" \
     --burst "Delete ctrl+z" --expect "Piano roll, C 5, bar 1 beat 1.5" \
     --key Up --expect "Piano roll, C sharp 5, bar 1 beat 1.5" \
@@ -416,7 +416,7 @@ run "R-18: three orders of two keys sent back to back (one frame: the crate's te
     --burst "Right Delete" --expect-announcement "Removed." --expect-not "C 5, bar 1 beat 2, "
 
 run "R-19: Escape clears the cursor and says operations apply to all notes; again, it leaves" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 5, bar 1 beat 1.5" \
     --key Escape --expect "Piano roll, no note selected" \
     --expect-announcement "No note selected; Quantize, transpose and Copy apply to all notes." \
@@ -424,7 +424,7 @@ run "R-19: Escape clears the cursor and says operations apply to all notes; agai
     --key Escape --expect-not "Piano roll"
 
 run "R-20: start a take with the cursor on a note, undo during it" \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --key Right --expect "Piano roll, B 4, bar 1 beat 1.75" \
     --press "Record" --key i --expect-announcement "Transport, recording, " \
     --key ctrl+z --expect "Piano roll, B 4, bar 1 beat 1.75" \
@@ -456,15 +456,15 @@ run_with long "R-11: read the transport stopped, play, read it playing, five sil
     --key Tab --expect-not "Transport" \
     --pause 2 --expect-unfocused-name-change "Transport, playing, "
 
-# The Notes view without a cursor and with one, so the note inspector's values show; then the
+# The Notes view without a cursor and with one, so the note bar's fields show; then the
 # Song view with a part selected, so its part inspector shows. Scroll bars are checked with the
 # focusable nodes, and the side panel's resize handle is one of those.
 run "R-12: no focusable node and no scroll bar unnamed, on the Notes view and the Song view" \
     --expect-node "MIDI Evil" --expect-node "Side panel width" \
-    --press "PIANO ROLL" --expect-all-named \
+    --press "Piano roll" --expect-all-named \
     "${reach_roll[@]}" --key Right --expect "Piano roll, C 5" --expect-node "Velocity" \
     --expect-all-named \
-    --press "SONG" --press "+ Pattern part" --expect-node "Pattern name" --expect-all-named \
+    --press "Song" --press "+ Pattern part" --expect-node "Pattern name" --expect-all-named \
     --dump
 
 run "R-13: a screen reader started after the application: absent until the flag turns on, then the whole tree" \
@@ -483,16 +483,16 @@ run_with tempo "R-21: with the readout focused, change the tempo and read; a new
 run "R-22: a disabled button says why, and no longer says it once enabled (toolbar, side panel, Notes view)" \
     --expect-node-description "Undo|Nothing to undo." \
     --expect-node-description "Redo|Nothing to redo." \
-    --press "PIANO ROLL" --expect-node-description "Earlier|Select a note first." \
+    --press "Piano roll" --expect-node-description "Earlier|Select a note first." \
     --expect-node-description "Delete|Select a note first." \
     "${reach_roll[@]}" --key Right --expect "Piano roll, C 5" \
     --expect-node-description "Earlier|!Select a note first." \
     --expect-node-description "Delete|!Select a note first." \
     --key ctrl+Right --expect-node-description "Undo|!Nothing to undo." \
-    --press "Record" --expect-node-description "Add a synth track|Not while recording." \
+    --press "Record" --expect-node-description "+ Add track|Not while recording." \
     --expect-node-description "Track actions|Not while recording." \
     --expect-node-description "Next sound|Not while recording." \
-    --press "Stop take" --expect-node-description "Add a synth track|!Not while recording." \
+    --press "Stop take" --expect-node-description "+ Add track|!Not while recording." \
     --expect-node-description "Next sound|!Not while recording."
 
 run "R-22 on the Song view: a selected part's buttons while recording and after" \
@@ -514,7 +514,7 @@ run "The instrument list: Alt+Right and Alt+Left announce the sound a track now 
 # the Bitcrush, which the automation follows. A fader's number is all AT-SPI gives of its value: the words with its unit
 # ("62 percent") reach the browser alone, and the crate's app/mixer_tests.rs hold them, an
 # Increment action, and every name and sentence below, frame by frame.
-to_mixer=(--press "MIXER")
+to_mixer=(--press "Mixer")
 lead_gain="Lead, channel 1, gain"
 
 run_with mixer "Mixer 1: F6 lands on the selected channel's name; the fader by Up, Down, Page Up, Home and End, and a value set" \
@@ -605,7 +605,7 @@ run_with mixer "Mixer 9: each list's name and its open list's; nothing unnamed" 
 # MIDI device adds to it, and the wheel under a pointer are held by the crate's note_sources.rs,
 # keyboard/tests.rs and app/keyboard_page/tests.rs. As the Mixer's, a value is a bare number here;
 # its words ("plus 0.20 semitones") are those tests' too.
-to_keyboard=(--press "KEYBOARD")
+to_keyboard=(--press "Keyboard")
 piano="Piano: C3 to B5. Holding nothing. Sustain off."
 
 run_with three-notes "Keyboard 1: F6 lands on the piano, which reads what is held and reads it again when pressed" \
@@ -686,14 +686,15 @@ run_with missing-patch "Keyboard 8: a patch that will not load is said, and Retr
 
 run_with three-notes "Keyboard 9: Tab from the switch, the view's first control; nothing unnamed" \
     "${to_keyboard[@]}" --expect-all-named --focus "Letter keys play notes" \
-    --key Tab --expect "Edit / save synth patch" --key Tab --expect "Octave down" \
+    --key Tab --expect "Octave down" \
     --key Tab --expect "Octave up" --key Tab --expect "Velocity" --key Tab --expect "Velocity, value" \
-    --key Tab --expect "Sustain" --key Tab --expect "All notes off" --key Tab --expect "Pitch bend" \
+    --key Tab --expect "Sustain" --key Tab --expect "All notes off" \
+    --key Tab --expect "Piano: C3 to B5. Holding nothing. Sustain off." --key Tab --expect "Pitch bend" \
     --key Tab --expect "Pitch bend, value" --key Tab --expect "Center pitch bend" \
     --key Tab --expect "XY 1 X, Filter cutoff"
 
 run_with three-notes "Keyboard 10: the keyboard under the Synth view has the same switch and controls" \
-    --press "SYNTH" --focus "Letter keys play notes" --key Tab --expect "Octave down" \
+    --press "Synth" --focus "Letter keys play notes" --key Tab --expect "Octave down" \
     --key x --expect-announcement "C4 to B6." \
     --focus "Velocity" --expect-value 100 --key Up --expect-value 101 \
     --press "Letter keys play notes" "${to_keyboard[@]}" --focus "Velocity" --expect-value 101 \
@@ -707,11 +708,12 @@ run_with three-notes "Keyboard 10: the keyboard under the Synth view has the sam
 # to, are held by the crate's beats/holds.rs, beats/tests.rs and app/pads_tests.rs. As the
 # Mixer's, a value is a bare number here; its words ("19,200 frames, 0.4 seconds") are those
 # tests' too.
-to_pads=(--press "PADS")
+to_pads=(--press "Pads")
 
 run_with pads "Pads 1: F6 lands on the pads; the arrows, Home and End move the cursor, and an edge says so" \
     "${to_pads[@]}" \
     --key F6 --expect-region Toolbar \
+    --key F6 --expect-region "Side panel" \
     --key F6 --expect "Pad 1, Z, Reactor Kick" --expect-region Editor \
     --expect-description "Tab leaves the pads" \
     --key Up --expect "Pad 5, A, Low Tom" --key Right --expect "Pad 6, S, Mid Tom" \
@@ -812,7 +814,7 @@ run_with pads "Pads 10: a new bank says what it holds, and every pad of it says 
 # also asks for these rows' sentences. A render ends when it ends, so what it says is waited for on
 # the status line rather than heard in the key's own window. As the Mixer's, a value is a bare number here; its words ("50 percent")
 # are those tests' too.
-to_synth=(--press "SYNTH")
+to_synth=(--press "Synth")
 
 run_with three-notes "Synth 1: F6 lands on the button of the page that is shown" \
     "${to_synth[@]}" \
@@ -864,7 +866,7 @@ run_with three-notes "Synth 6: adding goes to what was added, removing to what t
     --key Enter --expect-announcement "Removed route 4. 3 routes left." --expect "Remove route 3"
 
 run_with three-notes "Synth 7: a command that is unavailable stays, and says why" \
-    "${to_synth[@]}" --expect-node-description "Undo reset|No reset to undo." \
+    "${to_synth[@]}" --press "Patch" --expect-node-description "Undo reset|No reset to undo." \
     --focus "Undo reset" --key Enter --expect-announcement "No reset to undo." --expect "Undo reset" \
     --focus "Remove Osc B" --key Enter --expect-announcement "Removed Osc B. 1 oscillator left." \
     --expect "Remove Osc A" \
@@ -884,15 +886,15 @@ run_with three-notes "Synth 8: Compare keeps the edits aside, changes nothing, a
     --focus "Osc B level" --expect-value 21
 
 run_with three-notes "Synth 9: Reset says what it restored, and is taken back once" \
-    "${to_synth[@]}" --focus "Reset" --key Enter \
+    "${to_synth[@]}" --press "Patch" --focus "Reset" --key Enter \
     --expect-announcement "Lead is as it was opened, so there is nothing to reset." \
     --focus "Osc B level" --key Up --expect-value 21 \
-    --focus "Reset" --key Enter \
+    --press "Patch" --focus "Reset" --key Enter \
     --expect-announcement "Reset Lead to how it was opened. Undo reset takes that back." \
-    --expect "Reset" --focus "Osc B level" --expect-value 20 \
-    --focus "Undo reset" --key Enter \
-    --expect-announcement "Undid the reset. Your edits are back." --expect "Undo reset" \
-    --key Enter --expect-announcement "No reset to undo." \
+    --expect "Patch" --focus "Osc B level" --expect-value 20 \
+    --press "Patch" --focus "Undo reset" --key Enter \
+    --expect-announcement "Undid the reset. Your edits are back." --expect "Patch" \
+    --press "Patch" --focus "Undo reset" --key Enter --expect-announcement "No reset to undo." \
     --focus "Osc B level" --expect-value 21
 
 run_with three-notes "Synth 10: a section resampled into oscillator A says so, and About this sample reads it" \

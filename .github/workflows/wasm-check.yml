@@ -34,10 +34,14 @@ jobs:
       - name: wasm gate (check, clippy, link)
         run: scripts/check_wasm.sh
 
-      # The wasm tests run under Node, with no browser.
+      # The wasm tests run under Node, with no browser. ALSA headers let midi-evil's native
+      # gate fixture tests compile on ubuntu-latest.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Install ALSA development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
 
       - name: wasm tests (in wasm under Node, the lock comparison, the probe)
         run: scripts/test_wasm.sh

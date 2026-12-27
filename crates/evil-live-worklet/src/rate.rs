@@ -1,6 +1,7 @@
 //! The one place a patch and its live controls are turned to the rate a browser's audio runs at,
 //! which is the browser's to choose. A live synth keeps the rate it was made at, and a sound made
-//! at a higher one may hold frequencies this one cannot carry.
+//! at a higher one may hold frequencies this one cannot carry. Key-tracking oscillators keep their
+//! base frequency so `LiveSynth::note_on` transposes each note into range before clamping.
 
 use evil_synth::{Filter, LiveControls, Patch};
 
@@ -21,12 +22,17 @@ pub fn turned_patch(patch: &Patch, sample_rate: u32) -> Patch {
     let mut patch = patch.clone();
     patch.sample_rate = sample_rate;
     turn_filter(&mut patch.filter, sample_rate);
-    for oscillator in &mut patch.oscillators {
-        for frequency in [
-            &mut oscillator.start_frequency_hz,
-            &mut oscillator.end_frequency_hz,
-        ] {
-            *frequency = frequency.min(highest(sample_rate));
+    // Hold only oscillators that do not track the played key; key-tracking oscillators are
+    // transposed first by `LiveSynth::note_on` and clamped afterwards.
+    for index in 0..patch.oscillators.len() {
+        if !patch.oscillator_tracks_key(index) {
+            let oscillator = &mut patch.oscillators[index];
+            for frequency in [
+                &mut oscillator.start_frequency_hz,
+                &mut oscillator.end_frequency_hz,
+            ] {
+                *frequency = frequency.min(highest(sample_rate));
+            }
         }
     }
     patch
@@ -41,7 +47,7 @@ pub fn turned_controls(mut controls: LiveControls, sample_rate: u32) -> LiveCont
 /// Whether a sound can be made for a context that runs at `sample_rate` at all.
 pub fn is_playable(sample_rate: u32) -> bool {
     turned_patch(&Patch::default(), sample_rate)
-        .validate()
+        .validate_for_live()
         .is_ok()
 }
 

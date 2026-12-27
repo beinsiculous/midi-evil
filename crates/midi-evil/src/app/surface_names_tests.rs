@@ -133,8 +133,7 @@ fn every_disabled_button_on_the_shown_surfaces_says_why_and_loses_it_when_enable
         "Make unique",
         "Merge to timeline",
         "Delete part",
-        "Add a synth track",
-        "Add a Maxwell drum-kit track",
+        "+ Add track",
         "Track actions",
         "Previous sound",
         "Next sound",
@@ -153,6 +152,7 @@ fn every_disabled_button_on_the_shown_surfaces_says_why_and_loses_it_when_enable
     for label in [
         "+ Pattern part",
         "Delete part",
+        "+ Add track",
         "Track actions",
         "Next sound",
     ] {
@@ -190,7 +190,7 @@ fn every_disabled_button_on_the_shown_surfaces_says_why_and_loses_it_when_enable
         harness.app.project.remove_track(track).unwrap();
     }
     harness.run(vec![]);
-    for label in ["SYNTH", "KEYBOARD"] {
+    for label in ["Synth", "Keyboard"] {
         assert_eq!(
             description(&harness, label).as_deref(),
             Some("Add a track first.")

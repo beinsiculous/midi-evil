@@ -42,19 +42,28 @@ impl StudioApp {
         let mut refusal = None;
         // Behind the application's question, nothing in a window takes a click or the focus.
         let behind_the_question = self.question_holds_the_application();
-        egui::Window::new(format!("Sound library / {}", current.kind.label()))
+        let window = egui::Window::new(format!("Sound library / {}", current.kind.label()))
             .enabled(!behind_the_question)
             .id(egui::Id::unique("sound-library"))
-            .movable(crate::platform::shows(context, crate::platform::Shown::MovingWindows))
+            .movable(crate::platform::shows(
+                context,
+                crate::platform::Shown::MovingWindows,
+            ))
             .open(&mut open)
-            .default_width(540.0)
-            .default_height(400.0)
             .default_pos(context.content_rect().center() - egui::vec2(270.0, 250.0))
-            .collapsible(false)
-            .show(context, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sounds.query)
+            .collapsible(false);
+        // One scroll is enough for a finger: on a phone the window's.
+        let list_height = if crate::layout::of(context).is_phone() {
+            f32::INFINITY
+        } else {
+            320.0
+        };
+        crate::layout::held_to_the_screen(context, window, egui::vec2(540.0, 400.0))
+            .show(context, |ui| crate::layout::window_body(ui, "Sound library", |ui| {
+                let query = ui.add(egui::TextEdit::singleline(&mut self.sounds.query)
                     .hint_text("Search sounds or file paths…").desired_width(f32::INFINITY))
                     .named("Search sounds or file paths");
+                theme::outline_field(ui, &query);
                 ui.horizontal_wrapped(|ui| {
                     for (collection, title) in [(Collection::All, "All sounds"), (Collection::Factory, "Factory"), (Collection::User, "User loaded")] {
                         #[expect(clippy::disallowed_methods, reason = "a collection's tab, not a list's item")]
@@ -70,7 +79,7 @@ impl StudioApp {
                 ui.separator();
                 let choices = self.sound_choices(current.kind);
                 let list = egui::ScrollArea::vertical().id_salt("sound-list")
-                    .max_height(320.0).auto_shrink([false, false])
+                    .max_height(list_height).auto_shrink([false, list_height.is_infinite()])
                     .show(ui, |ui| crate::accessibility::following_the_focus(ui, |ui| {
                         if choices.is_empty() {
                             ui.label("No matching sounds. Clear the search or load an instrument file.");
@@ -97,7 +106,7 @@ impl StudioApp {
                                     crate::speech::sounds::BROWSER_FORGET_HOVER
                                 };
                                 if self.library_entry_of(sound).is_some()
-                                    && ui.small_button("Forget library entry").on_hover_text(forget_hover).clicked() {
+                                    && ui.small_button("Forget library entry").explained(forget_hover).clicked() {
                                     forgotten = Some(sound.clone());
                                 }
                             }
@@ -116,7 +125,7 @@ impl StudioApp {
                 } else {
                     crate::speech::sounds::BROWSER_LIBRARY_FOOTER
                 });
-            });
+            }));
         crate::accessibility::name_window_title_bar(
             context,
             egui::Id::unique("sound-library"),

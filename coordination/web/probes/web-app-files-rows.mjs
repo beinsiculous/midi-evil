@@ -1106,7 +1106,7 @@ const ROWS = {
 };
 
 // Where the Project menu's button is on the canvas, at the gate's window size.
-const PROJECT_MENU_AT = [225, 34];
+const PROJECT_MENU_AT = [185, 25];
 
 async function clickTheProjectMenu(probe) {
   const canvas = await probe.page.locator("#midi-evil-canvas").boundingBox();

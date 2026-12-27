@@ -2,7 +2,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, TextureHandle};
 
+mod bars;
+#[cfg(test)]
+mod bars_tests;
 mod chrome;
+#[cfg(test)]
+mod command_catalogue_tests;
 #[cfg(test)]
 mod command_outcome_tests;
 #[cfg(test)]
@@ -65,6 +70,8 @@ mod recover_elsewhere_tests;
 #[cfg(test)]
 mod zips_made_elsewhere_tests;
 pub(crate) use question::question_layer;
+#[cfg(test)]
+mod rebuilt_views_tests;
 mod recording;
 #[cfg(test)]
 mod render_elsewhere_tests;
@@ -82,6 +89,8 @@ mod surface_names_tests;
 mod synth_tests;
 #[cfg(test)]
 mod test_harness;
+#[cfg(test)]
+mod touch_tests;
 mod track_rack;
 mod tracks;
 mod transport_readout;
@@ -137,10 +146,25 @@ pub struct StudioApp {
     splash: TextureHandle,
     controls: TextureHandle,
     view: view_selection::SelectedView,
-    show_export: bool,
+    /// The panel a narrower window shows beside the view or in its place, the button that opened
+    /// it, and whether an Escape is theirs.
+    side_panel: Option<bars::SidePanel>,
+    side_panel_button: Option<egui::Id>,
+    side_panel_has_the_escape: bool,
+    escape_held: Option<bars::HeldEscape>,
+    side_panel_covering_changed: bool,
+    /// The panel is in the view's place, as last drawn.
+    side_panel_covers: bool,
+    /// What was beside the view or over it, as last drawn: a change moves what is under a held
+    /// mouse button.
+    side_panel_took_room: Option<(bars::SidePanel, bool)>,
+    /// A field of the panel is being typed in.
+    side_panel_is_typed_in: bool,
     show_automation: bool,
     /// How much of the Notes view the note inspector and the Automation panel took last frame.
     height_under_the_notes: f32,
+    /// The tab of the view shown, as it was last drawn.
+    shown_tab: Option<egui::Id>,
     show_about: bool,
     preview: Option<Box<dyn PlayingPreview>>,
     /// What the last rendered preview was rendered from.
@@ -351,9 +375,17 @@ impl StudioApp {
             splash: art::load_splash(context),
             controls: art::load_controls(context),
             view: view_selection::SelectedView::new(context),
-            show_export: false,
+            side_panel: None,
+            side_panel_button: None,
+            side_panel_has_the_escape: false,
+            escape_held: None,
+            side_panel_covering_changed: false,
+            side_panel_covers: false,
+            side_panel_took_room: None,
+            side_panel_is_typed_in: false,
             show_automation: false,
             height_under_the_notes: 0.0,
+            shown_tab: None,
             show_about: true,
             preview: None,
             previewed_range: None,
@@ -541,18 +573,39 @@ impl StudioApp {
             }
             return;
         };
-        let unplayed = egui::Panel::bottom("synth-keyboard")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin {
-                        top: 10,
-                        ..Default::default()
-                    }),
-            )
-            .show(ui, |ui| self.compact_keyboard(ui))
-            .inner;
-        let action = self.patch_editor(ui, &mut lab);
+        /// The view's least height for the small piano's keys beside the sound's own controls.
+        const WITH_KEYS: f32 = 440.0;
+        let with_keys = ui.available_height() >= WITH_KEYS;
+        /// On a phone on its side, the button they are behind at the end of the toolbar.
+        const BEHIND_A_BUTTON: egui::Vec2 = egui::vec2(58.0, crate::layout::TOUCH_TARGET);
+        let sideways = crate::layout::of(ui.ctx()).sideways;
+        let unplayed = if sideways {
+            let right = ui.available_rect_before_wrap().right_top();
+            let place = egui::Rect::from_min_size(
+                right - egui::vec2(BEHIND_A_BUTTON.x, 0.0),
+                BEHIND_A_BUTTON,
+            );
+            let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            self.compact_keyboard(&mut corner, false)
+        } else {
+            egui::Panel::bottom("synth-keyboard")
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BACKGROUND)
+                        .inner_margin(egui::Margin {
+                            top: 6,
+                            ..Default::default()
+                        }),
+                )
+                .show(ui, |ui| self.compact_keyboard(ui, with_keys))
+                .inner
+        };
+        let taken = if sideways {
+            BEHIND_A_BUTTON.x + 4.0
+        } else {
+            0.0
+        };
+        let action = self.patch_editor(ui, &mut lab, taken);
         if let Some(reason) = crate::controls::take_refusal(ui.ctx()) {
             self.report(reason);
         }
@@ -605,16 +658,20 @@ impl StudioApp {
         }
     }
 
-    /// The draft's toolbar and the page shown, giving the command either was asked for.
-    fn patch_editor(&mut self, ui: &mut egui::Ui, lab: &mut PatchLab) -> Option<PatchLabAction> {
-        let track_name = self
-            .project
-            .tracks
-            .get(lab.track_index)
-            .map_or("Unassigned", |track| track.name.as_str());
+    /// The draft's toolbar, but for what of its row is `taken` at the right, and the page shown,
+    /// giving the command either was asked for.
+    fn patch_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        lab: &mut PatchLab,
+        taken: f32,
+    ) -> Option<PatchLabAction> {
         // The toolbar outlives the draft: New must not take the focus from its own button.
         let (mut action, page) = crate::controls::owner(ui, "patch-toolbar", |ui| {
-            patch_toolbar::show(ui, lab, track_name)
+            crate::layout::part(ui, "patch-toolbar-row", |ui| {
+                ui.set_max_width(ui.available_width() - taken);
+                patch_toolbar::show(ui, lab)
+            })
         });
         regions::prefer_stop(ui.ctx(), Region::Editor, page);
         let editor = egui::ScrollArea::vertical()
@@ -1184,7 +1241,10 @@ impl StudioApp {
                     repeats: repeat && end_tick.is_some(),
                 });
                 let status = automation::render_status(
-                    format!("Previewing {} notes", rendered.note_count),
+                    format!(
+                        "Previewing {}",
+                        crate::speech::notes_counted(rendered.note_count)
+                    ),
                     rendered.unsupported_controller_events,
                     rendered.unsupported_mixer_automation_events,
                     rendered.skipped_drum_notes,
@@ -1206,9 +1266,9 @@ impl StudioApp {
             ) => {
                 self.report(automation::render_status(
                     format!(
-                        "Rendered {} notes from {} tracks to {}",
-                        rendered.note_count,
-                        rendered.track_count,
+                        "Rendered {} from {} to {}",
+                        crate::speech::notes_counted(rendered.note_count),
+                        crate::speech::counted(rendered.track_count, "track"),
                         output.file_name().map_or_else(
                             || output.display().to_string(),
                             |name| name.to_string_lossy().into_owned()
@@ -1799,7 +1859,16 @@ impl eframe::App for StudioApp {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        crate::layout::within_the_safe_area(root, |root| self.draw(root));
+    }
+}
+
+impl StudioApp {
+    fn draw(&mut self, root: &mut egui::Ui) {
         let previous_base = self.patch_base().to_path_buf();
+        crate::fingers::begin_frame(root.ctx());
+        crate::layout::begin_frame(root);
+        self.open_on_a_view();
         self.begin_project_frame();
         // Poll background renders, audio completion and incoming launch requests while idle.
         root.ctx()
@@ -1840,13 +1909,19 @@ impl eframe::App for StudioApp {
             self.preview = None;
         }
         self.stop_a_preview_nobody_hears(root.ctx().input(|input| input.time));
-        self.toolbar(root);
-        self.sound_bar(root);
+        self.bars(root);
         // A menu command can replace the document before its parameter fields are drawn.
         crate::controls::begin_frame(root.ctx(), self.document);
         self.status_bar(root);
+        let covered = self.side_panel(root);
+        if std::mem::replace(&mut self.side_panel_covers, covered) != covered {
+            self.side_panel_covering_changed = true;
+        }
+        let taking_room = self.side_panel.map(|panel| (panel, covered));
+        if std::mem::replace(&mut self.side_panel_took_room, taking_room) != taking_room {
+            crate::layout::cut_the_press(root.ctx());
+        }
         if self.view() != View::Pads {
-            self.track_panel(root);
             self.beats.stop();
         }
         if !matches!(self.view(), View::Synth | View::Keyboard) || self.project.tracks.is_empty() {
@@ -1865,7 +1940,7 @@ impl eframe::App for StudioApp {
         // things are drawn in and the editor comes before them. So the editor leaves them the
         // height they took last frame, and a frame in which that changes asks for another.
         let whole = root.available_rect_before_wrap();
-        let notes_shown = self.view() == View::Notes;
+        let notes_shown = self.view() == View::Notes && !covered;
         let reserved = if notes_shown {
             self.height_under_the_notes
         } else {
@@ -1873,27 +1948,35 @@ impl eframe::App for StudioApp {
         };
         let mut above = whole;
         above.max.y = (whole.max.y - reserved).max(whole.min.y);
-        // Under an id of its own: a panel shown or hidden above would otherwise shift every id
-        // the editor's controls are given, and the control that showed it would lose the focus.
-        root.scope_builder(
-            egui::UiBuilder::new()
-                .scope_id(egui::Id::unique("editor"))
-                .max_rect(above),
-            |root| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
-                    .show(root, |ui| {
-                        regions::group(ui, Region::Editor, |ui| self.editor(ui));
-                    });
-            },
-        );
+        if covered {
+            self.play_the_covered_instrument(root);
+        } else {
+            // Under an id of its own: a panel shown or hidden above would otherwise shift every id
+            // the editor's controls are given, and the control that showed it would lose the focus.
+            root.scope_builder(
+                egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique("editor"))
+                    .max_rect(above),
+                |root| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            egui::Frame::new()
+                                .fill(theme::BACKGROUND)
+                                .inner_margin(crate::layout::of(root.ctx()).view_margin()),
+                        )
+                        .show(root, |ui| {
+                            regions::group(ui, Region::Editor, |ui| self.editor(ui));
+                        });
+                },
+            );
+        }
         if notes_shown {
             let mut under = root.new_child(
                 egui::UiBuilder::new()
                     .scope_id(egui::Id::unique("under-the-notes"))
                     .max_rect(whole),
             );
-            self.note_inspector(&mut under);
+            self.note_bar(&mut under);
             self.automation_panel(&mut under);
             let taken = whole.height() - under.available_rect_before_wrap().height();
             if taken != self.height_under_the_notes {
@@ -1911,15 +1994,18 @@ impl eframe::App for StudioApp {
             self.report(outcome);
         }
         self.give_focus_back_after_the_question(question_drawn);
+        crate::layout::keep_the_focus(root.ctx(), self.shown_tab);
         #[cfg(all(feature = "harness", debug_assertions, not(target_arch = "wasm32")))]
         self.chat.restore_focus(root.ctx());
         crate::accessibility::name_window(root.ctx());
         self.announcer.end_frame(root.ctx());
         regions::end_frame(root.ctx());
+        crate::controls::escape_from_a_menu_goes_to_its_button(root.ctx());
         let has_focus = |widget: Option<egui::Id>| {
             widget.is_some_and(|widget| root.ctx().memory(|memory| memory.has_focus(widget)))
         };
         self.roll.had_focus = has_focus(self.roll.widget_id);
+        self.remember_the_focus_in_the_side_panel(root.ctx());
         self.automation.editor.had_focus = has_focus(self.automation.editor.widget_id);
         self.song.had_focus = has_focus(self.song.widget_id);
         let parameter_was_held = self.parameter_gesture.is_some();
@@ -1932,9 +2018,7 @@ impl eframe::App for StudioApp {
         }
         self.say_the_completed_save();
     }
-}
 
-impl StudioApp {
     fn editor(&mut self, ui: &mut egui::Ui) {
         if self.project.tracks.is_empty() && self.view() != View::Pads {
             ui.centered_and_justified(|ui| {
@@ -1971,27 +2055,51 @@ impl StudioApp {
             }
             View::Synth => self.patch_lab_panel(ui),
             View::Keyboard => self.keyboard_panel(ui),
-            View::Pads => {
-                self.sync_beats_instrument();
-                let outcome = self.beats.show(
-                    ui,
-                    crate::beats::Surroundings {
-                        tempo: self.project.tempo_bpm,
-                        dialogs: self.dialogs.as_mut(),
-                        announcer: &mut self.announcer,
-                        behind_a_popup: self.frame_began_behind_a_popup,
-                        output: self.live_output.as_mut(),
-                    },
-                );
-                if let Some(said) = outcome.said {
-                    self.report(said);
-                }
-                if let Some(command) = outcome.asked {
-                    self.bank_command(command);
-                }
-                self.link_saved_beats_bank();
-                self.record_pad_hits(&outcome.hits);
+            View::Pads => self.pads_panel(ui, crate::beats::BeatsPage::show),
+        }
+    }
+
+    /// The pads, `played` in their view or under a panel that covers it.
+    fn pads_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        played: impl FnOnce(
+            &mut crate::beats::BeatsPage,
+            &mut egui::Ui,
+            crate::beats::Surroundings<'_>,
+        ) -> crate::beats::Outcome,
+    ) {
+        self.sync_beats_instrument();
+        let outcome = played(
+            &mut self.beats,
+            ui,
+            crate::beats::Surroundings {
+                tempo: self.project.tempo_bpm,
+                dialogs: self.dialogs.as_mut(),
+                announcer: &mut self.announcer,
+                behind_a_popup: self.frame_began_behind_a_popup,
+                output: self.live_output.as_mut(),
+            },
+        );
+        if let Some(said) = outcome.said {
+            self.report(said);
+        }
+        if let Some(command) = outcome.asked {
+            self.bank_command(command);
+        }
+        self.link_saved_beats_bank();
+        self.record_pad_hits(&outcome.hits);
+    }
+
+    /// A panel is in the view's place. What fingers and the pointer held on the instrument is let
+    /// go; the letters, a device and the sustain are not on the screen, and play on.
+    fn play_the_covered_instrument(&mut self, ui: &mut egui::Ui) {
+        match self.view() {
+            View::Synth | View::Keyboard if !self.project.tracks.is_empty() => {
+                self.play_the_covered_keyboard(ui);
             }
+            View::Pads => self.pads_panel(ui, crate::beats::BeatsPage::play_covered),
+            _ => {}
         }
     }
 }
@@ -2497,10 +2605,10 @@ mod tests {
             .filter_map(|node| node.label().map(str::to_owned))
             .collect();
         assert!(
-            labels.iter().any(|label| label == "PLAY"),
+            labels.iter().any(|label| label == "Play"),
             "available controls: {labels:?}"
         );
-        let play_node = harness.node("PLAY").0;
+        let play_node = harness.node("Play").0;
         harness.action(play_node, eframe::egui::accesskit::Action::Click, None);
         let owner = harness.app.render_owner.clone();
         assert_eq!(owner.worker_count(), 1);
@@ -2891,7 +2999,7 @@ mod tests {
             harness.app.completed_cancelled_status = Some("Published old-export.wav".to_owned());
             if toolbar {
                 harness.run(vec![]);
-                let cancel = harness.node("CANCEL").0;
+                let cancel = harness.node("Cancel the work").0;
                 harness.toolbar_click_without_polling(cancel);
             } else {
                 harness.run(vec![
@@ -3066,7 +3174,7 @@ mod tests {
             assert!(!app.render_is_cancelling());
             assert!(app.recorder.is_none());
             if recording {
-                assert!(app.status.contains("Recorded 1 notes"), "{}", app.status);
+                assert!(app.status.contains("Recorded 1 note"), "{}", app.status);
             } else {
                 assert!(app.status.contains("export continues"), "{}", app.status);
                 assert!(app.status.contains("explicit Cancel"), "{}", app.status);
@@ -3100,14 +3208,14 @@ mod tests {
         app.recorder = Some(recorder);
         app.recording_started_at = Some(std::time::Instant::now());
         app.finish_recording();
-        assert!(app.status.contains("Recorded 1 notes"));
+        assert!(app.status.contains("Recorded 1 note"));
         app.cancel_active_render();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while app.render_job.is_some() && std::time::Instant::now() < deadline {
             app.poll_render();
             std::thread::yield_now();
         }
-        assert!(app.status.contains("Recorded 1 notes"), "{}", app.status);
+        assert!(app.status.contains("Recorded 1 note"), "{}", app.status);
     }
 
     #[test]

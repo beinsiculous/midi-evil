@@ -7,6 +7,7 @@
 mod audio;
 mod bridge;
 mod files;
+mod fingers;
 #[cfg(feature = "gate")]
 mod gate;
 mod held;
@@ -126,12 +127,16 @@ async fn start_on_canvas() -> Result<(), JsValue> {
     // Installed before eframe's own listeners, which it adds to the canvas when it starts; a
     // window listener in the capture phase runs before them all the same.
     keyboard::install(&window, &canvas, &shared)?;
+    fingers::install(&window, &document, &canvas, &shared)?;
     end_every_render_when_the_page_leaves(&window)?;
     #[cfg(feature = "gate")]
     let gate_canvas = canvas.clone();
     // The runner's event handlers hold their own references to it, so it keeps running after
     // this handle is dropped.
     let page_canvas = canvas.clone();
+    let main_pointer_is_a_finger = window
+        .match_media("(pointer: coarse)")?
+        .is_some_and(|coarse| coarse.matches());
     let runner = eframe::WebRunner::new();
     let start = runner.start(
         canvas,
@@ -144,6 +149,12 @@ async fn start_on_canvas() -> Result<(), JsValue> {
             // The frame's own accessibility tree is what the page is told from; with no
             // adapter attached, eframe builds none unless asked.
             creation.egui_ctx.enable_accesskit();
+            shared
+                .fingers
+                .replace(Some(midi_evil::finger_feed(&creation.egui_ctx)));
+            if main_pointer_is_a_finger {
+                midi_evil::main_pointer_is_a_finger(&creation.egui_ctx);
+            }
             #[cfg(not(feature = "gate"))]
             made_zips::ask_and_sweep_at_start();
             #[cfg(not(feature = "gate"))]

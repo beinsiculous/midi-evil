@@ -15,7 +15,7 @@ use crate::speech::{self, Meter, PlayingState, TransportState};
 const STILL_RENDERING_SECONDS: f64 = 10.0;
 
 impl StudioApp {
-    pub(super) fn transport_block(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn play_and_record(&mut self, ui: &mut egui::Ui) {
         let cancelling = self.render_is_cancelling();
         let queued = self.queued_render.is_some();
         // A file or a draft the worker makes is the page's one render, and Play's button stops it.
@@ -23,32 +23,48 @@ impl StudioApp {
         // A take runs the transport whether or not it has a preview to play.
         let active = self.render_job.is_some() || self.preview.is_some() || self.recorder.is_some();
         let label = if queued || making {
-            "CANCEL"
+            "Cancel"
         } else if cancelling {
-            "PLAY"
+            "Play"
         } else if self.render_job.is_some() {
-            "CANCEL"
+            "Cancel"
         } else if active {
-            "STOP"
+            "Stop"
         } else {
-            "PLAY"
+            "Play"
         };
         let platform = crate::platform::of(ui.ctx());
         let play_key = AppCommand::PlayOrStop
             .hover_shortcut(egui::Key::Space, platform)
             .map(|chord| format!(" · {chord} to play/stop"))
             .unwrap_or_default();
+        let does = match label {
+            "Cancel" => "Cancel what is being made",
+            "Stop" if self.recorder.is_some() => "End the take",
+            "Stop" => "Stop the song",
+            _ => "Render and play the song",
+        };
+        let phone = crate::layout::of(ui.ctx()).is_phone();
+        let size = [if phone { 62.0 } else { 88.0 }, ui.available_height()];
         let play = Refusable::add_sized(
             ui,
-            [88.0, 40.0],
+            size,
             None,
-            egui::Button::image_and_text(
-                art::control(&self.controls, if active { 5 } else { 4 }),
-                label,
-            ),
+            if phone {
+                egui::Button::new(label)
+            } else {
+                let picture = art::control(&self.controls, if active { 5 } else { 4 });
+                egui::Button::image_and_text(picture, label)
+            },
         )
-        .on_hover_text(format!("Render and play the song{play_key}"));
-        if play.clicked() {
+        .on_hover_text(format!("{does}{play_key}"));
+        // A window may have a Cancel of its own in sight.
+        let play = if label == "Cancel" {
+            play.named("Cancel the work")
+        } else {
+            play
+        };
+        if crate::fingers::pressed(&play.response) {
             if making {
                 self.cancel_the_workers_work();
             } else if queued {
@@ -66,7 +82,7 @@ impl StudioApp {
         self.report_refusal(&play);
         let record = ui
             .add_sized(
-                [88.0, 40.0],
+                [if phone { 74.0 } else { size[0] }, size[1]],
                 egui::Button::new(if self.recorder.is_some() {
                     "Stop take"
                 } else {
@@ -78,120 +94,263 @@ impl StudioApp {
         if record.clicked() {
             self.toggle_recording(platform);
         }
-        egui::Frame::new()
-            .fill(theme::BACKGROUND)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(3)
-            .inner_margin(egui::Margin::symmetric(10, 5))
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        self.transport_readout(ui, active);
-                        ui.label(
-                            RichText::new(if self.dirty {
-                                "• MODIFIED"
-                            } else {
-                                "• SAVED"
-                            })
-                            .size(11.0)
-                            .color(theme::MUTED),
-                        );
-                    });
-                    let width = (ui.ctx().content_rect().width() - 700.0).clamp(100.0, 280.0);
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.project.name)
-                                .desired_width(width)
-                                .font(egui::FontId::monospace(16.0))
-                                .text_color(theme::IVORY)
-                                .frame(egui::Frame::NONE),
-                        )
-                        .named("Project name")
-                        .changed()
-                    {
-                        self.dirty = true;
-                    }
-                });
-            });
-        ui.vertical(|ui| {
-            theme::label(ui, "TEMPO");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.project.tempo_bpm)
-                        .range(1.0..=999.0)
-                        .speed(0.1)
-                        .suffix(" BPM"),
-                )
-                .named("Tempo in beats per minute")
-                .changed()
-            {
-                self.dirty = true;
-            }
-        });
-        ui.vertical(|ui| {
-            theme::label(ui, "METER");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.project.beats_per_bar)
-                        .range(1..=32)
-                        .suffix(format!(" / {}", self.project.beat_unit)),
-                )
-                .named(format!(
-                    "Meter, beats per bar over {}",
-                    self.project.beat_unit
-                ))
-                .changed()
-            {
-                self.dirty = true;
-            }
-        });
-        if ui.ctx().content_rect().width() >= 1_160.0 {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.vertical(|ui| {
-                    let position = self.transport_state().position_milliseconds;
-                    ui.label(
-                        RichText::new(format!(
-                            "{:02}:{:02}.{:02}",
-                            position / 60_000,
-                            position / 1_000 % 60,
-                            position / 10 % 100
-                        ))
-                        .monospace()
-                        .size(22.0)
-                        .color(theme::IVORY),
-                    );
-                    theme::label(ui, format!("STEREO  /  {} Hz", self.project.sample_rate));
-                });
-            });
+    }
+
+    /// What the transport is doing, the clock, the section, what a take has caught and whether
+    /// the song is saved, and with them the song's name where the bar is high enough for both:
+    /// under them for a mouse, and for a finger beside them, each as high as the box.
+    pub(super) fn readout_box(&mut self, ui: &mut egui::Ui, width: f32) {
+        let layout = crate::layout::of(ui.ctx());
+        let mut size = egui::vec2(width.max(0.0), ui.available_height());
+        if layout.is_phone() {
+            size.y = size.y.min(layout.target());
         }
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        ui.painter().rect_filled(rect, 3.0, theme::BACKGROUND);
+        if size.y <= 40.0 || !layout.is_wide() {
+            let whole = layout.touch.then_some(rect);
+            self.readout_line(ui, rect.shrink2(egui::vec2(8.0, 2.0)), whole, true);
+        } else if layout.touch {
+            self.readout_beside_the_name(ui, rect);
+        } else {
+            self.readout_over_the_name(ui, rect);
+        }
+        ui.painter().rect_stroke(
+            rect,
+            3.0,
+            egui::Stroke::new(1.0, theme::CONTROL_OUTLINE),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    fn readout_over_the_name(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        /// The height the song's name takes at the foot of the box.
+        const NAME: f32 = 23.0;
+        /// The width of whether it is saved, beside it.
+        const SAVED: f32 = 74.0;
+        let (over, foot) = rect.split_top_bottom_at_y(rect.bottom() - NAME);
+        self.readout_line(ui, over.shrink2(egui::vec2(8.0, 0.0)), None, false);
+        let (field, saved) = foot.split_left_right_at_x(rect.right() - SAVED);
+        let margin = egui::Margin {
+            left: 10,
+            right: 6,
+            top: 0,
+            bottom: 2,
+        };
+        self.name_in_the_box(ui, field, margin);
+        ui.put(saved, self.saved_or_not());
+    }
+
+    fn readout_beside_the_name(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        /// What the readout takes, the clock and whether the song is saved under it.
+        const READOUT: f32 = 140.0;
+        let (left, field) = rect.split_left_right_at_x(rect.left() + READOUT.min(rect.width()));
+        let (over, under) = left
+            .shrink2(egui::vec2(8.0, 2.0))
+            .split_top_bottom_at_fraction(0.5);
+        let mut state = Self::line_of_the_box(ui, "transport-line", over, false);
+        self.transport_readout(&mut state, Some(left));
+        let mut clock = Self::line_of_the_box(ui, "clock-line", under, false);
+        clock.add_space(3.0);
+        self.clock(&mut clock);
+        clock.add(self.saved_or_not().truncate());
+        let caption = egui::Rect::from_min_max(
+            field.left_top() + egui::vec2(10.0, 3.0),
+            egui::pos2(field.right() - 6.0, field.top() + 17.0),
+        );
+        let mut words = self.section_in_words();
+        if let Some(caught) = self.caught_in_the_take() {
+            words = format!("{caught}  ·  {words}");
+        }
+        let words = RichText::new(words)
+            .size(theme::CAPTION)
+            .color(theme::MUTED);
+        Self::line_of_the_box(ui, "section-line", caption, false)
+            .add(egui::Label::new(words).truncate());
+        let margin = egui::Margin {
+            left: 10,
+            right: 6,
+            top: 18,
+            bottom: 2,
+        };
+        self.name_in_the_box(ui, field, margin);
+    }
+
+    /// Part of the box, with an id of its own, and nothing in it drawn outside it.
+    fn line_of_the_box(
+        ui: &mut egui::Ui,
+        name: &str,
+        rect: egui::Rect,
+        from_the_right: bool,
+    ) -> egui::Ui {
+        let layout = if from_the_right {
+            egui::Layout::right_to_left(egui::Align::Center)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        let mut line = ui.new_child(
+            egui::UiBuilder::new()
+                .scope_id(egui::Id::unique(name))
+                .max_rect(rect)
+                .layout(layout),
+        );
+        line.set_clip_rect(rect.expand(2.0).intersect(ui.clip_rect()));
+        // Words that could be selected would take the press from the readout under them.
+        line.style_mut().interaction.selectable_labels = false;
+        // The part of the box it has, and not the least a row elsewhere is high.
+        line.spacing_mut().interact_size.y = rect.height();
+        line
+    }
+
+    /// The readout and what is said beside it on one line; `whole` is what of the box is the
+    /// readout's to press.
+    fn readout_line(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        whole: Option<egui::Rect>,
+        says_whether_saved: bool,
+    ) {
+        // The least the readout needs beside the clock.
+        const WITH_THE_CLOCK: f32 = 189.0;
+        let has_room = rect.width() >= WITH_THE_CLOCK;
+        let mut before_the_clock = rect;
+        if has_room {
+            let mut clock = Self::line_of_the_box(ui, "clock-line", rect, true);
+            self.clock(&mut clock);
+            before_the_clock.max.x = clock.min_rect().left() - 6.0;
+        }
+        let mut line = Self::line_of_the_box(ui, "transport-line", before_the_clock, false);
+        self.transport_readout(&mut line, whole);
+        if !has_room {
+            return;
+        }
+        if says_whether_saved {
+            self.add_to_the_line(&mut line, if self.dirty { "MODIFIED" } else { "SAVED" });
+        }
+        if let Some(caught) = self.caught_in_the_take() {
+            self.add_to_the_line(&mut line, &caught);
+        }
+        self.add_to_the_line(&mut line, &self.section_in_words());
+    }
+
+    fn name_in_the_box(&mut self, ui: &mut egui::Ui, field: egui::Rect, margin: egui::Margin) {
+        let mut name = Self::line_of_the_box(ui, "song-name", field, false);
+        self.song_name(&mut name, |edit| {
+            edit.desired_width(field.width() - margin.sum().x)
+                .min_size(field.size() - margin.sum())
+                .frame(egui::Frame::NONE.inner_margin(margin))
+        });
+    }
+
+    /// One more thing said on the readout's line, after a dot.
+    fn add_to_the_line(&self, ui: &mut egui::Ui, words: &str) {
+        let (dot, _) = ui.allocate_exact_size(egui::vec2(3.0, 3.0), egui::Sense::hover());
+        ui.painter().circle_filled(dot.center(), 1.2, theme::MUTED);
+        let words = RichText::new(words)
+            .size(theme::CAPTION)
+            .color(theme::MUTED);
+        ui.add(egui::Label::new(words).truncate());
+    }
+
+    fn caught_in_the_take(&self) -> Option<String> {
+        self.recorder.as_ref().map(|recorder| {
+            format!(
+                "{} IN TAKE",
+                speech::counted(recorder.pending_events(), "event").to_uppercase()
+            )
+        })
+    }
+
+    fn saved_or_not(&self) -> egui::Label {
+        let words = if self.dirty { "MODIFIED" } else { "SAVED" };
+        egui::Label::new(
+            RichText::new(words)
+                .size(theme::CAPTION)
+                .color(theme::MUTED),
+        )
+    }
+
+    fn section_in_words(&self) -> String {
+        if !self.transport.repeat {
+            return "PLAY THROUGH TAIL".to_owned();
+        }
+        let bar_ticks = piano_roll::bar_ticks(&self.project);
+        format!(
+            "BARS {}–{}",
+            self.transport.start_bar(bar_ticks),
+            self.transport.end_bar(bar_ticks)
+        )
+    }
+
+    /// The song's name, `shaped` for where it stands.
+    pub(super) fn song_name(
+        &mut self,
+        ui: &mut egui::Ui,
+        shaped: impl for<'t> FnOnce(egui::TextEdit<'t>) -> egui::TextEdit<'t>,
+    ) {
+        let field = egui::TextEdit::singleline(&mut self.project.name)
+            .align(egui::Align2::LEFT_CENTER)
+            .font(egui::FontId::monospace(theme::BODY))
+            .text_color(theme::IVORY);
+        self.dirty |= ui.add(shaped(field)).named("Project name").changed();
+    }
+
+    fn clock(&self, ui: &mut egui::Ui) {
+        let position = self.transport_state().position_milliseconds;
+        ui.label(
+            RichText::new(format!(
+                "{:02}:{:02}.{:02}",
+                position / 60_000,
+                position / 1_000 % 60,
+                position / 10 % 100
+            ))
+            .monospace()
+            .size(theme::BODY)
+            .color(theme::IVORY),
+        );
     }
 
     /// The readout: what is shown keeps counting; what a screen reader is given is the
     /// announcer's on-demand name, with fixed help as its description. Enter, a click or the
-    /// accessibility tree's click reads it again; Space is left to the transport.
-    fn transport_readout(&mut self, ui: &mut egui::Ui, active: bool) {
+    /// accessibility tree's click reads it again; Space is left to the transport. `whole` is all of
+    /// it a finger may press, where that is more than its words.
+    fn transport_readout(&mut self, ui: &mut egui::Ui, whole: Option<egui::Rect>) {
         let state = self.transport_state();
+        let active = state.playing != PlayingState::Stopped;
         let (bar, beat) = speech::bar_and_beat(state.position_tick, state.meter);
         let place = state
             .rendering
             .and_then(speech::rendering_shown)
             .unwrap_or_else(|| format!("BAR {bar} BEAT {beat}"));
-        let shown = format!(
-            "{}  ·  {place}",
-            if state.playing == PlayingState::Stopped {
+        /// The least that holds what the transport is doing beside where it is. In less, Play and
+        /// Record say what it is doing.
+        const BOTH: f32 = 130.0;
+        let (shown, size) = if ui.available_width() >= BOTH {
+            let doing = if state.playing == PlayingState::Stopped {
                 "READY".to_owned()
             } else {
                 state.playing.word().to_uppercase()
-            }
-        );
+            };
+            (format!("{doing}  ·  {place}"), theme::CAPTION)
+        } else if state.rendering.is_some() {
+            (place, theme::CAPTION)
+        } else {
+            (format!("{bar} . {beat}"), theme::BODY)
+        };
         let galley = ui.painter().layout_no_wrap(
             shown,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(size),
             if active { theme::GREEN } else { theme::MUTED },
         );
         let (rect, _) =
             ui.allocate_exact_size(galley.size() + egui::vec2(6.0, 4.0), egui::Sense::hover());
-        let response = ui.interact(rect, readout_id(), egui::Sense::click());
+        let pressed = whole.unwrap_or(rect);
+        // What may be pressed can be more than the line its words are kept to.
+        let words = ui.clip_rect();
+        ui.set_clip_rect(words.union(pressed));
+        let response = ui.interact(pressed, readout_id(), egui::Sense::click());
+        ui.set_clip_rect(words);
         if response.clicked_by(egui::PointerButton::Primary) {
             response.request_focus();
         }
@@ -329,6 +488,14 @@ impl StudioApp {
 
     pub(super) fn recording_tick(&self) -> u64 {
         self.recording_tick_offset(0.0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn recording_tick_at(&self, now: web_time::Instant) -> u64 {
+        let Some(started_at) = self.recording_started_at else {
+            return self.transport.start_tick;
+        };
+        self.tick_at_elapsed(now.saturating_duration_since(started_at).as_secs_f64())
     }
 
     pub(super) fn recording_tick_offset(&self, offset_seconds: f64) -> u64 {

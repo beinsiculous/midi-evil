@@ -258,7 +258,7 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
             harness.app.patch_lab.as_ref().unwrap().page,
             patch_lab::PatchPage::Effects
         );
-        if size.y == 600.0 {
+        {
             let original_gain = harness.app.patch_lab.as_ref().unwrap().patch.gain;
             harness.app.patch_lab.as_mut().unwrap().patch.gain = original_gain * 0.5;
             let menu = harness.node("Patch").0;
@@ -270,18 +270,6 @@ fn synth_actions_and_tabs_stay_visible_when_parameters_scroll_at_both_sizes() {
             assert_eq!(
                 harness.app.patch_lab.as_ref().unwrap().patch.gain,
                 original_gain
-            );
-        } else {
-            assert!(
-                harness
-                    .output
-                    .platform_output
-                    .accesskit_update
-                    .as_ref()
-                    .unwrap()
-                    .nodes
-                    .iter()
-                    .all(|(_, node)| node.label() != Some("Patch"))
             );
         }
     }

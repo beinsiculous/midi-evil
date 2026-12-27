@@ -51,6 +51,7 @@ impl LivePlayer {
         let performance_values = controls
             .performance_values
             .unwrap_or_else(|| patch.effective_performance_values());
+        patch.validate().map_err(|error| error.to_string())?;
         let mut synth = LiveSynth::new(patch.clone()).map_err(|error| error.to_string())?;
         synth
             .set_controls(controls.clone())

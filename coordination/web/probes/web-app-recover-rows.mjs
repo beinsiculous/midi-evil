@@ -19,7 +19,7 @@ import {
 } from "./web-app-files-rows.mjs";
 import { record, stopTake } from "./web-app-midi-rows.mjs";
 import { FRAME_BOUND_MILLISECONDS } from "./web-app-playing-rows.mjs";
-import { plain } from "./web-app-rows.mjs";
+import { counted, plain } from "./web-app-rows.mjs";
 import { browserResidentKibibytes } from "./web-app-worker-rows.mjs";
 
 const probes = dirname(fileURLToPath(import.meta.url));
@@ -49,7 +49,7 @@ const said = {
   chose: (name) => `Chose ${name}.`,
   nothingChosen: "Nothing chosen.",
   analyzing: "Analyzing the audio and creating the draft…",
-  created: (notes, beatsPerMinute) => `Draft created: ${notes} notes at ${beatsPerMinute} beats per minute; Open recovered draft opens it.`,
+  created: (notes, beatsPerMinute) => `Draft created: ${counted(notes, "note")} at ${beatsPerMinute} beats per minute; Open recovered draft opens it.`,
   createdAny: "Draft created: ",
   couldNotCreate: "Could not create the draft: ",
   cancelled: "Draft cancelled.",
@@ -325,12 +325,12 @@ async function untilPhase(probe, wanted, milliseconds = 30000) {
   return phase === wanted;
 }
 
-// PLAY pressed, heard to play, and stopped.
+// Play pressed, heard to play, and stopped.
 async function playsAndStops(probe, label) {
-  await toControl(probe, "PLAY");
-  await probe.press("Enter", `Enter on PLAY, ${label}`);
+  await toControl(probe, "Play");
+  await probe.press("Enter", `Enter on Play, ${label}`);
   if (await untilPhase(probe, "playing")) {
-    await probe.press("Enter", `Enter on STOP, ${label}`);
+    await probe.press("Enter", `Enter on Stop, ${label}`);
     await untilPhase(probe, "stopped", 3000);
   }
 }
@@ -400,7 +400,7 @@ const ROWS = {
       const drafted = await untilDrafted(probe, said.createdAny, writes, "drafting pulse.wav, its tempo detected");
       const sentence = drafted.find((write) => write.includes(said.createdAny)) ?? "";
       probe.log(`    the page said: ${sentence}`);
-      const found = /Draft created: (\d+) notes at ([\d.]+) beats per minute/.exec(sentence);
+      const found = /Draft created: (\d+) notes? at ([\d.]+) beats per minute/.exec(sentence);
       probe.check(found?.[2] === detected.toFixed(1), `the draft's tempo is ${found?.[2]}, not the desktop's first candidate's ${detected.toFixed(1)}`);
       await untilWritten(probe, said.opened(PULSE_DRAFT.project.name), "Open recovered draft", await adopt(probe));
       const project = await savedProject(probe, `${PULSE_DRAFT.project.name}.evil`);
@@ -519,8 +519,8 @@ const ROWS = {
       });
       probe.check((await published(probe)).heldFiles === "1", "the recording was let go by Cancel");
       await cancelled("Play's button", async () => {
-        await toControl(probe, "CANCEL");
-        return writesOf(await probe.press("Enter", "Enter on Play's CANCEL"));
+        await toControl(probe, "Cancel the work");
+        return writesOf(await probe.press("Enter", "Enter on Play's Cancel"));
       });
       // While a window is open the editors hear none of their keys, the roll's Space among them;
       // Space with no control focused is the transport's, and cancels as Play's button does.
@@ -637,10 +637,10 @@ const ROWS = {
       await reopen(probe, "fixture=one-track-at-the-limit");
       await openTheWindow(probe);
       await chooseFile(probe, PULSE, "pulse.wav");
-      await toControl(probe, "PLAY");
-      await probe.press("Enter", "Enter on PLAY, a long render");
+      await toControl(probe, "Play");
+      await probe.press("Enter", "Enter on Play, a long render");
       await untilPhase(probe, "rendering", 5000);
-      // Back from PLAY round to the window's last stop: a few stops, well within the render.
+      // Back from Play round to the window's last stop: a few stops, well within the render.
       await probe.pressUntil("Shift+Tab", "Create draft,", 12);
       const duringRender = writesOf(await probe.press("Enter", "Enter on Create draft, during a render"));
       probe.check(saidIn(duringRender, said.renderingFirst), `Create draft during a render said ${JSON.stringify(duringRender)}`);
@@ -721,7 +721,7 @@ const ROWS = {
           // A click every half second of the frames decoded: a header that named fewer frames, or
           // another shape, would leave fewer notes.
           const clicks = Math.ceil(made.frames / ((shape.rate ?? 48000) / 2));
-          const notes = Number(/Draft created: (\d+) notes/.exec(sentence)?.[1]);
+          const notes = Number(/Draft created: (\d+) notes?/.exec(sentence)?.[1]);
           probe.check(Math.abs(notes - clicks) <= 1, `the clicks: ${notes} notes drafted of ${clicks} clicks made`);
           const memoryGrown = (memoryAfter - memoryBefore) / MEBIBYTE;
           probe.check(memoryGrown <= APPLICATION_MEMORY_MARGIN_MEBIBYTES, `the clicks: the application's wasm memory grew ${memoryGrown.toFixed(1)} MiB over the draft`);

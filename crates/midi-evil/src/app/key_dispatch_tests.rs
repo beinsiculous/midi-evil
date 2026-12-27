@@ -159,6 +159,59 @@ fn behind_an_open_menu_the_roll_claims_nothing_and_escape_closes_the_menu() {
 }
 
 #[test]
+fn escape_out_of_a_menu_leaves_the_focus_on_its_button() {
+    for (opener, item) in [("Transpose", "+12"), ("Transpose", "−1")] {
+        let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+        harness.click(opener);
+        harness.run(vec![]);
+        let button = harness.context.memory(|memory| memory.focused());
+        let node = harness.node(item).0;
+        harness.action(node, egui::accesskit::Action::Focus, None);
+        harness.run(vec![]);
+        assert_ne!(harness.context.memory(|memory| memory.focused()), button);
+        harness.run(vec![plain(egui::Key::Escape)]);
+        harness.run(vec![]);
+        assert!(!egui::Popup::is_any_open(&harness.context));
+        let focused = harness.context.memory(|memory| memory.focused());
+        let named = focused
+            .and_then(|widget| harness.node_of(widget))
+            .and_then(|node| node.label().map(str::to_owned));
+        assert_eq!(named.as_deref(), Some(opener));
+    }
+}
+
+#[test]
+fn escape_closes_a_panel_over_the_view_with_the_focus_nowhere() {
+    let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
+    (harness.width, harness.height) = (390.0, 572.0);
+    harness.run(vec![]);
+    harness.click("More");
+    harness.run(vec![]);
+    let focused = harness.context.memory(|memory| memory.focused());
+    if let Some(focused) = focused {
+        harness
+            .context
+            .memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    harness.run(vec![]);
+    harness.run(vec![]);
+    assert!(harness.app.side_panel.is_some());
+    harness.run(vec![plain(egui::Key::Escape)]);
+    harness.run(vec![]);
+    assert!(harness.app.side_panel.is_none());
+    // And from a control of the bars, which stay in sight.
+    harness.click("More");
+    harness.run(vec![]);
+    let node = harness.node("Play").0;
+    harness.action(node, egui::accesskit::Action::Focus, None);
+    harness.run(vec![]);
+    assert!(harness.app.side_panel.is_some());
+    harness.run(vec![plain(egui::Key::Escape)]);
+    harness.run(vec![]);
+    assert!(harness.app.side_panel.is_none());
+}
+
+#[test]
 fn an_edit_then_a_save_then_an_undo_in_one_frame_undoes_the_edit_only() {
     let directory = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));

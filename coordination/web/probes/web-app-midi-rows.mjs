@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 import { expectFixture } from "./web-app-matrix-rows.mjs";
 import { expectSilence, logged, readTransport, setTransportBox, transportOf } from "./web-app-playing-rows.mjs";
-import { plain } from "./web-app-rows.mjs";
+import { counted, plain } from "./web-app-rows.mjs";
 
 const NOT_ASKED = "Press Refresh MIDI inputs to look for a MIDI input.";
 const UNSUPPORTED = "This browser has no MIDI input.";
@@ -39,7 +39,7 @@ function midi(probe, steer, ...values) {
 export const sentence = {
   inputs: (count) => `MIDI inputs: ${count}.`,
   recordingFrom: (name) => `Recording MIDI from ${name}`,
-  recorded: (notes, controllers) => `Recorded ${notes} notes and ${controllers} controller events; Undo removes the take.`,
+  recorded: (notes, controllers) => `Recorded ${counted(notes, "note")} and ${counted(controllers, "controller event")}; Undo removes the take.`,
 };
 
 // Frames and reads until a write holding `text` has arrived — among `already`, the writes the
@@ -90,6 +90,9 @@ export async function refreshAndHear(probe, answer) {
   return writes;
 }
 
+// An input as the open list names it: a device may be called as a view is.
+const listed = (input) => `${input.name}, MIDI input, toggle button`;
+
 // The port list opened by Enter, Tab to the input whose name begins `name`, and Enter on it;
 // the list closes and focus is back on it.
 async function choose(probe, name) {
@@ -102,7 +105,7 @@ async function choose(probe, name) {
 }
 
 export async function chooseAndHearIt(probe, input) {
-  const chosen = await choose(probe, `${input.name}, toggle button`);
+  const chosen = await choose(probe, listed(input));
   return waitForWrite(probe, sentence.recordingFrom(input.name), ANSWER_MILLISECONDS, `choosing ${input.name}`, chosen.writes);
 }
 
@@ -206,7 +209,7 @@ const LIMITS_ON_A_PORT = {
 async function anOpeningThatResolvesPending(probe) {
   await start(probe, { inputs: [{ ...KEYS, opening: "pending-listed" }] });
   await refreshAndHear(probe, sentence.inputs(1));
-  const chosen = await choose(probe, `${KEYS.name}, toggle button`);
+  const chosen = await choose(probe, listed(KEYS));
   const meanwhile = [...chosen.writes.map(plain), ...(await writesFor(probe, 1000))];
   probe.check(!meanwhile.some((write) => write.includes("Recording MIDI from")), `a pending port was said to record: ${JSON.stringify(meanwhile)}`);
   probe.check(!(await midi(probe, (id) => window.midiEvilMidi.listening(id), KEYS.id)), "a pending port has a listener");
@@ -303,7 +306,7 @@ export const MIDI_ROWS = {
       const seen = [];
       for (let count = 0; count < 4; count += 1) seen.push(plain((await probe.press("Tab")).current));
       for (const input of [KEYS, PADS]) {
-        probe.check(seen.some((text) => text.startsWith(`${input.name}, toggle button`)), `the open list does not hold ${input.name}: ${JSON.stringify(seen)}`);
+        probe.check(seen.some((text) => text.startsWith(listed(input))), `the open list does not hold ${input.name}: ${JSON.stringify(seen)}`);
       }
       const escaped = await probe.press("Escape", "Escape, the list closed");
       probe.check(plain(escaped.current).startsWith("MIDI input port, combo box, MIDI input: off"), `after Escape the current element says ${escaped.current}, not the closed list`);
@@ -320,7 +323,7 @@ export const MIDI_ROWS = {
     async run(probe) {
       await start(probe, { inputs: [{ ...KEYS, opening: "fail" }] });
       await refreshAndHear(probe, sentence.inputs(1));
-      const chosen = await choose(probe, `${KEYS.name}, toggle button`);
+      const chosen = await choose(probe, listed(KEYS));
       const writes = await waitForWrite(probe, "Could not open the MIDI input: ", ANSWER_MILLISECONDS, "the failed opening", chosen.writes);
       probe.check(!writes.some((write) => write.startsWith("Recording MIDI from")), `a port that failed was said to record: ${JSON.stringify(writes)}`);
       const after = await probe.read();
@@ -335,7 +338,7 @@ export const MIDI_ROWS = {
     async run(probe) {
       await start(probe, { inputs: [{ ...KEYS, opening: "pending" }] });
       await refreshAndHear(probe, sentence.inputs(1));
-      const chosen = await choose(probe, `${KEYS.name}, toggle button`);
+      const chosen = await choose(probe, listed(KEYS));
       const meanwhile = [...(await waitForWrite(probe, GONE, ANSWER_MILLISECONDS, "the device leaving", chosen.writes)), ...(await writesFor(probe, 1000))];
       probe.check(meanwhile.filter((write) => write.includes(GONE)).length === 1, `the port going was not said once: ${JSON.stringify(meanwhile)}`);
       probe.check(!meanwhile.some((write) => write.includes("Recording MIDI from")), `a port whose device left was said to record: ${JSON.stringify(meanwhile)}`);
@@ -361,7 +364,7 @@ export const MIDI_ROWS = {
     async run(probe) {
       await start(probe, { inputs: [{ ...KEYS, opening: "hold" }] });
       await refreshAndHear(probe, sentence.inputs(1));
-      await choose(probe, `${KEYS.name}, toggle button`);
+      await choose(probe, listed(KEYS));
       await choose(probe, "Off, toggle button");
       await midi(probe, (id) => window.midiEvilMidi.answerOpening(id, "open"), KEYS.id);
       const writes = await writesFor(probe, 1000);
@@ -404,9 +407,9 @@ export const MIDI_ROWS = {
         if (order[0] === 1) await probe.open(probe.url);
         await start(probe, { inputs: [{ ...KEYS, opening: "hold" }] });
         await refreshAndHear(probe, sentence.inputs(1));
-        await choose(probe, `${KEYS.name}, toggle button`);
+        await choose(probe, listed(KEYS));
         await choose(probe, "Off, toggle button");
-        await choose(probe, `${KEYS.name}, toggle button`);
+        await choose(probe, listed(KEYS));
         const held = await midi(probe, (id) => window.midiEvilMidi.heldOpenings(id), KEYS.id);
         probe.check(held === 2, `${held} openings asked for, not two`);
         // Each answer is of the opening at that place among those still waiting.
@@ -500,7 +503,7 @@ export const MIDI_ROWS = {
   },
 
   "record-over-the-limit": {
-    title: "Record over the limit: the take goes on, the independent clock's sentence is said with the reason, nothing is heard, the transport button reads STOP, and Space ends the take with the note sent in it",
+    title: "Record over the limit: the take goes on, the independent clock's sentence is said with the reason, nothing is heard, the transport button reads Stop, and Space ends the take with the note sent in it",
     fixture: "chords-over-the-limit",
     async run(probe) {
       await start(probe, { project: "chords-over-the-limit", tracks: 4, inputs: [KEYS] });
@@ -514,10 +517,10 @@ export const MIDI_ROWS = {
       const transport = await readTransport(probe, "I, during the take");
       probe.check(transport.playing === "recording", `during the take the transport reads ${transport.text}`);
       await expectSilence(probe, startedAt, "Record over the limit");
-      // A take with no preview is still the transport running: its button is STOP, and Space
+      // A take with no preview is still the transport running: its button is Stop, and Space
       // ends the take.
-      const button = await probe.pressUntil("Tab", "STOP, button");
-      probe.check(plain(button.current).startsWith("STOP, button"), `during the take the transport button reads ${button.current}`);
+      const button = await probe.pressUntil("Tab", "Stop, button");
+      probe.check(plain(button.current).startsWith("Stop, button"), `during the take the transport button reads ${button.current}`);
       await probe.pressUntil("Alt+PageDown", "Song,");
       await sendNote(probe, KEYS, 72);
       await wait(250);

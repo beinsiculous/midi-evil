@@ -138,13 +138,18 @@ pub fn roll_name(
     format!("Piano roll, {state}")
 }
 
+/// "1 part", "2 parts": how many there are of anything, wherever it is written or said.
+pub fn counted(count: usize, one: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {one}s")
+    }
+}
+
 /// "1 note", "5 notes".
 pub fn notes_counted(count: usize) -> String {
-    if count == 1 {
-        "1 note".to_owned()
-    } else {
-        format!("{count} notes")
-    }
+    counted(count, "note")
 }
 
 /// What one edit did, for the polite announcement. `None` when the roll's name alone says it.
@@ -205,9 +210,6 @@ pub fn describe_lane(kind: &str, automates: &str, point_count: usize) -> String 
     let points = if point_count == 1 { "point" } else { "points" };
     format!("{kind}, {automates}, {point_count} {points}")
 }
-
-/// What the side panel's Automation button did, said where the focus stays on the button.
-pub const AUTOMATION_PANEL_SHOWN: &str = "The Automation panel is shown, below the piano roll.";
 
 /// How each lane's name begins.
 pub const AUTOMATION_LANE: &str = "Automation lane";
@@ -434,6 +436,7 @@ pub const TRANSPORT_READOUT_HELP: &str = "Enter reads the transport again";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     NoNoteSelected,
+    NothingCopied,
     NoPointSelected,
     NothingToRampTo,
     NothingToUndo,
@@ -465,6 +468,7 @@ pub enum Unavailable {
 pub fn unavailable_reason(reason: Unavailable) -> &'static str {
     match reason {
         Unavailable::NoNoteSelected => "Select a note first.",
+        Unavailable::NothingCopied => "Nothing has been copied.",
         Unavailable::NoPointSelected => "Select a point first.",
         Unavailable::NothingToRampTo => "No later point far enough away to ramp to.",
         Unavailable::NothingToUndo => "Nothing to undo.",
@@ -669,14 +673,13 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         }
         Shown::View(View::Song) => "The Song view",
         Shown::View(View::Notes) => "The piano roll",
-        Shown::Automation => "The Notes view's automation lanes",
+        Shown::Automation => "The piano roll's automation lanes",
         Shown::ImportMidi => "Importing a MIDI file",
         Shown::RecoverRhythmFromWav => "Recovering a rhythm from a WAV file",
         Shown::RelinkMidi => "Relinking the MIDI file a project was imported from",
         Shown::ExportMidi => "Exporting MIDI",
         Shown::WavRenders => "Rendering a WAV of the mix or a section",
         Shown::StemsAndParts => "Rendering track stems and arrangement parts",
-        Shown::ExportRow => "The export row",
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",
         Shown::ResizingPanels => "Resizing the side panel or the Automation panel",
@@ -996,6 +999,15 @@ pub fn regions_listed(platform: Platform) -> &'static str {
 
 /// "The piano roll is open. F6 moves between the toolbar, the side panel, the editor and the
 /// Automation panel.": what Start composing says, naming the regions this platform has.
+/// The Track or the More panel was opened from the bars.
+pub fn side_panel_opened(panel: &str, next_region_chord: &str) -> String {
+    format!("The {panel} panel is open; {next_region_chord} reaches it, and Escape closes it.")
+}
+
+pub fn side_panel_closed(panel: &str) -> String {
+    format!("The {panel} panel is closed.")
+}
+
 pub fn piano_roll_opened(next_region_chord: &str, platform: Platform) -> String {
     format!(
         "The piano roll is open. {next_region_chord} moves between {}.",

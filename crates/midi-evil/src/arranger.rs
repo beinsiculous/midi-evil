@@ -79,9 +79,16 @@ pub fn show(
     announcer: &mut Announcer,
 ) -> Vec<SongCommand> {
     let mut commands = Vec::new();
+    let mut focus_the_song = false;
     let refused = view.structure_refused;
+    let phone = crate::layout::of(ui.ctx()).is_phone();
+    let chosen = view
+        .cursor
+        .and_then(|cursor| cursor.part.map(|part| (cursor.track, part)));
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Arranger");
+        if phone {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        }
         for (label, command) in [
             ("+ Pattern part", SongCommand::AddPatternPart),
             ("Duplicate loop", SongCommand::DuplicateLoop),
@@ -93,33 +100,58 @@ pub fn show(
         if ui.button("Unique timeline").clicked() {
             commands.push(SongCommand::UniqueTimeline);
         }
-        ui.label(
-            egui::RichText::new("Click a part to select · Double-click to edit its shared pattern")
+        if !phone {
+            ui.label(
+                egui::RichText::new(
+                    "Click a part to select · Double-click to edit its shared pattern",
+                )
                 .small()
                 .color(theme::MUTED),
-        );
+            );
+        } else if let Some((track, part)) = chosen {
+            crate::layout::part(ui, "part-menu", |ui| {
+                crate::controls::menu_that_stays(ui, "Part", |ui| {
+                    ui.set_max_width(300.0);
+                    let before = commands.len();
+                    part_controls(ui, project, track, part, refused, &mut commands, announcer);
+                    if commands[before..]
+                        .iter()
+                        .any(SongCommand::takes_the_part_away)
+                    {
+                        // The menu would go on with the part beside it.
+                        ui.close();
+                        focus_the_song = true;
+                    }
+                });
+            });
+        }
     });
-    if let Some(cursor) = view.cursor
-        && let Some(part) = cursor.part
-    {
-        part_inspector(
-            ui,
-            project,
-            cursor.track,
-            part,
-            refused,
-            &mut commands,
-            announcer,
-        );
+    if let Some((track, part)) = chosen.filter(|_| !phone) {
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .inner_margin(8)
+            .show(ui, |ui| {
+                part_controls(ui, project, track, part, refused, &mut commands, announcer);
+            });
     }
-    ui.add_space(8.0);
+    ui.add_space(if phone { 4.0 } else { 8.0 });
     let lanes = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             canvas(ui, project, state, &view, announcer, &mut commands)
         });
-    accessibility::name_scroll_bars(ui.ctx(), lanes.id, "Arranger");
+    if focus_the_song {
+        // Drawn, it has let go of the focus for the press that was elsewhere.
+        ui.memory_mut(|memory| memory.request_focus(arranger_id()));
+    }
+    accessibility::name_scroll_bars(ui.ctx(), lanes.id, "Song");
     commands
+}
+
+/// The lanes, the view's one focusable editor.
+fn arranger_id() -> egui::Id {
+    egui::Id::unique("arranger")
 }
 
 /// A button that changes the song's structure: pressed, or refused with its reason said.
@@ -180,6 +212,7 @@ fn canvas(
         view.playhead_tick,
     );
     if ruler.clicked()
+        && !crate::layout::press_is_cut(ui.ctx())
         && let Some(position) = ruler.interact_pointer_pos()
     {
         let tick = ((position.x - ruler.rect.left() - LABEL_WIDTH) / pixels_per_tick).max(0.0);
@@ -190,11 +223,7 @@ fn canvas(
     // A fixed id: the part inspector comes and goes above the lanes, and an id counted from
     // what is above would change with it and drop the editor's focus.
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let response = ui.interact(
-        rect,
-        egui::Id::unique("arranger"),
-        egui::Sense::click_and_drag(),
-    );
+    let response = ui.interact(rect, arranger_id(), egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     if response.clicked_by(egui::PointerButton::Primary) || response.drag_started() {
         response.request_focus();
@@ -259,16 +288,16 @@ fn canvas(
     ui.add_space(16.0);
     theme::label(
         ui,
-        format!(
-            "{} TRACKS  /  {} SHARED PATTERNS  /  {} PARTS",
-            project.tracks.len(),
-            project.patterns.len(),
-            project
-                .tracks
-                .iter()
-                .map(|track| track.parts.len())
-                .sum::<usize>()
-        ),
+        [
+            (project.tracks.len(), "track"),
+            (project.patterns.len(), "shared pattern"),
+            (
+                (project.tracks.iter()).map(|track| track.parts.len()).sum(),
+                "part",
+            ),
+        ]
+        .map(|(count, one)| speech::counted(count, one).to_uppercase())
+        .join("  /  "),
     );
 }
 
@@ -284,7 +313,9 @@ fn pointer_commands(
     commands: &mut Vec<SongCommand>,
 ) {
     let hit_at = |position: Option<Pos2>| position.and_then(|at| layout.hit(project, at));
+    let cut = crate::layout::press_is_cut(ui.ctx());
     if response.clicked_by(egui::PointerButton::Primary)
+        && !cut
         && let Some(hit) = hit_at(response.interact_pointer_pos())
     {
         commands.push(SongCommand::Select(hit));
@@ -293,6 +324,7 @@ fn pointer_commands(
         }
     }
     if response.drag_started()
+        && !cut
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
         && let Some(hit) = hit_at(Some(origin))
         && let Some(part) = hit.part
@@ -308,6 +340,7 @@ fn pointer_commands(
     }
     if response.drag_stopped()
         && let Some(drag) = state.part_drag.take()
+        && !cut
         && let Some(position) = ui.input(|input| input.pointer.interact_pos())
         && drag.still_holds(project)
     {
@@ -328,7 +361,7 @@ fn pointer_commands(
     }
 }
 
-fn part_inspector(
+fn part_controls(
     ui: &mut egui::Ui,
     project: &mut Project,
     track: usize,
@@ -339,64 +372,60 @@ fn part_inspector(
 ) {
     let mut value = project.tracks[track].parts[part_index];
     let pattern_index = value.pattern;
-    egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(8)
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                theme::label(ui, "SELECTED PART");
-                ui.add(
-                    egui::TextEdit::singleline(&mut project.patterns[pattern_index].name)
-                        .desired_width(150.0),
-                )
-                .named("Pattern name");
-                ui.label("Start");
-                let start = Refusable::add(
-                    ui,
-                    refused,
-                    egui::DragValue::new(&mut value.start_tick).range(0..=u64::MAX - 1),
-                )
-                .named("Part start in ticks");
-                // A refused box that is still reachable may be typed into; nothing it holds is
-                // kept, and the reason is said again.
-                let touched = start.response.changed() || start.refusal().is_some();
-                if let Some(reason) = refused.filter(|_| touched) {
-                    announcer.announce(speech::unavailable_reason(reason));
-                } else if start.response.changed() {
-                    commands.push(SongCommand::MoveTo(value.start_tick));
-                }
-                ui.label("Length");
-                let length = Refusable::add(
-                    ui,
-                    refused,
-                    egui::DragValue::new(&mut value.length_ticks)
-                        .range(1..=u64::MAX - value.start_tick),
-                )
-                .named("Part length in ticks");
-                // A refused box that is still reachable may be typed into; nothing it holds is
-                // kept, and the reason is said again.
-                let touched = length.response.changed() || length.refusal().is_some();
-                if let Some(reason) = refused.filter(|_| touched) {
-                    announcer.announce(speech::unavailable_reason(reason));
-                } else if length.response.changed() {
-                    commands.push(SongCommand::Resize(value.length_ticks));
-                }
-                if ui.button("Loop part").clicked() {
-                    commands.push(SongCommand::LoopPart);
-                }
-                for (label, command) in [
-                    ("Duplicate shared", SongCommand::DuplicateShared),
-                    ("Make unique", SongCommand::MakeUnique),
-                    ("Merge to timeline", SongCommand::MergeToTimeline),
-                    ("Delete part", SongCommand::Delete),
-                ] {
-                    if structural_button(ui, label, refused, announcer) {
-                        commands.push(command);
-                    }
-                }
-            });
-            ui.label(
+    ui.horizontal_wrapped(|ui| {
+        theme::label(ui, "SELECTED PART");
+        let name = ui
+            .add(
+                egui::TextEdit::singleline(&mut project.patterns[pattern_index].name)
+                    .desired_width(150.0),
+            )
+            .named("Pattern name");
+        theme::outline_field(ui, &name);
+        ui.label("Start");
+        let start = Refusable::add(
+            ui,
+            refused,
+            egui::DragValue::new(&mut value.start_tick).range(0..=u64::MAX - 1),
+        )
+        .named("Part start in ticks");
+        // A refused box that is still reachable may be typed into; nothing it holds is
+        // kept, and the reason is said again.
+        let touched = start.response.changed() || start.refusal().is_some();
+        if let Some(reason) = refused.filter(|_| touched) {
+            announcer.announce(speech::unavailable_reason(reason));
+        } else if start.response.changed() {
+            commands.push(SongCommand::MoveTo(value.start_tick));
+        }
+        ui.label("Length");
+        let length = Refusable::add(
+            ui,
+            refused,
+            egui::DragValue::new(&mut value.length_ticks).range(1..=u64::MAX - value.start_tick),
+        )
+        .named("Part length in ticks");
+        // A refused box that is still reachable may be typed into; nothing it holds is
+        // kept, and the reason is said again.
+        let touched = length.response.changed() || length.refusal().is_some();
+        if let Some(reason) = refused.filter(|_| touched) {
+            announcer.announce(speech::unavailable_reason(reason));
+        } else if length.response.changed() {
+            commands.push(SongCommand::Resize(value.length_ticks));
+        }
+        if ui.button("Loop part").clicked() {
+            commands.push(SongCommand::LoopPart);
+        }
+        for (label, command) in [
+            ("Duplicate shared", SongCommand::DuplicateShared),
+            ("Make unique", SongCommand::MakeUnique),
+            ("Merge to timeline", SongCommand::MergeToTimeline),
+            ("Delete part", SongCommand::Delete),
+        ] {
+            if structural_button(ui, label, refused, announcer) {
+                commands.push(command);
+            }
+        }
+    });
+    ui.label(
                 egui::RichText::new(format!(
                     "P{:03} is shared by {} part(s). Make unique before editing if this take should differ.",
                     pattern_index + 1,
@@ -405,7 +434,6 @@ fn part_inspector(
                 .small()
                 .color(theme::MUTED),
             );
-        });
 }
 
 fn dragged_part_start(

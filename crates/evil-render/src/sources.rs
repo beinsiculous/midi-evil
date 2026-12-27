@@ -11,7 +11,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use evil_beats::DrumKit;
 use evil_project::{InstrumentSource, Project};
 use thiserror::Error;
 
@@ -187,15 +186,12 @@ impl InstrumentSources for MemorySources {
     }
 }
 
-type BuiltInKit = fn() -> Result<DrumKit, evil_beats::Error>;
-
-/// The kits that ship inside the program, by the name a project gives them.
-pub(crate) fn built_in_kit(name: &str) -> Option<BuiltInKit> {
-    match name {
-        "maxwell" => Some(evil_beats::maxwell_kit),
-        "chiptune" => Some(evil_beats::chiptune_kit),
-        _ => None,
-    }
+/// The kits that ship inside the program, by the exact lowercase name a project gives them.
+pub(crate) fn built_in_kit(name: &str) -> Option<&'static str> {
+    evil_beats::KIT_PRESET_NAMES
+        .iter()
+        .copied()
+        .find(|&preset| preset == name)
 }
 
 /// Whether a reference names something built in rather than a file. The two kinds differ: a patch
@@ -239,7 +235,7 @@ pub fn required_sources(project: &Project) -> Vec<(SourceKind, String)> {
 mod tests {
     use std::io::Read;
 
-    use evil_beats::{DrumPad, KitPad, MAX_BANK_BYTES};
+    use evil_beats::{DrumKit, DrumPad, KitPad, MAX_BANK_BYTES};
     use evil_project::{Instrument, Note, Track};
 
     use super::*;
@@ -507,5 +503,21 @@ mod tests {
         assert!(!is_built_in(SourceKind::Patch, "lead.Json"));
         assert!(is_built_in(SourceKind::Kit, "chiptune"));
         assert!(!is_built_in(SourceKind::Kit, "Maxwell"));
+    }
+
+    #[test]
+    fn built_in_kits_match_every_registry_slug_in_exact_lowercase_only() {
+        for &slug in evil_beats::KIT_PRESET_NAMES {
+            assert!(
+                is_built_in(SourceKind::Kit, slug),
+                "{slug} should be built in"
+            );
+        }
+        for mixed_case in ["Maxwell", "Chiptune", "Breakbeat", "Analog-808", "Glitch"] {
+            assert!(
+                !is_built_in(SourceKind::Kit, mixed_case),
+                "{mixed_case} must remain an external file reference"
+            );
+        }
     }
 }

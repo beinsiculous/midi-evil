@@ -86,10 +86,9 @@ impl Sound {
             SoundKind::Synth => evil_synth::preset(reference)
                 .map(|patch| patch.name)
                 .unwrap_or_else(|_| reference.to_owned()),
-            SoundKind::Kit => match reference {
-                "chiptune" => "Chiptune".to_owned(),
-                _ => "Maxwell".to_owned(),
-            },
+            SoundKind::Kit => evil_beats::kit_preset_label(reference)
+                .unwrap_or(reference)
+                .to_owned(),
         };
         Self {
             name,
@@ -166,10 +165,10 @@ impl SoundBrowser {
                         None,
                     )
                 })
-                .chain(["maxwell", "chiptune"].map(|name| {
+                .chain(evil_beats::KIT_PRESET_NAMES.iter().map(|name| {
                     Sound::from_source(
                         &InstrumentSource::DrumKit {
-                            kit: name.to_owned(),
+                            kit: (*name).to_owned(),
                             base_note: 48,
                         },
                         None,
@@ -466,6 +465,44 @@ mod tests {
                 cycle(&choices, choices.last().unwrap(), false),
                 choices.first()
             );
+        }
+
+        let kit_choices = browser.choices(&Project::new("kits"), None, SoundKind::Kit);
+        let expected_slugs: Vec<&str> = evil_beats::KIT_PRESET_NAMES.to_vec();
+        let actual_slugs: Vec<&str> = kit_choices
+            .iter()
+            .map(|sound| sound.reference.as_str())
+            .collect();
+        assert_eq!(actual_slugs, expected_slugs);
+        let expected_labels: Vec<&str> = evil_beats::KIT_PRESET_NAMES
+            .iter()
+            .map(|slug| evil_beats::kit_preset_label(slug).unwrap())
+            .collect();
+        let actual_labels: Vec<&str> = kit_choices
+            .iter()
+            .map(|sound| sound.name.as_str())
+            .collect();
+        assert_eq!(actual_labels, expected_labels);
+
+        let memory = evil_render::MemorySources::default();
+        for sound in &kit_choices {
+            assert!(!sound.user);
+            assert!(
+                matches!(sound.load(&memory), Ok(LoadedSound::Kit(_))),
+                "{} failed to load from memory",
+                sound.reference
+            );
+        }
+
+        let mut forward = kit_choices[0].clone();
+        for expected in kit_choices.iter().skip(1).chain(kit_choices.iter().take(1)) {
+            forward = cycle(&kit_choices, &forward, false).unwrap().clone();
+            assert_eq!(&forward, expected);
+        }
+        let mut backward = kit_choices[0].clone();
+        for expected in kit_choices.iter().rev() {
+            backward = cycle(&kit_choices, &backward, true).unwrap().clone();
+            assert_eq!(&backward, expected);
         }
     }
 

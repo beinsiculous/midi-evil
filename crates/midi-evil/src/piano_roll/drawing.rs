@@ -91,8 +91,8 @@ pub fn draw_notes(
                 note_rect.left_center() + Vec2::new(5.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 note_name(note.pitch),
-                egui::FontId::monospace(10.0),
-                theme::BACKGROUND,
+                egui::FontId::monospace(theme::CAPTION),
+                theme::INK,
             );
         }
     }
@@ -153,7 +153,7 @@ pub fn draw_keyboard(painter: &egui::Painter, grid: Rect, visible: Pos2) {
                 key.right_center() - Vec2::new(5.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
                 octave_label(pitch),
-                egui::FontId::monospace(10.0),
+                egui::FontId::monospace(theme::CAPTION),
                 theme::BACKGROUND,
             );
         }
@@ -182,7 +182,7 @@ pub fn draw_ruler(
             Pos2::new(x + 6.0, ruler.center().y),
             egui::Align2::LEFT_CENTER,
             format!("{:02}", tick / bar + 1),
-            egui::FontId::monospace(11.0),
+            egui::FontId::monospace(theme::CAPTION),
             theme::IVORY,
         );
     }
@@ -192,7 +192,7 @@ pub fn draw_ruler(
         corner.center(),
         egui::Align2::CENTER_CENTER,
         "KEY",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(theme::CAPTION),
         theme::MUTED,
     );
 }
@@ -245,6 +245,35 @@ pub fn note_at(
             && tick >= note.start_tick
             && tick < note.start_tick + note.duration_ticks
     })
+}
+
+/// The note a finger takes: the one under it, or the nearest in sight that it all but touches.
+pub fn note_near(
+    sequence: &(impl EventSequence + ?Sized),
+    position: Pos2,
+    rect: Rect,
+    in_sight: Rect,
+    pixels_per_tick: f32,
+) -> Option<usize> {
+    /// Half of what a finger needs.
+    const REACH: f32 = crate::layout::TOUCH_TARGET / 2.0;
+    let seen = |note: &Note| {
+        let place = note_rect(note, rect, pixels_per_tick);
+        place.intersect(in_sight).is_positive()
+    };
+    note_at(sequence, position, rect, pixels_per_tick)
+        // A row reaches a little further than the note drawn in it.
+        .filter(|index| seen(&sequence.notes()[*index]))
+        .or_else(|| {
+            let notes = sequence.notes().iter().enumerate();
+            notes
+                .filter(|(_, note)| seen(note))
+                .map(|(index, note)| (index, note_rect(note, rect, pixels_per_tick)))
+                .map(|(index, place)| (index, place.distance_to_pos(position)))
+                .filter(|(_, away)| *away <= REACH)
+                .min_by(|(_, one), (_, other)| one.total_cmp(other))
+                .map(|(index, _)| index)
+        })
 }
 
 pub fn position_to_note(position: Pos2, rect: Rect, pixels_per_tick: f32, snap: u64) -> (u8, u64) {

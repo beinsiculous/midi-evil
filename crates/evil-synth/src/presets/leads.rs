@@ -68,6 +68,7 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        // Silent Osc A master clock resetting the fifth-tuned synced saw slave.
         "razor-sync" => Patch {
             name: "Razor Sync".to_owned(),
             duration_seconds: 0.5,
@@ -78,8 +79,8 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             glide_seconds: 0.08,
             oscillator_mode: OscillatorMode::Sync,
             oscillators: vec![
-                detuned_osc(Waveform::SawSoft, 0.68, -6.0),
-                detuned_osc(Waveform::Saw, 0.48, 706.0),
+                detuned_osc(Waveform::SawSoft, 0.0, -6.0),
+                detuned_osc(Waveform::Saw, 0.82, 706.0),
             ],
             sync: Some(OscillatorSync {
                 ratio: 2.15,
@@ -334,6 +335,7 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        // Silent octave-up Osc A master clock resetting the synced slave before waveshaping.
         "voltage-shred" => Patch {
             name: "Voltage Shred".to_owned(),
             duration_seconds: 0.55,
@@ -344,8 +346,8 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             glide_seconds: 0.12,
             oscillator_mode: OscillatorMode::Sync,
             oscillators: vec![
-                detuned_osc(Waveform::SquareTriangle, 0.62, 1_195.0),
-                detuned_osc(Waveform::ElectricPianoBright, 0.44, 5.0),
+                detuned_osc(Waveform::SquareTriangle, 0.0, 1_195.0),
+                detuned_osc(Waveform::ElectricPianoBright, 0.78, 5.0),
             ],
             sync: Some(OscillatorSync {
                 ratio: 1.85,
@@ -474,6 +476,7 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             ),
             ..Patch::default()
         },
+        // Silent Osc A master clock resetting the bandpass-filtered synced saw slave.
         "formant-sync" => Patch {
             name: "Formant Sync".to_owned(),
             duration_seconds: 0.55,
@@ -483,8 +486,8 @@ pub(super) fn preset(slug: &str) -> Option<Patch> {
             glide_seconds: 0.06,
             oscillator_mode: OscillatorMode::Sync,
             oscillators: vec![
-                detuned_osc(Waveform::SquareTriangle, 0.64, -8.0),
-                detuned_osc(Waveform::Saw, 0.50, 8.0),
+                detuned_osc(Waveform::SquareTriangle, 0.0, -8.0),
+                detuned_osc(Waveform::Saw, 0.85, 8.0),
             ],
             sync: Some(OscillatorSync {
                 ratio: 2.05,

@@ -1,5 +1,7 @@
-//! The roll's toolbar. Every edit a chord makes has a button here too, because a browser may
-//! keep the chord; each button calls the same edit as its chord and is announced as it is.
+//! The roll's toolbar, one row over the notes: what draws and selects them, and what is done to
+//! many at once. Every edit a chord makes has a button here or in the note bar under the roll,
+//! because a browser may keep the chord; each button calls the same edit as its chord and is
+//! announced as it is.
 
 use eframe::egui;
 use evil_project::{EventSequence, Note};
@@ -9,25 +11,244 @@ use super::{
     cursor::{self, Followed},
     edits::{Outcome, RollCommand, Selection},
 };
-use crate::accessibility::Refusable;
+use crate::accessibility::{Accessible, Refusable};
+use crate::controls;
+use crate::layout::Foldable;
+use crate::speech::Unavailable;
 use crate::{announcer::Announcer, speech, theme};
 
 /// The toggle that makes the pointer add to the selection without a key held.
 const ADD_TO_SELECTION: &str = "Add to selection";
 
-const COMMAND_BUTTONS: [(RollCommand, &str); 8] = [
-    (RollCommand::SelectAll, "Select all"),
-    (RollCommand::Mark, "Mark"),
-    (RollCommand::Earlier, "Earlier"),
-    (RollCommand::Later, "Later"),
-    (RollCommand::Shorter, "Shorter"),
-    (RollCommand::Longer, "Longer"),
-    (RollCommand::Add, "Add"),
-    (RollCommand::Delete, "Delete"),
-];
+/// What the roll shows, said at the toolbar's end, and the toggle of the panel under it.
+#[derive(Default)]
+pub struct Header<'a> {
+    /// Whether the notes are the track's own or a pattern's, never cut short.
+    pub kind: String,
+    pub name: String,
+    /// None where there is no such panel.
+    pub automation: Option<&'a mut bool>,
+}
+
+/// What is done to the selected notes, or to all of them.
+#[derive(Clone, Copy)]
+enum Pressed {
+    Quantize,
+    Transpose(i16),
+    CleanOverlaps,
+    Copy,
+    Paste,
+}
+
+/// The row's least width with every one of those in it, by a finger's sizes as by a mouse's. In
+/// less they are in the Edit menu.
+const IN_ONE_ROW: f32 = 1_080.0;
+/// The row's least width on a phone with Zoom in it. In less it is in the Edit menu.
+const WITH_ZOOM: f32 = 350.0;
 
 pub fn show(
     ui: &mut egui::Ui,
+    edited: &EditedSequence,
+    sequence: &mut dyn EventSequence,
+    state: &mut RollState,
+    header: Header<'_>,
+    announcer: &mut Announcer,
+) {
+    let mut command = None;
+    let mut pressed = None;
+    let nothing_copied = state
+        .clipboard
+        .is_empty()
+        .then_some(Unavailable::NothingCopied);
+    ui.horizontal(|ui| {
+        let layout = crate::layout::of(ui.ctx());
+        let phone = layout.is_phone();
+        // A low window has a phone's form however wide it is, and the note's menu in this row.
+        let in_one_row = !phone && ui.available_width() >= IN_ONE_ROW;
+        let zoom_in_the_row = !phone || ui.available_width() >= WITH_ZOOM;
+        if phone {
+            ui.spacing_mut().item_spacing.x = 4.0;
+        }
+        if zoom_in_the_row {
+            zoom(ui, state, !phone);
+        }
+        if !phone {
+            ui.separator();
+        }
+        command_button(ui, RollCommand::Add, "Add", &mut command);
+        if !phone {
+            command_button(ui, RollCommand::SelectAll, "Select all", &mut command);
+            add_to_selection(ui, state);
+            ui.separator();
+        }
+        // Of their own ids, which the other arrangement's do not shift.
+        crate::layout::part(ui, "roll-operations", |ui| {
+            let mut drawn = Foldable::default();
+            if in_one_row {
+                ui.horizontal(|ui| {
+                    quantize(ui, &mut pressed, &mut drawn);
+                    let transpose = controls::menu_that_stays(ui, "Transpose", |ui| {
+                        transpositions(ui, &mut pressed, &mut drawn);
+                    });
+                    drawn.control("Transpose", &transpose);
+                    after_transpose(ui, nothing_copied, &mut pressed, &mut drawn, announcer);
+                    if pressed.is_some_and(|pressed| !matches!(pressed, Pressed::Transpose(_))) {
+                        // A pointer closes the menu by pressing outside it; a key does not.
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                });
+            } else {
+                let edit = controls::menu_that_stays(ui, "Edit", |ui| {
+                    if !zoom_in_the_row {
+                        zoom(ui, state, true);
+                    }
+                    if phone {
+                        command_button(ui, RollCommand::SelectAll, "Select all", &mut command);
+                        add_to_selection(ui, state);
+                    }
+                    quantize(ui, &mut pressed, &mut drawn);
+                    theme::label(ui, "TRANSPOSE");
+                    transpositions(ui, &mut pressed, &mut drawn);
+                    after_transpose(ui, nothing_copied, &mut pressed, &mut drawn, announcer);
+                    if pressed.is_some_and(|pressed| !matches!(pressed, Pressed::Transpose(_))) {
+                        ui.close();
+                    }
+                });
+                if pressed.is_some_and(|pressed| !matches!(pressed, Pressed::Transpose(_))) {
+                    // The item that was chosen goes with its menu.
+                    edit.request_focus();
+                }
+                drawn.opener(&edit);
+            }
+            drawn.keep_the_focus(ui.ctx(), "roll-operations");
+        });
+        if layout.sideways {
+            super::note_bar::in_the_toolbar(ui, edited, sequence, state, announcer);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(automation) = header.automation {
+                let shown = egui::Button::new("Automation").selected(*automation);
+                if ui.add(shown).clicked() {
+                    *automation = !*automation;
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                theme::label(ui, header.kind);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(header.name).color(theme::PURPLE))
+                        .truncate(),
+                );
+            });
+        });
+    });
+    if let Some(pressed) = pressed {
+        run(pressed, edited, sequence, state, announcer);
+    }
+    if let Some(command) = command {
+        super::run_a_buttons_command(ui, sequence, state, edited, command, announcer);
+    }
+}
+
+/// How much of the song a point is; `in_numbers` with its value and its name beside it.
+fn zoom(ui: &mut egui::Ui, state: &mut RollState, in_numbers: bool) {
+    let zoom = state.zoom;
+    let slider = egui::Slider::new(&mut state.zoom, 0.25..=3.0);
+    let slider = ui
+        .scope(|ui| {
+            if in_numbers {
+                ui.add(slider.text("Zoom"))
+            } else {
+                ui.spacing_mut().slider_width = 72.0;
+                ui.add(slider.show_value(false)).named("Zoom")
+            }
+        })
+        .inner;
+    if slider.interact_pointer_pos().is_some() && crate::layout::press_is_cut(ui.ctx()) {
+        // egui's slider follows the pointer in the frame its drag ends.
+        state.zoom = zoom;
+    }
+}
+
+fn command_button(
+    ui: &mut egui::Ui,
+    candidate: RollCommand,
+    label: &str,
+    command: &mut Option<RollCommand>,
+) {
+    if ui
+        .add(crate::layout::short_button(ui.ctx(), label))
+        .on_hover_text(chord_hint(candidate))
+        .clicked()
+    {
+        *command = Some(candidate);
+    }
+}
+
+fn add_to_selection(ui: &mut egui::Ui, state: &mut RollState) {
+    // Framed like its neighbours whether on or off, so it reads as a control; the selected
+    // state is what a screen reader hears as pressed.
+    let adding = egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
+    if ui
+        .add(adding)
+        .explained(
+            "Clicking a note adds it to the selection or takes it out, and dragging over \
+             notes adds them, as with Shift held. Clicking empty space draws no note.",
+        )
+        .clicked()
+    {
+        state.adding_to_selection = !state.adding_to_selection;
+    }
+}
+
+fn quantize(ui: &mut egui::Ui, pressed: &mut Option<Pressed>, drawn: &mut Foldable) {
+    let button = ui.button("Quantize");
+    drawn.control("Quantize", &button);
+    if button.clicked() {
+        *pressed = Some(Pressed::Quantize);
+    }
+}
+
+fn transpositions(ui: &mut egui::Ui, pressed: &mut Option<Pressed>, drawn: &mut Foldable) {
+    for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
+        let button = crate::layout::short_button(ui.ctx(), label);
+        let button = ui.add(button);
+        // In the row they are behind one button.
+        drawn.control("Transpose", &button);
+        if button.clicked() {
+            *pressed = Some(Pressed::Transpose(semitones));
+        }
+    }
+}
+
+fn after_transpose(
+    ui: &mut egui::Ui,
+    nothing_copied: Option<Unavailable>,
+    pressed: &mut Option<Pressed>,
+    drawn: &mut Foldable,
+    announcer: &mut Announcer,
+) {
+    for (label, press) in [
+        ("Clean overlaps", Pressed::CleanOverlaps),
+        ("Copy", Pressed::Copy),
+    ] {
+        let button = ui.button(label);
+        drawn.control(label, &button);
+        if button.clicked() {
+            *pressed = Some(press);
+        }
+    }
+    let paste = Refusable::add(ui, nothing_copied, egui::Button::new("Paste"));
+    drawn.control("Paste", &paste.response);
+    if paste.clicked() {
+        *pressed = Some(Pressed::Paste);
+    }
+    if let Some(reason) = paste.refusal() {
+        announcer.announce(reason);
+    }
+}
+
+fn run(
+    pressed: Pressed,
     edited: &EditedSequence,
     sequence: &mut dyn EventSequence,
     state: &mut RollState,
@@ -35,77 +256,57 @@ pub fn show(
 ) {
     let context = edited.context;
     let selection = state.cursor.selection(context).clone();
-    let cursor = selection.cursor();
     // What an operation on the selection reaches: the selected notes, or every note.
     let selected = (!selection.is_empty()).then(|| selection.notes());
-    let mut pressed = None;
-    ui.horizontal_wrapped(|ui| {
-        theme::label(
-            ui,
-            if edited.grid.pattern_length.is_some() {
-                "SHARED PATTERN"
-            } else {
-                "UNIQUE TIMELINE"
+    match pressed {
+        Pressed::Quantize => whole_sequence(
+            sequence,
+            state,
+            edited,
+            announcer,
+            Operation {
+                done: "Quantized NOTES.",
+                keeps_order: KeepsOrder::Yes,
+                reach: Reach::SelectionElseAll,
             },
-        );
-        ui.add(egui::Slider::new(&mut state.zoom, 0.25..=3.0).text("Zoom"));
-        if ui.button("Quantize").clicked() {
-            whole_sequence(
-                sequence,
-                state,
-                edited,
-                announcer,
-                Operation {
-                    done: "Quantized NOTES.",
-                    keeps_order: KeepsOrder::Yes,
-                    reach: Reach::SelectionElseAll,
-                },
-                |sequence| {
-                    let _ = evil_project::quantize_selected_notes(
-                        sequence,
-                        edited.grid.snap,
-                        selected,
-                        edited.grid.pattern_length,
-                    );
-                },
-            );
-        }
-        for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
-            if ui.button(label).clicked() {
-                whole_sequence(
+            |sequence| {
+                let _ = evil_project::quantize_selected_notes(
                     sequence,
-                    state,
-                    edited,
-                    announcer,
-                    Operation {
-                        done: transposed(semitones),
-                        keeps_order: KeepsOrder::Yes,
-                        reach: Reach::SelectionElseAll,
-                    },
-                    |sequence| {
-                        let _ =
-                            evil_project::transpose_selected_notes(sequence, semitones, selected);
-                    },
+                    edited.grid.snap,
+                    selected,
+                    edited.grid.pattern_length,
                 );
-            }
-        }
-        if ui.button("Clean overlaps").clicked() {
-            whole_sequence(
-                sequence,
-                state,
-                edited,
-                announcer,
-                Operation {
-                    done: "Cleaned the overlaps of NOTES.",
-                    keeps_order: KeepsOrder::No,
-                    reach: Reach::AllNotes,
-                },
-                |sequence| {
-                    evil_project::clean_overlaps(sequence);
-                },
-            );
-        }
-        if ui.button("Copy").clicked() {
+            },
+        ),
+        Pressed::Transpose(semitones) => whole_sequence(
+            sequence,
+            state,
+            edited,
+            announcer,
+            Operation {
+                done: transposed(semitones),
+                keeps_order: KeepsOrder::Yes,
+                reach: Reach::SelectionElseAll,
+            },
+            |sequence| {
+                let _ = evil_project::transpose_selected_notes(sequence, semitones, selected);
+            },
+        ),
+        Pressed::CleanOverlaps => whole_sequence(
+            sequence,
+            state,
+            edited,
+            announcer,
+            Operation {
+                done: "Cleaned the overlaps of NOTES.",
+                keeps_order: KeepsOrder::No,
+                reach: Reach::AllNotes,
+            },
+            |sequence| {
+                evil_project::clean_overlaps(sequence);
+            },
+        ),
+        Pressed::Copy => {
             let notes = sequence.notes();
             state.clipboard = match selected {
                 Some(selected) => selected
@@ -119,17 +320,17 @@ pub fn show(
                 speech::notes_counted(state.clipboard.len())
             ));
         }
-        if !state.clipboard.is_empty() && ui.button("Paste").clicked() {
+        Pressed::Paste => {
             let first_pasted = paste(
                 sequence,
                 &state.clipboard,
-                cursor,
+                selection.cursor(),
                 edited.grid.pattern_length,
             );
             // The pasted notes are the selection, so they can be placed together.
             let pasted = match first_pasted {
                 Some(first) => Selection::of(first, first..sequence.notes().len()),
-                None => selection.clone(),
+                None => selection,
             };
             state
                 .cursor
@@ -139,75 +340,6 @@ pub fn show(
                 Some(_) => "Pasted.",
                 None => "Nothing pasted: the pattern ends here.",
             });
-        }
-        ui.separator();
-        for (command, label) in COMMAND_BUTTONS {
-            let refused = (command.needs_a_selection() && cursor.is_none())
-                .then_some(speech::Unavailable::NoNoteSelected);
-            let (_, key) = command.chord();
-            let button = Refusable::add(ui, refused, egui::Button::new(label))
-                .on_hover_text(chord_hint(command, key));
-            if button.clicked() {
-                pressed = Some(command);
-            }
-            if let Some(reason) = button.refusal() {
-                announcer.announce(reason);
-            }
-            if command == RollCommand::SelectAll {
-                // Framed like its neighbours whether on or off, so it reads as a control; the
-                // selected state is what a screen reader hears as pressed.
-                let adding =
-                    egui::Button::new(ADD_TO_SELECTION).selected(state.adding_to_selection);
-                if ui
-                    .add(adding)
-                    .on_hover_text(
-                        "Clicking a note adds it to the selection or takes it out, and dragging \
-                         over notes adds them, as with Shift held. Clicking empty space draws \
-                         no note.",
-                    )
-                    .clicked()
-                {
-                    state.adding_to_selection = !state.adding_to_selection;
-                }
-            }
-        }
-    });
-    // On a line of its own, cut short where it does not fit: wrapped among the buttons, a hint
-    // that changes length with the selection moves the canvas under the pointer.
-    let marked = selection.marked().len();
-    let hint = match (state.adding_to_selection, selection.len()) {
-        (true, _) => "Click a note to add or remove it · Drag over notes to add them · Turn \
-                      Add to selection off to draw"
-            .to_owned(),
-        (false, 0) => "Operations affect all notes · Click to draw · Drag a note to move or \
-                       resize · Drag from empty space to select"
-            .to_owned(),
-        (false, count) if marked > 0 => format!(
-            "Operations affect the {count} selected · {marked} marked, which the arrow keys keep · {}",
-            if marked == count {
-                "M takes the mark off the cursor's note"
-            } else {
-                "M marks every selected note"
-            }
-        ),
-        (false, 1) => {
-            "Operations affect the selected note · Copy/Paste inserts after it".to_owned()
-        }
-        (false, count) => format!(
-            "Operations affect the {count} selected notes · Copy/Paste inserts after the \
-             cursor's note"
-        ),
-    };
-    ui.add(egui::Label::new(egui::RichText::new(hint).size(11.0).color(theme::MUTED)).truncate());
-    if let Some(command) = pressed {
-        let roll_focused = state
-            .widget_id
-            .is_some_and(|roll| ui.memory(|memory| memory.has_focus(roll)));
-        let result = super::run_command(sequence, state, edited, command, announcer);
-        // Focused, the roll's name says where the cursor is; from a button pressed elsewhere
-        // nothing would, so the note goes with the outcome.
-        if !roll_focused {
-            announcer.announce(edited.name_of(sequence.notes(), &result.selection));
         }
     }
 }
@@ -294,8 +426,9 @@ fn transposed(semitones: i16) -> &'static str {
     }
 }
 
-fn chord_hint(command: RollCommand, key: egui::Key) -> String {
-    let modifier = command.chord().0.prefix(speech::platform_command_key());
+pub(super) fn chord_hint(command: RollCommand) -> String {
+    let (modifier, key) = command.chord();
+    let modifier = modifier.prefix(speech::platform_command_key());
     format!("{modifier}{} in the roll", key.name())
 }
 

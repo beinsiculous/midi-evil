@@ -149,17 +149,17 @@ fn note(pitch: u8) -> String {
 }
 
 /// "C3 to B5": the three octaves the piano shows from `lowest`.
-fn range(lowest: u8) -> String {
-    format!("{} to {}", note(lowest), note(lowest + 35))
+fn range(lowest: u8, octaves: u8) -> String {
+    format!("{} to {}", note(lowest), note(lowest + 12 * octaves - 1))
 }
 
 /// "C4 to B6."
-pub fn octave_changed(lowest: u8) -> String {
-    format!("{}.", range(lowest))
+pub fn octave_changed(lowest: u8, octaves: u8) -> String {
+    format!("{}.", range(lowest, octaves))
 }
 
 /// "Piano: C3 to B5. Holding C3, E3, G3. Sustain off."
-pub fn piano(lowest: u8, held: impl IntoIterator<Item = u8>, sustain: bool) -> String {
+pub fn piano(lowest: u8, octaves: u8, held: impl IntoIterator<Item = u8>, sustain: bool) -> String {
     let held: Vec<_> = held.into_iter().map(note).collect();
     let held = if held.is_empty() {
         "Holding nothing".to_owned()
@@ -167,7 +167,10 @@ pub fn piano(lowest: u8, held: impl IntoIterator<Item = u8>, sustain: bool) -> S
         format!("Holding {}", held.join(", "))
     };
     let sustain = if sustain { "on" } else { "off" };
-    format!("Piano: {}. {held}. Sustain {sustain}.", range(lowest))
+    format!(
+        "Piano: {}. {held}. Sustain {sustain}.",
+        range(lowest, octaves)
+    )
 }
 
 /// A number painted with its sign, "+0.72", as it is said: "plus 0.72"; nothing for zero.
@@ -331,18 +334,18 @@ mod tests {
     #[test]
     fn the_piano_says_its_range_what_is_held_and_the_sustain() {
         assert_eq!(
-            piano(48, [48, 52, 55], false),
+            piano(48, 3, [48, 52, 55], false),
             "Piano: C3 to B5. Holding C3, E3, G3. Sustain off."
         );
         assert_eq!(
-            piano(0, [1, 61], true),
+            piano(0, 3, [1, 61], true),
             "Piano: C minus 1 to B1. Holding C sharp minus 1, C sharp 4. Sustain on."
         );
         assert_eq!(
-            piano(84, [], false),
+            piano(84, 3, [], false),
             "Piano: C6 to B8. Holding nothing. Sustain off."
         );
-        assert_eq!(octave_changed(60), "C4 to B6.");
+        assert_eq!(octave_changed(60, 3), "C4 to B6.");
     }
 
     #[test]

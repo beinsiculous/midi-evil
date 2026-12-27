@@ -8,7 +8,9 @@ pub enum OscillatorMode {
     /// Add Osc A, Osc B, and any auxiliary oscillators.
     #[default]
     Mix,
-    /// Keep Osc A as the master and reset Osc B/slaves at its cycle boundary.
+    /// Single-oscillator patches sync to their own fundamental. With two or more oscillators,
+    /// Osc A resets Osc B/slaves at its cycle boundary and also sums at Osc A's amplitude unless
+    /// Osc A's amplitude is zeroed.
     Sync,
     /// Multiply Osc A by Osc B; auxiliary oscillators remain additive.
     Ring,

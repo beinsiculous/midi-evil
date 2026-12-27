@@ -335,7 +335,7 @@ pub fn load_drum_kit(
     sources: &(impl InstrumentSources + ?Sized),
 ) -> Result<DrumKit, Error> {
     if let Some(built_in) = built_in_kit(source) {
-        return Ok(built_in()?);
+        return Ok(evil_beats::kit_preset(built_in)?);
     }
     let read = sources
         .read(SourceKind::Kit, source, evil_beats::MAX_BANK_BYTES)
@@ -1967,6 +1967,58 @@ mod tests {
                 .chain(&first.sound.right)
                 .all(|sample| sample.is_finite())
         );
+    }
+
+    #[test]
+    fn every_factory_drum_kit_renders_a_sixteen_pad_project_groove_cleanly() {
+        for &slug in evil_beats::KIT_PRESET_NAMES {
+            assert!(
+                built_in_tail_seconds(SourceKind::Kit, slug).is_some(),
+                "{slug} tail should resolve"
+            );
+            let mut project = Project::new(format!("Groove {slug}"));
+            let instrument = project
+                .add_instrument(evil_project::Instrument::drum_kit(slug, slug))
+                .unwrap();
+            let notes = (0..16)
+                .map(|pad_index| Note {
+                    pitch: 36 + pad_index,
+                    start_tick: u64::from(pad_index) * 240,
+                    duration_ticks: 120,
+                    velocity: 96,
+                })
+                .collect();
+            project
+                .add_track(Track {
+                    name: slug.to_owned(),
+                    instrument,
+                    notes,
+                    ..Track::default()
+                })
+                .unwrap();
+            let rendered = render_project(&project, &MemorySources::default()).unwrap();
+            assert_eq!(rendered.note_count, 16, "{slug} note count");
+            assert_eq!(rendered.skipped_drum_notes, 0, "{slug} skipped notes");
+            assert_eq!(rendered.mix_analysis.clipped_frames, 0, "{slug} clipped");
+            assert!(
+                rendered
+                    .sound
+                    .left
+                    .iter()
+                    .chain(&rendered.sound.right)
+                    .any(|sample| sample.abs() > 0.005),
+                "{slug} rendered silence"
+            );
+            assert!(
+                rendered
+                    .sound
+                    .left
+                    .iter()
+                    .chain(&rendered.sound.right)
+                    .all(|sample| sample.is_finite() && sample.abs() <= 1.0),
+                "{slug} sample out of bounds"
+            );
+        }
     }
 
     #[test]

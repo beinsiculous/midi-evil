@@ -13,7 +13,7 @@ use crate::{
         mixer::{self as speech, EffectPlace, Reading, StripControl},
     },
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Response, RichText, Stroke, vec2};
+use eframe::egui::{self, Color32, Pos2, Response, RichText, Stroke, vec2};
 use evil_project::{Instrument, InstrumentSource, MixerParameter, Project, Track};
 use evil_synth::{ChannelMeter, INSERT_LIMIT, MixAnalysis, SEND_COUNT};
 use std::collections::{BTreeSet, HashMap};
@@ -63,6 +63,8 @@ pub struct MixerState {
     /// with its insert through a move and through the undo of one.
     hidden_inserts: HashMap<usize, BTreeSet<u8>>,
     hidden_sends: [bool; SEND_COUNT],
+    /// The channel whose strip was last brought into view for being selected.
+    shown_channel: Option<usize>,
     /// Where focus goes the next time the view is drawn.
     focus: Option<FocusTarget>,
 }
@@ -78,6 +80,12 @@ impl MixerState {
         self.last_analysis = Some(analysis);
         self.last_channel_meters = channels;
         self.rendered_arrangement = arrangement;
+    }
+
+    /// The selected track was chosen again: its strip comes into sight, wherever the view was
+    /// scrolled to.
+    pub fn show_the_channel_again(&mut self) {
+        self.shown_channel = None;
     }
 
     /// The tracks' arrangement now, which a render asked for now belongs to.
@@ -200,6 +208,7 @@ pub fn mixer(
     channel_meters: &[(usize, MeterSnapshot)],
 ) -> MixerOutcome {
     let mut outcome = MixerOutcome::default();
+    let fader = fader_height(ui);
     let scroll = egui::ScrollArea::vertical()
         .id_salt("mixer-editor")
         .auto_shrink([false, false])
@@ -213,12 +222,42 @@ pub fn mixer(
                     announcer,
                     meter,
                     channel_meters,
+                    fader,
                     &mut outcome,
                 );
             });
         });
     crate::accessibility::name_scroll_bars(ui.ctx(), scroll.id, speech::MIXER);
     outcome
+}
+
+/// The height the strips' faders have: what the view's leaves once the rest of a strip and the
+/// headings under the strips are in sight, and never less than can be worked.
+fn fader_height(ui: &egui::Ui) -> f32 {
+    const LEAST: f32 = 64.0;
+    const MOST: f32 = 260.0;
+    /// The name, what plays, the peak, Mute, Levels and the row of knobs, with their gaps, the
+    /// strip's edges and the fader's own number; and under the strips their scroll bar, the gap
+    /// and a heading.
+    const REST: f32 = 325.0;
+    /// The five of those that a finger's size makes higher.
+    const HIGHER: f32 = 5.0;
+    let layout = crate::layout::of(ui.ctx());
+    if layout.is_phone() {
+        /// On a phone the fader leaves room for the name, its own number and Mute, and the gaps
+        /// of a strip with those four in it.
+        const IN_SIGHT: f32 = 3.0;
+        const GAPS: f32 = 38.0;
+        /// What plays, said under the name.
+        const SOURCE: f32 = 18.0;
+        const LEAST: f32 = 48.0;
+        const MOST: f32 = 180.0;
+        let source = if layout.sideways { 0.0 } else { SOURCE };
+        let rest = IN_SIGHT * layout.target() + GAPS + source;
+        return (ui.available_height() - rest).clamp(LEAST, MOST);
+    }
+    let higher = layout.target() - crate::layout::MOUSE_TARGET;
+    (ui.available_height() - REST - HIGHER * higher).clamp(LEAST, MOST)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -230,14 +269,10 @@ fn mixer_content(
     announcer: &mut Announcer,
     meter: MeterSnapshot,
     channel_meters: &[(usize, MeterSnapshot)],
+    fader: f32,
     outcome: &mut MixerOutcome,
 ) {
-    ui.heading("Mixing desk");
-    ui.label(
-        RichText::new("Channel gain/pan/mute, ordered inserts, project sends and master output")
-            .color(theme::MUTED),
-    );
-    ui.add_space(12.0);
+    let just_selected = state.shown_channel.replace(selected) != Some(selected);
     let channels_scroll = egui::ScrollArea::horizontal()
         .id_salt("mixer-channels")
         .auto_shrink([false, true])
@@ -247,15 +282,23 @@ fn mixer_content(
                     ui,
                     project,
                     selected,
+                    just_selected,
                     state,
                     announcer,
                     channel_meters,
+                    fader,
                     outcome,
                 );
-                output_strip(ui, project, state, announcer, meter, outcome);
+                output_strip(ui, project, state, announcer, meter, fader, outcome);
             });
         });
     crate::accessibility::name_scroll_bars(ui.ctx(), channels_scroll.id, speech::MIXER_CHANNELS);
+    if just_selected {
+        // The strips' own scroll area takes what is asked for inside it, both ways, and moves only
+        // sideways.
+        let strips = channels_scroll.inner_rect;
+        ui.scroll_to_rect_animation(strips, None, egui::style::ScrollAnimation::none());
+    }
 
     if project.tracks.is_empty() {
         return;
@@ -275,24 +318,27 @@ fn mixer_content(
         .filter(|track| track.instrument == instrument_index)
         .count();
     ui.add_space(14.0);
-    if ui.available_width() < 760.0 {
-        insert_editor(ui, project, track_index, shared_tracks, state, outcome);
-        ui.add_space(14.0);
-        send_editor(ui, project, state, outcome);
-    } else {
+    let inserts = |ui: &mut egui::Ui,
+                   project: &mut Project,
+                   state: &mut MixerState,
+                   outcome: &mut MixerOutcome| {
+        crate::layout::part(ui, "inserts", |ui| {
+            insert_editor(ui, project, track_index, shared_tracks, state, outcome);
+        });
+    };
+    if crate::layout::of(ui.ctx()).is_wide() {
         ui.columns(2, |columns| {
             columns[0].set_min_width(360.0);
             columns[1].set_min_width(320.0);
-            insert_editor(
-                &mut columns[0],
-                project,
-                track_index,
-                shared_tracks,
-                state,
-                outcome,
-            );
-            send_editor(&mut columns[1], project, state, outcome);
+            inserts(&mut columns[0], project, state, outcome);
+            crate::layout::part(&mut columns[1], "sends", |ui| {
+                send_editor(ui, project, state, outcome);
+            });
         });
+    } else {
+        inserts(ui, project, state, outcome);
+        ui.add_space(14.0);
+        crate::layout::part(ui, "sends", |ui| send_editor(ui, project, state, outcome));
     }
     state.shown_inserts = Some((
         track_index,
@@ -300,13 +346,16 @@ fn mixer_content(
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn strips(
     ui: &mut egui::Ui,
     project: &mut Project,
     selected: usize,
+    just_selected: bool,
     state: &MixerState,
     announcer: &mut Announcer,
     channel_meters: &[(usize, MeterSnapshot)],
+    fader: f32,
     outcome: &mut MixerOutcome,
 ) {
     let names: Vec<String> = project
@@ -322,11 +371,14 @@ fn strips(
         ui.push_id(index, |ui| {
             let frame = strip(ui, theme::track_color(index), |ui| {
                 let mut controls = Vec::new();
-                theme::label(ui, format!("CHANNEL {:02}", index + 1));
+                let width = ui.available_width();
+                let name = format!("{:02}  {}", index + 1, track.name);
                 let name_button = ui
                     .add_sized(
-                        [112.0, 30.0],
-                        egui::Button::new(&track.name).selected(selected == index),
+                        [width, 28.0],
+                        egui::Button::new(name)
+                            .selected(selected == index)
+                            .truncate(),
                     )
                     .named(speech::channel_button_name(channel));
                 if selected == index {
@@ -336,69 +388,43 @@ fn strips(
                     outcome.chosen_channel = Some(index);
                 }
                 controls.push(name_button);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(instrument_source(&instrument.source))
-                            .small()
-                            .color(theme::MUTED),
-                    )
-                    .truncate(),
-                );
-                ui.separator();
-                controls::owner(ui, ("mixer-instrument", index, instrument_index), |ui| {
-                    controls.push(ui.add(Knob::new(
-                        &mut instrument.pan,
-                        -1.0..=1.0,
-                        "pan",
-                        "PAN",
-                        &speech::strip_control_name(channel, StripControl::Pan),
-                    )));
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        for (bus, send_gain) in instrument
-                            .send_gains
-                            .iter_mut()
-                            .enumerate()
-                            .take(SEND_COUNT)
-                        {
-                            let caption = format!("SEND {}", speech::send_letter(bus));
-                            controls.push(
-                                ui.add(
-                                    Knob::new(
-                                        send_gain,
-                                        0.0..=1.0,
-                                        ("send", bus),
-                                        &caption,
-                                        &speech::strip_control_name(
-                                            channel,
-                                            StripControl::Send(bus),
-                                        ),
-                                    )
-                                    .unit(Unit::Percent)
-                                    .compact(),
-                                ),
-                            );
-                        }
-                    });
-                });
-                ui.separator();
-                theme::label(ui, "LEVEL");
-                controls::owner(ui, ("mixer-fader", index, instrument_index), |ui| {
-                    controls.push(
-                        ui.add(
-                            Fader::new(
-                                &mut instrument.gain,
-                                0.0..=1.0,
-                                "gain",
-                                &speech::strip_control_name(channel, StripControl::Gain),
-                            )
-                            .unit(Unit::Percent),
-                        ),
+                if !crate::layout::of(ui.ctx()).sideways {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(instrument_source(&instrument.source))
+                                .small()
+                                .color(theme::MUTED),
+                        )
+                        .truncate(),
                     );
-                });
+                }
                 let live = state.live_meter(channel_meters, index);
                 let last = state.channel_meter(index);
-                channel_level_meters(ui, live, last);
+                let peaks = live.map_or_else(
+                    || last.map_or([0.0; 2], |meter| meter.pre_sum_peak),
+                    |meter| meter.peak,
+                );
+                controls::owner(ui, ("mixer-fader", index, instrument_index), |ui| {
+                    controls.push(beside_its_meters(
+                        ui,
+                        fader,
+                        live.map_or([0.0; 2], |meter| meter.level),
+                        peaks,
+                        |ui| {
+                            small_level(ui, "", peaks[0].max(peaks[1]));
+                            if let Some(meter) = last {
+                                clip_label(ui, meter.clipped_frames > 0);
+                            }
+                        },
+                        Fader::new(
+                            &mut instrument.gain,
+                            0.0..=1.0,
+                            "gain",
+                            &speech::strip_control_name(channel, StripControl::Gain),
+                        )
+                        .unit(Unit::Percent),
+                    ));
+                });
                 let mute = controls::switch(
                     ui,
                     ("mixer-mute", index),
@@ -417,10 +443,42 @@ fn strips(
                     speech::strip_control_name(channel, StripControl::Levels),
                     state.channel_reading(index),
                 ));
+                controls::owner(ui, ("mixer-instrument", index, instrument_index), |ui| {
+                    ui.horizontal(|ui| {
+                        const GAP: f32 = 3.0;
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        let knob = ((width - 2.0 * GAP) / 3.0).floor();
+                        controls.push(
+                            ui.add(
+                                Knob::new(
+                                    &mut instrument.pan,
+                                    -1.0..=1.0,
+                                    "pan",
+                                    "PAN",
+                                    &speech::strip_control_name(channel, StripControl::Pan),
+                                )
+                                .narrow(knob),
+                            ),
+                        );
+                        let sends = instrument.send_gains.iter_mut().enumerate();
+                        for (bus, send_gain) in sends.take(SEND_COUNT) {
+                            let name = speech::strip_control_name(channel, StripControl::Send(bus));
+                            let caption = format!("SEND {}", speech::send_letter(bus));
+                            let send =
+                                Knob::new(send_gain, 0.0..=1.0, ("send", bus), &caption, &name)
+                                    .unit(Unit::Percent)
+                                    .narrow(knob);
+                            controls.push(ui.add(send));
+                        }
+                    });
+                });
                 controls
             });
-            if frame.inner.iter().any(Response::gained_focus) {
-                // Tab walks the strips one control at a time; the strip it reaches is shown.
+            if frame.inner.iter().any(Response::gained_focus)
+                || (just_selected && selected == index)
+            {
+                // Tab walks the strips one control at a time; the strip it reaches is shown, and
+                // so is the one chosen in the rack.
                 frame
                     .response
                     .scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
@@ -435,17 +493,43 @@ fn output_strip(
     state: &MixerState,
     announcer: &mut Announcer,
     meter: MeterSnapshot,
+    fader: f32,
     outcome: &mut MixerOutcome,
 ) {
     let frame = strip(ui, theme::IVORY, |ui| {
         let mut controls = Vec::new();
-        theme::label(ui, "OUTPUT");
         ui.add_sized(
-            [112.0, 30.0],
-            egui::Label::new(RichText::new("MASTER").strong().color(theme::IVORY)),
+            [ui.available_width(), 28.0],
+            egui::Label::new(RichText::new("OUTPUT").strong().color(theme::IVORY)),
         );
-        ui.label(RichText::new("Stereo mix").small().color(theme::MUTED));
-        ui.separator();
+        ui.label(RichText::new("Master gain").small().color(theme::MUTED));
+        controls::owner(ui, "master-fader", |ui| {
+            controls.push(beside_its_meters(
+                ui,
+                fader,
+                meter.level,
+                meter.peak,
+                |ui| {
+                    for (side, peak) in ["L ", "R "].into_iter().zip(meter.peak) {
+                        small_level(ui, side, peak);
+                    }
+                },
+                Fader::new(
+                    &mut project.master_gain,
+                    0.0..=1.0,
+                    "gain",
+                    speech::MASTER_GAIN,
+                )
+                .unit(Unit::Percent),
+            ));
+        });
+        controls.push(levels_button(
+            ui,
+            egui::Id::unique("mixer-output-levels"),
+            announcer,
+            speech::OUTPUT_LEVELS.to_owned(),
+            state.output_reading(),
+        ));
         theme::label(ui, "SAMPLE RATE");
         let rate_before = project.sample_rate;
         let rates = egui::ComboBox::from_id_salt("mix-sample-rate")
@@ -464,29 +548,7 @@ fn output_strip(
             outcome.said = Some(speech::sample_rate_chosen(project.sample_rate));
         }
         controls.push(rates.response);
-        ui.separator();
-        theme::label(ui, "MASTER GAIN");
-        controls::owner(ui, "master-fader", |ui| {
-            controls.push(
-                ui.add(
-                    Fader::new(
-                        &mut project.master_gain,
-                        0.0..=1.0,
-                        "gain",
-                        speech::MASTER_GAIN,
-                    )
-                    .unit(Unit::Percent),
-                ),
-            );
-        });
-        master_meters(ui, meter, state.last_analysis.as_ref());
-        controls.push(levels_button(
-            ui,
-            egui::Id::unique("mixer-output-levels"),
-            announcer,
-            speech::OUTPUT_LEVELS.to_owned(),
-            state.output_reading(),
-        ));
+        last_render(ui, state.last_analysis.as_ref());
         controls
     });
     if frame.inner.iter().any(Response::gained_focus) {
@@ -509,7 +571,7 @@ fn levels_button(
     // then, and the focus would be lost as the reading arrives.
     let response = ui
         .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
-            ui.add_sized([112.0, 24.0], egui::Button::new("LEVELS"))
+            ui.add_sized([ui.available_width(), 24.0], egui::Button::new("Levels"))
         })
         .inner;
     let name = announcer.on_demand_name(
@@ -865,84 +927,96 @@ fn send_editor(
     });
 }
 
-fn channel_level_meters(
-    ui: &mut egui::Ui,
-    live: Option<MeterSnapshot>,
-    last: Option<&ChannelMeter>,
-) {
-    let levels = live.map_or([0.0; 2], |meter| meter.level);
-    let peaks = live.map_or_else(
-        || last.map_or([0.0; 2], |meter| meter.pre_sum_peak),
-        |meter| meter.peak,
+/// A level in the room a strip leaves it beside its fader's number.
+fn small_level(ui: &mut egui::Ui, side: &str, level: f32) {
+    ui.label(
+        RichText::new(format!("{side}{}", db_text(level)))
+            .monospace()
+            .size(theme::CAPTION),
     );
-    for (channel, level) in levels.into_iter().enumerate() {
-        meter_bar(ui, level, peaks[channel]);
-    }
-    let peak = peaks[0].max(peaks[1]);
-    ui.monospace(db_text(peak));
-    if let Some(meter) = last {
-        clip_label(ui, meter.clipped_frames > 0);
-    }
+}
+
+/// A strip's fader with its two level bars standing beside it, as high as its slot, and what
+/// they come to under them.
+fn beside_its_meters(
+    ui: &mut egui::Ui,
+    height: f32,
+    levels: [f32; 2],
+    peaks: [f32; 2],
+    in_numbers: impl FnOnce(&mut egui::Ui),
+    fader: Fader<'_, f32>,
+) -> Response {
+    const BAR: f32 = 14.0;
+    const GAP: f32 = 4.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let fader = ui.add(fader.height(height));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.horizontal(|ui| {
+                ui.add_space((ui.available_width() - 2.0 * BAR - GAP).max(0.0) / 2.0);
+                for (level, peak) in levels.into_iter().zip(peaks) {
+                    meter_bar(ui, vec2(BAR, height), level, peak);
+                }
+            });
+            in_numbers(ui);
+        });
+        fader
+    })
+    .inner
 }
 
 /// "OK" or "CLIP" in words, so the meter's colour is never all that says the render clipped.
 fn clip_label(ui: &mut egui::Ui, clipped: bool) {
     let word = speech::clip_word(clipped);
-    let colour = if clipped { theme::RED } else { theme::GREEN };
+    let colour = if clipped {
+        theme::RED_TEXT
+    } else {
+        theme::GREEN
+    };
     ui.label(RichText::new(word).small().strong().color(colour));
 }
 
-fn master_meters(ui: &mut egui::Ui, meter: MeterSnapshot, analysis: Option<&MixAnalysis>) {
-    ui.separator();
-    theme::label(ui, "OUTPUT METERS");
-    for channel in 0..2 {
-        meter_bar(ui, meter.level[channel], meter.peak[channel]);
-        ui.monospace(format!(
-            "{} {}",
-            if channel == 0 { "L" } else { "R" },
-            db_text(meter.peak[channel])
-        ));
-    }
-    if let Some(analysis) = analysis {
-        ui.separator();
-        theme::label(ui, "LAST RENDER · PRE-SATURATOR");
-        ui.monospace(format!(
-            "Peak {} / {}",
-            db_text(analysis.pre_saturator_peak[0]),
-            db_text(analysis.pre_saturator_peak[1])
-        ));
-        if analysis.is_clipped() {
-            ui.label(
-                RichText::new(format!("CLIP · {} hot frames", analysis.clipped_frames))
-                    .strong()
-                    .color(theme::RED),
-            );
-        } else {
-            ui.label(RichText::new("NO CLIPPING").color(theme::GREEN));
-        }
-    } else {
+/// What the last render's mix came to, before the saturator.
+fn last_render(ui: &mut egui::Ui, analysis: Option<&MixAnalysis>) {
+    let Some(analysis) = analysis else {
         ui.label(
             RichText::new("Play to measure the mix")
                 .small()
                 .color(theme::MUTED),
         );
+        return;
+    };
+    theme::label(ui, "LAST RENDER");
+    let [left, right] = analysis.pre_saturator_peak.map(db_text);
+    ui.monospace(format!("{left}\n{right}"));
+    if analysis.is_clipped() {
+        ui.label(
+            RichText::new(format!("CLIP · {} hot frames", analysis.clipped_frames))
+                .strong()
+                .color(theme::RED_TEXT),
+        );
+    } else {
+        ui.label(RichText::new("NO CLIPPING").color(theme::GREEN));
     }
 }
 
-fn meter_bar(ui: &mut egui::Ui, level: f32, peak: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(112.0, 9.0), egui::Sense::hover());
+fn meter_bar(ui: &mut egui::Ui, size: egui::Vec2, level: f32, peak: f32) {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, theme::BACKGROUND);
-    let level_width = meter_fraction(level) * rect.width();
+    let share = meter_fraction(level);
     #[cfg(feature = "gate")]
-    let level_width = painted_bars::painting(ui.ctx(), level_width);
-    if level_width > 0.0 {
-        let fill = Rect::from_min_size(rect.min, vec2(level_width, rect.height()));
+    let share = painted_bars::painting(ui.ctx(), share);
+    let level_height = share * rect.height();
+    if level_height > 0.0 {
+        let mut fill = rect;
+        fill.min.y = rect.bottom() - level_height;
         ui.painter().rect_filled(fill, 2.0, theme::GREEN);
     }
     if peak > 0.0 {
-        let x = rect.left() + meter_fraction(peak) * rect.width();
+        let y = rect.bottom() - meter_fraction(peak) * rect.height();
         ui.painter().line_segment(
-            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
             Stroke::new(1.0, theme::IVORY),
         );
     }
@@ -963,11 +1037,11 @@ pub mod painted_bars {
     #[derive(Clone, Default)]
     struct Bars {
         broken: Option<BarsBroken>,
-        /// The pass the widths are of: a frame laid out twice shows only its last.
+        /// The pass the shares are of: a frame laid out twice shows only its last.
         pass: u64,
-        /// Each bar's width in that pass, in the order they are painted.
-        widths: Vec<f32>,
-        /// The last width of each that was not nothing, and for how many frames it has been.
+        /// How full each bar was in that pass, in the order they are painted.
+        shares: Vec<f32>,
+        /// The last share of each that was not nothing, and for how many frames it has been.
         kept: Vec<(f32, u32)>,
     }
 
@@ -981,27 +1055,27 @@ pub mod painted_bars {
         with(context, |bars| bars.broken = Some(broken));
     }
 
-    /// The widths painted since this was last asked.
+    /// How full the bars were painted since this was last asked.
     pub fn take(context: &egui::Context) -> Vec<f32> {
-        with(context, |bars| std::mem::take(&mut bars.widths))
+        with(context, |bars| std::mem::take(&mut bars.shares))
     }
 
-    /// The width to paint in place of `width`, noted.
-    pub(super) fn painting(context: &egui::Context, width: f32) -> f32 {
+    /// The share of the bar to fill in place of `share`, noted.
+    pub(super) fn painting(context: &egui::Context, share: f32) -> f32 {
         let pass = context.cumulative_pass_nr();
         with(context, |bars| {
             if bars.pass != pass {
                 bars.pass = pass;
-                bars.widths.clear();
+                bars.shares.clear();
             }
-            let place = bars.widths.len();
+            let place = bars.shares.len();
             bars.kept.resize(bars.kept.len().max(place + 1), (0.0, 0));
             bars.kept[place] = match bars.kept[place] {
-                _ if width > 0.0 => (width, 0),
+                _ if share > 0.0 => (share, 0),
                 (kept, frames) => (kept, frames + 1),
             };
-            let width = match bars.broken {
-                None => width,
+            let share = match bars.broken {
+                None => share,
                 Some(BarsBroken::PaintedEmpty) => 0.0,
                 // Gone again soon, so only a row that reads the first frames after Stop sees it.
                 Some(BarsBroken::KeptAfterStop) => match bars.kept[place] {
@@ -1009,8 +1083,8 @@ pub mod painted_bars {
                     _ => 0.0,
                 },
             };
-            bars.widths.push(width);
-            width
+            bars.shares.push(share);
+            share
         })
     }
 }
@@ -1048,11 +1122,19 @@ fn strip<R>(
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(4)
-        .inner_margin(14)
+        .inner_margin(if crate::layout::of(ui.ctx()).sideways {
+            egui::Margin::symmetric(10, 4)
+        } else {
+            egui::Margin::same(10)
+        })
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.set_width(112.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(112.0, 3.0), egui::Sense::hover());
+                // Three knobs stand side by side in it.
+                let touch = crate::layout::of(ui.ctx()).touch;
+                let width = if touch { 140.0 } else { 120.0 };
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let (rect, _) = ui.allocate_exact_size(vec2(width, 3.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, accent);
                 ui.vertical_centered(body).inner
             })

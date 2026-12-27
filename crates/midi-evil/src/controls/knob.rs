@@ -49,8 +49,12 @@ impl<'a, Number: Numeric> Knob<'a, Number> {
         self.parameter.steps_along_the_way_from = Some(smallest);
         self
     }
-    pub fn compact(mut self) -> Self {
-        self.width = 52.0;
+    pub fn compact(self) -> Self {
+        self.narrow(52.0)
+    }
+    /// Small, in a column this wide.
+    pub fn narrow(mut self, width: f32) -> Self {
+        self.width = width;
         self
     }
 }
@@ -70,6 +74,7 @@ impl<Number: Numeric + std::fmt::Display> Widget for Knob<'_, Number> {
 /// A channel's or the output's level, moved along a slot.
 pub struct Fader<'a, Number> {
     parameter: Parameter<'a, Number>,
+    height: f32,
 }
 
 impl<'a, Number: Numeric> Fader<'a, Number> {
@@ -81,7 +86,12 @@ impl<'a, Number: Numeric> Fader<'a, Number> {
     ) -> Self {
         Self {
             parameter: Parameter::new(value, range, parameter, name),
+            height: 132.0,
         }
+    }
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
     }
     pub fn unit(mut self, unit: Unit) -> Self {
         self.parameter.unit = unit;
@@ -91,7 +101,12 @@ impl<'a, Number: Numeric> Fader<'a, Number> {
 
 impl<Number: Numeric + std::fmt::Display> Widget for Fader<'_, Number> {
     fn ui(self, ui: &mut Ui) -> Response {
-        self.parameter.show(ui, Face::Fader)
+        self.parameter.show(
+            ui,
+            Face::Fader {
+                height: self.height,
+            },
+        )
     }
 }
 
@@ -132,6 +147,10 @@ impl<'a, Number: Numeric> Rail<'a, Number> {
     }
     pub fn help(mut self, help: &'a str) -> Self {
         self.parameter.help = Some(help);
+        self
+    }
+    pub fn explained(mut self, explanation: &'a str) -> Self {
+        self.parameter.explanation = Some(explanation);
         self
     }
     /// Makes the slot logarithmic, each step of the keys a twentieth of the way along it, to the

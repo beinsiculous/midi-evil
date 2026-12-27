@@ -17,13 +17,13 @@ reach_song=(--key F6 --expect-region Toolbar --key F6 --expect-region "Side pane
 run_with clean "Nine steps, 1 to 8: a new project, add an instrument, discover the instruments, add a note, select it and hear its pitch and timing, change it, delete it, read the transport" \
     --expect-node "Opened clean.evil, 1 track." \
     --key ctrl+n --expect-announcement "New project, 1 track." \
-    --press "Add a synth track" \
+    --press "+ Add track" --press "Synth track" \
     --expect-announcement "Added Track 2, a synth track with the Lead sound." \
     --expect-node "Sound: Lead, 7 of $synth_sounds synth sounds" \
     --key F6 --expect-region Toolbar \
     --key alt+Right --expect-announcement " 8 of $synth_sounds synth sounds" \
     --key alt+Left --expect-announcement "Lead, 7 of $synth_sounds synth sounds" \
-    --press "PIANO ROLL" --key F6 --key F6 --expect "Piano roll, empty" --expect-region Editor \
+    --press "Piano roll" --key F6 --key F6 --expect "Piano roll, empty" --expect-region Editor \
     --key Enter --expect "Piano roll, C 4, bar 1 beat 1, 1 beat, velocity 100" \
     --expect-announcement "Added." \
     --key Escape --expect "Piano roll, no note selected" \
@@ -36,14 +36,14 @@ run_with clean "Nine steps, 1 to 8: a new project, add an instrument, discover t
 # fixture, which the next row opens again; the directory is removed when the gate exits.
 run_with saved "Nine steps, 9, and files: opened by launch argument, an edit, Control+S, and hear it saved" \
     --expect-node "Opened saved.evil, 1 track." \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1, 1 beat" \
     --key Up --expect "Piano roll, C sharp 4, bar 1 beat 1, 1 beat" \
-    --key ctrl+s --expect-announcement "Saved saved.evil." --expect-node "• SAVED"
+    --key ctrl+s --expect-announcement "Saved saved.evil." --expect-node "SAVED"
 
 run_with saved "Files: relaunched on the saved file, the edit is there" \
     --expect-node "Opened saved.evil, 1 track." \
-    --press "PIANO ROLL" "${reach_roll[@]}" \
+    --press "Piano roll" "${reach_roll[@]}" \
     --key Right --expect "Piano roll, C sharp 4, bar 1 beat 1, 1 beat"
 
 # A launch's own announcement goes out before any listener is on the bus, so the row that hears a
@@ -74,7 +74,7 @@ run_with arrangement "Song: move between tracks and parts, hear a placement, mov
     --key Enter --expect "Piano roll" --expect-region Editor \
     --expect-announcement "Riff of Lead, in the piano roll." \
     --key Right --expect "Piano roll, C 4, pattern bar 1 beat 1, 1 beat" \
-    --press "Arranger" --expect-announcement "The arranger is shown; F6 reaches it."
+    --press "Song" --expect-node "Song, track 1 of 2, Lead"
 
 run_with arrangement "Song: Delete removes the part under the cursor and says so; the cursor goes to the next part" \
     "${reach_song[@]}" --key Right --expect "part 1 of 2, Riff, bar 1 beat 1" \
@@ -110,8 +110,8 @@ run_with arrangement "Song: every arranger button says what it did" \
 # Clean overlaps says what it did in R-17's second row.
 run_with three-notes "The roll's toolbar: Quantize, a transpose, Copy and Paste each say what they did" \
     --key F6 --expect-region Toolbar \
-    --press "PIANO ROLL" --press "Quantize" --expect-announcement "Quantized all 3 notes." \
-    --press "+12" --expect-announcement "Moved all 3 notes an octave up." \
+    --press "Piano roll" --press "Quantize" --expect-announcement "Quantized all 3 notes." \
+    --press "Transpose" --press "+12" --expect-announcement "Moved all 3 notes an octave up." \
     --press "Copy" --expect-announcement "Copied 3 notes." \
     --press "Paste" --expect-announcement "Pasted."
 
@@ -133,7 +133,7 @@ run_with two-tracks "Track list: duplicate, move down and up, delete, and add a 
     --press "Track actions" --press "Move up" --expect-announcement "Moved one Copy to track 2 of 3." \
     --press "Track actions" --press "Delete track" \
     --expect-announcement "Removed one Copy; 2 tracks left." \
-    --press "Add a Maxwell drum-kit track" \
+    --press "+ Add track" --press "Drum track" \
     --expect-announcement "Added Drums 3, a drum track with the Maxwell kit sound."
 
 run_with clean "Windows and the Project menu without a dialog: Keyboard notes, Recover rhythm from WAV, About's Start composing" \

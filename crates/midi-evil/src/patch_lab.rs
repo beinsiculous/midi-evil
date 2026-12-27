@@ -465,22 +465,46 @@ fn duplicate_file_name(file_name: &str) -> String {
         .into_owned()
 }
 
-/// The buttons that show a page each. Gives the one of the page shown.
+/// The buttons that show a page each, in the row the caller has begun. Gives the one of the page shown.
+/// The pages as a list in what is left of the row, where a row of buttons has no room.
+pub fn page_list(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
+    const LEAST: f32 = 120.0;
+    if ui.available_size_before_wrap().x < LEAST {
+        ui.end_row();
+    }
+    crate::layout::part(ui, "patch-page-list", |ui| {
+        let left = ui.available_size_before_wrap().x;
+        ComboBox::from_id_salt("patch-page")
+            .width(left.max(LEAST) - 2.0 * ui.spacing().button_padding.x)
+            .truncate()
+            .selected_text(lab.page.caption())
+            .show_list(ui, "Page", "Pages", |ui| {
+                for page in PatchPage::ALL {
+                    ui.list_value(&mut lab.page, page, page.caption())
+                        .named(speech::page_name(page));
+                }
+            })
+            .response
+            .id
+    })
+}
+
 pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
     let mut shown = egui::Id::NULL;
-    ui.horizontal_wrapped(|ui| {
-        for page in PatchPage::ALL {
-            let button = egui::Button::new(page.caption()).selected(lab.page == page);
-            let (button, pressed) =
-                controls::readable(ui, ("page", page), button, speech::page_name(page));
-            if pressed {
-                lab.page = page;
-            }
-            if lab.page == page {
-                shown = button.id;
-            }
+    for page in PatchPage::ALL {
+        crate::layout::wrap_before_a_button(ui, page.caption());
+        let button = egui::Button::new(page.caption())
+            .selected(lab.page == page)
+            .wrap_mode(egui::TextWrapMode::Extend);
+        let (button, pressed) =
+            controls::readable(ui, ("page", page), button, speech::page_name(page));
+        if pressed {
+            lab.page = page;
         }
-    });
+        if lab.page == page {
+            shown = button.id;
+        }
+    }
     shown
 }
 
@@ -508,6 +532,22 @@ pub fn show(ui: &mut Ui, lab: &mut PatchLab) -> (Option<String>, Option<LoadInto
     (lab.commands.finish(), load)
 }
 
+fn oscillators(ui: &mut Ui, patch: &mut Patch, bench: &mut Bench<'_>) {
+    crate::layout::part(ui, "oscillators", |ui| {
+        theme::section(ui, "01 / OSCILLATOR BANK", theme::RED, |ui| {
+            show_voice(ui, patch, bench.commands)
+        });
+    });
+}
+
+fn shape(ui: &mut Ui, patch: &mut Patch) {
+    crate::layout::part(ui, "shape", |ui| {
+        theme::section(ui, "02 / ENVELOPE & FILTER", theme::IVORY, |ui| {
+            show_shape(ui, patch)
+        });
+    });
+}
+
 fn show_page(ui: &mut Ui, page: PatchPage, patch: &mut Patch, bench: &mut Bench<'_>) {
     fold(
         ui,
@@ -520,23 +560,15 @@ fn show_page(ui: &mut Ui, page: PatchPage, patch: &mut Patch, bench: &mut Bench<
     ui.add_space(8.0);
     match page {
         PatchPage::Voice => {
-            let oscillators = "01 / OSCILLATOR BANK";
-            let shape = "02 / ENVELOPE & FILTER";
-            if ui.available_width() >= 1_000.0 {
+            if crate::layout::of(ui.ctx()).is_wide() {
                 ui.columns(2, |columns| {
-                    theme::section(&mut columns[0], oscillators, theme::RED, |ui| {
-                        show_voice(ui, patch, bench.commands)
-                    });
-                    theme::section(&mut columns[1], shape, theme::IVORY, |ui| {
-                        show_shape(ui, patch)
-                    });
+                    oscillators(&mut columns[0], patch, bench);
+                    shape(&mut columns[1], patch);
                 });
             } else {
-                theme::section(ui, oscillators, theme::RED, |ui| {
-                    show_voice(ui, patch, bench.commands)
-                });
+                oscillators(ui, patch, bench);
                 ui.add_space(10.0);
-                theme::section(ui, shape, theme::IVORY, |ui| show_shape(ui, patch));
+                shape(ui, patch);
             }
         }
         PatchPage::Samples => {
@@ -651,11 +683,11 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
                 &name(&speech::send_level(index)),
                 width,
             )
-            .unit(Unit::Percent),
-        )
-        .on_hover_text(
-            "Saved with the patch and applied when it is assigned; later mixer edits stay with \
+            .unit(Unit::Percent)
+            .explained(
+                "Saved with the patch and applied when it is assigned; later mixer edits stay with \
              the project",
+            ),
         );
     }
     ui.horizontal_wrapped(|ui| {
@@ -691,10 +723,10 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
             &name("bend range"),
             width,
         )
-        .unit(Unit::Semitones),
-    )
-    .on_hover_text(
+        .unit(Unit::Semitones)
+        .explained(
         "Standalone patch default. The track's Performance bend range controls the live keyboard.",
+    ),
     );
     ui.add(
         Rail::new(
@@ -705,9 +737,9 @@ fn show_output(ui: &mut Ui, patch: &mut Patch) {
             &name("gain per octave"),
             width,
         )
-        .step(0.01),
-    )
-    .on_hover_text("Positive values favor low notes; zero keeps gain even across the keyboard");
+        .step(0.01)
+        .explained("Positive values favor low notes; zero keeps gain even across the keyboard"),
+    );
     ui.add(Rail::new(
         &mut patch.seed,
         0..=u32::MAX,

@@ -130,7 +130,7 @@ The remaining differences are deliberate approximation limits, especially transi
 Generate the native-only artifacts without changing the public crate root:
 
 ```bash
-cargo test -p evil-beats presets::tests::write_chiptune_comparison_artifacts -- --ignored
+cargo test -p evil-beats write_chiptune_comparison_artifacts -- --ignored
 ```
 
 The ignored test uses the kit serializer, public stereo WAV writer, and `render_kit` to write:

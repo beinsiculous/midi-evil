@@ -44,6 +44,11 @@ pub enum SongCommand {
 }
 
 impl SongCommand {
+    /// Whether the chosen part is gone after it.
+    pub fn takes_the_part_away(&self) -> bool {
+        matches!(self, Self::Delete | Self::MergeToTimeline)
+    }
+
     /// The commands a key reaches, in the order the help lists them.
     pub const WITH_CHORDS: [Self; 12] = [
         Self::Previous,

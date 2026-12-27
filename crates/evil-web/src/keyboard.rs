@@ -51,6 +51,8 @@ pub struct Shared {
     /// Set by any input that reaches the editor, cleared when a frame has taken it all in.
     pub input_since_frame: Cell<bool>,
     pub entering: Cell<Option<Entry>>,
+    /// Where the application hears of the fingers, once there is one.
+    pub fingers: RefCell<Option<midi_evil::FingerFeed>>,
 }
 
 impl Shared {
@@ -80,7 +82,10 @@ const ENTER_LAST_ID: &str = "midi-evil-enter-last";
 const LEAVE_ID: &str = "midi-evil-leave";
 const HEADING_ID: &str = "midi-evil-heading";
 
-fn in_editor(element: Option<web_sys::Element>, canvas: &web_sys::HtmlCanvasElement) -> bool {
+pub(crate) fn in_editor(
+    element: Option<web_sys::Element>,
+    canvas: &web_sys::HtmlCanvasElement,
+) -> bool {
     let canvas: &web_sys::Element = canvas.unchecked_ref();
     element.is_some_and(|element| element == *canvas || element.id() == TEXT_ENTRY_ID)
 }
@@ -113,7 +118,7 @@ fn is_function_key(key: egui::Key) -> bool {
 }
 
 /// Every listener lives as long as the page.
-fn listen<Event: wasm_bindgen::convert::FromWasmAbi + 'static>(
+pub(crate) fn listen<Event: wasm_bindgen::convert::FromWasmAbi + 'static>(
     target: &web_sys::EventTarget,
     name: &str,
     capture: bool,

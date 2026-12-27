@@ -28,7 +28,7 @@ impl Transport {
 
     pub fn set_bars(&mut self, start: u64, end: u64, bar_ticks: u64) {
         let start = start.max(1);
-        let end = end.max(start + 1);
+        let end = end.max(start);
         self.start_tick = (start - 1) * bar_ticks;
         self.end_tick = end * bar_ticks;
     }
@@ -45,9 +45,13 @@ mod tests {
         transport.set_bars(3, 5, 480);
         assert_eq!(transport.start_tick, 960);
         assert_eq!(transport.end_tick, 2400);
+        assert_eq!((transport.start_bar(480), transport.end_bar(480)), (3, 5));
         transport.repeat = true;
         assert_eq!(transport.range(), (960, Some(2400)));
         transport.set_bars(4, 4, 480);
+        assert_eq!((transport.start_tick, transport.end_tick), (1440, 1920));
+        assert_eq!((transport.start_bar(480), transport.end_bar(480)), (4, 4));
+        transport.set_bars(5, 3, 480);
         assert_eq!(transport.end_bar(480), 5);
     }
 }

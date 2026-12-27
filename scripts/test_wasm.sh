@@ -10,10 +10,12 @@
 #   2. the locks: every package wasm-tests/Cargo.lock shares with Cargo.lock is at a version the
 #      root lock holds, so the one runner serves both and the bytes under test are made by the code
 #      the application ships;
-#   3. the format and lints of wasm-tests, its tests for wasm32 and its probe for the desktop;
+#   3. the format and lints of wasm-tests, its tests for wasm32, its probe for the desktop, and
+#      midi-evil with its gate feature;
 #   4. the tests, in wasm. The render's hash is asserted only under the compiler that recorded it;
 #      under another, the test says both hashes in a line this script repeats at its end. Then
-#      the worker's gate build, which compiles in its one test of a panic and nothing else;
+#      the worker's gate build, which compiles in its one test of a panic and nothing else, and
+#      midi-evil's native gate fixture tests;
 #   5. the probe, built for the desktop, where it must compile, and for wasm32, where every form
 #      listed below must be reported as not found on its own line of the probe.
 #
@@ -103,6 +105,7 @@ cargo clippy --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --f
     --lib --tests -- -D warnings
 cargo clippy --locked "${manifest[@]}" "${target_directory[@]}" --bin native-only-probe \
     -- -D warnings
+cargo clippy --locked -p midi-evil --features gate --lib --tests -- -D warnings
 
 echo "==> the tests, in wasm under Node"
 test_output=$(mktemp)
@@ -110,6 +113,9 @@ trap 'rm -f -- "$test_output"' EXIT
 cargo test --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --lib \
     -- --nocapture 2>&1 | tee "$test_output"
 cargo test --locked "${manifest[@]}" "${target_directory[@]}" "${wasm[@]}" --features gate --lib
+
+echo "==> the workstation's own gate tests"
+cargo test --locked -p midi-evil --features gate --lib app::fixture_tests
 
 echo "==> the probe"
 declared=$(grep -c '^ *let _: ' "$probe")

@@ -130,7 +130,7 @@ pub fn end_frame(context: &egui::Context) {
     });
 }
 
-#[cfg(test)]
+/// The region whose panel built this widget last frame.
 pub fn region_of(context: &egui::Context, widget: egui::Id) -> Option<Region> {
     with_regions(context, |regions| regions.region_of(widget))
 }

@@ -11,10 +11,13 @@ pub fn switch(
     caption: &str,
     name: &str,
 ) -> Response {
-    let text = ui
-        .painter()
-        .layout_no_wrap(caption.into(), FontId::proportional(11.0), theme::TEXT);
-    let (_, rect) = ui.allocate_space(vec2((text.size().x + 67.0).max(90.0), 30.0));
+    let text = ui.painter().layout_no_wrap(
+        caption.into(),
+        FontId::proportional(theme::CAPTION),
+        theme::TEXT,
+    );
+    let height = crate::layout::of(ui.ctx()).target().max(30.0);
+    let (_, rect) = ui.allocate_space(vec2((text.size().x + 67.0).max(90.0), height));
     let mut response = ui.interact(rect, super::parameter_id(ui, id), Sense::click());
     let unavailable = super::why_unavailable(ui.ctx());
     let opacity = ui.opacity();
@@ -34,42 +37,36 @@ pub fn switch(
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *value, name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let socket = Rect::from_min_size(rect.min + vec2(1.0, 3.0), vec2(53.0, 24.0));
+        let socket = Rect::from_min_size(
+            pos2(rect.left() + 1.0, rect.center().y - 12.0),
+            vec2(53.0, 24.0),
+        );
         painter.rect_filled(socket, 1, theme::BACKGROUND);
-        painter.rect_stroke(
-            socket,
-            1,
-            Stroke::new(1.0, theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
+        // Where the handle is, whether it is filled and the word each say which it is.
+        let edge = if *value {
+            theme::IVORY
+        } else {
+            theme::CONTROL_OUTLINE
+        };
+        painter.rect_stroke(socket, 1, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
         let handle = Rect::from_min_size(
-            socket.min + vec2(if *value { 29.0 } else { 3.0 }, 3.0),
-            vec2(21.0, 18.0),
+            socket.min + vec2(if *value { 32.0 } else { 3.0 }, 3.0),
+            vec2(18.0, 18.0),
         );
-        painter.rect_filled(handle.translate(vec2(0.0, 2.0)), 1, theme::BORDER);
-        painter.rect_filled(handle, 1, theme::IVORY);
-        painter.line_segment(
-            [
-                handle.left_top() + vec2(3.0, 1.0),
-                handle.right_top() + vec2(-3.0, 1.0),
-            ],
-            Stroke::new(1.0, theme::TEXT),
-        );
-        let indicator = pos2(
-            socket.left() + if *value { 14.0 } else { 40.0 },
-            socket.center().y,
-        );
-        painter.rect_filled(
-            Rect::from_center_size(indicator - vec2(0.0, 4.0), vec2(4.0, 4.0)),
-            0,
-            if *value { theme::RED } else { theme::MUTED },
-        );
+        if *value {
+            painter.rect_filled(handle, 1, theme::IVORY);
+        } else {
+            painter.rect_stroke(handle, 1, Stroke::new(1.5, edge), egui::StrokeKind::Inside);
+        }
         painter.text(
-            indicator + vec2(0.0, 4.0),
+            pos2(
+                socket.left() + if *value { 17.0 } else { 36.0 },
+                socket.center().y,
+            ),
             Align2::CENTER_CENTER,
             if *value { "ON" } else { "OFF" },
-            FontId::monospace(9.0),
-            theme::TEXT,
+            FontId::monospace(theme::CAPTION),
+            if *value { theme::IVORY } else { theme::MUTED },
         );
         painter.galley(
             pos2(rect.left() + 61.0, rect.center().y - text.size().y / 2.0),

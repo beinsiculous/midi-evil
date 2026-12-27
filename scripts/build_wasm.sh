@@ -39,8 +39,10 @@ set -euo pipefail
 # compiler, and the view added 0.03.
 SIZE_BUDGET_MEBIBYTES=8
 # The same for the visitor's render worker, in kibibytes: a mebibyte and a half, half a mebibyte
-# over the first measured worker of the render crates alone, which was 0.99 MiB.
-WORKER_BUDGET_KIBIBYTES=1536
+# over the first measured worker of the render crates alone, which was 0.99 MiB. It was 1536 until
+# the factory drum kits went from two to twelve: the worker synthesizes them, and grew by 94 KiB
+# to 1582.
+WORKER_BUDGET_KIBIBYTES=1792
 # The most memory a render worker may grow to, in mebibytes. Without a maximum a worker grows to
 # four gibibytes, and a browser that cannot give that much ends the page rather than refuse the
 # allocation; at this maximum, filled a mebibyte at a time with every page written beside the

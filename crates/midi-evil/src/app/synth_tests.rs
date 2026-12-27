@@ -15,7 +15,7 @@ use crate::patch_lab::PatchPage;
 use egui::Key;
 
 /// The view over a patch.
-fn shown_with(patch: Patch) -> Harness {
+pub(super) fn shown_with(patch: Patch) -> Harness {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)]]));
     harness.app.select_view(View::Synth);
     settle(&mut harness);
@@ -50,7 +50,7 @@ fn kick() -> SampleOscillator {
 }
 
 /// Two of everything a patch can have two of, each with all its controls out.
-fn two_of_everything() -> Patch {
+pub(super) fn two_of_everything() -> Patch {
     let mut patch = Patch {
         name: "Everything".into(),
         polyphony: Some(8),
@@ -116,8 +116,23 @@ fn focus(harness: &mut Harness, name: &str) {
     assert_eq!(focused_name(harness), name);
 }
 
+/// Opens the Patch menu for one of its commands, where it is not open.
+fn show_the_command(harness: &mut Harness, name: &str) {
+    let in_the_menu = ["New", "Load patch…", "Duplicate", "Reset", "Undo reset"];
+    let shown = |harness: &Harness| {
+        let nodes = harness.nodes();
+        nodes.iter().any(|node| node.label() == Some(name))
+    };
+    if in_the_menu.contains(&name) && !shown(harness) {
+        harness.click("Patch");
+        settle(harness);
+        assert!(shown(harness), "{name} is in the menu");
+    }
+}
+
 /// Focuses a button and presses it with Enter; gives what was said, then and in the frames after.
 fn press_the_button(harness: &mut Harness, name: &str) -> Vec<String> {
+    show_the_command(harness, name);
     focus(harness, name);
     harness.run(vec![plain(Key::Enter)]);
     let mut said = harness.announcements();
@@ -426,6 +441,7 @@ fn a_control_that_is_unavailable_stays_a_stop_and_says_why() {
     ] {
         turn_to(&mut harness, page);
         open_every_fold(&mut harness);
+        show_the_command(&mut harness, name);
         let node = harness.node(name).1;
         assert!(node.is_disabled(), "{name}");
         assert_eq!(node.description(), Some(reason), "{name}");
@@ -666,8 +682,7 @@ fn comparing_changes_nothing_and_says_how_to_stop() {
                 .any(|end| name.ends_with(end))
                 || name.to_lowercase().contains("about this sample")
                 || keyboard.contains(&name)
-                || name == "Compare"
-                || name == "Save & assign…";
+                || ["Patch", "Compare", "Save & assign…"].contains(&name.as_str());
             assert!(
                 answers || node.description() == Some(refusal),
                 "{page:?}, {name}: {:?}",
@@ -700,6 +715,10 @@ fn comparing_changes_nothing_and_says_how_to_stop() {
             assert_eq!(*lab(&mut harness).edited_patch(), edited, "{name}");
         }
         assert!(refused > 3, "{page:?}: {refused}");
+    }
+    for command in ["New", "Load patch…", "Duplicate", "Reset", "Undo reset"] {
+        says(&mut harness, command, refusal);
+        assert_eq!(lab(&mut harness).patch, compared, "{command}");
     }
     assert_eq!(harness.dialogs.take_asked(), []);
     says(
@@ -751,7 +770,7 @@ fn reset_says_what_it_restored_and_is_taken_back_once() {
         "Undid the reset. Your edits are back.",
     );
     assert_eq!(lab(&mut harness).patch.gain, 0.123);
-    assert_eq!(focused_name(&harness), "Undo reset");
+    assert_eq!(focused_name(&harness), "Patch");
     says(&mut harness, "Undo reset", "No reset to undo.");
 
     press_the_button(&mut harness, "Reset");
@@ -799,6 +818,20 @@ fn a_patch_that_syncs_without_saying_how_is_as_it_was_until_its_sync_controls_ar
 }
 
 #[test]
+fn sync_master_sounds_switch_zeroes_and_restores_osc_a_without_touching_idle_patches() {
+    let mut patch = two_of_everything();
+    patch.oscillators[0].amplitude = 0.72;
+    let mut harness = shown_with(patch.clone());
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.72);
+    harness.click("Oscillator sync Osc A master sounds");
+    settle(&mut harness);
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.0);
+    harness.click("Oscillator sync Osc A master sounds");
+    settle(&mut harness);
+    assert_eq!(lab(&mut harness).patch.oscillators[0].amplitude, 0.5);
+}
+
+#[test]
 fn a_reset_is_taken_back_after_another_track_was_shown() {
     let mut harness = two_bars_of_song(2);
     let opened = lab(&mut harness).patch.gain;
@@ -820,7 +853,7 @@ fn a_reset_is_taken_back_after_another_track_was_shown() {
 }
 
 #[test]
-fn new_and_duplicate_say_what_they_made_and_keep_the_focus() {
+fn new_and_duplicate_say_what_they_made_and_the_focus_is_on_their_menu() {
     let mut harness = shown_with(two_of_everything());
     let track = harness.app.project.tracks[0].name.clone();
     says(
@@ -839,7 +872,7 @@ fn new_and_duplicate_say_what_they_made_and_keep_the_focus() {
         &format!("New patch. Save & assign gives it to {track}."),
     );
     assert_ne!(lab(&mut harness).number(), number, "another draft");
-    assert_eq!(focused_name(&harness), "New");
+    assert_eq!(focused_name(&harness), "Patch");
     let name = lab(&mut harness).patch.name.clone();
     says(
         &mut harness,
@@ -1084,6 +1117,7 @@ fn a_section_for_a_draft_that_is_gone_is_dropped_and_said() {
     type Replace = fn(&mut Harness);
     let replaced: [(&str, Replace); 3] = [
         ("a new one", |harness| {
+            show_the_command(harness, "New");
             harness.click("New");
             settle(harness);
         }),

@@ -491,7 +491,7 @@ fn select_all_then_delete_empties_the_track_and_says_how_many_went() {
 }
 
 #[test]
-fn the_toolbar_and_the_inspector_act_on_the_selected_notes_and_say_how_many() {
+fn the_toolbar_and_the_note_bar_act_on_the_selected_notes_and_say_how_many() {
     let mut harness = Harness::new(project_with(&[&[
         note_at(60, 10, 470),
         note_at(62, 490, 470),
@@ -517,6 +517,9 @@ fn the_toolbar_and_the_inspector_act_on_the_selected_notes_and_say_how_many() {
         .map(|note| note.start_tick)
         .collect();
     assert_eq!(starts, [0, 480, 970], "the third note was not selected");
+    harness.click("Transpose");
+    harness.run(vec![]);
+    harness.run(vec![]);
     assert!(
         heard_after(&mut harness, "+1")
             .contains(&"Moved the 2 selected notes a semitone up.".to_owned())
@@ -534,7 +537,7 @@ fn the_toolbar_and_the_inspector_act_on_the_selected_notes_and_say_how_many() {
         "the pasted notes are the selection"
     );
 
-    harness.click("Delete 2 notes");
+    harness.click("Delete");
     harness.run(vec![]);
     assert_eq!(pitches(&harness), [61, 63, 64]);
 }
