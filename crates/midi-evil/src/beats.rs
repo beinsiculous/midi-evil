@@ -179,6 +179,7 @@ pub struct Surroundings<'a> {
 }
 
 /// What one drawing of the view did.
+#[derive(Default)]
 pub struct Outcome {
     /// For a take to record.
     pub hits: Vec<PadHit>,
@@ -420,6 +421,12 @@ impl BeatsPage {
         self.cursor_slot = slot;
     }
 
+    /// Whether anything still holds this pad.
+    #[cfg(test)]
+    pub(crate) fn holds(&self, slot: usize) -> bool {
+        self.holds.held() & (1 << slot) != 0
+    }
+
     /// The pad the cursor is on, as the status line shows it.
     pub fn pad_under_the_cursor(&self) -> String {
         self.describe(self.cursor_slot)
@@ -457,13 +464,7 @@ impl BeatsPage {
             .keeps_files_elsewhere()
             .then_some(crate::files_elsewhere::BANK_SAMPLE_LIMIT);
         let mut heard = Heard::default();
-        let escaped = self.letters_play
-            && ui.input(|input| {
-                input.focused && !input.modifiers.any() && input.key_pressed(Key::Escape)
-            })
-            && self
-                .focus_before
-                .escape_is_the_instruments(ui, behind_a_popup);
+        let escaped = self.is_escaped(ui, behind_a_popup);
         let silence_asked = self.header(ui);
         self.show_the_sound(ui, &mut heard.said);
         ui.add_space(6.0);
@@ -524,6 +525,43 @@ impl BeatsPage {
             said: (!heard.said.is_empty()).then(|| heard.said.join(" ")),
             asked: heard.asked,
         }
+    }
+
+    /// The pads while a panel is in their view's place: what the pointer and fingers held is let
+    /// go, and the letters and a device play on.
+    pub fn play_covered(&mut self, ui: &mut egui::Ui, surroundings: Surroundings<'_>) -> Outcome {
+        if self.no_bank.is_some() {
+            return Outcome::default();
+        }
+        self.tempo_bpm = surroundings.tempo;
+        let mut said = Vec::new();
+        let escaped = self.is_escaped(ui, surroundings.behind_a_popup);
+        self.holds.enter_released();
+        self.had_focus = false;
+        self.hear_the_letters(ui);
+        self.holds.pointer_on(None, self.velocity);
+        self.holds.fingers_let_go();
+        if (escaped || !ui.input(|input| input.focused)) && self.silence() && escaped {
+            said.push(speech::SILENCED.to_owned());
+        }
+        let hits = self.sound(surroundings.output, &mut said);
+        self.focus_before.remember(ui);
+        Outcome {
+            hits,
+            said: (!said.is_empty()).then(|| said.join(" ")),
+            asked: None,
+        }
+    }
+
+    /// Whether an Escape of this frame is for the pads.
+    fn is_escaped(&self, ui: &egui::Ui, behind_a_popup: bool) -> bool {
+        self.letters_play
+            && ui.input(|input| {
+                input.focused && !input.modifiers.any() && input.key_pressed(Key::Escape)
+            })
+            && self
+                .focus_before
+                .escape_is_the_instruments(ui, behind_a_popup)
     }
 
     /// The switch, first since what follows it is played from anywhere, the pages and Silence
@@ -626,6 +664,7 @@ impl BeatsPage {
             self.holds.enter_released();
         }
         let tapped = by_pointer
+            && !crate::layout::press_is_cut(ui.ctx())
             && response.clicked_by(egui::PointerButton::Primary)
             && ui.input(|input| input.pointer.primary_pressed());
         if tapped {

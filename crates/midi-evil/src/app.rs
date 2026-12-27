@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, TextureHandle};
 
+mod bars;
+#[cfg(test)]
+mod bars_tests;
 mod chrome;
 #[cfg(test)]
 mod command_catalogue_tests;
@@ -141,7 +144,20 @@ pub struct StudioApp {
     splash: TextureHandle,
     controls: TextureHandle,
     view: view_selection::SelectedView,
-    show_export: bool,
+    /// The panel a narrower window shows beside the view or in its place, the button that opened
+    /// it, and whether an Escape is theirs.
+    side_panel: Option<bars::SidePanel>,
+    side_panel_button: Option<egui::Id>,
+    side_panel_has_the_escape: bool,
+    escape_held: Option<bars::HeldEscape>,
+    side_panel_covering_changed: bool,
+    /// The panel is in the view's place, as last drawn.
+    side_panel_covers: bool,
+    /// What was beside the view or over it, as last drawn: a change moves what is under a held
+    /// mouse button.
+    side_panel_took_room: Option<(bars::SidePanel, bool)>,
+    /// A field of the panel is being typed in.
+    side_panel_is_typed_in: bool,
     show_automation: bool,
     /// How much of the Notes view the note inspector and the Automation panel took last frame.
     height_under_the_notes: f32,
@@ -357,7 +373,14 @@ impl StudioApp {
             splash: art::load_splash(context),
             controls: art::load_controls(context),
             view: view_selection::SelectedView::new(context),
-            show_export: false,
+            side_panel: None,
+            side_panel_button: None,
+            side_panel_has_the_escape: false,
+            escape_held: None,
+            side_panel_covering_changed: false,
+            side_panel_covers: false,
+            side_panel_took_room: None,
+            side_panel_is_typed_in: false,
             show_automation: false,
             height_under_the_notes: 0.0,
             shown_tab: None,
@@ -1855,13 +1878,19 @@ impl StudioApp {
             self.preview = None;
         }
         self.stop_a_preview_nobody_hears(root.ctx().input(|input| input.time));
-        self.toolbar(root);
-        self.sound_bar(root);
+        self.bars(root);
         // A menu command can replace the document before its parameter fields are drawn.
         crate::controls::begin_frame(root.ctx(), self.document);
         self.status_bar(root);
+        let covered = self.side_panel(root);
+        if std::mem::replace(&mut self.side_panel_covers, covered) != covered {
+            self.side_panel_covering_changed = true;
+        }
+        let taking_room = self.side_panel.map(|panel| (panel, covered));
+        if std::mem::replace(&mut self.side_panel_took_room, taking_room) != taking_room {
+            crate::layout::cut_the_press(root.ctx());
+        }
         if self.view() != View::Pads {
-            self.track_panel(root);
             self.beats.stop();
         }
         if !matches!(self.view(), View::Synth | View::Keyboard) || self.project.tracks.is_empty() {
@@ -1880,7 +1909,7 @@ impl StudioApp {
         // things are drawn in and the editor comes before them. So the editor leaves them the
         // height they took last frame, and a frame in which that changes asks for another.
         let whole = root.available_rect_before_wrap();
-        let notes_shown = self.view() == View::Notes;
+        let notes_shown = self.view() == View::Notes && !covered;
         let reserved = if notes_shown {
             self.height_under_the_notes
         } else {
@@ -1888,20 +1917,24 @@ impl StudioApp {
         };
         let mut above = whole;
         above.max.y = (whole.max.y - reserved).max(whole.min.y);
-        // Under an id of its own: a panel shown or hidden above would otherwise shift every id
-        // the editor's controls are given, and the control that showed it would lose the focus.
-        root.scope_builder(
-            egui::UiBuilder::new()
-                .scope_id(egui::Id::unique("editor"))
-                .max_rect(above),
-            |root| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
-                    .show(root, |ui| {
-                        regions::group(ui, Region::Editor, |ui| self.editor(ui));
-                    });
-            },
-        );
+        if covered {
+            self.play_the_covered_instrument(root);
+        } else {
+            // Under an id of its own: a panel shown or hidden above would otherwise shift every id
+            // the editor's controls are given, and the control that showed it would lose the focus.
+            root.scope_builder(
+                egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique("editor"))
+                    .max_rect(above),
+                |root| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(16))
+                        .show(root, |ui| {
+                            regions::group(ui, Region::Editor, |ui| self.editor(ui));
+                        });
+                },
+            );
+        }
         if notes_shown {
             let mut under = root.new_child(
                 egui::UiBuilder::new()
@@ -1936,6 +1969,7 @@ impl StudioApp {
             widget.is_some_and(|widget| root.ctx().memory(|memory| memory.has_focus(widget)))
         };
         self.roll.had_focus = has_focus(self.roll.widget_id);
+        self.remember_the_focus_in_the_side_panel(root.ctx());
         self.automation.editor.had_focus = has_focus(self.automation.editor.widget_id);
         self.song.had_focus = has_focus(self.song.widget_id);
         let parameter_was_held = self.parameter_gesture.is_some();
@@ -1985,27 +2019,51 @@ impl StudioApp {
             }
             View::Synth => self.patch_lab_panel(ui),
             View::Keyboard => self.keyboard_panel(ui),
-            View::Pads => {
-                self.sync_beats_instrument();
-                let outcome = self.beats.show(
-                    ui,
-                    crate::beats::Surroundings {
-                        tempo: self.project.tempo_bpm,
-                        dialogs: self.dialogs.as_mut(),
-                        announcer: &mut self.announcer,
-                        behind_a_popup: self.frame_began_behind_a_popup,
-                        output: self.live_output.as_mut(),
-                    },
-                );
-                if let Some(said) = outcome.said {
-                    self.report(said);
-                }
-                if let Some(command) = outcome.asked {
-                    self.bank_command(command);
-                }
-                self.link_saved_beats_bank();
-                self.record_pad_hits(&outcome.hits);
+            View::Pads => self.pads_panel(ui, crate::beats::BeatsPage::show),
+        }
+    }
+
+    /// The pads, `played` in their view or under a panel that covers it.
+    fn pads_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        played: impl FnOnce(
+            &mut crate::beats::BeatsPage,
+            &mut egui::Ui,
+            crate::beats::Surroundings<'_>,
+        ) -> crate::beats::Outcome,
+    ) {
+        self.sync_beats_instrument();
+        let outcome = played(
+            &mut self.beats,
+            ui,
+            crate::beats::Surroundings {
+                tempo: self.project.tempo_bpm,
+                dialogs: self.dialogs.as_mut(),
+                announcer: &mut self.announcer,
+                behind_a_popup: self.frame_began_behind_a_popup,
+                output: self.live_output.as_mut(),
+            },
+        );
+        if let Some(said) = outcome.said {
+            self.report(said);
+        }
+        if let Some(command) = outcome.asked {
+            self.bank_command(command);
+        }
+        self.link_saved_beats_bank();
+        self.record_pad_hits(&outcome.hits);
+    }
+
+    /// A panel is in the view's place. What fingers and the pointer held on the instrument is let
+    /// go; the letters, a device and the sustain are not on the screen, and play on.
+    fn play_the_covered_instrument(&mut self, ui: &mut egui::Ui) {
+        match self.view() {
+            View::Synth | View::Keyboard if !self.project.tracks.is_empty() => {
+                self.play_the_covered_keyboard(ui);
             }
+            View::Pads => self.pads_panel(ui, crate::beats::BeatsPage::play_covered),
+            _ => {}
         }
     }
 }

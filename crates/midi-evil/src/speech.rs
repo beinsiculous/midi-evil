@@ -206,9 +206,6 @@ pub fn describe_lane(kind: &str, automates: &str, point_count: usize) -> String 
     format!("{kind}, {automates}, {point_count} {points}")
 }
 
-/// What the side panel's Automation button did, said where the focus stays on the button.
-pub const AUTOMATION_PANEL_SHOWN: &str = "The Automation panel is shown, below the piano roll.";
-
 /// How each lane's name begins.
 pub const AUTOMATION_LANE: &str = "Automation lane";
 pub const MIXER_AUTOMATION_LANE: &str = "Mixer automation lane";
@@ -676,7 +673,6 @@ pub fn left_out_name(thing: Shown) -> &'static str {
         Shown::ExportMidi => "Exporting MIDI",
         Shown::WavRenders => "Rendering a WAV of the mix or a section",
         Shown::StemsAndParts => "Rendering track stems and arrangement parts",
-        Shown::ExportRow => "The export row",
         Shown::LoadSoundFiles => "Loading sound files into the library",
         Shown::MovingWindows => "Moving a window by its title bar",
         Shown::ResizingPanels => "Resizing the side panel or the Automation panel",
@@ -996,6 +992,15 @@ pub fn regions_listed(platform: Platform) -> &'static str {
 
 /// "The piano roll is open. F6 moves between the toolbar, the side panel, the editor and the
 /// Automation panel.": what Start composing says, naming the regions this platform has.
+/// The Track or the More panel was opened from the bars.
+pub fn side_panel_opened(panel: &str, next_region_chord: &str) -> String {
+    format!("The {panel} panel is open; {next_region_chord} reaches it, and Escape closes it.")
+}
+
+pub fn side_panel_closed(panel: &str) -> String {
+    format!("The {panel} panel is closed.")
+}
+
 pub fn piano_roll_opened(next_region_chord: &str, platform: Platform) -> String {
     format!(
         "The piano roll is open. {next_region_chord} moves between {}.",

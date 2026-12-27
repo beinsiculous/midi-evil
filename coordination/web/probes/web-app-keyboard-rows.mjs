@@ -19,7 +19,7 @@ import { expectFixture, pressByTab, step } from "./web-app-matrix-rows.mjs";
 import { chooseAndHearIt, KEYS, notesInTheRoll, record, refreshAndHear, sendNote, sentence as midiSentence, start as startWithMidi } from "./web-app-midi-rows.mjs";
 import { expectSilence, longestFrame } from "./web-app-playing-rows.mjs";
 import { fingersOf } from "./web-app-fingers.mjs";
-import { closeTheList, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { plain, walkEveryStop } from "./web-app-rows.mjs";
 
 const FILES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "target", "web-sounds");
 // What the letter A strikes in the octaves first shown, and where each track is heard.
@@ -49,7 +49,6 @@ const PRESS_ANY_KEY = "Press any key to turn the sound on.";
 const SELECT_A_SYNTH = "Select a synth instrument to edit and play it.";
 const ALL_NOTES_OFF = "All notes off.";
 
-const TRACKS = "Track whose sound is shown";
 const RETRY = "Retry instrument, button";
 const LETTERS = "Letter keys play notes";
 
@@ -99,27 +98,34 @@ async function intoTheKeyboard(probe) {
   await untilStanding(probe, "ready");
 }
 
-// Forwards: from the KEYBOARD tab the list is a few stops on, and a start held for a row is given
-// ten seconds.
+// The track `item`, "02  Low", chosen in the rack. Forwards: from the KEYBOARD tab the rack is a few
+// stops on, and a start held for a row is given ten seconds.
 export async function chooseTheTrack(probe, item) {
-  await probe.pressUntil("Tab", `${TRACKS}, combo box`, 90);
-  return closeTheList(probe, TRACKS, item, "Enter");
+  const [number, name] = item.split(/\s+/);
+  await probe.pressUntil("Tab", `${number} `, 90);
+  const chosen = await probe.press("Enter", `Enter on track ${item}`);
+  const current = plain(chosen.current);
+  probe.check(current.startsWith(`${number}   ${name}, toggle button, pressed`), `after Enter on track ${item} the current element says ${chosen.current}`);
+  return chosen;
 }
+
 // The Keyboard on a touch screen tall enough to show the piano under the controls, its sizes a
 // finger's from the first tap, which lands beside every control; with where the view draws each
 // mark then. A tap that misses its mark is heard to.
-async function fingersOnTheKeyboard(probe) {
+async function fingersOnTheKeyboard(probe, viewport = { width: 1440, height: 1100 }) {
   await probe.open(probe.url, { touch: true, viewport: { width: 1440, height: 1100 } });
   await intoTheKeyboard(probe);
+  await probe.page.setViewportSize(viewport);
   await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
   await expectSilent(probe, "before the fingers");
   const fingers = await fingersOf(probe);
   const { top } = await onThePage(probe, () => ({ top: document.getElementById("midi-evil-canvas").getBoundingClientRect().top }));
   const at = (x, y) => ({ x, y: top + y });
-  await fingers.press(1, at(1250, 50));
+  await fingers.press(1, at(viewport.width - 90, viewport.height - 178));
   await fingers.lift(1);
   await probe.settle(300);
-  return { fingers, low: at(290, 880), high: at(517, 880), sustain: at(708, 458), allNotesOff: at(845, 458) };
+  if (viewport.width < 1120) return { fingers, low: at(37, 960), more: at(787, 131) };
+  return { fingers, low: at(297, 870), high: at(517, 870), sustain: at(708, 244), allNotesOff: at(845, 244) };
 }
 
 // Which of the two marks' notes, a C and the G above it, is heard.
@@ -905,6 +911,29 @@ export const KEYBOARD_ROWS = {
       await expectSilent(probe, "both fingers lifted");
       await expectAHeardAt(probe, LEAD_A, "a letter, the screen turned");
       await expectSilent(probe, "the letter let go");
+    },
+  },
+
+  "keyboard-under-a-panel": {
+    title: "a finger holds a note while another opens the More panel in the piano's place: the note ends, the finger's lift and the panel closed leave nothing sounding, and letters play with the panel open and closed",
+    fixture: "keyboard",
+    async run(probe) {
+      const { fingers, low, more } = await fingersOnTheKeyboard(probe, { width: 820, height: 1180 });
+      await fingers.press(1, low);
+      await expectTheChord(probe, "the finger on the piano", true, false);
+      await fingers.press(2, more);
+      await fingers.lift(2);
+      await expectSilent(probe, "the More panel opened over the piano");
+      const { current } = await probe.read();
+      probe.check(plain(current).startsWith("More, toggle button, pressed"), `after a finger on More the current element says ${current}`);
+      await fingers.lift(1);
+      await expectSilent(probe, "the finger lifted from where the piano was");
+      await expectAHeardAt(probe, LEAD_A, "a letter, the panel open");
+      await expectSilent(probe, "that letter let go");
+      const closed = await probe.press("Escape");
+      probe.check(plain(closed.current).startsWith("More, toggle button, not pressed"), `after Escape the current element says ${closed.current}`);
+      await expectSilent(probe, "the panel closed");
+      await expectAHeardAt(probe, LEAD_A, "a letter, the panel closed");
     },
   },
 

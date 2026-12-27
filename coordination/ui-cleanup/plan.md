@@ -128,7 +128,9 @@ the piano's height; it may not choose a different arrangement from a number of i
 2. The six view tabs, then Snap, MIDI input and its refresh, Undo, Redo.
 
 The section sentence ("BARS 1–2", "PLAY THROUGH TAIL") and take events join the readout's first
-line. DR. MAXWELL'S STUDIO moves to About.
+line. DR. MAXWELL'S STUDIO moves to About. As built, a field's caption is inside it at the top, so
+the bars hold them all at 1120; and the sample rate, which nothing in the bars changes, is told in
+the Mixer beside the control that sets it.
 
 **Compact: three rows.** Project, Save, Play, Record, readout, Undo, Redo; the six tabs; then the
 track button, the sound's three buttons, Tempo and **More**. They are 52 points each with touch and
@@ -140,7 +142,8 @@ track button, the sound's three buttons, Tempo and **More**. They are 52 points 
 in the track panel only.
 
 **Two panels open from the bars:** *Track* (the rack) and *More* (what the form leaves off the bars:
-tempo, meter, loop, section, snap, MIDI input, Redo, and on a phone the Project commands). A
+song's name, meter, loop, section, snap, MIDI input, and on a phone tempo, Redo and the Project
+commands). A
 panel pushes the view aside where at least 600 points are left for it, and otherwise takes the
 view's place, so an open panel never squeezes a view. One is open at a time.
 It is a panel, not a window, so nothing is modal: F6 reaches it, Escape or its button closes it,
@@ -342,6 +345,12 @@ Each batch is one commit on this branch, reviewed first, with a script for Jesse
 #116 stays open until batch 5, which mends what still overlaps in a view: at 820 by 1180 the
 caption of XY 2 runs under the knob, at 900 by 600 rows of Synth meet, and in a low window a pad's
 number meets its name.
+
+**What batch 4 leaves to batch 8.** A phone still gets Compact's three bars, which run off the edge
+below 600 wide and leave a view held sideways almost no height. So the browser gate's row
+`full-description` fails from batch 4 until batch 8, at 640 by 360, 568 by 320 and 320 by 568 with
+larger text: the song's name is in the More panel there, with no room to be seen. The row is not
+loosened; batch 8 has to pass it.
 
 Batch 3 comes before 4 so that one place exists before anything asks it. A copy is removed in the batch that
 builds the home it leaves for: batch 4 builds the rack's and the Project menu's, and the inspector's

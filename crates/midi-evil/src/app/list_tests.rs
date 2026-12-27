@@ -23,7 +23,7 @@ struct List {
     shown_by: fn(&mut Harness),
 }
 
-const LISTS: [List; 6] = [
+const LISTS: [List; 5] = [
     List {
         control: "Automation lane kind",
         item: "Channel aftertouch",
@@ -58,11 +58,6 @@ const LISTS: [List; 6] = [
                 .automation
                 .choose(LaneKind::Mixer(MixerParameter::Gain))
         },
-    },
-    List {
-        control: "Track whose sound is shown",
-        item: "02  Track 2",
-        shown_by: |_| {},
     },
     List {
         control: "MIDI input port",

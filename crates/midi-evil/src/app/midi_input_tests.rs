@@ -135,17 +135,26 @@ fn the_browser_answering_later_is_said_with_nothing_pressed() {
 
 #[test]
 fn a_port_is_chosen_by_keys_and_said_when_it_opens() {
-    let midi = granted(&[("a", "Keys"), ("b", "Pads")]);
-    let mut harness = browser_reading(three_notes(), &midi);
-    let said = choose_by_keys(&mut harness, "Pads");
-    // Said, then the control focus comes back to, which reads the port chosen.
-    assert!(
-        said.iter().any(|sentence| sentence
-            == "Recording MIDI from Pads MIDI input port, combo box, Pads"),
-        "{said:?}"
-    );
-    assert_eq!(midi.listeners("b"), 1);
-    assert_eq!(midi.listeners("a"), 0);
+    for in_the_more_panel in [false, true] {
+        let midi = granted(&[("a", "Keys"), ("b", "Pads")]);
+        let mut harness = browser_reading(three_notes(), &midi);
+        if in_the_more_panel {
+            harness.width = 900.0;
+            harness.run(vec![]);
+            harness.click("More");
+            harness.run(vec![]);
+        }
+        let said = choose_by_keys(&mut harness, "Pads");
+        // Said, then the control focus comes back to, which reads the port chosen.
+        assert!(
+            said.iter()
+                .any(|sentence| sentence
+                    == "Recording MIDI from Pads MIDI input port, combo box, Pads"),
+            "in the More panel {in_the_more_panel}: {said:?}"
+        );
+        assert_eq!(midi.listeners("b"), 1);
+        assert_eq!(midi.listeners("a"), 0);
+    }
 }
 
 #[test]

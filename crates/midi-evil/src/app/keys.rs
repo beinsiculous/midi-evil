@@ -5,6 +5,7 @@
 //! The application's editors are the piano roll, the arranger, the automation lane and the pads;
 //! the lane is shown only below the roll.
 
+use super::bars::HeldEscape;
 use super::*;
 use crate::announcer::Announcer;
 use crate::arranger::edits::SongCommand;
@@ -42,6 +43,28 @@ impl StudioApp {
         }
         // A menu, a combo box's list or a window owns Escape and the arrows while it is up.
         let behind_a_popup = self.popup_or_window_open(context);
+        // Then the panel the focus is in, or was before egui took the Escape as its end.
+        let mut events = events;
+        let mut taken = self.held_escape_repeats(context, &events);
+        let is_the_panels =
+            self.side_panel_has_the_escape && !behind_a_popup && escape_pressed(&events);
+        if self.side_panel_is_typed_in && escape_pressed(&events) {
+            self.escape_held = Some(HeldEscape { focus: None });
+        }
+        if is_the_panels {
+            self.escape_held = Some(HeldEscape {
+                focus: self.side_panel_button,
+            });
+            self.close_the_side_panel(context);
+            for (event, taken) in events.iter().zip(&mut taken) {
+                *taken |= escape_pressed(std::slice::from_ref(event));
+            }
+        }
+        if taken.contains(&true) {
+            take_from_the_frame(context, &taken);
+            events = context.input(|input| input.events.clone());
+        }
+        let events = events;
         let mut roll = self.roll.widget_id.filter(|_| {
             self.view() == View::Notes && !self.project.tracks.is_empty() && !behind_a_popup
         });
@@ -291,6 +314,9 @@ impl StudioApp {
     /// keeps its own Undo. A key let go in the frame that also holds its press or its last
     /// repeat is let go in the next, so that repeat is drawn as part of the hold; and what
     /// follows a release waits too, so two taps are two edits.
+    ///
+    /// Beside an open side panel every Escape ends the frame too: one ends the edit of a field,
+    /// the next closes the panel, and the one after that is the instrument's.
     pub(super) fn take_up_carried_input(
         &mut self,
         context: &egui::Context,
@@ -342,8 +368,19 @@ impl StudioApp {
             .position(is_parameter_release)
             .filter(|_| parameter_focused)
             .map(|release| if release == 0 { 1 } else { release });
+        let after_an_escape = self
+            .side_panel
+            .is_some()
+            .then(|| {
+                events
+                    .iter()
+                    .position(|event| escape_pressed(std::slice::from_ref(event)))
+            })
+            .flatten()
+            .map(|position| position + 1);
         let end = [
             after_a_focus_move,
+            after_an_escape,
             where_the_controls_keys_meet_other_input,
             around_a_release,
         ]

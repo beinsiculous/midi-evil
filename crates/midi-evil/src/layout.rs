@@ -97,11 +97,12 @@ pub fn short_button<'a>(
 /// Draws a part of a view that stands beside another in one form and under it in the next. egui
 /// counts the ids of what is drawn from what is around it, so without an id of its own the part's
 /// controls would be others in the next form, and the focus would be lost from them.
-pub fn part(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui)) {
+pub fn part<R>(ui: &mut egui::Ui, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope_builder(
         egui::UiBuilder::new().scope_id(egui::Id::unique(("part-of-a-view", name))),
         body,
-    );
+    )
+    .inner
 }
 
 #[derive(Clone, Copy, Default)]
@@ -149,6 +150,17 @@ pub fn press_is_cut(context: &egui::Context) -> bool {
     context
         .data(|data| data.get_temp::<Settled>(memory_id()))
         .is_some_and(|settled| settled.press_is_cut)
+}
+
+/// Ends the press there is, as a window that changed size does: what it was on was covered, or came
+/// back, under a pointer that did not move.
+pub fn cut_the_press(context: &egui::Context) {
+    if context.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
+        context.data_mut(|data| {
+            data.get_temp_mut_or_default::<Settled>(memory_id())
+                .press_is_cut = true;
+        });
+    }
 }
 
 /// Settles this frame's layout, after the fingers are heard and before anything is drawn. A

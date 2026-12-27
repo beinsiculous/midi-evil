@@ -697,6 +697,11 @@ fn piano_button(
     state: &mut KeyboardState,
     announcer: &mut Announcer,
 ) -> egui::Response {
+    // egui wraps a row before a widget, and not before the scope this one is in.
+    const BUTTON: f32 = 64.0;
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < BUTTON {
+        ui.end_row();
+    }
     let response = ui
         .scope_builder(
             egui::UiBuilder::new().scope_id(egui::Id::unique("keyboard-piano")),
@@ -760,10 +765,48 @@ fn piano(
             .touched
             .change(change, came_down_here, key_at(&geometry, change.at));
     }
+    strike(ui, state, &pointer, heard);
+    let sounding = state.sources.sounding();
+    let letters = letters(crate::platform::of(ui.ctx()));
+    for key in &geometry {
+        draw_key(
+            painter,
+            key,
+            sounding.contains(&key.pitch),
+            state.base,
+            letters,
+        );
+    }
+}
+
+/// The keyboard while a panel is in its view's place: what the pointer and fingers held is let
+/// go, and what is not on the screen plays on.
+pub fn play_covered(
+    ui: &egui::Ui,
+    state: &mut KeyboardState,
+    behind_a_popup: bool,
+    behind_a_question: bool,
+) -> Option<String> {
+    let mut heard = hear_the_escape(ui, state, behind_a_popup);
+    heard.behind_a_question = behind_a_question;
+    hear_the_letters(ui, state, &mut heard);
+    state.touched.let_go();
+    if state.pointer_on_the_wheel == PointerOnTheWheel::Bends {
+        state.center_the_bend(Instant::now());
+    }
+    state.pointer_on_the_wheel = PointerOnTheWheel::Away;
+    strike(ui, state, &BTreeSet::new(), &mut heard);
+    state.focus_before.remember(ui);
+    finish(heard)
+}
+
+/// The notes this frame's letters, pointer, fingers and commands make.
+fn strike(ui: &egui::Ui, state: &mut KeyboardState, pointer: &BTreeSet<u8>, heard: &mut Heard) {
+    let window_focused = ui.input(|input| input.focused);
     let touched = state.touched.held(ui.input(|input| input.time));
     let notes = state
         .sources
-        .hold(&heard.letters, &pointer, &touched, state.velocity);
+        .hold(&heard.letters, pointer, &touched, state.velocity);
     // A window that loses the focus hears no key let go.
     let focus_lost =
         std::mem::replace(&mut state.window_was_focused, window_focused) && !window_focused;
@@ -779,17 +822,6 @@ fn piano(
         state.touched.let_go();
     } else {
         state.make(notes, Instant::now());
-    }
-    let sounding = state.sources.sounding();
-    let letters = letters(crate::platform::of(ui.ctx()));
-    for key in &geometry {
-        draw_key(
-            painter,
-            key,
-            sounding.contains(&key.pitch),
-            state.base,
-            letters,
-        );
     }
 }
 

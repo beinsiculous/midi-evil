@@ -46,9 +46,9 @@ const ALWAYS: [(View, &[&str]); 5] = [
             "Keyboard notes…",
             "About MIDI Evil",
             // Exports.
-            "Standard MIDI…",
-            "Stereo WAV…",
-            "Section WAV…",
+            "Export MIDI…",
+            "Render WAV…",
+            "Render section WAV…",
             "Track stems…",
             "Arrangement parts…",
             // Playing and recording.
@@ -65,8 +65,9 @@ const ALWAYS: [(View, &[&str]); 5] = [
             "Undo",
             "Redo",
             // The track and its sound.
-            "Add a synth track",
-            "Add a Maxwell drum-kit track",
+            "+ Add track",
+            "Synth track",
+            "Drum track",
             "Track name",
             "Duplicate track",
             "Move up",
@@ -77,7 +78,6 @@ const ALWAYS: [(View, &[&str]); 5] = [
             "Mute track",
             "Previous sound",
             "Next sound",
-            "Browse sounds…",
             "Load files…",
             // The arrangement.
             "+ Pattern part",
@@ -369,13 +369,15 @@ const CONTROL_LANE: &[&str] = &[
     "Ramp grid",
 ];
 
-/// What opens more of a view, by the name it is pressed by: menus, pages and panels.
+/// What opens more of a view, by how the name it is pressed by begins: menus, pages and panels.
 const OPENERS: &[&str] = &[
-    "Browse sounds…",
+    "Sound: ",
+    "Track: ",
+    "More",
+    "+ Add track",
     "Insert effects page",
     "Modal partials (2), hidden",
     "Project",
-    "Export",
     "Track actions",
     "Automation",
     "Patch menu",
@@ -387,8 +389,32 @@ const OPENERS: &[&str] = &[
     "Output page",
 ];
 
-/// What is folded away on one of those pages.
-const FOLDS: &[(&str, &str)] = &[("Modulation page", "LFO 2, hidden")];
+/// What is folded away on one of those pages or panels, each opened by itself.
+const FOLDS: &[(&str, &str)] = &[
+    ("Modulation page", "LFO 2, hidden"),
+    ("Track: ", "+ Add track"),
+    ("Track: ", "Track actions"),
+];
+
+/// The second homes that went when each command was given one.
+const GONE: &[&str] = &[
+    "Export",
+    "Standard MIDI…",
+    "Stereo WAV…",
+    "Section WAV…",
+    "+ Track",
+    "+KIT",
+    "Add a synth track",
+    "Add a Maxwell drum-kit track",
+    "Track whose sound is shown",
+    "Browse sounds…",
+    "Open Evil Synth",
+    "Open Pads",
+    "Samples",
+    "Modulation",
+    "Mixer & FX",
+    "Arranger",
+];
 
 /// The names shown that can be pressed or moved, without the chord a menu's line ends with.
 fn shown(harness: &Harness, seen: &mut BTreeSet<String>) {
@@ -409,6 +435,14 @@ fn shown(harness: &Harness, seen: &mut BTreeSet<String>) {
     }
 }
 
+/// The name shown that begins so, or that is it where it does not end in a space.
+fn named_like(seen: &BTreeSet<String>, opener: &str) -> Option<String> {
+    let begins = opener.ends_with(' ');
+    seen.iter()
+        .find(|name| *name == opener || (begins && name.starts_with(opener)))
+        .cloned()
+}
+
 fn settle(harness: &mut Harness) {
     for _ in 0..3 {
         harness.run(vec![]);
@@ -419,21 +453,25 @@ fn settle(harness: &mut Harness) {
 /// opened in a workstation of its own, so that none is hidden by the one before it.
 fn everything_on(when: When, view: View, width: f32) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
-    let mut harness = harness_when(when, view, width);
-    shown(&harness, &mut seen);
-    for opener in OPENERS
+    shown(&harness_when(when, view, width), &mut seen);
+    for (opener, name) in OPENERS
         .iter()
-        .filter(|opener| seen.contains(**opener))
-        .copied()
+        .filter_map(|opener| Some((*opener, named_like(&seen, opener)?)))
         .collect::<Vec<_>>()
     {
-        harness = harness_when(when, view, width);
-        let node = harness.node(opener).0;
-        harness.action(node, Action::Click, None);
-        settle(&mut harness);
-        shown(&harness, &mut seen);
+        let opened = || {
+            let mut harness = harness_when(when, view, width);
+            let node = harness.node(&name).0;
+            harness.action(node, Action::Click, None);
+            settle(&mut harness);
+            harness
+        };
+        shown(&opened(), &mut seen);
         for (_, fold) in FOLDS.iter().filter(|(page, _)| *page == opener) {
-            if seen.contains(*fold) {
+            let mut harness = opened();
+            let mut here = BTreeSet::new();
+            shown(&harness, &mut here);
+            if here.contains(*fold) {
                 harness.click(fold);
                 settle(&mut harness);
                 shown(&harness, &mut seen);
@@ -513,6 +551,29 @@ fn all_are_offered(when: When, view: View, names: &[&str]) {
             lost.is_empty(),
             "{view:?}, {when:?}, {width} wide: {lost:#?}"
         );
+    }
+}
+
+#[test]
+fn no_view_has_a_second_home_for_a_command() {
+    for (view, _) in View::ALL {
+        for width in [1_440.0, 900.0] {
+            let when = if view == View::Pads {
+                When::DrumTrack
+            } else {
+                When::Always
+            };
+            let seen = everything_on(when, view, width);
+            let back: Vec<_> = GONE.iter().filter(|name| seen.contains(**name)).collect();
+            assert!(back.is_empty(), "{view:?}, {width} wide: {back:?}");
+            for rack_only in ["Gain", "Pan", "Mute track"] {
+                assert_eq!(
+                    seen.contains(rack_only),
+                    view != View::Mixer,
+                    "{rack_only} in {view:?}: in the Mixer the strip has it"
+                );
+            }
+        }
     }
 }
 

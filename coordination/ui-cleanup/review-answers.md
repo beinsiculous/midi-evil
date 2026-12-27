@@ -109,3 +109,52 @@ Kimi, first round.
 - F2 REBUT. The test passes. `add_sized` gives the least size, and a button grows to the touch
   height; the test reads the bounds that were drawn, not the sizes asked for.
 - F3 ACCEPT. The gate's header says 374 controls, 187 in each browser.
+
+## Batch 4, code review
+
+Codex and Kimi, each in a folder of its own. Codex, first round.
+- F1 ACCEPT. An Escape that closed a panel does nothing more while it is held, in any view, and the
+  focus stays on the panel's button.
+- F2 ACCEPT. A view asked for by its tab, by a double click in the rack or by Start composing takes
+  the place of a panel that covers it. A panel beside the view stays.
+- F3 ACCEPT. The MIDI input's name is cut short in the bars and the panel, and said whole.
+- F4 ACCEPT. For a finger the readout and the song's name stand side by side, each as high as the
+  box, and the test no longer excuses the two.
+
+Kimi, first round.
+- F1 ACCEPT. A panel that comes over a view or leaves it ends the press there is, as a window that
+  changes size does, so a mouse held all the while strikes nothing again.
+- F2 ACCEPT. The native gate's rows use the new homes, and it is run for this batch.
+- F3 ACCEPT. The Escape that ends a field's edit ends its frame, so the next is the panel's.
+- F4 ACCEPT. A rename is said when its field is left or is no longer drawn.
+
+Codex, second round.
+- F1 ACCEPT. An Escape that ended a field's edit does nothing more while it is held, as one that
+  closed the panel does. Tested from both panels, over the Keyboard and the Pads.
+- F2 ACCEPT. When a panel comes over the view or leaves it, a focus whose control went goes to the
+  button that closes the panel. The panel's own controls keep theirs, being the same in both places.
+- F3 ACCEPT. Beside an open panel each Escape ends its frame, so a second one is the instrument's.
+- F4 ACCEPT. The whole height of the readout's box takes a finger. The clock and SAVED were text to
+  select, which took the press as well. Tested by presses near both edges.
+- F5 ACCEPT. The wide bar for a finger says how many events the take holds.
+
+Kimi, second round.
+- F1 ACCEPT. A panel that comes beside the view, leaves, or changes for the other ends the press
+  there is, as one over the view does. The test failed with key 51 struck under a still mouse.
+- F2 REBUT. A mouse that held the wheel does not have it again: egui lets go of a control that is
+  not drawn, and the wheel's bend stays centered. A test holds this, for the mouse kept down,
+  moved, and let go after a device has bent.
+- F3 ACCEPT. Only the repeats of the held Escape are taken, and its release ends that.
+- F4 ACCEPT. The same as Codex's F5.
+
+Codex, third round.
+- F1 REBUT. The new files were left out of the diff that was sent, not out of the batch. The round
+  was run again with them in it.
+- F2 ACCEPT. A press let go in the very frame a panel comes or goes is ended too. The test failed
+  with the pad at 0 where the finger had left it at 60.
+
+Codex, fourth round, with every file.
+- F1 REBUT. The rail heeds the ended press already, in the drag and in its release. A test now holds
+  it, and passed before anything was changed.
+- F2 ACCEPT. A press and release within the frame a panel comes strikes no pad and chooses none.
+- F3 ACCEPT. A held Escape gives the focus back to where it was moved since, not to the button.

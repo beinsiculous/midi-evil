@@ -7,6 +7,7 @@
 // so it needs no coordinates and goes on working as the layout changes. A size narrower than 600
 // or shorter than 500 is opened as a touch screen. VIEWS names some of the views,
 // comma-separated; HOLD is a key to hold for a second picture of each;
+// PANELS=yes adds a picture with each of the two side panels open, where the size has them;
 // PLAYWRIGHT_FROM is a package.json whose node_modules holds Playwright.
 // TOUCH=yes opens every size as a touch screen.
 // It judges nothing: a person or a reviewer looks at what it writes.
@@ -72,6 +73,13 @@ for (const size of sizes.length ? sizes : ["1440x900", "1280x720", "820x1180", "
       await page.waitForTimeout(400);
       await shoot(`${view}-held`);
       await page.keyboard.up(process.env.HOLD);
+    }
+    for (const panel of process.env.PANELS ? ["Track", "More"] : []) {
+      if (!(await walkTo(new RegExp(`^${panel}\\b.*\\bbutton`)))) continue;
+      await press("Enter");
+      await page.waitForTimeout(600);
+      await shoot(`${view}-${panel.toLowerCase()}`);
+      await press("Escape");
     }
     console.log(`${size} ${view}`);
   }

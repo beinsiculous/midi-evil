@@ -783,7 +783,7 @@ export const PADS_ROWS = {
           return { x: canvas.left + canvas.width * across, y: canvas.top + canvas.height * up };
         }, [across, up]);
       // On a pad both before the first finger lifts and after, when what is pressed grows for one.
-      const [first, second] = [await pad(0.3, 0.66), await pad(0.62, 0.66)];
+      const [first, second] = [await pad(0.5, 0.66), await pad(0.64, 0.66)];
       const now = async () => plain((await probe.read()).current).slice(0, 12);
       await onThePage(probe, () => document.getElementById("midi-evil-heading").focus());
       await wait(700);

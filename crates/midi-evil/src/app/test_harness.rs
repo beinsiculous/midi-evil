@@ -1401,7 +1401,7 @@ impl Harness {
                 )],
                 ..Default::default()
             },
-            |ui| crate::layout::within_the_safe_area(ui, |ui| self.app.toolbar(ui)),
+            |ui| crate::layout::within_the_safe_area(ui, |ui| self.app.bars(ui)),
         );
     }
 

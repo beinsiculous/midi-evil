@@ -59,8 +59,8 @@
 #                    a section resampled, refused for its length and answered late; and no
 #                    microphone. On the gate's bundle; a browser with no audio server refuses it;
 #   surfaces         the native gate's sequences for the instrument list, the Song view, the roll's
-#                    toolbar, the track panel and the windows, the same way, and the sound bar's
-#                    track list closed by Escape and by a choice;
+#                    toolbar, the track panel and the windows, the same way, and a track
+#                    chosen in the rack;
 #   absence          what the browser build leaves out is not there, on the visitor's bundle;
 #   page             the page's own text, its layout, and the visitor's bundle ignoring the gate's
 #                    query and lacking its marker;
@@ -128,7 +128,7 @@
 # browser's limits, and without the negative controls, which show that a row can still fail: for
 # a change to what many rows lean on, while it is being worked on. It says QUICK, never the gate's
 # own last line, and is refused with WEB_APP_ONLY_ROWS, whose rows run with their controls.
-# Then one hundred and eighty-seven negative controls, in both browsers, each run on the row that shows it and each
+# Then one hundred and eighty-eight negative controls, in both browsers, each run on the row that shows it and each
 # of which must fail for the reason it exists to show:
 #   live-never-written  the live region ignores every write, so no row hears anything;
 #   current-stale       the current element keeps its first text, so the focused canvas is
@@ -456,7 +456,7 @@
 # wasm carry this tree's build identity and neither of the gate's markers, and whose worker
 # script is the tracked one stamped with it: a fix not synced into the site and built cannot
 # pass. Exit status 0 means every row held in both browsers
-# and all three hundred and seventy-four controls (one hundred and eighty-seven in each browser) failed as they must.
+# and all three hundred and seventy-six controls (one hundred and eighty-eight in each browser) failed as they must.
 #
 # The server serves the gate's bundle as it is, but for two switches a row of the worker group
 # throws through its control path: /__gate/refuse?name=FILE refuses that file of the gate's
@@ -1274,7 +1274,7 @@ declare -A site_control=(
 
 # The controls the gate claims, in each browser; a whole run that ran another number is no gate.
 # The bundle's `take-judged-once` has no row to show it yet, and so is neither run nor counted.
-controls_in_each_browser=187
+controls_in_each_browser=188
 controls_run=0
 for browser in $browsers; do
     case $browser in
@@ -1415,6 +1415,8 @@ for browser in $browsers; do
         "FAILED: a second finger on another pad: the tap heard nothing"
     must_fail keyboard "$browser" one-finger-only keyboard-by-two-fingers \
         "FAILED: two fingers: G is not heard"
+    must_fail keyboard "$browser" one-finger-only keyboard-under-a-panel \
+        "FAILED: the More panel opened over the piano: the tap heard"
     must_fail keyboard "$browser" turning-unheard keyboard-turned-under-a-chord \
         "FAILED: the screen turned under the chord: the tap heard"
     must_fail pads "$browser" pads-arrows-swallowed pads-cursor \

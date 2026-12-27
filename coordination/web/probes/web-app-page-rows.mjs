@@ -172,7 +172,7 @@ export const PAGE_ROWS = {
       await walk(probe, "the Synth view's Samples page", seen);
       await probe.pressUntil("Tab", "PIANO ROLL, toggle button", 150);
       await probe.press("Enter");
-      for (const menu of ["Project", "+ Track", "Track actions"]) {
+      for (const menu of ["Project", "+ Add track", "Track actions"]) {
         await probe.pressUntil("Tab", `${menu}, button`, 150);
         await probe.press("Enter");
         await walk(probe, `the ${menu} menu`, seen);
@@ -185,7 +185,7 @@ export const PAGE_ROWS = {
       await probe.pressUntil("Tab", "Sound: ", 150);
       await probe.press("Enter");
       await walk(probe, "the Keyboard notes and the Sound library windows", seen);
-      for (const present of ["Add a synth track", "Track actions", "Undo", "Project", "+ Track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Mixer & FX", "Master gain", "Output levels", "KEYBOARD", "PADS", "SYNTH", "Open Evil Synth", "Resample section into Osc A", "Add a Maxwell drum-kit track", "Letter keys play pads"]) {
+      for (const present of ["Synth track", "Drum track", "Track actions", "Undo", "Project", "+ Add track", "Next sound", "Keyboard notes…", "Track name", "Piano roll", "Start composing", "MIDI input port", "Refresh MIDI inputs", "Load files…", "Automation lane kind", "Automation lane, Pitch bend", "Master gain", "Output levels", "KEYBOARD", "PADS", "SYNTH", "Resample section into Osc A", "Letter keys play pads"]) {
         probe.check(seen.some((text) => text.startsWith(present)), `the walk never reached ${present}, which must be there`);
       }
     },
@@ -197,7 +197,7 @@ export const PAGE_ROWS = {
     async run(probe) {
       await newProjectFromTheMenu(probe);
       for (const view of ["Song,", "Piano roll"]) {
-        await probe.pressUntil("Tab", "+ Track, button", 150);
+        await probe.pressUntil("Tab", "+ Add track, button", 150);
         await probe.press("Enter");
         await probe.pressUntil("Tab", "Synth track");
         const added = await probe.press("Enter");
@@ -463,6 +463,13 @@ export const PAGE_ROWS = {
           ["Alt+PageDown", "Transport,", "midi-evil-canvas"],
           ["Alt+PageDown", "Song,", "midi-evil-canvas"],
         ]) {
+          // The song's name is in the bars of a wide window, and else in the More panel, which two
+          // Escapes leave: the field's own, and the panel's.
+          const inMore = stop === "Project name" && width < 1120;
+          if (inMore) {
+            await probe.pressUntil("Tab", "More, toggle button");
+            await probe.press("Enter", "Enter on More");
+          }
           state = await probe.pressUntil(chord, stop);
           let now = await measure();
           heights.push(now.canvas);
@@ -484,6 +491,10 @@ export const PAGE_ROWS = {
             now = await measure();
           }
           probe.check(now.top === 0, `${where}, ${stop}: Page Up did not come back to the beginning`);
+          if (inMore) {
+            await probe.press("Escape", "Escape from the field");
+            await probe.press("Escape", "Escape from the More panel");
+          }
         }
         // A name can be long and have no spaces, and no key scrolls the description sideways.
         const sideways = await probe.page.evaluate(() => {

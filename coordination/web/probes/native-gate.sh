@@ -223,7 +223,7 @@ run_with bass "R-3: a bass part; F6 from the roll reaches the toolbar and Shift+
 # point is what Delete takes is the crate's tests'
 # (the_automation_lane_takes_delete_only_with_focus_which_a_click_gives_it and its mixer twin).
 run_with lane-point "R-4: the roll focused beside an automation lane with a point; Delete takes the note, the point stays" \
-    --press "PIANO ROLL" --press-in "Side panel|Automation" "${reach_roll[@]}" \
+    --press "PIANO ROLL" --press "Automation" "${reach_roll[@]}" \
     --expect-node "Automation lane, Pitch bend, 1 point" \
     --key Right --expect "Piano roll, C 4, bar 1 beat 1" \
     --key Delete --expect "Piano roll, D 4, bar 1 beat 2" --expect-announcement "Removed." \
@@ -238,7 +238,7 @@ run_with lane-point "R-4: the roll focused beside an automation lane with a poin
 # announcement below; a pointer's click and drag, a dragged field and the twenty-thousand-point
 # hold are the crate's tests alone.
 reach_lane=(--key F6 --expect "Automation lane, Pitch bend" --expect-region "Automation panel")
-to_lanes=(--press "PIANO ROLL" --press-in "Side panel|Automation")
+to_lanes=(--press "PIANO ROLL" --press "Automation")
 
 run_with lanes "L-1: F6 to the roll, F6 on to the pitch-bend lane; Right, End and Home, and the edges of both" \
     "${to_lanes[@]}" "${reach_roll[@]}" "${reach_lane[@]}" \
@@ -489,10 +489,10 @@ run "R-22: a disabled button says why, and no longer says it once enabled (toolb
     --expect-node-description "Earlier|!Select a note first." \
     --expect-node-description "Delete|!Select a note first." \
     --key ctrl+Right --expect-node-description "Undo|!Nothing to undo." \
-    --press "Record" --expect-node-description "Add a synth track|Not while recording." \
+    --press "Record" --expect-node-description "+ Add track|Not while recording." \
     --expect-node-description "Track actions|Not while recording." \
     --expect-node-description "Next sound|Not while recording." \
-    --press "Stop take" --expect-node-description "Add a synth track|!Not while recording." \
+    --press "Stop take" --expect-node-description "+ Add track|!Not while recording." \
     --expect-node-description "Next sound|!Not while recording."
 
 run "R-22 on the Song view: a selected part's buttons while recording and after" \
@@ -712,6 +712,7 @@ to_pads=(--press "PADS")
 run_with pads "Pads 1: F6 lands on the pads; the arrows, Home and End move the cursor, and an edge says so" \
     "${to_pads[@]}" \
     --key F6 --expect-region Toolbar \
+    --key F6 --expect-region "Side panel" \
     --key F6 --expect "Pad 1, Z, Reactor Kick" --expect-region Editor \
     --expect-description "Tab leaves the pads" \
     --key Up --expect "Pad 5, A, Low Tom" --key Right --expect "Pad 6, S, Mid Tom" \

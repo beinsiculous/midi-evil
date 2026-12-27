@@ -1,7 +1,6 @@
 use super::draft_loss::LosesADraft;
 use super::*;
 use crate::accessibility::{Accessible, Refusable};
-use crate::controls::{ListItems, ShowList};
 use crate::instruments::{Collection, LoadedSound, Sound, cycle};
 use crate::key_help::{self, AppCommand};
 use crate::speech::sounds as said;
@@ -444,7 +443,7 @@ impl StudioApp {
     }
 
     /// Which sound the selected track has and where it is in the list Previous and Next walk,
-    /// for the sound bar's name and for the announcement after a cycle.
+    /// for the sound button's name and for the announcement after a cycle.
     pub(super) fn describe_selected_sound(&self) -> Option<String> {
         let current = self.selected_sound()?;
         let choices = self.sound_choices(current.kind);
@@ -458,7 +457,7 @@ impl StudioApp {
         ))
     }
 
-    fn load_files_button(&mut self, ui: &mut egui::Ui, recording: bool) {
+    pub(super) fn load_files_button(&mut self, ui: &mut egui::Ui, recording: bool) {
         let load = Refusable::add(
             ui,
             recording.then_some(Unavailable::WhileRecording),
@@ -475,141 +474,92 @@ impl StudioApp {
         self.report_refusal(&load);
     }
 
-    pub(super) fn sound_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("sound-bar")
-            .frame(
-                theme::panel()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+    /// Previous, the sound's name, which opens the library, and Next, in `width`: in the rack of a
+    /// wide window, and in the bars of a narrower one.
+    pub(super) fn sound_buttons(&mut self, ui: &mut egui::Ui, width: f32) {
+        crate::layout::part(ui, "sound", |ui| {
+            let Some(current) = self.selected_sound() else {
+                ui.add_sized(
+                    [width, ui.available_height()],
+                    egui::Label::new("No sound without a track.").truncate(),
+                );
+                return;
+            };
+            let choices = self.sound_choices(current.kind);
+            let no_other = !choices.iter().any(|sound| !sound.same_source(&current));
+            let refused = [
+                (self.recorder.is_some(), Unavailable::WhileRecording),
+                (no_other, Unavailable::NoOtherSound),
+            ]
+            .into_iter()
+            .find_map(|(holds, reason)| holds.then_some(reason));
+            let platform = crate::platform::of(ui.ctx());
+            let height = crate::layout::of(ui.ctx()).target();
+            let end = egui::vec2(height, height);
+            let arrow = |words| egui::Button::new(words).min_size(end);
+            let previous = Refusable::add(ui, refused, arrow("‹"))
+                .on_hover_text(key_help::hover_text(
+                    "Previous sound in the filtered library",
+                    AppCommand::PreviousSound,
+                    egui::Key::ArrowLeft,
+                    platform,
+                ))
+                .named("Previous sound");
+            if previous.clicked() {
+                self.cycle_sound(true);
+            }
+            self.report_refusal(&previous);
+            let name = choices
+                .iter()
+                .find(|sound| sound.same_source(&current))
+                .map_or(current.name.as_str(), |sound| sound.name.as_str());
+            let described = self.describe_selected_sound().unwrap_or_default();
+            let between = width - 2.0 * (end.x + ui.spacing().item_spacing.x);
+            let words = RichText::new(format!("{name}…")).color(theme::IVORY);
+            if ui
+                .add_sized(
+                    [between.max(0.0), height],
+                    egui::Button::new(words).truncate(),
+                )
+                .on_hover_text(format!(
+                    "Browse {} sounds\n{}",
+                    current.kind.label(),
+                    current.reference
+                ))
+                .named(format!("Sound: {described}; opens the sound library"))
+                .clicked()
+            {
+                if self.sounds.open {
+                    self.sounds.open = false;
+                    self.report("The Sound library window is closed.");
+                } else {
+                    self.open_sound_library();
+                }
+            }
+            let next = Refusable::add(ui, refused, arrow("›"))
+                .on_hover_text(key_help::hover_text(
+                    "Next sound in the filtered library",
+                    AppCommand::NextSound,
+                    egui::Key::ArrowRight,
+                    platform,
+                ))
+                .named("Next sound");
+            if next.clicked() {
+                self.cycle_sound(false);
+            }
+            self.report_refusal(&next);
+        });
+    }
+
+    /// How many sounds there are to choose from, for the caption over the sound's buttons.
+    pub(super) fn sounds_counted(&self) -> String {
+        self.selected_sound().map_or_else(String::new, |current| {
+            format!(
+                "SOUND  /  {} {} SOUNDS",
+                self.sound_choices(current.kind).len(),
+                current.kind.label().to_uppercase()
             )
-            .show(ui, |ui| {
-                crate::regions::group(ui, crate::regions::Region::Toolbar, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        theme::label(ui, "SOUND");
-                        let selected_track = self.roll.selected_track;
-                        let mut next_track = selected_track;
-                        egui::ComboBox::from_id_salt("sound-track")
-                            .width(135.0)
-                            .selected_text(
-                                self.project
-                                    .tracks
-                                    .get(selected_track)
-                                    .map_or("Select track", |track| track.name.as_str()),
-                            )
-                            .show_list(ui, "Track whose sound is shown", "Tracks", |ui| {
-                                for (index, track) in self.project.tracks.iter().enumerate() {
-                                    ui.list_value(
-                                        &mut next_track,
-                                        index,
-                                        format!("{:02}  {}", index + 1, track.name),
-                                    );
-                                }
-                            });
-                        if next_track != selected_track {
-                            self.select_sound_track(next_track);
-                        }
-                        let add_menu = ui.menu_button("+ Track", |ui| {
-                            let refused = self.structure_refused();
-                            let synth =
-                                Refusable::add(ui, refused, egui::Button::new("Synth track"));
-                            if synth.clicked() {
-                                ui.close();
-                                self.add_track();
-                            }
-                            self.report_refusal(&synth);
-                            let drum = Refusable::add(ui, refused, egui::Button::new("Drum track"));
-                            if drum.clicked() {
-                                ui.close();
-                                self.add_drum_track();
-                            }
-                            self.report_refusal(&drum);
-                        });
-                        crate::accessibility::name_menu(
-                            ui.ctx(),
-                            &add_menu.response,
-                            "+ Track menu",
-                        );
-                        let Some(current) = self.selected_sound() else {
-                            ui.label("Add a synth or drum track to load sounds.");
-                            return;
-                        };
-                        let choices = self.sound_choices(current.kind);
-                        let recording = self.recorder.is_some();
-                        let no_other = !choices.iter().any(|sound| !sound.same_source(&current));
-                        let cycle_refused = [
-                            (recording, Unavailable::WhileRecording),
-                            (no_other, Unavailable::NoOtherSound),
-                        ]
-                        .into_iter()
-                        .find_map(|(holds, reason)| holds.then_some(reason));
-                        let platform = crate::platform::of(ui.ctx());
-                        let previous =
-                            Refusable::add(ui, cycle_refused, egui::Button::new("‹ Previous"))
-                                .on_hover_text(key_help::hover_text(
-                                    "Previous sound in the filtered library",
-                                    AppCommand::PreviousSound,
-                                    egui::Key::ArrowLeft,
-                                    platform,
-                                ))
-                                .named("Previous sound");
-                        if previous.clicked() {
-                            self.cycle_sound(true);
-                        }
-                        self.report_refusal(&previous);
-                        let name = choices
-                            .iter()
-                            .find(|sound| sound.same_source(&current))
-                            .map_or(current.name.as_str(), |sound| sound.name.as_str());
-                        let described = self.describe_selected_sound().unwrap_or_default();
-                        if ui
-                            .add_sized(
-                                [180.0, 30.0],
-                                egui::Button::new(
-                                    RichText::new(format!("{name}…")).color(theme::IVORY),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(format!(
-                                "Browse {} sounds\n{}",
-                                current.kind.label(),
-                                current.reference
-                            ))
-                            .named(format!("Sound: {described}; opens the sound library"))
-                            .clicked()
-                        {
-                            if self.sounds.open {
-                                self.sounds.open = false;
-                                self.report("The Sound library window is closed.");
-                            } else {
-                                self.open_sound_library();
-                            }
-                        }
-                        let next = Refusable::add(ui, cycle_refused, egui::Button::new("Next ›"))
-                            .on_hover_text(key_help::hover_text(
-                                "Next sound in the filtered library",
-                                AppCommand::NextSound,
-                                egui::Key::ArrowRight,
-                                platform,
-                            ))
-                            .named("Next sound");
-                        if next.clicked() {
-                            self.cycle_sound(false);
-                        }
-                        self.report_refusal(&next);
-                        if crate::platform::shows(ui.ctx(), crate::platform::Shown::LoadSoundFiles)
-                        {
-                            self.load_files_button(ui, recording);
-                        }
-                        theme::label(
-                            ui,
-                            format!("{} · {} sounds", current.kind.label(), choices.len()),
-                        );
-                        if self.recorder.is_some() {
-                            ui.label("Finish take to change sounds");
-                        }
-                    });
-                });
-            });
+        })
     }
 }
 

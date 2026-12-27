@@ -8,7 +8,9 @@ use super::*;
 #[test]
 fn the_track_panel_says_what_adding_renaming_muting_and_a_sound_did() {
     let mut harness = song_harness();
-    harness.click("Add a synth track");
+    harness.click("+ Add track");
+    harness.run(vec![]);
+    harness.click("Synth track");
     assert_eq!(
         harness.announcements(),
         ["Added Track 3, a synth track with the Lead sound."]

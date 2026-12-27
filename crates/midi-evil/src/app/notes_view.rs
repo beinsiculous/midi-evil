@@ -12,7 +12,6 @@ impl StudioApp {
         let Some(track) = self.project.tracks.get(context.track) else {
             return;
         };
-        let mut to_arranger = false;
         ui.horizontal(|ui| {
             ui.heading(&track.name);
             if let Some(pattern) = context.pattern {
@@ -29,19 +28,8 @@ impl StudioApp {
                 if crate::platform::shows(ui.ctx(), crate::platform::Shown::Automation) {
                     ui.toggle_value(&mut self.show_automation, "Automation");
                 }
-                if ui.button("Arranger").clicked() {
-                    to_arranger = true;
-                }
             });
         });
-        if to_arranger {
-            self.select_view(View::Song);
-            self.report(format!(
-                "The arranger is shown; {} reaches it.",
-                crate::key_help::next_region_chord(crate::platform::of(ui.ctx()))
-            ));
-            return;
-        }
         let edited = EditedSequence::new(&self.project, context);
         let Some(sequence) = piano_roll::sequence_mut(&mut self.project, context) else {
             return;

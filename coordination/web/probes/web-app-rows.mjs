@@ -147,10 +147,11 @@ export const ROWS = {
     asksHowThePageSaves: true,
     async run(probe) {
       await newProjectFromTheMenu(probe);
-      await probe.pressUntil("Tab", "Add a synth track");
+      await probe.pressUntil("Tab", "+ Add track, button");
+      await probe.press("Enter");
+      await probe.pressUntil("Tab", "Synth track, button");
       probe.expectWrites(await probe.press("Enter"), ["Added Track 2, a synth track"], "add an instrument");
-      // The sound bar's buttons come before the track rack's in Tab's walk.
-      await probe.pressUntil("Shift+Tab", "Next sound");
+      await probe.pressUntil("Tab", "Next sound");
       probe.expectWrites(await probe.press("Enter"), ["synth sounds"], "Next sound");
       await probe.pressUntil("Shift+Tab", "Previous sound");
       probe.expectWrites(await probe.press("Enter"), ["synth sounds"], "Previous sound");

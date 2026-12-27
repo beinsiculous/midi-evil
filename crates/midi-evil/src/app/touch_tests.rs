@@ -107,6 +107,7 @@ fn focused_name(harness: &Harness) -> Option<String> {
 #[test]
 fn the_focus_stays_on_its_control_when_the_form_changes() {
     let mut moved = Vec::new();
+    let mut gone = std::collections::BTreeSet::new();
     for (view, name) in View::ALL {
         let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]]));
         harness.app.select_view(view);
@@ -136,6 +137,14 @@ fn the_focus_stays_on_its_control_when_the_form_changes() {
                 harness.run(vec![]);
                 harness.run(vec![]);
                 let after = focused_name(&harness);
+                // What the narrower bars leave off is in a panel, closed: the view's tab has it.
+                let left_off = width < 1_000.0 && after.as_deref() == Some(name);
+                if left_off {
+                    gone.insert(before.clone().unwrap_or_default());
+                    harness.width = 1_440.0;
+                    harness.run(vec![]);
+                    break;
+                }
                 if after != before {
                     moved.push(format!("{name}, to {width}: {before:?} became {after:?}"));
                 }
@@ -143,6 +152,28 @@ fn the_focus_stays_on_its_control_when_the_form_changes() {
         }
     }
     assert!(moved.is_empty(), "{moved:#?}");
+    let views = View::ALL.map(|(_, name)| name.to_owned());
+    gone.retain(|control| !views.contains(control));
+    let left_off = [
+        // The rack's, which the Track panel has.
+        "+ Add track",
+        "01   Track 1",
+        "02   Track 2",
+        "Gain",
+        "Load files…",
+        "Mute track",
+        "Pan",
+        "Performance",
+        "Side panel width, dragged with a pointer",
+        "Track actions",
+        // The bars', which the More panel has; About is in the Project menu too.
+        "About MIDI Evil",
+        "MIDI input port",
+        "Quantize recording to 1/16",
+        "Refresh MIDI inputs",
+        "Repeat section",
+    ];
+    assert_eq!(gone, left_off.map(str::to_owned).into());
 }
 
 #[test]

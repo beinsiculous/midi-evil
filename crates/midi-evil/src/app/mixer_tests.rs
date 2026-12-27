@@ -956,14 +956,13 @@ fn the_levels_read_nothing_then_the_last_render_then_nothing_once_the_tracks_cha
 #[test]
 fn a_list_chosen_from_by_a_press_closes_and_the_next_key_reaches_the_application() {
     let mut harness = Harness::new(project_with(&[&[note_at(60, 0, 480)], &[]]));
-    harness.click("Track whose sound is shown");
+    harness.click("MIDI input port");
     harness.run(vec![]);
-    press_and_settle(&mut harness, "02  Track 2");
-    assert_eq!(harness.app.roll.selected_track, 1);
+    press_and_settle(&mut harness, "Off");
     assert!(!egui::Popup::is_any_open(&harness.context));
-    assert_eq!(focused_name(&harness), "Track whose sound is shown");
+    assert_eq!(focused_name(&harness), "MIDI input port");
     harness.key(plain(Key::F6));
-    assert_ne!(focused_name(&harness), "Track whose sound is shown");
+    assert_ne!(focused_name(&harness), "MIDI input port");
 }
 
 #[test]
@@ -1210,7 +1209,7 @@ fn every_typed_field_reached_by_tab_is_in_sight_and_ready_for_typing() {
         "Track 1 gain, value",
         "Insert 3, Delay, feedback, value",
         "Send B return, value",
-        "Pan, value",
+        "Track 1 pan, value",
     ] {
         assert!(
             fields.contains(expected),

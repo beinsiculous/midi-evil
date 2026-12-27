@@ -1504,38 +1504,6 @@ fn the_automation_toggle_keeps_the_focus_as_it_shows_and_hides_the_panel() {
 }
 
 #[test]
-fn the_side_panels_automation_button_says_it_showed_the_panel() {
-    for platform in [
-        crate::platform::Platform::Desktop,
-        crate::platform::Platform::Browser,
-    ] {
-        let project = project_with(&[&[note_at(60, 0, 480)]]);
-        let mut harness = match platform {
-            crate::platform::Platform::Desktop => Harness::new(project),
-            crate::platform::Platform::Browser => super::front_end_tests::browser(project),
-        };
-        harness.run(vec![]);
-        let button = harness
-            .output
-            .platform_output
-            .accesskit_update
-            .iter()
-            .flat_map(|update| update.nodes.iter())
-            .find(|(_, node)| node.label() == Some("Automation") && node.toggled().is_none())
-            .map(|(id, _)| *id)
-            .expect("the side panel draws its Automation button");
-        harness.action(button, accesskit::Action::Focus, None);
-        let frame = super::front_end_tests::spoken(&mut harness, vec![plain(egui::Key::Enter)]);
-        assert!(harness.app.show_automation, "{platform:?}");
-        assert_eq!(
-            frame.announcement.as_deref(),
-            Some(crate::speech::AUTOMATION_PANEL_SHOWN),
-            "{platform:?}"
-        );
-    }
-}
-
-#[test]
 fn a_lane_too_long_for_its_panel_names_its_scroll_bar_on_both_platforms() {
     for platform in [
         crate::platform::Platform::Desktop,

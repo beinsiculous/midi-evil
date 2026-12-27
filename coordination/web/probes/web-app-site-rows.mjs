@@ -545,7 +545,9 @@ export const SITE_ROWS = {
       await openTheSite(probe);
       await fromTheHeading(probe);
       await newProjectFromTheMenu(probe);
-      await probe.pressUntil("Tab", "Add a synth track");
+      await probe.pressUntil("Tab", "+ Add track, button");
+      await probe.press("Enter");
+      await probe.pressUntil("Tab", "Synth track, button");
       const added = await probe.press("Enter");
       probe.check(added.unsaved, "adding a track did not leave unsaved work");
       const address = probe.page.url();

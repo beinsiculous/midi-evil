@@ -563,13 +563,13 @@ fn in_the_browser_a_control_refused_while_recording_is_reached_and_says_why() {
         if frame
             .focused
             .as_ref()
-            .is_some_and(|control| control.name == "Add a synth track")
+            .is_some_and(|control| control.name == "+ Add track")
         {
             reached = Some(frame.current);
             break;
         }
     }
-    let current = reached.expect("Tab reaches the track rack's + while recording");
+    let current = reached.expect("Tab reaches + Add track while recording");
     assert!(
         current.ends_with("unavailable. Not while recording."),
         "{current}"

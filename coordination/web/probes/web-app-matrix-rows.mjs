@@ -6,7 +6,7 @@
 // Enter. web-app-probe.mjs runs them on the gate's bundle: the W0 and R rows as the matrix group,
 // the surfaces' sequences as a group of their own, each under its own deadline.
 
-import { enterTheEditor, escapeThenChoose, plain, walkEveryStop } from "./web-app-rows.mjs";
+import { enterTheEditor, plain, walkEveryStop } from "./web-app-rows.mjs";
 
 // The project the row opened: its name in the Project name field and its track count in the
 // arranger's name. Leaves egui's focus on the arranger.
@@ -34,14 +34,13 @@ async function intoTheRoll(probe, project, tracks) {
 
 const bach = (probe) => intoTheRoll(probe, "bach-invention-02", 2);
 
-// What the side panel's Automation button says, the focus staying on it.
-export const PANEL_SHOWN = "The Automation panel is shown, below the piano roll.";
-
-// The fixture, then the side panel's Automation button, which shows the Notes view with the
-// Automation panel below the roll; then the region chord to the roll.
+// The fixture, the Notes view by its tab, and the Automation panel below the roll by its button;
+// then the region chord to the roll.
 export async function showTheLanes(probe, project, tracks) {
   await expectFixture(probe, project, tracks);
-  await pressByTab(probe, "Automation, button", [PANEL_SHOWN]);
+  await pressByTab(probe, "PIANO ROLL, toggle button");
+  const shown = await pressByTab(probe, "Automation, toggle button");
+  probe.check(plain(shown.current).startsWith("Automation, toggle button, pressed"), `after Enter on Automation the current element says ${shown.current}`);
   return probe.pressUntil("Alt+PageDown", "Piano roll");
 }
 
@@ -608,9 +607,6 @@ export const MATRIX_ROWS = {
       await pressFromTheRoll(probe, "+12", ["Moved all 3 notes an octave up."]);
       await pressFromTheRoll(probe, "Copy", ["Copied 3 notes."]);
       await pressFromTheRoll(probe, "Paste", ["Pasted."]);
-      await probe.pressUntil("Shift+Tab", "Arranger, button");
-      // The button goes with the Notes view, and the focus with it: one write says both.
-      await step(probe, "Enter", null, ["The arranger is shown; Alt+Page Down reaches it. Nothing in the editor has focus"]);
     },
   },
 
@@ -634,14 +630,18 @@ export const MATRIX_ROWS = {
     },
   },
 
-  "sound-track-list": {
+  "rack-track-choice": {
     group: "surfaces",
-    title: "the sound bar's track list, closed by Escape and by a choice made with Enter: the list closes and the focus is back on it, reading the track chosen",
+    title: "a track chosen in the rack with Enter: the focus stays on it, and it says it is the one pressed and the other that it is not",
     fixture: "two-tracks",
     async run(probe) {
       await expectFixture(probe, "two-tracks", 2);
-      await probe.pressUntil("Shift+Tab", "Track whose sound is shown, combo box, one");
-      await escapeThenChoose(probe, "Track whose sound is shown", "02  two", "two");
+      const second = await probe.pressUntil("Shift+Tab", "02 ");
+      probe.check(plain(second.current).startsWith("02   two, toggle button, not pressed"), `before it is chosen the second track says ${second.current}`);
+      const chosen = await probe.press("Enter");
+      probe.check(plain(chosen.current).startsWith("02   two, toggle button, pressed"), `once chosen the second track says ${chosen.current}`);
+      const first = await probe.pressUntil("Shift+Tab", "01 ");
+      probe.check(plain(first.current).startsWith("01   one, toggle button, not pressed"), `the first track, no longer chosen, says ${first.current}`);
     },
   },
 
@@ -662,7 +662,7 @@ export const MATRIX_ROWS = {
         await pressByTab(probe, item, [said]);
       }
       await probe.pressUntil("Alt+PageDown", "Song,");
-      await probe.pressUntil("Shift+Tab", "+ Track");
+      await probe.pressUntil("Shift+Tab", "+ Add track, button");
       await probe.press("Enter");
       await pressByTab(probe, "Drum track", ["Added Drums 3, a drum track with the Maxwell kit sound."]);
       await probe.pressUntil("Alt+PageDown", "Pad 1,");

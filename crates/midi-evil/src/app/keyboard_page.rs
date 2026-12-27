@@ -41,6 +41,17 @@ impl PatchInHand {
     }
 }
 
+/// How the keyboard stands to the selected track's sound.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    NoSynth,
+    /// Its patch is being read.
+    Reading,
+    /// It could not be had, for the reason the application keeps.
+    Failed,
+    Ready,
+}
+
 impl StudioApp {
     /// Live notes from now on play through `output`, which a front end whose sound is not the
     /// default audio device hands over as it makes the application.
@@ -101,7 +112,7 @@ impl StudioApp {
     }
 
     /// Bind both keyboard surfaces to the selected track without discarding its draft.
-    pub(super) fn prepare_keyboard(&mut self, ui: &mut egui::Ui) -> bool {
+    fn bind_the_keyboard(&mut self) -> Bound {
         let index = self.roll.selected_track;
         let source = self
             .project
@@ -111,14 +122,7 @@ impl StudioApp {
             .map(str::to_owned);
         let Some(source) = source else {
             self.stop_keyboard();
-            let message = ui.button(speech::SELECT_A_SYNTH);
-            // Said once for each choice of the view or of the track, and at each press.
-            let chosen = Some((self.view(), index));
-            if self.no_synth_said_for != chosen || message.clicked() {
-                self.no_synth_said_for = chosen;
-                self.report(speech::SELECT_A_SYNTH);
-            }
-            return false;
+            return Bound::NoSynth;
         };
         self.no_synth_said_for = None;
         let file = self.loaded_patch_file(&source);
@@ -164,29 +168,92 @@ impl StudioApp {
         }
         self.take_up_the_loaded_patch();
         if self.keyboard_patch.reading.is_some() {
-            self.show_the_sound(ui);
-            let unplayed = self.compact_keyboard(ui);
-            self.hear_the_compact_keyboard(ui, unplayed);
-            let made = self.keyboard.take_made();
-            let struck = self.keyboard.struck_by(&made);
-            self.record_made(&made, false);
-            self.keyboard.were_not_heard(&made);
-            self.follow_the_sound(Some(&LiveState::Loading), struck);
-            return false;
+            Bound::Reading
+        } else if self.keyboard_error.is_some() {
+            Bound::Failed
+        } else {
+            Bound::Ready
         }
-        if let Some(error) = &self.keyboard_error {
-            ui.colored_label(theme::RED_TEXT, error);
-            let retry = ui.button(speech::RETRY_INSTRUMENT);
-            if retry.clicked() {
-                self.keyboard_binding = None;
+    }
+
+    pub(super) fn prepare_keyboard(&mut self, ui: &mut egui::Ui) -> bool {
+        match self.bind_the_keyboard() {
+            Bound::NoSynth => {
+                let message = ui.button(speech::SELECT_A_SYNTH);
+                // Said once for each choice of the view or of the track, and at each press.
+                let chosen = Some((self.view(), self.roll.selected_track));
+                if self.no_synth_said_for != chosen || message.clicked() {
+                    self.no_synth_said_for = chosen;
+                    self.report(speech::SELECT_A_SYNTH);
+                }
+                false
             }
-            // Nothing plays what a device sends meanwhile, but a release ends what it began in
-            // another view.
-            self.give_the_take_what_waits();
-            self.reset_the_keyboard();
-            return false;
+            Bound::Reading => {
+                self.show_the_sound(ui);
+                let unplayed = self.compact_keyboard(ui);
+                self.hear_the_compact_keyboard(ui, unplayed);
+                self.play_nothing_while_the_patch_is_read();
+                false
+            }
+            Bound::Failed => {
+                if let Some(error) = &self.keyboard_error {
+                    ui.colored_label(theme::RED_TEXT, error);
+                }
+                let retry = ui.button(speech::RETRY_INSTRUMENT);
+                if retry.clicked() {
+                    self.keyboard_binding = None;
+                }
+                self.play_nothing_after_a_failure();
+                false
+            }
+            Bound::Ready => self.patch_lab.is_some(),
         }
-        self.patch_lab.is_some()
+    }
+
+    fn play_nothing_while_the_patch_is_read(&mut self) {
+        let made = self.keyboard.take_made();
+        let struck = self.keyboard.struck_by(&made);
+        self.record_made(&made, false);
+        self.keyboard.were_not_heard(&made);
+        self.follow_the_sound(Some(&LiveState::Loading), struck);
+    }
+
+    /// Nothing plays what a device sends meanwhile, but a release ends what it began in another
+    /// view.
+    fn play_nothing_after_a_failure(&mut self) {
+        self.give_the_take_what_waits();
+        self.reset_the_keyboard();
+    }
+
+    /// The keyboard of a view that a panel covers: heard and played, and not drawn.
+    pub(super) fn play_the_covered_keyboard(&mut self, ui: &egui::Ui) {
+        let bound = self.bind_the_keyboard();
+        match bound {
+            Bound::NoSynth => return,
+            Bound::Failed => return self.play_nothing_after_a_failure(),
+            Bound::Reading | Bound::Ready => {}
+        }
+        let behind_a_question = self.question_holds_the_application();
+        let said = keyboard::play_covered(
+            ui,
+            &mut self.keyboard,
+            self.frame_began_behind_a_popup,
+            behind_a_question,
+        );
+        if let Some(said) = said {
+            self.report(said);
+        }
+        if bound == Bound::Reading {
+            self.play_nothing_while_the_patch_is_read();
+        } else if let Some(lab) = self.patch_lab.take() {
+            let patch_is = if self.view() == View::Synth {
+                PatchIs::Edited
+            } else {
+                PatchIs::Played
+            };
+            self.play_the_keyboard(&lab.patch, patch_is);
+            self.patch_lab = Some(lab);
+        }
     }
 
     /// The loaded file this patch is to be read from: none for a patch that is built in, or where

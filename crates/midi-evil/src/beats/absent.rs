@@ -43,7 +43,7 @@ impl BeatsPage {
         }
         ui.horizontal(|ui| {
             for (text, name, command) in [
-                // The sound bar has a Load files of its own.
+                // The rack has a Load files of its own.
                 (
                     "Load files…",
                     speech::LOAD_FILES_FOR_THIS_TRACK,

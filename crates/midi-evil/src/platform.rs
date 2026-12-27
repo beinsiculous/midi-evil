@@ -37,21 +37,19 @@ pub enum Platform {
 pub enum Shown {
     /// A view: its tab, and every button that opens it.
     View(View),
-    /// The Notes view's Automation panel, its toggle, and the side panel's Automation button.
+    /// The Notes view's Automation panel, its toggle.
     Automation,
     /// Import MIDI, in the Project menu and in the About window.
     ImportMidi,
     RecoverRhythmFromWav,
     RelinkMidi,
-    /// Export MIDI, in the Project menu and in the export row.
+    /// Export MIDI, in the Project menu.
     ExportMidi,
-    /// Render WAV and Render section WAV, in the Project menu and in the export row.
+    /// Render WAV and Render section WAV, in the Project menu.
     WavRenders,
     /// The track stems and the arrangement parts, wherever they are offered.
     StemsAndParts,
-    /// The toolbar's Export toggle and the row it shows.
-    ExportRow,
-    /// Load files…, in the sound bar and in the sound library.
+    /// Load files…, in the track rack and in the sound library.
     LoadSoundFiles,
     /// Moving a window by its title bar, which is then a stop of its own.
     MovingWindows,

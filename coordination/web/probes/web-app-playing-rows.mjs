@@ -338,15 +338,14 @@ export const PLAYING_ROWS = {
       await wait(7500);
       const ended = await readTransport(probe, "I, after the end");
       probe.check(ended.playing === "stopped", `after the song's end the transport reads ${ended.text}`);
-      // Repeat section, bars 1 to 2: the first bar again and again.
+      // Repeat section, from bar 1 to the end of bar 1: two seconds at this tempo.
       await probe.pressUntil("Shift+Tab", "Repeat section");
       const checked = await probe.press("Space", "Space on Repeat section");
       probe.check(plain(checked.current).startsWith("Repeat section, check box, checked"), `the check box reads ${checked.current}`);
       await probe.pressUntil("Alt+PageDown", "Song,");
-      // The loop is the start bar and the one after it, four seconds at this tempo.
       await playAndHear(probe, "Space, a repeat");
-      const early = await readUntilPast(probe, 3);
-      await wait(1500);
+      const early = await readUntilPast(probe, 1);
+      await wait(1000);
       const later = await readTransport(probe, "I, past the repeat's end");
       probe.log(`    the repeat read ${early.text}, then ${later.text}`);
       probe.check(later.playing === "playing", `past its end the repeat reads ${later.text}`);
