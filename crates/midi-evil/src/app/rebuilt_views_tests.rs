@@ -1,0 +1,488 @@
+//! Keyboard, Mixer, Synth and Pads in a wide and a compact window, with a mouse and with a finger:
+//! what is played or edited is in sight, nothing lies over anything else, and a finger's drag
+//! either moves a slot or scrolls the view.
+
+use eframe::egui::accesskit::Action;
+use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
+
+use super::test_harness::*;
+use super::*;
+use crate::fingers::{FingerPhase, feed};
+
+/// Windows of the desktop's, and what the browser's page leaves of the same two.
+const WIDE: [(f32, f32); 4] = [
+    (1_440.0, 900.0),
+    (1_280.0, 720.0),
+    (1_440.0, 738.0),
+    (1_280.0, 558.0),
+];
+const COMPACT: [(f32, f32); 3] = [(900.0, 600.0), (900.0, 438.0), (820.0, 1_018.0)];
+
+fn shown_at(project: Project, view: View, (width, height): (f32, f32), touch: bool) -> Harness {
+    let mut harness = Harness::new(project);
+    if touch {
+        crate::layout::main_pointer_is_a_finger(&harness.context);
+    }
+    (harness.width, harness.height) = (width, height);
+    harness.app.select_view(view);
+    settle(&mut harness);
+    harness
+}
+
+fn settle(harness: &mut Harness) {
+    for _ in 0..4 {
+        harness.run(vec![]);
+    }
+}
+
+fn bounds(harness: &Harness, name: &str) -> Rect {
+    let bounds = harness.node(name).1.bounds().unwrap();
+    let [left, top, right, bottom] =
+        [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|edge| edge as f32);
+    Rect::from_min_max(pos2(left, top), pos2(right, bottom))
+}
+
+/// Everything under the views that takes a press, as much of it as is in sight.
+fn pressed_places(harness: &Harness) -> Vec<(egui::Id, Rect)> {
+    harness.context.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        widgets
+            .layers()
+            .flat_map(|(_, widgets)| widgets)
+            .filter(|widget| widget.sense.senses_click() && widget.interact_rect.is_positive())
+            .map(|widget| (widget.id, widget.interact_rect))
+            .collect()
+    })
+}
+
+#[test]
+fn nothing_that_is_pressed_lies_over_anything_else_that_is() {
+    let mut found = Vec::new();
+    for (view, name) in View::ALL {
+        if matches!(view, View::Song | View::Notes) {
+            continue;
+        }
+        for size in WIDE.into_iter().chain(COMPACT) {
+            for touch in [false, true] {
+                let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
+                let harness = shown_at(project, view, size, touch);
+                let places = pressed_places(&harness);
+                assert!(places.len() > 20, "{name}: {}", places.len());
+                for (index, (id, place)) in places.iter().enumerate() {
+                    for (other, over) in &places[..index] {
+                        let shared = place.intersect(*over);
+                        if shared.width() > 1.0 && shared.height() > 1.0 {
+                            let name_of = |id: &egui::Id| {
+                                let node = harness.node_of(*id);
+                                node.and_then(|node| node.label().map(str::to_owned))
+                            };
+                            found.push(format!(
+                                "{name} at {size:?}, touch {touch}: {:?} {place} and {:?} {over}",
+                                name_of(id),
+                                name_of(other)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn every_strips_fader_mute_and_knobs_are_in_sight_in_a_wide_window() {
+    for size in WIDE {
+        for touch in [false, true] {
+            let project = project_with(&[&[note_at(60, 0, 480)], &[]]);
+            let harness = shown_at(project, View::Mixer, size, touch);
+            // The status line is under the view.
+            let foot = size.1 - 24.0;
+            for channel in ["Track 1", "Track 2"] {
+                // The lowest window a finger has is a tablet's and not a laptop's.
+                let last = if touch && size.1 < 600.0 {
+                    "mute"
+                } else {
+                    "send B"
+                };
+                for control in ["gain", "mute", last] {
+                    let name = format!("{channel} {control}");
+                    let bottom = bounds(&harness, &name).bottom();
+                    assert!(
+                        bottom <= foot,
+                        "{size:?}, touch {touch}: {name} ends at {bottom} of {foot}"
+                    );
+                }
+            }
+            if !touch {
+                let heading = harness
+                    .nodes()
+                    .into_iter()
+                    .find(|node| node.value() == Some("CHANNEL INSERTS"))
+                    .and_then(|node| node.bounds())
+                    .unwrap();
+                // Clear of the shade over the view's last points.
+                let clear = foot - 30.0;
+                assert!(
+                    heading.y1 <= f64::from(clear),
+                    "{size:?}: the inserts begin at {} of {clear}",
+                    heading.y1
+                );
+            }
+        }
+    }
+}
+
+/// The part of the window the strips are seen in, right of the rack.
+fn is_in_sight(harness: &Harness, name: &str) -> bool {
+    let place = bounds(harness, name);
+    place.left() >= 200.0 && place.right() <= harness.width
+}
+
+#[test]
+fn the_strips_of_eleven_tracks_are_reached_by_tab_and_the_track_chosen_brings_its_own() {
+    let mut harness = shown_at(
+        project_with(&[&[] as &[evil_project::Note]; 11]),
+        View::Mixer,
+        (1_280.0, 720.0),
+        false,
+    );
+    assert!(is_in_sight(&harness, "Track 1 gain"));
+    assert!(!is_in_sight(&harness, "Track 11 gain"));
+    for track in [10, 5, 0] {
+        assert!(harness.app.select_sound_track(track));
+        settle(&mut harness);
+        let name = format!("Track {} gain", track + 1);
+        assert!(is_in_sight(&harness, &name), "{name} after it was chosen");
+    }
+    for name in [
+        "Track 6 gain",
+        "Track 11 send B",
+        "Master gain",
+        "Track 1 mute",
+    ] {
+        let node = harness.node(name).0;
+        harness.action(node, Action::Focus, None);
+        settle(&mut harness);
+        assert!(is_in_sight(&harness, name), "{name} with the focus");
+    }
+}
+
+fn primary(pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn press_down(harness: &mut Harness, from: Pos2) {
+    feed(&harness.context).finger(1, FingerPhase::Pressed, from);
+    harness.run(vec![egui::Event::PointerMoved(from), primary(from, true)]);
+}
+
+/// A finger that comes down here and goes this far in steps, and stays down.
+fn drag(harness: &mut Harness, from: Pos2, by: Vec2) {
+    press_down(harness, from);
+    let fingers = feed(&harness.context);
+    for step in 1..=10 {
+        let at = from + by * (step as f32 / 10.0);
+        fingers.finger(1, FingerPhase::Moved, at);
+        harness.run(vec![egui::Event::PointerMoved(at)]);
+    }
+}
+
+fn lift(harness: &mut Harness, at: Pos2) {
+    feed(&harness.context).finger(1, FingerPhase::Lifted, at);
+    harness.run(vec![primary(at, false)]);
+    settle(harness);
+}
+
+#[test]
+fn a_finger_along_a_fader_moves_it_and_one_across_it_scrolls_the_strips() {
+    let size = (1_280.0, 900.0);
+    let mut harness = shown_at(
+        project_with(&[&[] as &[evil_project::Note]; 11]),
+        View::Mixer,
+        size,
+        true,
+    );
+    let gain = |harness: &Harness| harness.app.project.instruments[2].gain;
+    let before = gain(&harness);
+    let slot = bounds(&harness, "Track 3 gain");
+    let handle_side = slot.center() + vec2(0.0, slot.height() * 0.3);
+
+    // Too short a way to choose by.
+    drag(&mut harness, handle_side, vec2(0.0, -7.0));
+    assert_eq!(gain(&harness), before, "undecided");
+    lift(&mut harness, handle_side + vec2(0.0, -7.0));
+    assert_eq!(gain(&harness), before, "and let go undecided");
+
+    drag(&mut harness, handle_side, vec2(-120.0, 0.0));
+    lift(&mut harness, handle_side + vec2(-120.0, 0.0));
+    assert_eq!(gain(&harness), before, "across");
+    let moved = bounds(&harness, "Track 3 gain").left() - slot.left();
+    assert!((moved + 120.0).abs() < 2.0, "the strips went {moved}");
+
+    let slot = bounds(&harness, "Track 3 gain");
+    drag(&mut harness, slot.center(), vec2(0.0, 40.0));
+    let along = gain(&harness);
+    assert!(along < before && along < 0.5, "along: {along}");
+    lift(&mut harness, slot.center() + vec2(0.0, 40.0));
+    assert_eq!(gain(&harness), along);
+    assert_eq!(bounds(&harness, "Track 3 gain"), slot, "nothing scrolled");
+
+    // A tap sets it where it lands.
+    press_down(&mut harness, slot.center());
+    assert_eq!(gain(&harness), along, "until it lifts");
+    lift(&mut harness, slot.center());
+    assert!((gain(&harness) - 0.5).abs() < 0.05, "{}", gain(&harness));
+}
+
+#[test]
+fn a_finger_across_a_rail_scrolls_the_pads_controls_and_one_along_it_moves_it() {
+    let mut harness = Harness::new(Project::new("Pads"));
+    harness.app.add_drum_track();
+    crate::layout::main_pointer_is_a_finger(&harness.context);
+    (harness.width, harness.height) = (900.0, 600.0);
+    harness.app.select_view(View::Pads);
+    settle(&mut harness);
+    let velocity = |harness: &Harness| harness.node("Velocity").1.numeric_value();
+    let before = velocity(&harness);
+    let node = harness.node("Velocity").0;
+    harness.action(node, Action::Focus, None);
+    settle(&mut harness);
+    let slot = bounds(&harness, "Velocity");
+    let from = slot.center() - vec2(slot.width() * 0.3, 0.0);
+    drag(&mut harness, from, vec2(0.0, -40.0));
+    lift(&mut harness, from - vec2(0.0, 40.0));
+    assert_eq!(velocity(&harness), before);
+    assert!(bounds(&harness, "Velocity").top() < slot.top() - 30.0);
+
+    let slot = bounds(&harness, "Velocity");
+    drag(&mut harness, slot.center(), vec2(-20.0, 0.0));
+    lift(&mut harness, slot.center() - vec2(20.0, 0.0));
+    assert!(velocity(&harness) < before);
+}
+
+#[test]
+fn a_flick_that_is_over_before_the_next_frame_moves_or_scrolls_as_a_slow_one_does() {
+    let eleven = || project_with(&[&[] as &[evil_project::Note]; 11]);
+    for together in [false, true] {
+        let mut harness = shown_at(eleven(), View::Mixer, (1_280.0, 900.0), true);
+        let gain = |harness: &Harness| harness.app.project.instruments[2].gain;
+        let slot = bounds(&harness, "Track 3 gain");
+        let flick = |harness: &mut Harness, from: Pos2, by: Vec2| {
+            let fingers = feed(&harness.context);
+            fingers.finger(1, FingerPhase::Pressed, from);
+            let mut events = vec![egui::Event::PointerMoved(from), primary(from, true)];
+            if !together {
+                harness.run(std::mem::take(&mut events));
+            }
+            fingers.finger(1, FingerPhase::Moved, from + by);
+            fingers.finger(1, FingerPhase::Lifted, from + by);
+            events.extend([
+                egui::Event::PointerMoved(from + by * 0.3),
+                egui::Event::PointerMoved(from + by),
+                primary(from + by, false),
+            ]);
+            harness.run(events);
+            settle(harness);
+        };
+        let before = gain(&harness);
+        flick(&mut harness, slot.center(), vec2(-90.0, 0.0));
+        assert_eq!(gain(&harness), before, "across, together {together}");
+        let moved = bounds(&harness, "Track 3 gain").left() - slot.left();
+        assert!((moved + 90.0).abs() < 2.0, "together {together}: {moved}");
+        let slot = bounds(&harness, "Track 3 gain");
+        flick(&mut harness, slot.center(), vec2(0.0, 40.0));
+        assert!(gain(&harness) < 0.5, "along, together {together}");
+        // One that turns after it chose goes on as it chose.
+        let before = gain(&harness);
+        drag(&mut harness, slot.center(), vec2(-20.0, 0.0));
+        let turned = slot.center() + vec2(-20.0, -60.0);
+        harness.run(vec![egui::Event::PointerMoved(turned)]);
+        lift(&mut harness, turned);
+        assert_eq!(gain(&harness), before, "turned, together {together}");
+    }
+}
+
+#[test]
+fn the_desktops_own_touches_choose_and_its_mouse_moves_a_slot_at_once() {
+    let eleven = project_with(&[&[] as &[evil_project::Note]; 11]);
+    let mut harness = shown_at(eleven, View::Mixer, (1_280.0, 900.0), true);
+    let gain = |harness: &Harness| harness.app.project.instruments[2].gain;
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    let before = gain(&harness);
+    let slot = bounds(&harness, "Track 3 gain");
+    let from = slot.center();
+    harness.run(vec![
+        touch(egui::TouchPhase::Start, from),
+        egui::Event::PointerMoved(from),
+        primary(from, true),
+    ]);
+    assert_eq!(gain(&harness), before, "the finger came down");
+    for step in 1..=5 {
+        let at = from - vec2(12.0 * step as f32, 0.0);
+        harness.run(vec![
+            touch(egui::TouchPhase::Move, at),
+            egui::Event::PointerMoved(at),
+        ]);
+    }
+    let at = from - vec2(60.0, 0.0);
+    harness.run(vec![
+        touch(egui::TouchPhase::End, at),
+        primary(at, false),
+        egui::Event::PointerGone,
+    ]);
+    settle(&mut harness);
+    assert_eq!(gain(&harness), before, "across");
+    let slot = bounds(&harness, "Track 3 gain");
+    assert!((from.x - slot.center().x - 60.0).abs() < 2.0, "{slot}");
+    let press = slot.center();
+    harness.run(vec![egui::Event::PointerMoved(press), primary(press, true)]);
+    assert!((gain(&harness) - 0.5).abs() < 0.05, "the mouse came down");
+}
+
+#[test]
+fn a_track_chosen_while_the_strips_are_scrolled_away_brings_its_strip_back_both_ways() {
+    let eleven = project_with(&[&[] as &[evil_project::Note]; 11]);
+    let mut harness = shown_at(eleven, View::Mixer, (1_280.0, 720.0), false);
+    let node = harness.node("Send B return").0;
+    harness.action(node, Action::Focus, None);
+    settle(&mut harness);
+    assert!(
+        bounds(&harness, "Track 1 mute").bottom() < 96.0,
+        "scrolled away"
+    );
+    assert!(harness.app.select_sound_track(9));
+    settle(&mut harness);
+    let name = "Track 10 mute";
+    assert!(is_in_sight(&harness, name), "{}", bounds(&harness, name));
+    let place = bounds(&harness, name);
+    assert!(place.top() > 96.0 && place.bottom() < 720.0, "{place}");
+    // Chosen again after the view was scrolled away from it, it comes back again.
+    harness.action(harness.node(name).0, Action::Focus, None);
+    settle(&mut harness);
+    harness.action(node, Action::Focus, None);
+    settle(&mut harness);
+    assert!(bounds(&harness, name).bottom() < 96.0, "scrolled away");
+    assert!(harness.app.select_sound_track(9));
+    settle(&mut harness);
+    let place = bounds(&harness, name);
+    assert!(place.top() > 96.0 && place.bottom() < 720.0, "{place}");
+}
+
+#[test]
+fn an_xy_pad_can_be_played_in_the_narrowest_compact_window() {
+    for width in [600.0, 760.0, 820.0, 900.0] {
+        for touch in [false, true] {
+            let harness = shown_at(project_with(&[&[]]), View::Keyboard, (width, 600.0), touch);
+            let piano = harness.app.keyboard.piano_drawn_on().unwrap();
+            // Played with a pointer alone, so they are no screen reader's nodes.
+            let pads: Vec<_> = pressed_places(&harness)
+                .into_iter()
+                .filter(|(id, place)| {
+                    let is_a_node = harness.node_of(*id).is_some();
+                    !is_a_node && place.height() > 60.0 && place.top() < piano.top()
+                })
+                .map(|(_, place)| place)
+                .collect();
+            assert!(
+                pads.iter().filter(|pad| pad.width() >= 80.0).count() == 2,
+                "{width}, touch {touch}: {pads:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_finger_that_scrolled_or_was_taken_away_leaves_the_slot_to_the_next_press() {
+    let eleven = || project_with(&[&[] as &[evil_project::Note]; 11]);
+    let shown = || shown_at(eleven(), View::Mixer, (1_280.0, 900.0), true);
+    let gain = |harness: &Harness| harness.app.project.instruments[2].gain;
+    let moved = |pos| egui::Event::PointerMoved(pos);
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+
+    // The system takes a scrolling finger away, and a mouse then crosses the window.
+    let mut harness = shown();
+    let before = gain(&harness);
+    let from = bounds(&harness, "Track 3 gain").center();
+    harness.run(vec![
+        touch(egui::TouchPhase::Start, from),
+        moved(from),
+        primary(from, true),
+    ]);
+    let across = from - vec2(30.0, 0.0);
+    harness.run(vec![touch(egui::TouchPhase::Move, across), moved(across)]);
+    harness.run(vec![
+        touch(egui::TouchPhase::Cancel, across),
+        egui::Event::PointerGone,
+    ]);
+    for step in 0..4 {
+        harness.run(vec![moved(from + vec2(0.0, 15.0 * step as f32))]);
+    }
+    assert_eq!(gain(&harness), before, "after it was taken away");
+    let press = bounds(&harness, "Track 3 gain").center();
+    let below = press + vec2(0.0, 60.0);
+    harness.run(vec![moved(below), primary(below, false)]);
+    settle(&mut harness);
+    assert_eq!(gain(&harness), before, "after the button came up");
+    let elsewhere = pos2(press.x, 700.0);
+    harness.run(vec![moved(elsewhere), primary(elsewhere, true)]);
+    harness.run(vec![primary(elsewhere, false)]);
+    settle(&mut harness);
+    assert_eq!(gain(&harness), before, "after a click elsewhere");
+    harness.run(vec![moved(press), primary(press, true)]);
+    assert!((gain(&harness) - before).abs() > 0.1, "a mouse's own press");
+
+    // A lift further across than a click goes, with no move told before it.
+    let mut harness = shown();
+    let from = bounds(&harness, "Track 3 gain").center();
+    press_down(&mut harness, from);
+    feed(&harness.context).finger(1, FingerPhase::Lifted, from + vec2(12.0, 0.0));
+    harness.run(vec![primary(from + vec2(12.0, 0.0), false)]);
+    settle(&mut harness);
+    assert_eq!(gain(&harness), before, "after the lift across");
+
+    // The same, and another finger comes down elsewhere before the next frame.
+    let mut harness = shown();
+    let from = bounds(&harness, "Track 3 gain").center();
+    press_down(&mut harness, from);
+    let fingers = feed(&harness.context);
+    fingers.finger(1, FingerPhase::Lifted, from + vec2(12.0, 0.0));
+    let second = from + vec2(300.0, 40.0);
+    fingers.finger(2, FingerPhase::Pressed, second);
+    harness.run(vec![
+        primary(from + vec2(12.0, 0.0), false),
+        egui::Event::PointerMoved(second),
+        primary(second, true),
+    ]);
+    assert_eq!(gain(&harness), before, "after the second finger");
+
+    // The finger lifts while the view is another, and a mouse comes back to it.
+    let mut harness = shown();
+    let from = bounds(&harness, "Track 3 gain").center();
+    press_down(&mut harness, from);
+    harness.app.select_view(View::Song);
+    harness.run(vec![]);
+    lift(&mut harness, from);
+    harness.app.select_view(View::Mixer);
+    for step in 1..5 {
+        harness.run(vec![moved(from + vec2(0.0, 15.0 * step as f32))]);
+    }
+    assert_eq!(gain(&harness), before, "after the view came back");
+}

@@ -3,6 +3,7 @@
 //! held key as one edit — and what it says of itself are written here once; `Knob`, `Fader`,
 //! `Rail` and `Wheel` only choose the face.
 
+use super::finger_choice;
 use super::readout::{Readout, number_text};
 use crate::key_help::ChordModifier;
 use crate::speech::mixer as speech;
@@ -84,7 +85,7 @@ pub(super) enum Face<'a> {
     /// Turned by a drag up or to the right; `width` is the column it sits in.
     Dial { caption: &'a str, width: f32 },
     /// Moved by a vertical drag along its slot.
-    Fader,
+    Fader { height: f32 },
     /// Moved by a horizontal drag along its slot, its caption and its field beside it.
     Rail { caption: &'a str, width: f32 },
     /// Moved by a vertical drag along the whole of it.
@@ -97,7 +98,7 @@ impl Face<'_> {
     fn fraction_at(self, rect: Rect, pointer: egui::Pos2) -> Option<f64> {
         match self {
             Self::Dial { .. } => None,
-            Self::Fader => Some(super::paint::fader_fraction_at(rect, pointer.y)),
+            Self::Fader { .. } => Some(super::paint::fader_fraction_at(rect, pointer.y)),
             Self::Rail { .. } => Some(super::paint::rail_fraction_at(rect, pointer.x)),
             Self::Wheel { .. } => Some(super::paint::wheel_fraction_at(rect, pointer.y)),
         }
@@ -109,7 +110,6 @@ const RAIL_FIELD_WIDTH: f32 = 52.0;
 const RAIL_HEIGHT: f32 = 24.0;
 const WHEEL_WIDTH: f32 = 46.0;
 const FADER_WIDTH: f32 = 56.0;
-const FADER_HEIGHT: f32 = 132.0;
 /// How much of a logarithmic slot one step of its keys covers.
 const LOGARITHMIC_STEP: f64 = 1.0 / 20.0;
 
@@ -244,10 +244,10 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 (width, 85.0 + higher, vec2(width.max(least), 54.0))
             }
             Face::Dial { width, .. } => (width, 107.0 + higher, vec2(width, 76.0)),
-            Face::Fader => (
+            Face::Fader { height } => (
                 FADER_WIDTH,
-                FADER_HEIGHT + 26.0 + higher,
-                vec2(least.max(28.0), FADER_HEIGHT),
+                height + 26.0 + higher,
+                vec2(least.max(28.0), height),
             ),
             // Its slot takes what its caption leaves.
             Face::Rail { width, .. } => {
@@ -292,7 +292,20 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                 let slot_pressed = sets_where_pressed
                     && response.is_pointer_button_down_on()
                     && ui.input(|input| input.pointer.primary_pressed());
-                if response.clicked() || response.drag_started() || slot_pressed {
+                // The wheel is an instrument, and takes every drag as a dial does.
+                let (moves, finger_at) = match face {
+                    Face::Fader { .. } | Face::Rail { .. } => {
+                        let heard = finger_choice::heard(ui, &response, in_a_row);
+                        (heard.moves, heard.finger_at)
+                    }
+                    Face::Dial { .. } | Face::Wheel { .. } => (true, None),
+                };
+                if response.clicked()
+                    || (moves
+                        && (response.drag_started()
+                            || slot_pressed
+                            || (finger_at.is_some() && !response.has_focus())))
+                {
                     response.request_focus();
                 }
                 if enabled {
@@ -326,21 +339,25 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                         }
                     });
                     if sets_where_pressed
+                        && moves
                         && (response.is_pointer_button_down_on()
                             || response.clicked()
-                            || response.drag_stopped())
+                            || response.drag_stopped()
+                            || finger_at.is_some())
                     {
                         // From the press to the release is one edit, a pause before the first
                         // move included. The focus the press asks for arrives a frame later.
                         super::dragging(ui, id, !slot_pressed);
                     }
                     if self.pointer_moves_it
+                        && moves
                         && !crate::layout::press_is_cut(ui.ctx())
                         && (slot_pressed
                             || response.clicked()
                             || response.dragged()
-                            || response.drag_stopped())
-                        && let Some(pointer) = response.interact_pointer_pos()
+                            || response.drag_stopped()
+                            || finger_at.is_some())
+                        && let Some(pointer) = finger_at.or(response.interact_pointer_pos())
                         && let Some(along) = face.fraction_at(response.rect, pointer)
                     {
                         // The value is set where the slot is pressed, and follows the pointer
@@ -406,7 +423,7 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
                     Face::Dial { caption, .. } => {
                         super::paint::dial(ui, &response, fraction(self.value.to_f64()), caption)
                     }
-                    Face::Fader => {
+                    Face::Fader { .. } => {
                         super::paint::fader(ui, &response, fraction(self.value.to_f64()))
                     }
                     Face::Rail { .. } => {
@@ -476,7 +493,7 @@ impl<Number: Numeric + std::fmt::Display> Parameter<'_, Number> {
         ui.set_opacity(opacity);
         inner.inner.on_hover_text(match face {
             Face::Dial { .. } => speech::dial_hint(self.name),
-            Face::Fader | Face::Rail { .. } => speech::fader_hint(self.name),
+            Face::Fader { .. } | Face::Rail { .. } => speech::fader_hint(self.name),
             Face::Wheel { .. } => crate::speech::keyboard::WHEEL_HINT.to_owned(),
         })
     }

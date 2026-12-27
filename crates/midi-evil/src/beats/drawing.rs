@@ -5,6 +5,8 @@ use evil_beats::{KitPad, PAD_COUNT};
 
 /// The gap between two pads.
 const GAP: f32 = 10.0;
+/// A pad lower than this has its number and its name on one line each, smaller.
+const LOW: f32 = 90.0;
 
 /// Where a pad is drawn on the four by four that fills `grid`, the first at the bottom left.
 pub(super) fn pad_rect(grid: Rect, slot: usize) -> Rect {
@@ -59,38 +61,62 @@ pub(super) fn paint_pad(
         ),
         egui::StrokeKind::Inside,
     );
-    painter.rect_filled(
-        Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(rect.width() - 16.0, 3.0)),
-        1.0,
-        if lit {
-            words
-        } else {
-            color.gamma_multiply(0.5)
-        },
-    );
+    // The number and its key are at the top and the name at the foot, however low the pad is.
+    let low = rect.height() < LOW;
+    let (edge, top, number, letter) = if low {
+        (8.0, 4.0, 14.0, 12.0)
+    } else {
+        painter.rect_filled(
+            Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(rect.width() - 16.0, 3.0)),
+            1.0,
+            if lit {
+                words
+            } else {
+                color.gamma_multiply(0.5)
+            },
+        );
+        (
+            14.0,
+            17.0,
+            if rect.height() < 120.0 { 19.0 } else { 26.0 },
+            13.0,
+        )
+    };
     painter.text(
-        rect.min + vec2(14.0, 17.0),
+        rect.min + vec2(edge, top),
         Align2::LEFT_TOP,
         format!("{:02}", slot + 1),
-        FontId::monospace(if rect.height() < 120.0 { 19.0 } else { 26.0 }),
+        FontId::monospace(number),
         if lit { words } else { theme::text_color(color) },
     );
     painter.text(
-        rect.right_top() + vec2(-14.0, 19.0),
+        rect.right_top() + vec2(-edge, top + 1.0),
         Align2::RIGHT_TOP,
         KEYS[slot].1,
-        FontId::monospace(13.0),
+        FontId::monospace(letter),
         words,
     );
     let name = pad.map_or("Empty pad", |p| p.voice.name.as_str());
-    let text = painter.layout(
-        name.into(),
-        FontId::proportional(if rect.width() < 170.0 { 13.0 } else { 16.0 }),
-        words,
-        rect.width() - 26.0,
+    let size = if low {
+        12.0
+    } else if rect.width() < 170.0 {
+        13.0
+    } else {
+        16.0
+    };
+    let mut text = egui::text::LayoutJob::single_section(
+        name.to_owned(),
+        egui::TextFormat::simple(FontId::proportional(size), words),
     );
+    text.wrap = egui::text::TextWrapping {
+        max_width: rect.width() - 2.0 * edge,
+        max_rows: if low { 1 } else { 2 },
+        ..Default::default()
+    };
+    let text = painter.layout_job(text);
+    let foot = if low { 4.0 } else { 12.0 };
     painter.galley(
-        pos2(rect.left() + 13.0, rect.bottom() - text.size().y - 18.0),
+        pos2(rect.left() + edge, rect.bottom() - text.size().y - foot),
         text,
         words,
     );

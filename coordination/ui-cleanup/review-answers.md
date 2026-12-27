@@ -158,3 +158,37 @@ Codex, fourth round, with every file.
   it, and passed before anything was changed.
 - F2 ACCEPT. A press and release within the frame a panel comes strikes no pad and chooses none.
 - F3 ACCEPT. A held Escape gives the focus back to where it was moved since, not to the button.
+
+## Batch 5, code review
+
+Codex and Kimi, each in a folder of its own. Codex, first round.
+- F1 ACCEPT. The desktop's own touches choose too, and a mouse still moves a slot at once. Tested
+  with egui's touches alone, and with a mouse after them.
+- F2 ACCEPT. The sliders stand beside a pad only where that leaves the pad 110 points; elsewhere
+  they are under it and the deck scrolls. Tested from 600 to 900 wide.
+- F3 ACCEPT. The press is followed event by event, so a flick that is over within one frame, or
+  comes down and lifts within one, moves or scrolls as a slow one does.
+- F4 ACCEPT. The strips are brought into sight up and down as well as sideways.
+- F5 ACCEPT. For a finger the piano draws as many whole octaves as leave a white key 44 points
+  wide, and the octave buttons reach the rest, as the plan says. It is 124 points high at least, so
+  that 44 of a white key are clear of the black ones. A test reads the played keys from 320 to 940.
+
+Kimi, first round.
+- F1 ACCEPT. The same as Codex's F2.
+- F2 REBUT. The Velocity rail stands in a row that does not scroll, and a drag across a bar that
+  stays put scrolls nothing in any view. The value is safe, which is what the choice is for.
+- F3 ACCEPT. The same as Codex's F5.
+- F4 ACCEPT. A track chosen again in the rack brings its strip back.
+
+Codex, second round, on the mends.
+- F1 REBUT at first, and wrongly: see the third round.
+- F2 ACCEPT. A press that scrolled is no click, however egui counts it. The test failed with the gain
+  at 0.5 where it had been 0.8.
+- F3 ACCEPT. A press whose slot was not drawn in the frame before is forgotten, since its lift may
+  have gone unheard. The test failed with the gain at 0.44.
+
+Codex, third round.
+- F1 ACCEPT. egui keeps the drag of a finger the system took away until the button comes up, and that
+  moved the fader. A cancelled touch now ends the press there is for the whole window, as a window
+  that changes size does. The test failed with the gain at 0.26 where it had been 0.8.
+- F2 ACCEPT. A press that scrolled is no click, whatever comes down after it in the same frame.

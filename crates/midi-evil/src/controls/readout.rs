@@ -56,7 +56,9 @@ impl Widget for Readout<'_> {
                     // Native DragValue drafts survive external model updates unless cleared.
                     ui.data_mut(|data| data.remove::<String>(field_id));
                 }
-                ui.spacing_mut().interact_size.x = self.width - 4.0;
+                // Where its column is only as wide as a finger needs, it takes all of it.
+                let least = ui.spacing().interact_size.y.min(self.width);
+                ui.spacing_mut().interact_size.x = (self.width - 4.0).max(least);
                 ui.spacing_mut().button_padding.x = 2.0;
                 let editing_context = ui.ctx().clone();
                 ui.add(

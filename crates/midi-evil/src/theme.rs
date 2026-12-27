@@ -96,6 +96,25 @@ pub fn panel() -> egui::Frame {
         .stroke(Stroke::new(1.0, BORDER))
 }
 
+/// Text on one line from `left_center`, cut short with a mark where it is wider than `width`.
+pub fn text_within(
+    painter: &egui::Painter,
+    width: f32,
+    left_center: egui::Pos2,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, color),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    let galley = painter.layout_job(job);
+    let at = left_center - egui::vec2(0.0, galley.size().y / 2.0);
+    painter.galley(at, galley, color);
+}
+
 pub fn label(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).size(11.0).strong().color(MUTED));
 }

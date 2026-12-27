@@ -66,15 +66,30 @@ impl StudioApp {
     }
 
     fn track_rack(&mut self, ui: &mut egui::Ui) {
+        crate::layout::scroll_bars_beside(ui);
+        ui.spacing_mut().item_spacing.y = 5.0;
         ui.horizontal(|ui| {
             self.add_track_menu(ui);
             self.track_actions_menu(ui);
         });
         ui.separator();
+        let touch = crate::layout::of(ui.ctx()).touch;
+        let row = if touch {
+            crate::layout::TOUCH_TARGET
+        } else {
+            34.0
+        };
+        /// What the chosen track's settings take under the list.
+        const SETTINGS: f32 = 300.0;
+        const HIGHER_FOR_A_FINGER: f32 = 80.0;
+        let settings = SETTINGS + if touch { HIGHER_FOR_A_FINGER } else { 0.0 };
+        let two_rows = 2.0 * row + ui.spacing().item_spacing.y;
+        let list = (ui.available_height() - settings).max(two_rows);
         let rack =
             egui::ScrollArea::vertical()
                 .id_salt("track-rack")
-                .max_height((ui.available_height() * 0.4).max(90.0))
+                .max_height(list)
+                .min_scrolled_height(two_rows)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     accessibility::following_the_focus(ui, |ui| {
@@ -89,7 +104,7 @@ impl StudioApp {
                             let selected = self.roll.selected_track == index;
                             let response =
                                 ui.add_sized(
-                                    [ui.available_width(), 43.0],
+                                    [ui.available_width(), row],
                                     egui::Button::new(
                                         RichText::new(format!(
                                             "{:02}   {}{}",
@@ -131,7 +146,6 @@ impl StudioApp {
                     });
                 });
         accessibility::name_scroll_bars(ui.ctx(), rack.id, "Track rack");
-        ui.add_space(8.0);
         ui.separator();
         let mut name_field = None;
         let mut mute_toggled = false;
@@ -157,7 +171,6 @@ impl StudioApp {
                         name_field = Some(name);
                     }
                     if name_field.is_some() {
-                        ui.add_space(8.0);
                         theme::label(ui, sounds_counted);
                         if sound_stands_here {
                             let width = ui.available_width();
@@ -170,43 +183,41 @@ impl StudioApp {
                     if let Some(track) = self.project.tracks.get_mut(self.roll.selected_track) {
                         let instrument = &mut self.project.instruments[track.instrument];
                         if shows_channel {
-                            ui.add_space(8.0);
-                            theme::label(ui, "CHANNEL");
-                            crate::controls::owner(
-                                ui,
-                                ("rack-instrument", track.instrument),
-                                |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.add(
-                                            crate::controls::Knob::new(
-                                                &mut instrument.gain,
-                                                0.0..=1.0,
-                                                "gain",
-                                                "GAIN",
-                                                "Gain",
-                                            )
-                                            .unit(crate::controls::Unit::Percent),
-                                        );
-                                        ui.add(crate::controls::Knob::new(
+                            ui.horizontal(|ui| {
+                                let channel = ("rack-instrument", track.instrument);
+                                crate::controls::owner(ui, channel, |ui| {
+                                    ui.add(
+                                        crate::controls::Knob::new(
+                                            &mut instrument.gain,
+                                            0.0..=1.0,
+                                            "gain",
+                                            "GAIN",
+                                            "Gain",
+                                        )
+                                        .unit(crate::controls::Unit::Percent)
+                                        .compact(),
+                                    );
+                                    ui.add(
+                                        crate::controls::Knob::new(
                                             &mut instrument.pan,
                                             -1.0..=1.0,
                                             "pan",
                                             "PAN",
                                             "Pan",
-                                        ));
-                                    });
-                                },
-                            );
-                            mute_toggled = crate::controls::switch(
-                                ui,
-                                ("rack-mute", self.roll.selected_track),
-                                &mut track.muted,
-                                "MUTE",
-                                "Mute track",
-                            )
-                            .changed();
+                                        )
+                                        .compact(),
+                                    );
+                                });
+                                mute_toggled = crate::controls::switch(
+                                    ui,
+                                    ("rack-mute", self.roll.selected_track),
+                                    &mut track.muted,
+                                    "MUTE",
+                                    "Mute track",
+                                )
+                                .changed();
+                            });
                         }
-                        ui.add_space(6.0);
                         ui.collapsing("Performance", |ui| {
                             ui.horizontal(|ui| {
                                 ui.label("Bend range");

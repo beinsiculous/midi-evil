@@ -828,12 +828,13 @@ pub fn before_each_frame(app: &mut midi_evil::StudioApp) {
 }
 
 /// Adds this frame's painted bars to the page's `midiEvilGateBars`: the page's clock, the audio's
-/// clock in seconds, each bar's width, and the transport's phase as the frame left it. A frame that painted none adds nothing.
+/// clock in seconds, how full each bar was from 0 to 1, and the transport's phase as the frame left
+/// it. A frame that painted none adds nothing.
 fn note_the_bars(context: &egui::Context, phase: &str) {
     /// The frames kept: some minutes of them.
     const KEPT_FRAMES: u32 = 20_000;
-    let widths = painted_bars::take(context);
-    if widths.is_empty() {
+    let shares = painted_bars::take(context);
+    if shares.is_empty() {
         return;
     }
     let Some(frames) = web_sys::window()
@@ -844,14 +845,14 @@ fn note_the_bars(context: &egui::Context, phase: &str) {
         return;
     };
     let heard_at = crate::audio::clock_seconds().unwrap_or(0.0);
-    let widths: Array = widths
+    let shares: Array = shares
         .into_iter()
-        .map(|width| JsValue::from_f64(f64::from(width)))
+        .map(|share| JsValue::from_f64(f64::from(share)))
         .collect();
     frames.push(&Array::of4(
         &now().into(),
         &heard_at.into(),
-        &widths,
+        &shares,
         &phase.into(),
     ));
 }

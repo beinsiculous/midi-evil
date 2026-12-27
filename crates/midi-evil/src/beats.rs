@@ -6,7 +6,7 @@
 //! counts what was changed, and `absent` is the view while its track's bank is not here to show.
 use std::path::PathBuf;
 
-use eframe::egui::{self, Key, RichText, Stroke, TextureHandle, vec2};
+use eframe::egui::{self, Key, Stroke, TextureHandle, vec2};
 use evil_beats::{DrumKit, PAD_COUNT, PadInput};
 use evil_synth::InsertEffect;
 use web_time::Instant;
@@ -468,7 +468,7 @@ impl BeatsPage {
         let silence_asked = self.header(ui);
         self.show_the_sound(ui, &mut heard.said);
         ui.add_space(6.0);
-        let body_height = (ui.available_height() - 32.0).max(290.0);
+        let body_height = ui.available_height().max(180.0);
         let left_width = if crate::layout::of(ui.ctx()).is_wide() {
             260.0
         } else {
@@ -487,15 +487,6 @@ impl BeatsPage {
             ui.add_space(8.0);
             self.pads(ui, grid_size, announcer, heard.action.is_some());
         });
-        ui.add_space(5.0);
-        theme::label(
-            ui,
-            if self.letters_play {
-                "Z X C V / A S D F / Q W E R / 1 2 3 4"
-            } else {
-                speech::LETTERS_ARE_OFF
-            },
-        );
         // A window that loses the focus hears no key let go.
         if escaped || silence_asked || !ui.input(|input| input.focused) {
             let was_heard = self.silence();
@@ -575,13 +566,6 @@ impl BeatsPage {
                 "LETTER KEYS",
                 speech::LETTER_KEYS_PLAY,
             );
-            ui.label(
-                RichText::new("EVIL BEATS")
-                    .size(23.0)
-                    .strong()
-                    .color(theme::IVORY),
-            );
-            theme::label(ui, "DR. MAXWELL'S RHYTHM LAB");
             ui.separator();
             for (page, text, name) in [
                 (Page::Play, "PLAY", speech::PLAY_PAGE),
@@ -593,10 +577,23 @@ impl BeatsPage {
                     self.page = page;
                 }
             }
-            crate::fingers::pressed(
+            let silenced = crate::fingers::pressed(
                 &ui.button(speech::SILENCE_ALL)
                     .on_hover_text(speech::SILENCE_HINT),
-            )
+            );
+            /// What the letters' line needs to be read whole.
+            const LETTERS: f32 = 270.0;
+            if ui.available_size_before_wrap().x > LETTERS {
+                theme::label(
+                    ui,
+                    if self.letters_play {
+                        "Z X C V / A S D F / Q W E R / 1 2 3 4"
+                    } else {
+                        speech::LETTERS_ARE_OFF
+                    },
+                );
+            }
+            silenced
         })
         .inner
     }

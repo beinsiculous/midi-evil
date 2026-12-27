@@ -42,6 +42,7 @@ impl StudioApp {
     /// the one asked for.
     pub(super) fn select_sound_track(&mut self, index: usize) -> bool {
         if index == self.roll.selected_track {
+            self.mixer.show_the_channel_again();
             return true;
         }
         if !self.structural_edit_allowed() {

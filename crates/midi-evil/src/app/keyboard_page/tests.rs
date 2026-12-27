@@ -234,7 +234,8 @@ fn pointer(position: egui::Pos2, pressed: bool) -> egui::Event {
 const XY_1_X: &str = "XY 1 X, Filter cutoff";
 const XY_1_Y: &str = "XY 1 Y, Filter resonance";
 
-/// Every stop of the view, in order, by Tab from its first control.
+/// Every stop of the view, or of the smaller keyboard under the Synth, in order, by Tab from its
+/// first control.
 fn walk(harness: &mut Harness) -> Vec<String> {
     focus(harness, "Letter keys play notes");
     let mut stops = vec![focused_name(harness)];
@@ -246,7 +247,10 @@ fn walk(harness: &mut Harness) -> Vec<String> {
             break;
         }
         stops.push(name);
-        if stops.last().is_some_and(|name| name.starts_with("Piano: ")) {
+        let under_the_synth = harness.app.view() == View::Synth;
+        if stops.last().is_some_and(|name| {
+            name == "Center performance knob" || (under_the_synth && name.starts_with("Piano: "))
+        }) {
             break;
         }
     }
@@ -261,13 +265,13 @@ fn every_stop_of_the_view_is_named_once_and_the_switch_is_the_first() {
         stops,
         [
             "Letter keys play notes",
-            "Edit / save synth patch",
             "Octave down",
             "Octave up",
             "Velocity",
             "Velocity, value",
             "Sustain",
             "All notes off",
+            "Piano: C3 to B5. Holding nothing. Sustain off.",
             "Pitch bend",
             "Pitch bend, value",
             "Center pitch bend",
@@ -284,7 +288,6 @@ fn every_stop_of_the_view_is_named_once_and_the_switch_is_the_first() {
             "Performance knob",
             "Performance knob, value",
             "Center performance knob",
-            "Piano: C3 to B5. Holding nothing. Sustain off.",
         ]
     );
     for view in [View::Keyboard, View::Synth] {

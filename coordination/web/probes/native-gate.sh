@@ -686,9 +686,10 @@ run_with missing-patch "Keyboard 8: a patch that will not load is said, and Retr
 
 run_with three-notes "Keyboard 9: Tab from the switch, the view's first control; nothing unnamed" \
     "${to_keyboard[@]}" --expect-all-named --focus "Letter keys play notes" \
-    --key Tab --expect "Edit / save synth patch" --key Tab --expect "Octave down" \
+    --key Tab --expect "Octave down" \
     --key Tab --expect "Octave up" --key Tab --expect "Velocity" --key Tab --expect "Velocity, value" \
-    --key Tab --expect "Sustain" --key Tab --expect "All notes off" --key Tab --expect "Pitch bend" \
+    --key Tab --expect "Sustain" --key Tab --expect "All notes off" \
+    --key Tab --expect "Piano: C3 to B5. Holding nothing. Sustain off." --key Tab --expect "Pitch bend" \
     --key Tab --expect "Pitch bend, value" --key Tab --expect "Center pitch bend" \
     --key Tab --expect "XY 1 X, Filter cutoff"
 
@@ -865,7 +866,7 @@ run_with three-notes "Synth 6: adding goes to what was added, removing to what t
     --key Enter --expect-announcement "Removed route 4. 3 routes left." --expect "Remove route 3"
 
 run_with three-notes "Synth 7: a command that is unavailable stays, and says why" \
-    "${to_synth[@]}" --expect-node-description "Undo reset|No reset to undo." \
+    "${to_synth[@]}" --press "Patch" --expect-node-description "Undo reset|No reset to undo." \
     --focus "Undo reset" --key Enter --expect-announcement "No reset to undo." --expect "Undo reset" \
     --focus "Remove Osc B" --key Enter --expect-announcement "Removed Osc B. 1 oscillator left." \
     --expect "Remove Osc A" \
@@ -885,15 +886,15 @@ run_with three-notes "Synth 8: Compare keeps the edits aside, changes nothing, a
     --focus "Osc B level" --expect-value 21
 
 run_with three-notes "Synth 9: Reset says what it restored, and is taken back once" \
-    "${to_synth[@]}" --focus "Reset" --key Enter \
+    "${to_synth[@]}" --press "Patch" --focus "Reset" --key Enter \
     --expect-announcement "Lead is as it was opened, so there is nothing to reset." \
     --focus "Osc B level" --key Up --expect-value 21 \
-    --focus "Reset" --key Enter \
+    --press "Patch" --focus "Reset" --key Enter \
     --expect-announcement "Reset Lead to how it was opened. Undo reset takes that back." \
-    --expect "Reset" --focus "Osc B level" --expect-value 20 \
-    --focus "Undo reset" --key Enter \
-    --expect-announcement "Undid the reset. Your edits are back." --expect "Undo reset" \
-    --key Enter --expect-announcement "No reset to undo." \
+    --expect "Patch" --focus "Osc B level" --expect-value 20 \
+    --press "Patch" --focus "Undo reset" --key Enter \
+    --expect-announcement "Undid the reset. Your edits are back." --expect "Patch" \
+    --press "Patch" --focus "Undo reset" --key Enter --expect-announcement "No reset to undo." \
     --focus "Osc B level" --expect-value 21
 
 run_with three-notes "Synth 10: a section resampled into oscillator A says so, and About this sample reads it" \

@@ -423,12 +423,8 @@ fn an_up_after_a_tab_from_a_button_in_one_frame_steps_the_control_tab_reached() 
     let mut harness = shown_in_the_mixer(one_track());
     focus(&mut harness, "Track 1, channel 1, show inserts");
     one_frame_then_settle(&mut harness, vec![plain(Key::Tab), plain(Key::ArrowUp)]);
-    assert_eq!(focused_name(&harness), "Track 1 pan");
-    assert!(
-        harness.app.project.instruments[0].pan > 0.0,
-        "{}",
-        harness.app.project.instruments[0].pan
-    );
+    assert_eq!(focused_name(&harness), "Track 1 gain");
+    assert_gain(&harness, 0.51);
 }
 
 #[test]
@@ -993,11 +989,7 @@ fn the_browser_draws_the_moving_meters_and_the_last_renders_levels_as_the_deskto
         crate::platform::install(&harness.context, platform);
         rendered_now(&mut harness);
         harness.run(vec![]);
-        for text in [
-            "OUTPUT METERS",
-            "LAST RENDER · PRE-SATURATOR",
-            "NO CLIPPING",
-        ] {
+        for text in ["OUTPUT", "LAST RENDER", "NO CLIPPING"] {
             assert!(
                 harness
                     .nodes()

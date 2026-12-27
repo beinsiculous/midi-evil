@@ -1,4 +1,5 @@
 //! Tactile controls with ordinary egui focus and accessibility semantics.
+mod finger_choice;
 mod knob;
 mod list;
 mod paint;

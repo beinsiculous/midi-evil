@@ -109,16 +109,20 @@ impl BeatsPage {
         body_height: f32,
         heard: &mut Heard,
     ) {
+        crate::layout::scroll_bars_beside(ui);
         let scroll = egui::ScrollArea::vertical()
             .id_salt("beats-controls")
             .max_height(body_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 accessibility::following_the_focus(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let width = if body_height < 500.0 { 105.0 } else { 150.0 };
-                        ui.image((self.badge.id(), vec2(width, width * 0.6)));
-                    });
+                    // In a low view its room is the controls'.
+                    if body_height >= 420.0 {
+                        ui.vertical_centered(|ui| {
+                            let width = if body_height < 560.0 { 105.0 } else { 150.0 };
+                            ui.image((self.badge.id(), vec2(width, width * 0.6)));
+                        });
+                    }
                     self.bank_controls(ui, heard);
                     match self.page {
                         Page::Play => self.play_page(ui, heard),
@@ -145,7 +149,7 @@ impl BeatsPage {
         };
         theme::label(ui, bank_label);
         let name = ui
-            .text_edit_singleline(&mut self.kit.name)
+            .add(egui::TextEdit::singleline(&mut self.kit.name).align(egui::Align2::LEFT_CENTER))
             .named(speech::BANK_NAME);
         theme::outline_field(ui, &name);
         heard.bank_changed |= name.changed();
@@ -245,6 +249,7 @@ impl BeatsPage {
             let name = ui
                 .add(
                     egui::TextEdit::singleline(&mut pad.voice.name)
+                        .align(egui::Align2::LEFT_CENTER)
                         .id(egui::Id::unique(("pad-name", slot))),
                 )
                 .named(speech::control_name(Place::Pad(slot), Control::Name));

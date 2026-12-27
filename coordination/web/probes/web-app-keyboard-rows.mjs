@@ -109,11 +109,10 @@ export async function chooseTheTrack(probe, item) {
   return chosen;
 }
 
-// The Keyboard on a touch screen tall enough to show the piano under the controls, its sizes a
-// finger's from the first tap, which lands beside every control; with where the view draws each
-// mark then. A tap that misses its mark is heard to.
-async function fingersOnTheKeyboard(probe, viewport = { width: 1440, height: 1100 }) {
-  await probe.open(probe.url, { touch: true, viewport: { width: 1440, height: 1100 } });
+// The Keyboard on a touch screen, its sizes a finger's from the first tap, which lands beside every
+// control; with where the view draws each mark then. A tap that misses its mark is heard to.
+async function fingersOnTheKeyboard(probe, viewport = { width: 1440, height: 900 }) {
+  await probe.open(probe.url, { touch: true, viewport: { width: 1440, height: 900 } });
   await intoTheKeyboard(probe);
   await probe.page.setViewportSize(viewport);
   await expectAHeardAt(probe, LEAD_A, "a letter, which wakes the sound");
@@ -125,7 +124,7 @@ async function fingersOnTheKeyboard(probe, viewport = { width: 1440, height: 110
   await fingers.lift(1);
   await probe.settle(300);
   if (viewport.width < 1120) return { fingers, low: at(37, 960), more: at(787, 131) };
-  return { fingers, low: at(297, 870), high: at(517, 870), sustain: at(708, 244), allNotesOff: at(845, 244) };
+  return { fingers, low: at(297, 660), high: at(517, 660), sustain: at(874, 142), allNotesOff: at(985, 142) };
 }
 
 // Which of the two marks' notes, a C and the G above it, is heard.

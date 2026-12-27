@@ -4,7 +4,6 @@ use crate::files_elsewhere::HeldFile;
 use crate::keyboard::{self, Made, Surroundings};
 use crate::live_output::{LiveInstrument, LiveOutput, LiveRefusal, LiveState};
 use crate::note_sources::NoteEvent;
-use crate::platform::Shown;
 use crate::speech::keyboard as speech;
 
 /// Which of the instrument's two updates a surface makes.
@@ -190,7 +189,7 @@ impl StudioApp {
             }
             Bound::Reading => {
                 self.show_the_sound(ui);
-                let unplayed = self.compact_keyboard(ui);
+                let unplayed = self.compact_keyboard(ui, true);
                 self.hear_the_compact_keyboard(ui, unplayed);
                 self.play_nothing_while_the_patch_is_read();
                 false
@@ -370,24 +369,9 @@ impl StudioApp {
             return;
         }
         let index = self.roll.selected_track;
-        let track_name = self.project.tracks[index].name.clone();
         let Some(mut lab) = self.patch_lab.take() else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            keyboard::letters_switch(ui, &mut self.keyboard);
-            theme::label(ui, format!("TRACK {:02}  /  {}", index + 1, track_name));
-            if crate::platform::shows(ui.ctx(), Shown::View(View::Synth))
-                && ui.button("Edit / save synth patch").clicked()
-            {
-                self.select_view(View::Synth);
-            }
-            ui.label(
-                RichText::new("XY pads and knob modulate live without changing base defaults")
-                    .small()
-                    .color(theme::MUTED),
-            );
-        });
         self.show_the_sound(ui);
         let bend_range = self
             .project
@@ -416,11 +400,16 @@ impl StudioApp {
 
     /// The keyboard under the Synth view, drawn before the patch above it, for
     /// [`Self::hear_the_compact_keyboard`] once that is drawn too.
-    pub(super) fn compact_keyboard(&mut self, ui: &mut egui::Ui) -> keyboard::Unplayed {
+    pub(super) fn compact_keyboard(
+        &mut self,
+        ui: &mut egui::Ui,
+        with_keys: bool,
+    ) -> keyboard::Unplayed {
         let behind_a_question = self.question_holds_the_application();
         keyboard::show_compact(
             ui,
             &mut self.keyboard,
+            with_keys,
             Surroundings {
                 announcer: &mut self.announcer,
                 behind_a_popup: self.frame_began_behind_a_popup,

@@ -2,38 +2,22 @@ use super::{PatchLab, PatchLabAction, egui, patch_lab, theme};
 use crate::controls;
 use crate::speech::{Unavailable, synth as speech};
 
-/// Keeps patch navigation and audition/save actions outside the parameter scroll. Gives what was
-/// asked for, and the button of the page shown.
-pub(super) fn show(
-    ui: &mut egui::Ui,
-    lab: &mut PatchLab,
-    track_name: &str,
-) -> (Option<PatchLabAction>, egui::Id) {
-    let compact = ui.available_height() < 360.0;
+/// Keeps the patch's commands and the pages outside the parameter scroll, in one row where it has
+/// the width. Gives what was asked for, and the button of the page shown.
+pub(super) fn show(ui: &mut egui::Ui, lab: &mut PatchLab) -> (Option<PatchLabAction>, egui::Id) {
     let comparing = lab.is_comparing();
     let mut action = None;
-    if !compact {
-        ui.horizontal(|ui| {
-            ui.heading("Evil Synth");
-            ui.label(egui::RichText::new(&lab.patch.name).color(theme::PURPLE));
-            theme::label(ui, format!("PATCH LAB  /  {track_name}"));
-        });
-    }
-    ui.horizontal_wrapped(|ui| {
-        if compact {
-            let menu = ui.menu_button("Patch", |ui| {
-                document_actions(ui, lab, &mut action);
-                if action.is_some() {
-                    ui.close();
-                }
-            });
-            crate::accessibility::name_menu(ui.ctx(), &menu.response, speech::PATCH_MENU);
-            if action.is_some() {
-                // The item that was chosen goes with its menu.
-                menu.response.request_focus();
-            }
-        } else {
+    let page = ui.horizontal_wrapped(|ui| {
+        let menu = ui.menu_button("Patch", |ui| {
             document_actions(ui, lab, &mut action);
+            if action.is_some() {
+                ui.close();
+            }
+        });
+        crate::accessibility::name_menu(ui.ctx(), &menu.response, speech::PATCH_MENU);
+        if action.is_some() {
+            // The item that was chosen goes with its menu.
+            menu.response.request_focus();
         }
         let refused = lab
             .recording_active()
@@ -58,16 +42,10 @@ pub(super) fn show(
             ui.label(egui::RichText::new("DRAFT").small().color(theme::IVORY))
                 .on_hover_text("Unsaved sound draft; Save & assign updates song playback");
         }
-        if compact {
-            ui.add(egui::Label::new(&lab.patch.name).truncate())
-                .on_hover_text(track_name);
-        }
-    });
-    if !compact {
         ui.separator();
-    }
-    let page = patch_lab::tabs(ui, lab);
-    (action, page)
+        patch_lab::tabs(ui, lab)
+    });
+    (action, page.inner)
 }
 
 fn document_actions(ui: &mut egui::Ui, lab: &PatchLab, action: &mut Option<PatchLabAction>) {

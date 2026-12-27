@@ -84,14 +84,19 @@ fn nothing_under_the_xy_pads_reaches_into_the_piano() {
                     .collect::<Vec<_>>()
             };
             let centers = bounds(&|name| name.starts_with("Center XY"));
-            let piano = bounds(&|name| name.starts_with("Piano: "));
-            assert_eq!((centers.len(), piano.len()), (2, 1), "{width} wide");
+            assert_eq!(centers.len(), 2, "{width} wide");
+            let piano = harness.app.keyboard.piano_drawn_on().unwrap();
+            let least = if width >= 1_120.0 { 170.0 } else { 124.0 };
+            assert!(
+                piano.height() >= least && piano.bottom() <= height,
+                "{width} wide, touch {touch}: the piano is at {piano}"
+            );
             for center in centers {
                 assert!(
-                    center.y1 <= piano[0].y0,
+                    center.y1 <= f64::from(piano.top()),
                     "{width} wide, touch {touch}: Center ends at {} and the piano begins at {}",
                     center.y1,
-                    piano[0].y0
+                    piano.top()
                 );
             }
         }

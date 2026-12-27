@@ -163,6 +163,26 @@ pub fn cut_the_press(context: &egui::Context) {
     }
 }
 
+/// The scroll bars in this column stand beside what they scroll. egui floats them over it, where
+/// they take the presses meant for the buttons at the column's edge.
+pub fn scroll_bars_beside(ui: &mut egui::Ui) {
+    let bars = &mut ui.spacing_mut().scroll;
+    bars.floating_allocated_width = bars.bar_width;
+}
+
+/// Ends a wrapped row that has no room for a button with these words. egui wraps before a widget,
+/// and not before the scope that gives one an id of its own.
+pub fn wrap_before_a_button(ui: &mut egui::Ui, words: &str) {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap(words.to_owned(), font, egui::Color32::PLACEHOLDER);
+    let width = words.size().x + 2.0 * ui.spacing().button_padding.x;
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
 /// Settles this frame's layout, after the fingers are heard and before anything is drawn. A
 /// window that changed size ends the drag in progress, which keeps the value it had: a finger that
 /// did not move would otherwise change it. Another form, and the first change to a finger's
@@ -201,6 +221,21 @@ pub fn begin_frame(root: &mut egui::Ui) {
         .replace(window)
         .is_some_and(|before| before != window)
     {
+        context.stop_dragging();
+        settled.press_is_cut |= down || let_go;
+    }
+    // A finger the system took away: egui keeps its press for down, and a mouse that moves next
+    // would go on with it.
+    let taken_away = context.input(|input| {
+        let cancelled = |event: &egui::Event| {
+            let egui::Event::Touch { phase, .. } = event else {
+                return false;
+            };
+            *phase == egui::TouchPhase::Cancel
+        };
+        input.raw.events.iter().any(cancelled)
+    });
+    if taken_away {
         context.stop_dragging();
         settled.press_is_cut |= down || let_go;
     }

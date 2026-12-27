@@ -70,6 +70,8 @@ mod recover_elsewhere_tests;
 #[cfg(test)]
 mod zips_made_elsewhere_tests;
 pub(crate) use question::question_layer;
+#[cfg(test)]
+mod rebuilt_views_tests;
 mod recording;
 #[cfg(test)]
 mod render_elsewhere_tests;
@@ -571,16 +573,19 @@ impl StudioApp {
             }
             return;
         };
+        /// The view's least height for the small piano's keys beside the sound's own controls.
+        const WITH_KEYS: f32 = 440.0;
+        let with_keys = ui.available_height() >= WITH_KEYS;
         let unplayed = egui::Panel::bottom("synth-keyboard")
             .frame(
                 egui::Frame::new()
                     .fill(theme::BACKGROUND)
                     .inner_margin(egui::Margin {
-                        top: 10,
+                        top: 6,
                         ..Default::default()
                     }),
             )
-            .show(ui, |ui| self.compact_keyboard(ui))
+            .show(ui, |ui| self.compact_keyboard(ui, with_keys))
             .inner;
         let action = self.patch_editor(ui, &mut lab);
         if let Some(reason) = crate::controls::take_refusal(ui.ctx()) {
@@ -637,15 +642,9 @@ impl StudioApp {
 
     /// The draft's toolbar and the page shown, giving the command either was asked for.
     fn patch_editor(&mut self, ui: &mut egui::Ui, lab: &mut PatchLab) -> Option<PatchLabAction> {
-        let track_name = self
-            .project
-            .tracks
-            .get(lab.track_index)
-            .map_or("Unassigned", |track| track.name.as_str());
         // The toolbar outlives the draft: New must not take the focus from its own button.
-        let (mut action, page) = crate::controls::owner(ui, "patch-toolbar", |ui| {
-            patch_toolbar::show(ui, lab, track_name)
-        });
+        let (mut action, page) =
+            crate::controls::owner(ui, "patch-toolbar", |ui| patch_toolbar::show(ui, lab));
         regions::prefer_stop(ui.ctx(), Region::Editor, page);
         let editor = egui::ScrollArea::vertical()
             .id_salt(("patch-controls", lab.page))

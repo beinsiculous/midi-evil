@@ -259,6 +259,16 @@ impl Tracker {
     }
 }
 
+/// Whether the pointer's press is a finger's: by what a page tells of it, and on the desktop by
+/// egui's own touches.
+pub fn point(context: &egui::Context) -> bool {
+    of(context).lead()
+        || context.input(|input| {
+            let touches = |event: &egui::Event| matches!(event, egui::Event::Touch { .. });
+            input.any_touches() || input.raw.events.iter().any(touches)
+        })
+}
+
 /// How often a button was pressed this frame: by the pointer or a key as egui tells it, or by any
 /// finger that came down on it and lifted from it without wandering, whatever the others hold.
 pub fn presses(response: &Response) -> usize {

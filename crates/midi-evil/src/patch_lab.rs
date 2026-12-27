@@ -465,24 +465,23 @@ fn duplicate_file_name(file_name: &str) -> String {
         .into_owned()
 }
 
-/// The buttons that show a page each. Gives the one of the page shown.
+/// The buttons that show a page each, in the row the caller has begun. Gives the one of the page shown.
 pub fn tabs(ui: &mut Ui, lab: &mut PatchLab) -> egui::Id {
     let mut shown = egui::Id::NULL;
-    ui.horizontal_wrapped(|ui| {
-        for page in PatchPage::ALL {
-            let button = egui::Button::new(page.caption())
-                .selected(lab.page == page)
-                .wrap_mode(egui::TextWrapMode::Extend);
-            let (button, pressed) =
-                controls::readable(ui, ("page", page), button, speech::page_name(page));
-            if pressed {
-                lab.page = page;
-            }
-            if lab.page == page {
-                shown = button.id;
-            }
+    for page in PatchPage::ALL {
+        crate::layout::wrap_before_a_button(ui, page.caption());
+        let button = egui::Button::new(page.caption())
+            .selected(lab.page == page)
+            .wrap_mode(egui::TextWrapMode::Extend);
+        let (button, pressed) =
+            controls::readable(ui, ("page", page), button, speech::page_name(page));
+        if pressed {
+            lab.page = page;
         }
-    });
+        if lab.page == page {
+            shown = button.id;
+        }
+    }
     shown
 }
 

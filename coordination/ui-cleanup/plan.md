@@ -162,6 +162,7 @@ and focus returns to the button that opened it. Closing one never stops a playin
 | Save | Project menu | nothing, see below |
 | Gain, pan, mute | rack; in Mixer, the strip only | the rack's three while Mixer is shown |
 | Synth's pages, Mixer, Automation | the tabs; Automation's own toggle in the roll | the rack's shortcut buttons |
+| Edit and save the Keyboard's sound | the SYNTH tab | the Keyboard's Edit / save synth patch |
 | Song from the roll | the SONG tab | the roll's Arranger button |
 | Delete note | the note bar | the inspector's second Delete |
 
@@ -222,7 +223,7 @@ No view has a title row: the tab above it says its name. The view's spoken regio
   Levels, Pan and the sends are under them. Tests visit the first, a middle, the last and the
   Output strip of an eleven-track song.
 - **Synth.** One row: Patch ▾, Compare, Save & assign…, then the five pages. The small piano's
-  controls always stay. Its keys are drawn when the view is at least 330 points high, or 390 with touch, so the
+  controls always stay. Its keys are drawn when the view is at least 440 points high, so the
   sound's own controls keep the larger share.
 - **Keyboard.** One row of controls, the performance deck, then the piano. The piano is given its
   height first: at least 170 points in Wide. In a short view each XY pad's sliders sit beside it.

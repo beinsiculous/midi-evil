@@ -62,6 +62,7 @@ impl Alone {
                 let unplayed = show_compact(
                     ui,
                     state,
+                    true,
                     Surroundings {
                         announcer,
                         behind_a_popup: *behind_a_popup,
@@ -151,7 +152,11 @@ fn compact_keyboard_plays_chords_and_silences_once_on_focus_loss() {
 
 #[test]
 fn black_keys_win_overlap_and_all_keys_are_reachable() {
-    let keys = key_geometry(Rect::from_min_size(Pos2::ZERO, vec2(840.0, 240.0)), 48);
+    let keys = key_geometry(
+        Rect::from_min_size(Pos2::ZERO, vec2(840.0, 240.0)),
+        48,
+        OCTAVES,
+    );
     for key in &keys {
         let point = if key.black {
             key.rect.center()
@@ -508,7 +513,8 @@ fn a_second_finger_works_the_buttons_and_a_finger_that_slides_off_one_does_not()
     finger(&alone, 2, Lifted, sustain + vec2(0.0, 2.0));
     played(&mut alone);
     assert!(!alone.state.sustain(), "three presses that trembled");
-    // A tap just beside a button is the button's, as a mouse's is.
+    // A tap just beside a button is the button's, as a mouse's is, and one further off is the key's
+    // that it lands on.
     let below = |alone: &Alone, by: f32| {
         let silence = alone.node(speech::ALL_NOTES_OFF);
         let update = alone.output.platform_output.accesskit_update.as_ref();
@@ -524,7 +530,7 @@ fn a_second_finger_works_the_buttons_and_a_finger_that_slides_off_one_does_not()
             bounds.y1 as f32 + by,
         )
     };
-    for (by, expected) in [(3.0, vec![Panic]), (12.0, vec![])] {
+    for (by, expected) in [(3.0, vec![Panic]), (12.0, vec![On(75, 100)])] {
         let at = below(&alone, by);
         finger(&alone, 3, Pressed, at);
         finger(&alone, 3, Lifted, at + vec2(0.0, 1.0));
@@ -664,4 +670,46 @@ fn taps_that_wait_are_dropped_with_a_strike_nothing_played() {
     }
     finger(&alone, 4, Pressed, at);
     assert_eq!(played(&mut alone), [On(48, 100)]);
+}
+
+#[test]
+fn a_finger_has_a_white_key_to_itself_at_every_width_and_reaches_every_octave() {
+    for (width, octaves) in [
+        (320.0, 1),
+        (390.0, 1),
+        (664.0, 2),
+        (820.0, 2),
+        (900.0, 2),
+        (940.0, 3),
+    ] {
+        let context = egui::Context::default();
+        crate::layout::main_pointer_is_a_finger(&context);
+        let mut state = KeyboardState::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0))),
+            ..Default::default()
+        };
+        let _ = crate::headless_frame::run(&context, input, |ui| {
+            crate::layout::begin_frame(ui);
+            state.fit_the_octaves(ui);
+        });
+        assert_eq!(state.octaves, octaves, "{width}");
+        while state.octave(true) != speech::HIGHEST_OCTAVE {}
+        let place = Rect::from_min_size(Pos2::ZERO, vec2(width - 2.0 * PIANO_EDGE, 120.0));
+        let keys = key_geometry(place, state.base, octaves);
+        assert_eq!(keys.iter().map(|key| key.pitch).max(), Some(119), "{width}");
+        for key in keys.iter().filter(|key| !key.black) {
+            assert!(key.rect.width() >= 44.0, "{width}: {}", key.rect.width());
+            // Under the black keys the whole of it is its own.
+            let under = Rect::from_min_max(
+                pos2(key.rect.left(), key.rect.bottom() - 44.0),
+                key.rect.max,
+            )
+            .shrink(0.1);
+            for corner in [under.min, under.max, under.right_top(), under.left_bottom()] {
+                let played = key_at(&keys, corner).map(|(_, pitch)| pitch);
+                assert_eq!(played, Some(key.pitch), "{width}, {corner}");
+            }
+        }
+    }
 }

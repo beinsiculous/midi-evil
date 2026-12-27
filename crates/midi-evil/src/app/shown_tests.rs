@@ -117,7 +117,6 @@ fn the_browser_draws_nothing_its_list_leaves_out_and_the_desktop_draws_it_all() 
         "Drums gain",
         "Output levels: Nothing played yet.",
         "SYNTH",
-        "Edit / save synth patch",
         "Save & assign…",
         "Resample section into Osc A",
     ] {
