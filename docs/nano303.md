@@ -2,6 +2,10 @@
 
 Local compatibility research only. NanoStudio-derived projects and reference WAVs remain under `target/`; no reference samples are copied into MIDI Evil assets or the original-synthesis preset.
 
+## Recalibration (2026-12-29)
+
+The values below replace the calibration in the later sections, which stay as the record. The source record has its insert effect switched off: the long tail those sections match is NanoStudio's shared send, which the fixtures left on, so the preset no longer has a delay. The filter falls for about 0.45 s and then holds. The voice is a saw with a quieter square, an octave down, driven hard, and overlapping notes now slide (`Legato`). The error measure in `docs/factory-effects.md` falls from 6.2 to 2.4.
+
 ## Verified fixtures and provenance
 
 All references are user-owned NanoStudio 1.42 stereo PCM16 mixdowns at 44,100 Hz, with instrument/master gain 1, master effects disabled, full release/effect tails, and 120 BPM. Single notes have a two-second gate. C2/C3/C4/C5 use velocity 110; soft C4 uses 64 and accent C4 uses 127. Glide is C4 velocity 100 for one second followed by E4 velocity 120 for one second.

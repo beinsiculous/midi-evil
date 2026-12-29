@@ -7,7 +7,7 @@ use crate::insert_automation::{
     has_delay_automation, has_waveshaper_automation,
 };
 use crate::polyphony;
-use crate::voice::{VoiceControls, VoiceState};
+use crate::voice::{VoiceControls, VoiceState, glide_offset_semitones};
 use crate::waveshaper::apply_waveshaper_with_cancellation;
 use crate::{
     Error, Lfo, LfoDestination, LfoPhaseSync, LfoWaveform, Patch, RenderCancellation, StereoSound,
@@ -917,6 +917,8 @@ struct SingleVoice {
     pitch: u8,
     note_start_seconds: f64,
     glide_from_semitones: f32,
+    /// The voice's frame at which its latest note began.
+    glide_start_frame: u64,
     patch: Patch,
     state: VoiceState,
     modulation: ModulationState,
@@ -942,6 +944,7 @@ impl SingleVoice {
             pitch: note.pitch,
             note_start_seconds: note.start_seconds,
             glide_from_semitones,
+            glide_start_frame: 0,
             state: VoiceState::new(&patch, note.pitch),
             modulation,
             patch,
@@ -952,6 +955,20 @@ impl SingleVoice {
 
     fn time(&self) -> f32 {
         self.frame as f32 / self.patch.sample_rate as f32
+    }
+
+    fn glide_elapsed_seconds(&self) -> f32 {
+        (self.frame - self.glide_start_frame) as f32 / self.patch.sample_rate as f32
+    }
+
+    /// The pitch being heard, which a glide not yet over has still to bring to `pitch`.
+    fn sounding_pitch(&self) -> f32 {
+        f32::from(self.pitch)
+            + glide_offset_semitones(
+                &self.patch,
+                self.glide_from_semitones,
+                self.glide_elapsed_seconds(),
+            )
     }
 
     fn finished(&self) -> bool {
@@ -1024,7 +1041,7 @@ fn render_single_voice<const STEREO: bool>(
                     }
                     let glide_from_semitones = voice
                         .as_ref()
-                        .map_or(0.0, |voice| f32::from(voice.pitch) - f32::from(note.pitch));
+                        .map_or(0.0, |voice| voice.sounding_pitch() - f32::from(note.pitch));
                     let next_patch = voice_patch(patch, note, 0)?;
                     match patch.voice_mode {
                         VoiceMode::Mono => {
@@ -1040,6 +1057,7 @@ fn render_single_voice<const STEREO: bool>(
                             if let Some(current) = &mut voice {
                                 current.pitch = note.pitch;
                                 current.glide_from_semitones = glide_from_semitones;
+                                current.glide_start_frame = current.frame;
                                 current.patch = next_patch;
                                 current.state.select_note(&current.patch, note.pitch);
                                 current.gate = None;
@@ -1075,6 +1093,7 @@ fn render_single_voice<const STEREO: bool>(
                     * current.patch.pitch_bend_range_semitones
                     / 8192.0,
                 glide_from_semitones: current.glide_from_semitones,
+                glide_elapsed_seconds: current.glide_elapsed_seconds(),
                 pressure: aftertouch_gain(aftertouch, current.pitch, absolute_time),
                 expression: expression_gain(controllers, absolute_time),
             };
@@ -1693,6 +1712,7 @@ fn voice_controls_at(
         glide_from_semitones: automation.glide_from_pitch.map_or(0.0, |pitch| {
             f32::from(pitch) - f32::from(automation.note_pitch)
         }),
+        glide_elapsed_seconds: time,
         pressure: aftertouch_gain(automation.aftertouch, automation.note_pitch, absolute_time),
         expression: expression_gain(automation.controllers, absolute_time),
     }
@@ -2512,6 +2532,34 @@ mod tests {
             "unexpected modal pitch-gain energy ratio: {ratio}"
         );
         assert_eq!(low, render_notes(&pitched, &[note(48)]).unwrap().samples);
+    }
+
+    #[test]
+    fn a_legato_note_glides_however_long_its_voice_has_sounded() {
+        let patch = Patch {
+            glide_seconds: 0.1,
+            voice_mode: VoiceMode::Legato,
+            ..Patch::default()
+        };
+        let notes = [(0.0, 60), (1.0, 72)].map(|(start_seconds, pitch)| SynthNote {
+            start_seconds,
+            duration_seconds: 1.0,
+            pitch,
+            velocity: 100,
+        });
+        let samples = render_notes(&patch, &notes).unwrap().samples;
+        let hz = |from: usize, frames: usize| {
+            let rises = samples[from..from + frames]
+                .windows(2)
+                .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+                .count();
+            rises as f32 * patch.sample_rate as f32 / frames as f32
+        };
+        // An octave's glide passes its middle, 370 Hz, half way through.
+        let middle = hz(48_000, 4_800);
+        assert!((340.0..=420.0).contains(&middle), "glided at {middle} Hz");
+        let settled = hz(60_000, 24_000);
+        assert!((settled - 523.25).abs() < 4.0, "settled at {settled} Hz");
     }
 
     #[test]

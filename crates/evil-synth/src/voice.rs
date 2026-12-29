@@ -22,8 +22,23 @@ pub(crate) struct VoiceControls {
     pub modulation: Modulation,
     pub bend_semitones: f32,
     pub glide_from_semitones: f32,
+    /// Seconds since the note being glided to began, which in legato is later than the voice.
+    pub glide_elapsed_seconds: f32,
     pub pressure: f32,
     pub expression: f32,
+}
+
+/// How far a glide still is from its note, in semitones.
+pub(crate) fn glide_offset_semitones(
+    patch: &Patch,
+    glide_from_semitones: f32,
+    elapsed_seconds: f32,
+) -> f32 {
+    if patch.glide_seconds > 0.0 && elapsed_seconds < patch.glide_seconds {
+        glide_from_semitones * (1.0 - elapsed_seconds / patch.glide_seconds)
+    } else {
+        0.0
+    }
 }
 
 #[derive(Default)]
@@ -85,11 +100,11 @@ impl VoiceFrameParams {
             });
         let modulation = &controls.modulation;
         let bend_semitones = controls.bend_semitones;
-        let glide_semitones = if patch.glide_seconds > 0.0 && time < patch.glide_seconds {
-            controls.glide_from_semitones * (1.0 - time / patch.glide_seconds)
-        } else {
-            0.0
-        };
+        let glide_semitones = glide_offset_semitones(
+            patch,
+            controls.glide_from_semitones,
+            controls.glide_elapsed_seconds,
+        );
         let pitch_multiplier = 2.0_f32.powf(
             (modulation.pitch_cents + aux.pitch_cents + (bend_semitones + glide_semitones) * 100.0)
                 / 1200.0,
@@ -121,7 +136,7 @@ impl VoiceFrameParams {
             + aux.filter_cutoff_octaves
             + patch.filter.as_ref().map_or(0.0, |filter| {
                 if filter.key_tracking {
-                    bend_semitones / 12.0 * filter.key_tracking_ratio
+                    (bend_semitones + glide_semitones) / 12.0 * filter.key_tracking_ratio
                 } else {
                     0.0
                 }
@@ -673,11 +688,39 @@ mod tests {
         assert!((blocked_mean / 200.0).abs() < 0.05);
     }
 
+    #[test]
+    fn a_tracked_filter_follows_a_glide_as_it_follows_a_bend() {
+        let patch = Patch {
+            glide_seconds: 0.1,
+            filter: Some(crate::Filter {
+                cutoff_hz: 900.0,
+                key_tracking: true,
+                key_tracking_ratio: 0.5,
+                ..crate::Filter::default()
+            }),
+            ..Patch::default()
+        };
+        let gliding = VoiceControls {
+            glide_from_semitones: -12.0,
+            ..controls()
+        };
+        let bent = VoiceControls {
+            bend_semitones: -12.0,
+            ..controls()
+        };
+        let glided = VoiceFrameParams::compute(&patch, 0.0, 1.0, &gliding);
+        let bent = VoiceFrameParams::compute(&patch, 0.0, 1.0, &bent);
+        assert_eq!(glided.filter_cutoff_octaves, -0.5);
+        assert_eq!(glided.filter_cutoff_octaves, bent.filter_cutoff_octaves);
+        assert_eq!(glided.pitch_multiplier, bent.pitch_multiplier);
+    }
+
     fn controls() -> VoiceControls {
         VoiceControls {
             modulation: Modulation::default(),
             bend_semitones: 0.0,
             glide_from_semitones: 0.0,
+            glide_elapsed_seconds: 0.0,
             pressure: 1.0,
             expression: 1.0,
         }
