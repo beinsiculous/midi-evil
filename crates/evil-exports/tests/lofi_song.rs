@@ -92,7 +92,11 @@ fn lofi_example_validates_exports_midi_and_enters_chorus_cleanly() {
         "Golden Hour Chorus B too quiet: rms={chorus_rms:.5}"
     );
     assert!(
-        chorus_rms > gap_rms * 2.5,
+        gap_rms < 0.015,
+        "Breath pause tail too loud: gap_rms={gap_rms:.5}"
+    );
+    assert!(
+        chorus_rms > gap_rms * 5.0,
         "Golden Hour Chorus B did not lift past breath pause: chorus={chorus_rms:.5}, gap={gap_rms:.5}"
     );
 }

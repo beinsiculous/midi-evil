@@ -473,7 +473,7 @@ fn build_anthem_lead_b() -> Vec<Note> {
 }
 
 fn build_anthem_tease_pattern() -> Vec<Note> {
-    // Airy breakdown tease cutting off cleanly before Bar 24 beat 3.0 vacuum.
+    // Airy breakdown tease cutting off cleanly before Bar 24 beat 3.0 pre-drop breath.
     let bar = TICKS_PER_BAR;
     vec![
         note(76, bar, 480, 74),
@@ -732,7 +732,7 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
     ];
 
     let mut anthem_instrument = Instrument::synth("Supersaw Anthem", "supersaw-anthem");
-    anthem_instrument.gain = 0.44;
+    anthem_instrument.gain = 0.88;
     anthem_instrument.pan = 0.0;
     anthem_instrument.pitch_bend_range_semitones = 2.0;
     anthem_instrument.send_gains = [0.24, 0.08];
@@ -991,9 +991,9 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
     )?;
     let pad_buildup_notes = {
         let mut notes = Vec::new();
-        // Cut cleanly at Bar 24 beat 3.0 so the pre-drop vacuum stays crisp.
+        // Cut cleanly before Bar 24 beat 3.0 so only decaying effect tail remains in the pre-drop breath.
         for &pitch in &[52_u8, 56, 59, 62] {
-            notes.push(note(pitch, 0, TICKS_PER_BAR + TICKS_PER_BEAT * 2 - 40, 84));
+            notes.push(note(pitch, 0, TICKS_PER_BAR + TICKS_PER_BEAT * 2 - 160, 84));
         }
         notes
     };
@@ -1106,6 +1106,11 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
             value: 0.0,
         },
         MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(25),
             parameter: MixerParameter::Gain,
             value: 0.46,
@@ -1146,9 +1151,19 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
     ]);
     project.tracks[3].mixer_automation.extend([
         MixerAutomationEvent {
+            tick: bar_tick(19) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(19),
             parameter: MixerParameter::Gain,
-            value: 0.25,
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(22) + TICKS_PER_BEAT * 3,
+            parameter: MixerParameter::Gain,
+            value: 0.36,
         },
         MixerAutomationEvent {
             tick: bar_tick(23),
@@ -1156,14 +1171,24 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
             value: 0.0,
         },
         MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(25),
             parameter: MixerParameter::Gain,
-            value: 0.92,
+            value: 0.88,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(33) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.88,
         },
         MixerAutomationEvent {
             tick: bar_tick(33),
             parameter: MixerParameter::Gain,
-            value: 1.0,
+            value: 0.96,
         },
         MixerAutomationEvent {
             tick: bar_tick(25),
@@ -1321,14 +1346,24 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
             value: 0.64,
         },
         MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.64,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(24) + TICKS_PER_BEAT * 2,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
             parameter: MixerParameter::Gain,
             value: 0.0,
         },
         MixerAutomationEvent {
             tick: bar_tick(25),
             parameter: MixerParameter::Gain,
-            value: 0.85,
+            value: 0.82,
         },
         MixerAutomationEvent {
             tick: bar_tick(37),
@@ -1339,6 +1374,46 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
             tick: bar_tick(41),
             parameter: MixerParameter::Gain,
             value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.26,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25),
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.26,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 20,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.08,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25) - 20,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(25),
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.08,
         },
     ]);
 
@@ -1351,7 +1426,7 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
     add_part(&mut project, 7, bell_bright, 33, 4)?;
     add_part(&mut project, 7, bell_soft, 37, 2)?;
 
-    // Track 8: Horizon Riser (hard gain & send mute at Bar 24 beat 3.0 for vacuum impact)
+    // Track 8: Horizon Riser (hard gain & send mute at Bar 24 beat 3.0 for pre-drop breath)
     project.tracks[8].notes.extend([
         note(57, bar_tick(15), TICKS_PER_BAR * 2 - 40, 102),
         note(60, bar_tick(23), TICKS_PER_BAR + TICKS_PER_BEAT * 2, 118),
@@ -1376,9 +1451,24 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
     ]);
     project.tracks[8].mixer_automation.extend([
         MixerAutomationEvent {
+            tick: 0,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(15) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(15),
             parameter: MixerParameter::Gain,
-            value: 0.72,
+            value: 0.18,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(17) - 40,
+            parameter: MixerParameter::Gain,
+            value: 0.54,
         },
         MixerAutomationEvent {
             tick: bar_tick(17),
@@ -1386,9 +1476,19 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
             value: 0.0,
         },
         MixerAutomationEvent {
+            tick: bar_tick(23) - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: bar_tick(23),
             parameter: MixerParameter::Gain,
-            value: 0.96,
+            value: 0.22,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 30,
+            parameter: MixerParameter::Gain,
+            value: 0.68,
         },
         MixerAutomationEvent {
             tick: bar_tick(24) + TICKS_PER_BEAT * 2,
@@ -1398,7 +1498,12 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
         MixerAutomationEvent {
             tick: bar_tick(23),
             parameter: MixerParameter::SendGain { bus: 0 },
-            value: 0.16,
+            value: 0.12,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 30,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.20,
         },
         MixerAutomationEvent {
             tick: bar_tick(24) + TICKS_PER_BEAT * 2,
@@ -1408,7 +1513,12 @@ fn build_trance_project() -> Result<Project, Box<dyn Error>> {
         MixerAutomationEvent {
             tick: bar_tick(23),
             parameter: MixerParameter::SendGain { bus: 1 },
-            value: 0.14,
+            value: 0.12,
+        },
+        MixerAutomationEvent {
+            tick: bar_tick(24) + TICKS_PER_BEAT * 2 - 30,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.20,
         },
         MixerAutomationEvent {
             tick: bar_tick(24) + TICKS_PER_BEAT * 2,

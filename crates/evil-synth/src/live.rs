@@ -7,7 +7,7 @@ use crate::performance::{
 };
 use crate::polyphony::{oldest_voice_to_steal, release_frame_count};
 use crate::render::{DcBlocker, ModulationState};
-use crate::voice::{VoiceControls, VoiceState};
+use crate::voice::{VoiceControls, VoiceState, glide_offset_semitones};
 use crate::{
     Delay, Error, Filter, INSERT_LIMIT, InsertEffect, Patch, VoiceMode, Waveform, Waveshaper,
 };
@@ -102,6 +102,8 @@ impl LiveControls {
 struct Voice {
     pitch: u8,
     glide_from_semitones: f32,
+    /// The voice's frame at which its latest note began.
+    glide_start_frame: u64,
     held: bool,
     base_scalars: VoicePerformanceBase,
     routes: Vec<PerformanceRoute>,
@@ -118,6 +120,27 @@ impl Voice {
     fn time(&self) -> f32 {
         self.frame as f32 / self.patch.sample_rate as f32
     }
+
+    fn glide_elapsed_seconds(&self) -> f32 {
+        (self.frame - self.glide_start_frame) as f32 / self.patch.sample_rate as f32
+    }
+
+    /// The pitch being heard, which a glide not yet over has still to bring to `pitch`.
+    fn sounding_pitch(&self) -> f32 {
+        f32::from(self.pitch)
+            + glide_offset_semitones(
+                &self.patch,
+                self.glide_from_semitones,
+                self.glide_elapsed_seconds(),
+            )
+    }
+
+    /// Whether a note starting on this frame still follows on from this voice. A voice with no
+    /// release is finished the moment its key lifts, yet it was heard up to that very frame.
+    fn sounded_until_now(&self) -> bool {
+        !self.finished() || self.gate_frame == Some(self.frame)
+    }
+
     fn release(&mut self) {
         if self.gate.is_none() {
             self.gate = Some(self.time());
@@ -335,13 +358,23 @@ impl LiveSynth {
                 message: "pitch must be 0..127 and velocity 1..127".to_owned(),
             });
         }
+        // A lone voice slides on from the pitch it had reached. A chord's notes each slide from the
+        // note before.
+        let glide_from_semitones = match self.patch.voice_mode {
+            VoiceMode::Poly => self
+                .voices
+                .last()
+                .filter(|voice| voice.sounded_until_now())
+                .map_or(0.0, |voice| f32::from(voice.pitch) - f32::from(pitch)),
+            VoiceMode::Mono | VoiceMode::Legato => self
+                .voices
+                .last()
+                .filter(|voice| voice.sounded_until_now())
+                .map_or(0.0, |voice| voice.sounding_pitch() - f32::from(pitch)),
+        };
         if self.patch.polyphony.is_some() {
-            self.voices.retain(|voice| !voice.finished());
+            self.voices.retain(Voice::sounded_until_now);
         }
-        let glide_from_semitones = self
-            .voices
-            .last()
-            .map_or(0.0, |voice| f32::from(voice.pitch) - f32::from(pitch));
         let mut patch = self.patch.clone();
         let velocity_gain = f32::from(velocity) / 127.0;
         patch.gain *= if patch.velocity_exponent == 1.0 {
@@ -397,9 +430,14 @@ impl LiveSynth {
             }
             VoiceMode::Mono => self.voices.clear(),
             VoiceMode::Legato => {
-                if let Some(voice) = self.voices.last_mut().filter(|voice| !voice.finished()) {
+                if let Some(voice) = self
+                    .voices
+                    .last_mut()
+                    .filter(|voice| voice.sounded_until_now())
+                {
                     voice.pitch = pitch;
                     voice.glide_from_semitones = glide_from_semitones;
+                    voice.glide_start_frame = voice.frame;
                     voice.held = true;
                     voice.base_scalars = base_scalars;
                     voice.routes = routes;
@@ -421,6 +459,7 @@ impl LiveSynth {
         self.voices.push(Voice {
             pitch,
             glide_from_semitones,
+            glide_start_frame: 0,
             held: true,
             base_scalars,
             routes,
@@ -507,6 +546,7 @@ impl LiveSynth {
                         modulation,
                         bend_semitones: self.controls.bend * self.controls.bend_range_semitones,
                         glide_from_semitones: voice.glide_from_semitones,
+                        glide_elapsed_seconds: voice.glide_elapsed_seconds(),
                         pressure: 1.0,
                         expression: 1.0,
                     },
@@ -542,6 +582,7 @@ impl LiveSynth {
                         modulation,
                         bend_semitones: self.controls.bend * self.controls.bend_range_semitones,
                         glide_from_semitones: voice.glide_from_semitones,
+                        glide_elapsed_seconds: voice.glide_elapsed_seconds(),
                         pressure: 1.0,
                         expression: 1.0,
                     },
@@ -1585,6 +1626,71 @@ mod tests {
             synth.note_on(72, 100).unwrap();
             assert_eq!(synth.voices[0].frame, expected_frame);
         }
+    }
+
+    #[test]
+    fn notes_that_interrupt_a_glide_match_offline_in_every_voice_mode() {
+        for mode in [VoiceMode::Poly, VoiceMode::Mono, VoiceMode::Legato] {
+            let patch = Patch {
+                voice_mode: mode,
+                glide_seconds: 0.1,
+                filter: Some(Filter {
+                    cutoff_hz: 900.0,
+                    key_tracking: true,
+                    ..Filter::default()
+                }),
+                ..auxiliary_test_patch()
+            };
+            let notes = [
+                test_note(48, 0.0, 0.1),
+                test_note(60, 0.02, 0.1),
+                test_note(72, 0.04, 0.1),
+            ];
+            assert_offline_matches_live(patch, &notes);
+        }
+    }
+
+    #[test]
+    fn back_to_back_notes_with_no_release_glide_live_as_they_do_offline() {
+        for mode in [VoiceMode::Mono, VoiceMode::Legato] {
+            for polyphony in [None, Some(1)] {
+                let mut patch = Patch {
+                    voice_mode: mode,
+                    polyphony,
+                    glide_seconds: 0.1,
+                    ..auxiliary_test_patch()
+                };
+                patch.envelope.release_seconds = 0.0;
+                let notes = [test_note(48, 0.0, 0.05), test_note(60, 0.05, 0.05)];
+                assert_offline_matches_live(patch, &notes);
+            }
+        }
+    }
+
+    #[test]
+    fn a_legato_note_starts_its_own_glide_from_the_pitch_being_heard() {
+        let mut synth = LiveSynth::new(Patch {
+            voice_mode: VoiceMode::Legato,
+            glide_seconds: 0.1,
+            ..Patch::default()
+        })
+        .unwrap();
+        synth.note_on(48, 100).unwrap();
+        for _ in 0..48_000 {
+            synth.next_frame();
+        }
+        synth.note_on(60, 100).unwrap();
+        assert_eq!(synth.voices[0].sounding_pitch(), 48.0);
+        for _ in 0..2_400 {
+            synth.next_frame();
+        }
+        assert!((synth.voices[0].sounding_pitch() - 54.0).abs() < 0.01);
+        synth.note_on(48, 100).unwrap();
+        assert!((synth.voices[0].sounding_pitch() - 54.0).abs() < 0.01);
+        for _ in 0..4_800 {
+            synth.next_frame();
+        }
+        assert_eq!(synth.voices[0].sounding_pitch(), 48.0);
     }
 
     fn auxiliary_test_patch() -> Patch {

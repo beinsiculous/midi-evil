@@ -2,6 +2,22 @@
 
 Local compatibility research only. NanoStudio-derived banks and reference WAVs stay under `target/` and are not redistributed as MIDI Evil assets.
 
+## Recalibration (2026-12-29)
+
+The values below replace the calibration in the later sections, which stay as the record. Direct recordings with the sends and master effects off showed that the sync recipe was already right, random step, falling saw and rate switch included, and that the preset ran about 4 dB hotter than NanoStudio. Its output limiter then squashed it, which hid the real level and made velocity look non-linear.
+
+| Setting | Before | Now |
+| --- | --- | --- |
+| Gain | 0.93 | 0.57 |
+| Pitch gain per octave | 0.28 | 0.19 |
+| Vibrato | 5 cents | 19.3 cents |
+| Detune | 15.5 cents | 11 cents |
+| Low-pass | 15.5 kHz | 18 kHz |
+| Attack / decay / release | 3 / 350 / 15 ms | 2.1 / 290 / 24 ms |
+| Delay mix | 0.50 | 0.49 |
+
+Averaged over six random seeds and four pitches, the third-octave spectrum with its level kept is now 2.3 dB from NanoStudio's, against 3.1 dB before. The dotted-quarter cross delay is the preset's own insert and is unchanged.
+
 ## Fixture
 
 - NanoStudio 1.42, Global A record 17 (`Nasty`), with the factory 636-byte preset record as the parameter source.

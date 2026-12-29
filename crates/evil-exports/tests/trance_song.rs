@@ -49,7 +49,7 @@ fn trance_example_validates_exports_midi_and_drops_cleanly() {
     assert_eq!(midi.track_count, 9);
     assert!(!midi.data.is_empty());
 
-    // Render bar 24 beat 3 through bar 26 end to test pre-drop vacuum -> Drop A impact.
+    // Render bar 24 beat 3 through bar 26 end to test pre-drop breath -> Drop A impact.
     let bar_ticks = 4 * u64::from(project.ticks_per_quarter);
     let start_tick = 23 * bar_ticks + u64::from(project.ticks_per_quarter) * 2;
     let end_tick = 26 * bar_ticks;
@@ -89,7 +89,11 @@ fn trance_example_validates_exports_midi_and_drops_cleanly() {
     );
     assert!(drop_rms > 0.05, "Drop A too quiet: rms={drop_rms:.5}");
     assert!(
-        drop_rms > gap_rms * 2.5,
-        "Drop A did not slam past pre-drop gap: drop={drop_rms:.5}, gap={gap_rms:.5}"
+        gap_rms < 0.025,
+        "Pre-drop breath tail too loud: gap_rms={gap_rms:.5}"
+    );
+    assert!(
+        drop_rms > gap_rms * 5.0,
+        "Drop A did not slam past pre-drop breath: drop={drop_rms:.5}, gap={gap_rms:.5}"
     );
 }

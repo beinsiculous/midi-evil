@@ -349,7 +349,7 @@ fn build_interlude_tail_bass() -> Vec<Note> {
 }
 
 fn build_buildup_bass_pattern() -> Vec<Note> {
-    // End cleanly before Bar 24 beat 3.0 so the pre-climax breath stays silent.
+    // End cleanly before Bar 24 beat 3.0 so only concert-hall decay occupies the pre-climax breath.
     let bar = TICKS_PER_BAR;
     vec![
         note(BASS_BB, 0, 200, 96),
@@ -632,22 +632,48 @@ fn ramp_controller(
     }
 }
 
-fn apply_pre_climax_breath_cut(project: &mut Project, track_index: usize, restore_sends: [f32; 2]) {
+fn apply_pre_climax_breath_cut(
+    project: &mut Project,
+    track_index: usize,
+    hold_gain: f32,
+    restore_gain: f32,
+    restore_sends: [f32; 2],
+) {
     let cut_tick = bar_tick(24) + TICKS_PER_BEAT * 2;
     let drop_tick = bar_tick(25);
     project.tracks[track_index].mixer_automation.extend([
+        MixerAutomationEvent {
+            tick: cut_tick - 20,
+            parameter: MixerParameter::Gain,
+            value: hold_gain,
+        },
         MixerAutomationEvent {
             tick: cut_tick,
             parameter: MixerParameter::Gain,
             value: 0.0,
         },
         MixerAutomationEvent {
+            tick: drop_tick - 20,
+            parameter: MixerParameter::Gain,
+            value: 0.0,
+        },
+        MixerAutomationEvent {
             tick: drop_tick,
             parameter: MixerParameter::Gain,
-            value: 1.0,
+            value: restore_gain,
+        },
+        MixerAutomationEvent {
+            tick: cut_tick - 20,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: restore_sends[0],
         },
         MixerAutomationEvent {
             tick: cut_tick,
+            parameter: MixerParameter::SendGain { bus: 0 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: drop_tick - 20,
             parameter: MixerParameter::SendGain { bus: 0 },
             value: 0.0,
         },
@@ -657,7 +683,17 @@ fn apply_pre_climax_breath_cut(project: &mut Project, track_index: usize, restor
             value: restore_sends[0],
         },
         MixerAutomationEvent {
+            tick: cut_tick - 20,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: restore_sends[1],
+        },
+        MixerAutomationEvent {
             tick: cut_tick,
+            parameter: MixerParameter::SendGain { bus: 1 },
+            value: 0.0,
+        },
+        MixerAutomationEvent {
+            tick: drop_tick - 20,
             parameter: MixerParameter::SendGain { bus: 1 },
             value: 0.0,
         },
@@ -676,7 +712,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     project.beat_unit = 4;
     project.ticks_per_quarter = TICKS_PER_BEAT as u16;
     project.sample_rate = SAMPLE_RATE;
-    project.master_gain = 0.35;
+    project.master_gain = 0.42;
     project.send_buses = [
         SendBus {
             gain: 0.18,
@@ -703,7 +739,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
 
     // Instruments
     let mut drums_instrument = Instrument::drum_kit("16-Bit Console Drums", "snes-16bit");
-    drums_instrument.gain = 0.54;
+    drums_instrument.gain = 0.72;
     drums_instrument.send_gains = [0.06, 0.0];
     drums_instrument.inserts = vec![
         InsertEffect::Equalizer(Equalizer {
@@ -723,7 +759,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     ];
 
     let mut bass_instrument = Instrument::synth("16-Bit Slap Bass", "dkc-slap-bass");
-    bass_instrument.gain = 0.33;
+    bass_instrument.gain = 0.50;
     bass_instrument.pan = 0.0;
     bass_instrument.pitch_bend_range_semitones = 2.0;
     bass_instrument.send_gains = [0.0, 0.0];
@@ -767,7 +803,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     ];
 
     let mut brass_instrument = Instrument::synth("Airship Brass", "brass-mono");
-    brass_instrument.gain = 0.34;
+    brass_instrument.gain = 0.48;
     brass_instrument.pan = 0.22;
     brass_instrument.send_gains = [0.20, 0.06];
     brass_instrument.inserts = vec![InsertEffect::Equalizer(Equalizer {
@@ -796,7 +832,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     ];
 
     let mut strings_instrument = Instrument::synth("Velvet 16-Bit Strings", "spc-velvet-strings");
-    strings_instrument.gain = 0.22;
+    strings_instrument.gain = 0.34;
     strings_instrument.pan = 0.0;
     strings_instrument.send_gains = [0.24, 0.05];
     strings_instrument.inserts = vec![
@@ -1087,18 +1123,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     add_part(&mut project, 0, climax_a_drums, 29, 4)?;
     add_part(&mut project, 0, finale_b_drums, 33, 4)?;
     add_part(&mut project, 0, coda_drums, 37, 4)?;
-    project.tracks[0].mixer_automation.extend([
-        MixerAutomationEvent {
-            tick: bar_tick(24) + TICKS_PER_BEAT * 2,
-            parameter: MixerParameter::Gain,
-            value: 0.0,
-        },
-        MixerAutomationEvent {
-            tick: bar_tick(25),
-            parameter: MixerParameter::Gain,
-            value: 1.0,
-        },
-    ]);
+    apply_pre_climax_breath_cut(&mut project, 0, 0.72, 0.78, [0.06, 0.0]);
 
     // Track 1: 16-Bit Slap Bass
     add_part(&mut project, 1, bass_prelude, 5, 4)?;
@@ -1131,7 +1156,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     ]);
     add_bass_kick_ducking(&mut project.tracks[1].controllers, 9, 8, 82, 125);
     add_bass_kick_ducking(&mut project.tracks[1].controllers, 25, 12, 82, 125);
-    apply_pre_climax_breath_cut(&mut project, 1, [0.0, 0.0]);
+    apply_pre_climax_breath_cut(&mut project, 1, 0.50, 0.56, [0.0, 0.0]);
 
     // Track 2: Heroic Woodwind
     add_part(&mut project, 2, oboe_theme_a, 9, 4)?;
@@ -1199,7 +1224,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
     add_part(&mut project, 3, brass_counter, 25, 4)?;
     add_part(&mut project, 3, brass_counter, 29, 4)?;
     add_part(&mut project, 3, brass_counter, 33, 4)?;
-    apply_pre_climax_breath_cut(&mut project, 3, [0.20, 0.06]);
+    apply_pre_climax_breath_cut(&mut project, 3, 0.48, 0.54, [0.20, 0.06]);
 
     // Track 4: Crystal Prelude Harp
     add_part(&mut project, 4, harp_prelude, 1, 4)?;
@@ -1224,27 +1249,27 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
         MixerAutomationEvent {
             tick: 0,
             parameter: MixerParameter::Gain,
-            value: 0.42,
+            value: 0.26,
         },
         MixerAutomationEvent {
             tick: bar_tick(8),
             parameter: MixerParameter::Gain,
-            value: 0.78,
+            value: 0.38,
         },
         MixerAutomationEvent {
             tick: bar_tick(17),
             parameter: MixerParameter::Gain,
-            value: 0.54,
+            value: 0.30,
         },
         MixerAutomationEvent {
             tick: bar_tick(23),
             parameter: MixerParameter::Gain,
-            value: 0.85,
+            value: 0.40,
         },
         MixerAutomationEvent {
             tick: bar_tick(37),
             parameter: MixerParameter::Gain,
-            value: 0.58,
+            value: 0.28,
         },
         MixerAutomationEvent {
             tick: bar_tick(41),
@@ -1252,7 +1277,7 @@ fn build_snes_project() -> Result<Project, Box<dyn Error>> {
             value: 0.0,
         },
     ]);
-    apply_pre_climax_breath_cut(&mut project, 5, [0.24, 0.05]);
+    apply_pre_climax_breath_cut(&mut project, 5, 0.40, 0.44, [0.24, 0.05]);
 
     // Track 6: Amber Rhodes
     add_part(&mut project, 6, rhodes_soft, 1, 4)?;

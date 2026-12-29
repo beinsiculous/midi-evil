@@ -92,7 +92,11 @@ fn snes_example_validates_exports_midi_and_climaxes_cleanly() {
         "Airship Climax A too quiet: rms={climax_rms:.5}"
     );
     assert!(
-        climax_rms > gap_rms * 2.5,
+        gap_rms < 0.015,
+        "Breath pause tail too loud: gap_rms={gap_rms:.5}"
+    );
+    assert!(
+        climax_rms > gap_rms * 5.0,
         "Airship Climax A did not lift past pre-climax breath: climax={climax_rms:.5}, gap={gap_rms:.5}"
     );
 }

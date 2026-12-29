@@ -2,11 +2,53 @@
 
 Local compatibility research only. NanoStudio-derived projects and reference WAVs remain under `target/`; all six native presets use original deterministic synthesis and contain no copied reference audio.
 
+## Refit against direct recordings (2026-12-29)
+
+This section replaces the calibration of every preset in the table below; the sections after it are the record of the earlier one. NanoStudio was driven through a private copy, so any preset, note and edited record could be recorded in seconds. Each preset played C2, C3, C4 and C5 for two seconds at velocity 110, a short C4, and a C4 at velocity 64, at 120 BPM with the master effects and both send effects off. The earlier fixtures left the sends on, so their long tails belonged to NanoStudio's shared reverb and delay and not to the preset.
+
+The error is the mean of four parts, lower being closer: third-octave spectrum in dB, 50 ms envelope in dB, stereo width, and how the spectrum is distributed over time in dB. Each note is level-matched first. Random lanes never line up step for step with the source, so the presets that use them cannot approach zero.
+
+| Preset | Before | After | What was wrong |
+| --- | --- | --- | --- |
+| Evil-303 | 6.2 | 2.4 | The filter falls for 0.45 s and holds; it fell too fast, and a delay stood in for the send |
+| Sync Up | 8.8 | 4.0 | A gated random sync pattern in sixteenths, not a wobble |
+| FM Zapper | 9.8 | 4.3 | The low-pass zaps downward every sixteenth |
+| Congregation | 8.4 | 2.1 | Organ partials, not two saws |
+| Gremlins | 11.0 | 4.9 | Two waveform spectra, and wavering pitch |
+| Wah Sync | 10.5 | 5.1 | One slow resonant band-pass sweep with an echo, not random steps |
+| Restrain Order | 11.2 | 3.0 | A ring of two saws a fifth apart that opens slowly |
+| Random Cue | 10.5 | 6.6 | A resonant random step every sixteenth, not a sine sweep |
+| Space Birdies | 11.9 | 7.0 | Still the weakest: the source puts vibrato on one ring oscillator only |
+| 70s Sci-Fi | 11.0 | 4.2 | Random pitch steps against a fixed tone |
+| Gasping | 19.7 | 5.6 | A sustained driven band-pass tone, not noise |
+| Falling Down | 8.1 | 4.7 | Two saws through a sinking high-pass, not noise |
+| Ringleader | 8.9 | 4.0 | A square ring-modulated an octave up, with a slow swell |
+
+Max Nasty barely moves on this measure (1.6 to 1.5) because its fault was level: see `docs/a17-nasty.md`. Iron Glocken, Unoffensive and Plucky Loop are unchanged; the last two play factory samples in NanoStudio, which MIDI Evil does not copy. Droid Riser has no NanoStudio source and is now a smooth 750 Hz to 11 kHz sweep whose level alone pumps.
+
+A voice's gain, after velocity and pitch gain, is capped at 1. Space Birdies, Falling Down and 70s Sci-Fi need nearly all of it, so their pitch gain is held to a slope that keeps C2 under the cap up to velocity 100. Above that, C2 gets no louder.
+
+A project stores a factory sound by name, so a saved project that uses one of these presets plays the new calibration. Random Cue also changed from one gliding voice to chords, and Evil-303 no longer carries its own delay. To keep an old sound, save it as a patch file from an earlier build.
+
+Mono and Legato notes now glide from the pitch being heard, over the full glide time, however long the voice has been sounding. A legato note later than the glide time used to jump.
+
+A tracked filter now follows a glide, as it already followed a pitch bend, instead of jumping to the new note's cutoff. Every patch with both `glide_seconds` and `key_tracking` sweeps its filter during the slide, so a saved project using one renders its glides slightly differently from before.
+
+Record fields, numbered from zero after the 32-byte name and checked by editing one at a time and recording the result or reading the edit page:
+
+- 0 detune; 2 and 3 the two sends; 7 and 11 waveforms A and B; 8 and 12 their transposes; 14 oscillator mode (mix, ring 1, ring 2, sync, sample); 16 mix, or the sync ratio in sync mode.
+- 24 filter type (off, low, band, high); 27 resonance.
+- 31 to 36 filter envelope and 39 to 44 amplitude envelope: attack, decay, sustain, release, amount, invert. An envelope time knob at `k` takes about `10 k³` seconds.
+- 46, 53, 60 and 67 start the four LFOs: waveform, rate, beat division, amount, delay, sync.
+- 91 to 122 modulation routes; 129 to 131 waveshaper drive, contour and level.
+- 133 insert type; 134 insert on. In delay mode 141 is the beat division, 142 feedback and 143 the wet amount. Field 137 is the chorus delay, not the delay mix.
+- 145 to 148 the two XY pads; 149 the knob.
+
 ## Fixtures and bank observations
 
 References are user-owned NanoStudio 1.42 stereo PCM16 mixdowns at 44,100 Hz, with instrument/master gain 1, master effects disabled, and **Entire Song** plus **Render tail**. Each case is one velocity-110 note at 120 BPM with a two-second gate. The projects were cloned from the verified clean B14 fixtures, changing only Eden 1's preset selector: Global B uses `256 + zero-based preset index`, giving 307 for B51, 308 for B52, 309 for B53, 310 for B54, 311 for B55, and 315 for B59. NanoStudio displayed `B51.FM Zapper`, `B52.Congregation`, `B53.Unoffensive`, `B54.Gremlins`, `B55.Plucky Loop`, and `B59.Falling Down` when each fixture opened.
 
-`GlobalB.bnk` SHA-256 is `b82084ffc5ac82565d5861113ee1216fd1a99a1a9bc34fd34ab68f853c26adbf`. The bank has 64 named 636-byte records after a 12-byte header, followed by an empty-slot record and sample-name table. Each preset record has a 32-byte name followed by 151 little-endian 32-bit fields. For these records, fields 31/32/33/34/35 carry attack, decay, release, sustain, and envelope amount; field 36 carries amplitude inversion. Release precedes sustain in the binary record, unlike the page's control order. Native envelope seconds are calibrated values, not direct copies of source rates.
+`GlobalB.bnk` SHA-256 is `b82084ffc5ac82565d5861113ee1216fd1a99a1a9bc34fd34ab68f853c26adbf`. The bank has 64 named 636-byte records after a 12-byte header, followed by an empty-slot record and sample-name table. Each preset record has a 32-byte name followed by 151 little-endian 32-bit fields. For these records, the filter envelope is fields 31 to 36 and the amplitude envelope is 39 to 44, each in the order attack, decay, sustain, release, amount, invert. That order is the page's own control order, checked against NanoStudio's edit page; an earlier version of this document had sustain and release the wrong way round. Native envelope seconds are calibrated values, not direct copies of source rates.
 
 FM Zapper uses oscillator waveform IDs 24 and 22, mapped to native SawSoft and SawEven approximations, a 5.243 Hz sine pitch lane, and insert chorus. Its reference shows approximately 120-cent vibrato; the raw transpose/fine-tune fields are zero and the detune field is 0.11, so the native oscillators use a centered -5.5/+5.5-cent split rather than a shared flat offset. Falling Down uses noise for both oscillator IDs, a source inversion mark, and a 0.483443 Hz triangle lane routed into the filter. The native patches retain the source Send 2 defaults of 0.13 and 0.28 respectively, although the clean reference renders bypass mixer sends; both source performance pages route the knob independently to Send 1.
 

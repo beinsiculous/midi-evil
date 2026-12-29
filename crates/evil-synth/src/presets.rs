@@ -183,12 +183,12 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
         "nasty" => Patch {
             name: "Max Nasty".to_owned(),
             duration_seconds: 0.35,
-            gain: 0.93,
+            gain: 0.57,
             midi_program: Some(80),
-            pitch_gain_per_octave: 0.28,
+            pitch_gain_per_octave: 0.19,
             oscillators: vec![Oscillator {
                 waveform: Waveform::Square,
-                detune_cents: 15.5,
+                detune_cents: 11.0,
                 ..Oscillator::default()
             }],
             oscillator_mode: OscillatorMode::Sync,
@@ -198,14 +198,14 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
                 dc_block_hz: 7.5,
             }),
             envelope: Envelope {
-                attack_seconds: 0.003,
-                decay_seconds: 0.35,
+                attack_seconds: 0.0021,
+                decay_seconds: 0.29,
                 sustain_level: 0.74,
-                release_seconds: 0.015,
+                release_seconds: 0.024,
             },
             filter: Some(Filter {
                 mode: FilterMode::LowPass,
-                cutoff_hz: 15_500.0,
+                cutoff_hz: 18_000.0,
                 envelope_amount: 0.0,
                 resonance: 0.02,
                 stages: 4,
@@ -215,7 +215,7 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
             lfo: Some(Lfo {
                 rate_hz: 10.4,
                 phase_sync: LfoPhaseSync::Off,
-                depth_cents: 5.0,
+                depth_cents: 19.3,
                 destination: LfoDestination::Pitch,
                 waveform: LfoWaveform::Sine,
                 ..Lfo::default()
@@ -255,64 +255,53 @@ pub fn preset(name: &str) -> Result<Patch, Error> {
                 beats_per_cycle: Some(1.5),
                 maximum_time_seconds: Some(0.75),
                 feedback: 0.5,
-                mix: 0.5,
+                mix: 0.49,
                 mode: DelayMode::StereoCross,
                 right_time_ratio: 0.5,
                 tail_seconds: 8.0,
             }),
             ..Patch::default()
         },
-        // B14 multi-pitch calibration: independent filter envelope, low velocity
-        // sensitivity, resonant drive, and a tempo-synced full feedback tail.
+        // B14 is a ring-moded saw and pulse an octave down, driven hard, with a filter that falls for
+        // 0.45 s and then holds; overlapping notes slide.
         "nano-303" => Patch {
             name: "Evil-303".to_owned(),
             duration_seconds: 0.4,
-            gain: 0.165,
+            gain: 0.144,
             midi_program: Some(38),
-            pitch_gain_per_octave: 0.42,
-            velocity_exponent: 0.0,
-            velocity_filter_octaves: 0.1,
+            pitch_gain_per_octave: 0.6,
             glide_seconds: 0.05,
-            voice_mode: VoiceMode::Mono,
-            accent_velocity_threshold: 127,
-            accent_filter_octaves: 0.1,
-            accent_gain: 0.08,
-            oscillators: vec![detuned_osc(Waveform::Saw, 1.0, -1_189.0)],
+            velocity_exponent: 0.32,
+            voice_mode: VoiceMode::Legato,
+            oscillators: vec![
+                detuned_osc(Waveform::Saw, 0.671, -1_201.7),
+                detuned_osc(Waveform::Square, 0.226, -1_198.3),
+            ],
             envelope: Envelope {
                 attack_seconds: 0.002,
-                decay_seconds: 0.25,
-                sustain_level: 0.72,
-                release_seconds: 0.04,
+                decay_seconds: 2.38,
+                sustain_level: 0.916,
+                release_seconds: 0.0799,
             },
             filter: Some(Filter {
                 mode: FilterMode::LowPass,
-                cutoff_hz: 2_050.0,
-                envelope_amount: 0.65,
-                resonance: 0.62,
+                cutoff_hz: 1_160.0,
+                envelope_amount: 2.0,
+                resonance: 0.195,
                 stages: 4,
                 key_tracking: true,
                 key_tracking_ratio: 1.0,
             }),
             filter_envelope: Some(Envelope {
                 attack_seconds: 0.002,
-                decay_seconds: 0.20,
-                sustain_level: 0.25,
+                decay_seconds: 0.448,
+                sustain_level: 0.157,
                 release_seconds: 0.05,
             }),
             waveshaper: Some(Waveshaper {
-                drive: 2.8,
-                contour: 0.0,
-                level: 0.56,
-            }),
-            delay: Some(Delay {
-                time_seconds: 0.125,
-                beats_per_cycle: Some(0.25),
-                maximum_time_seconds: None,
-                feedback: 0.86,
-                mix: 0.04,
-                mode: DelayMode::StereoCross,
-                tail_seconds: 6.0,
-                ..Delay::default()
+                drive: 20.8,
+                contour: -0.68,
+                level: 0.4,
             }),
             ..Patch::default()
         },
@@ -1017,10 +1006,10 @@ mod tests {
     #[test]
     fn phase6_presets_use_opt_in_controls() {
         let nano = preset("nano-303").unwrap();
-        assert_eq!(nano.voice_mode, VoiceMode::Mono);
-        assert_eq!(nano.velocity_exponent, 0.0);
-        assert_eq!(nano.velocity_filter_octaves, 0.1);
-        assert_eq!(nano.delay.unwrap().tail_seconds, 6.0);
+        assert_eq!(nano.voice_mode, VoiceMode::Legato);
+        assert!(nano.glide_seconds > 0.0);
+        assert!(nano.velocity_exponent < 0.5);
+        assert!(nano.delay.is_none());
 
         let glocken = preset("glocken").unwrap();
         assert!(glocken.modal_one_shot);
@@ -1285,7 +1274,10 @@ mod tests {
             .iter()
             .map(|oscillator| oscillator.detune_cents)
             .sum();
-        assert_eq!(detune_sum, 0.0);
+        assert!(
+            detune_sum.abs() < 0.01,
+            "the two stacks drift off pitch: {detune_sum}"
+        );
 
         let falling = preset("falling-down").unwrap();
         assert!(!falling.invert_amp_envelope);
@@ -1311,15 +1303,17 @@ mod tests {
         );
 
         let congregation = preset("congregation").unwrap();
+        assert_eq!(congregation.oscillator_mode, OscillatorMode::Mix);
+        assert_eq!(congregation.oscillators[0].detune_cents, 1_200.0);
+        assert_eq!(congregation.oscillators[1].detune_cents, 2_400.0);
+        assert!(
+            congregation.oscillators[2..]
+                .iter()
+                .all(|oscillator| oscillator.detune_cents == -1_200.0)
+        );
         assert_eq!(congregation.send_gains, [0.495, 0.0]);
         assert_eq!(congregation.filter.as_ref().unwrap().cutoff_hz, 20_000.0);
         assert_eq!(congregation.lfo.as_ref().unwrap().filter_cutoff_depth, 0.0);
-        let detunes: Vec<f32> = congregation
-            .oscillators
-            .iter()
-            .map(|oscillator| oscillator.detune_cents)
-            .collect();
-        assert_eq!(detunes, [1_211.0, -1_189.0]);
 
         let unoffensive = preset("unoffensive").unwrap();
         let filter = unoffensive.filter.as_ref().unwrap();
@@ -1333,25 +1327,25 @@ mod tests {
         assert_eq!(unoffensive.delay.as_ref().unwrap().feedback, 0.0);
 
         let gremlins = preset("gremlins").unwrap();
-        let detunes: Vec<f32> = gremlins
-            .oscillators
-            .iter()
-            .map(|oscillator| oscillator.detune_cents)
-            .collect();
-        assert_eq!(detunes, [2_200.0, 1_600.0]);
+        assert!(
+            gremlins
+                .oscillators
+                .iter()
+                .all(|oscillator| (1_590.0..2_210.0).contains(&oscillator.detune_cents))
+        );
         let gremlins_lfo = gremlins.lfo.as_ref().unwrap();
         assert_eq!(gremlins_lfo.waveform, LfoWaveform::Triangle);
         assert_eq!(gremlins_lfo.phase_sync, LfoPhaseSync::Beat);
-        assert_eq!(gremlins_lfo.beats_per_cycle, Some(0.5));
-        assert_eq!(gremlins.filter.as_ref().unwrap().key_tracking_ratio, 1.0);
+        assert_eq!(gremlins_lfo.beats_per_cycle, Some(1.0));
+        assert!(gremlins.filter.as_ref().unwrap().key_tracking);
         let mut low_values = NEUTRAL_VALUES;
         low_values[PerformanceSource::Xy2Y.index()] = 0.0;
         let low = performance::apply_to_patch(&gremlins, low_values);
-        assert_eq!(low.lfo.as_ref().unwrap().beats_per_cycle, Some(0.125));
+        assert_eq!(low.lfo.as_ref().unwrap().beats_per_cycle, Some(0.625));
         let mut high_values = NEUTRAL_VALUES;
         high_values[PerformanceSource::Xy2Y.index()] = 1.0;
         let high = performance::apply_to_patch(&gremlins, high_values);
-        assert_eq!(high.lfo.as_ref().unwrap().beats_per_cycle, Some(0.875));
+        assert_eq!(high.lfo.as_ref().unwrap().beats_per_cycle, Some(1.375));
 
         let plucky = preset("plucky-loop").unwrap();
         assert_eq!(plucky.envelope.release_seconds, 4.5);
@@ -1368,23 +1362,32 @@ mod tests {
         let sync_up = preset("sync-up").unwrap();
         assert_eq!(sync_up.oscillator_mode, OscillatorMode::Sync);
         assert_eq!(sync_up.oscillators.len(), 1);
-        assert!(sync_up.sync.as_ref().unwrap().ratio >= 8.0);
+        let gate = &sync_up.modulation[0];
+        assert_eq!(gate.destination, LfoDestination::SyncRatio);
+        assert_eq!(gate.waveform, LfoWaveform::Square);
+        let sync_up_sync = sync_up.sync.as_ref().unwrap();
+        assert!(sync_up_sync.modulation_octaves);
+        let open_ratio = sync_up_sync.ratio * gate.sync_ratio_depth.exp2();
+        let closed_ratio = sync_up_sync.ratio / gate.sync_ratio_depth.exp2();
+        assert!((2.5..3.5).contains(&open_ratio), "opens at {open_ratio}");
+        assert!(closed_ratio < 0.01, "sounds while closed: {closed_ratio}");
 
         let wah_sync = preset("wah-sync").unwrap();
         assert_eq!(wah_sync.oscillator_mode, OscillatorMode::Sync);
         assert_eq!(wah_sync.oscillators.len(), 1);
         assert_eq!(wah_sync.voice_mode, VoiceMode::Mono);
+        assert_eq!(wah_sync.filter.as_ref().unwrap().mode, FilterMode::BandPass);
 
         let restrain = preset("restrain-order").unwrap();
         assert_eq!(restrain.oscillator_mode, OscillatorMode::Ring);
 
         let random_cue = preset("random-cue").unwrap();
-        assert_eq!(random_cue.voice_mode, VoiceMode::Mono);
-        assert!(random_cue.glide_seconds > 0.2);
-        assert_eq!(
-            random_cue.lfo.as_ref().unwrap().waveform,
-            LfoWaveform::RandomStep
-        );
+        assert_eq!(random_cue.voice_mode, VoiceMode::Poly);
+        assert_eq!(random_cue.glide_seconds, 0.0);
+        let cue_steps = random_cue.lfo.as_ref().unwrap();
+        assert_eq!(cue_steps.waveform, LfoWaveform::RandomStep);
+        assert_eq!(cue_steps.destination, LfoDestination::FilterCutoff);
+        assert_eq!(cue_steps.beats_per_cycle, Some(0.25));
 
         let birdies = preset("space-birdies").unwrap();
         assert_eq!(birdies.oscillator_mode, OscillatorMode::Ring2);
@@ -1396,7 +1399,7 @@ mod tests {
 
         let gasping = preset("gasping").unwrap();
         assert_eq!(gasping.filter.as_ref().unwrap().mode, FilterMode::BandPass);
-        assert_eq!(gasping.oscillators[0].waveform, Waveform::Noise);
+        assert_eq!(gasping.oscillators[0].waveform, Waveform::Saw);
 
         let ringleader = preset("ringleader").unwrap();
         assert_eq!(ringleader.oscillator_mode, OscillatorMode::Ring);
@@ -1405,6 +1408,7 @@ mod tests {
         let riser = preset("droid-riser").unwrap();
         assert_eq!(riser.oscillators[0].waveform, Waveform::Noise);
         assert_eq!(riser.lfo.as_ref().unwrap().beats_per_cycle, Some(1.0));
+        assert!(riser.modulation.is_empty());
 
         let seismic_sub = preset("seismic-sub").unwrap();
         assert_eq!(seismic_sub.voice_mode, VoiceMode::Mono);
@@ -1726,6 +1730,8 @@ mod tests {
         for (slug, maximum_change_db, maximum_balance_db, maximum_peak) in [
             ("gremlins", 2.0, 3.0, 0.25),
             ("plucky-loop", 1.0, 1.5, 0.60),
+            ("random-cue", 2.0, 2.0, 0.95),
+            ("ringleader", 2.0, 3.0, 0.95),
         ] {
             let patch = preset(slug).unwrap();
             let mut dry_patch = patch.clone();
