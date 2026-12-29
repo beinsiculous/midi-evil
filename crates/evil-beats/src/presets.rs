@@ -4,15 +4,17 @@ mod acoustic;
 mod analog;
 mod breaks;
 mod classic;
+mod console;
 mod dsp;
 mod electronic;
 mod experimental;
 
 pub use acoustic::{acoustic_room_kit, percussion_kit};
 pub use analog::{analog_808_kit, analog_909_kit};
-pub use breaks::{breakbeat_kit, lofi_dust_kit};
+pub use breaks::{breakbeat_kit, lofi_chillhop_kit, lofi_dust_kit};
 pub use classic::{chiptune_kit, maxwell_kit};
-pub use electronic::{arcade_fm_kit, synthwave_kit};
+pub use console::snes_16bit_kit;
+pub use electronic::{arcade_fm_kit, dubstep_kit, synthwave_kit, trance_kit};
 pub use experimental::{glitch_kit, industrial_kit};
 
 use crate::{DrumKit, Error};
@@ -32,6 +34,10 @@ pub const KIT_PRESET_NAMES: &[&str] = &[
     "arcade-fm",
     "percussion",
     "glitch",
+    "dubstep",
+    "trance",
+    "snes-16bit",
+    "lofi-chillhop",
 ];
 
 /// Short Sound Browser label for an exact lowercase built-in kit slug.
@@ -50,6 +56,10 @@ pub fn kit_preset_label(slug: &str) -> Option<&'static str> {
         "arcade-fm" => Some("Arcade FM"),
         "percussion" => Some("Percussion"),
         "glitch" => Some("Micro Glitch"),
+        "dubstep" => Some("Half-Time Dub"),
+        "trance" => Some("Uplifting Trance"),
+        "snes-16bit" => Some("16-Bit Console"),
+        "lofi-chillhop" => Some("Chillhop Tape"),
         _ => None,
     }
 }
@@ -70,6 +80,10 @@ pub fn kit_preset(slug: &str) -> Result<DrumKit, Error> {
         "arcade-fm" => arcade_fm_kit(),
         "percussion" => percussion_kit(),
         "glitch" => glitch_kit(),
+        "dubstep" => dubstep_kit(),
+        "trance" => trance_kit(),
+        "snes-16bit" => snes_16bit_kit(),
+        "lofi-chillhop" => lofi_chillhop_kit(),
         _ => Err(Error::UnknownPreset(slug.to_owned())),
     }
 }
@@ -120,7 +134,7 @@ mod tests {
 
     #[test]
     fn registry_is_append_only_exact_lowercase_and_free_of_external_references() {
-        assert_eq!(KIT_PRESET_NAMES.len(), 12);
+        assert_eq!(KIT_PRESET_NAMES.len(), 16);
         assert_eq!(KIT_PRESET_NAMES[0], "maxwell");
         assert_eq!(KIT_PRESET_NAMES[1], "chiptune");
         assert_eq!(kit_preset_label("maxwell"), Some("Maxwell"));
@@ -155,6 +169,7 @@ mod tests {
             include_str!("presets.rs"),
             include_str!("presets/dsp.rs"),
             include_str!("presets/classic.rs"),
+            include_str!("presets/console.rs"),
             include_str!("presets/breaks.rs"),
             include_str!("presets/analog.rs"),
             include_str!("presets/acoustic.rs"),
@@ -431,6 +446,10 @@ mod tests {
             "glitch" => 138.0,
             "arcade-fm" => 145.0,
             "acoustic-room" => 112.0,
+            "dubstep" => 140.0,
+            "trance" => 138.0,
+            "snes-16bit" => 124.0,
+            "lofi-chillhop" => 82.0,
             _ => 120.0,
         }
     }
@@ -478,6 +497,136 @@ mod tests {
                 push(6, 27, 100);
                 push(5, 28, 104);
                 push(4, 31, 110);
+            }
+            "dubstep" => {
+                for step in [0, 15, 16, 26] {
+                    push(0, step, 124);
+                }
+                for step in [8, 24] {
+                    push(1, step, 122);
+                    push(11, step, 102);
+                }
+                for step in [2, 6, 10, 14, 18, 22] {
+                    push(2, step, if step % 4 == 2 { 90 } else { 70 });
+                }
+                for step in [12, 28] {
+                    push(3, step, 92);
+                }
+                push(15, 0, 94);
+                push(12, 0, 104);
+                push(8, 4, 88);
+                push(9, 16, 86);
+                push(10, 11, 78);
+                push(13, 20, 92);
+                push(14, 21, 90);
+                push(7, 29, 104);
+                push(7, 30, 112);
+                push(6, 27, 98);
+                push(5, 29, 102);
+                push(4, 31, 110);
+            }
+            "trance" => {
+                for step in [0, 4, 8, 12, 16, 20, 24, 28] {
+                    push(0, step, 122);
+                }
+                for step in [4, 12, 20, 28] {
+                    push(1, step, 118);
+                    push(7, step, 96);
+                }
+                for step in [
+                    0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17, 19, 20, 21, 23, 24, 25,
+                ] {
+                    push(2, step, if step % 4 == 3 { 84 } else { 62 });
+                }
+                for step in [2, 6, 10, 14, 18, 22, 26] {
+                    push(3, step, 98);
+                }
+                for step in [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23] {
+                    push(10, step, if step % 4 == 2 { 80 } else { 68 });
+                }
+                for step in [0, 4, 8, 12, 16, 20, 24] {
+                    push(9, step, 74);
+                }
+                push(15, 0, 92);
+                push(12, 0, 96);
+                push(11, 6, 78);
+                push(11, 14, 82);
+                push(13, 10, 86);
+                push(13, 22, 88);
+                push(14, 24, 92);
+                push(6, 27, 96);
+                push(5, 29, 102);
+                push(4, 31, 108);
+                push(8, 28, 92);
+                push(8, 29, 98);
+                push(8, 30, 104);
+                push(8, 31, 112);
+            }
+            "snes-16bit" => {
+                for step in [0, 6, 8, 16, 22, 24] {
+                    push(0, step, 120);
+                }
+                for step in [4, 12, 20, 28] {
+                    push(1, step, 118);
+                }
+                for step in [0, 2, 4, 6, 8, 10, 12, 16, 18, 20, 22, 24] {
+                    push(2, step, if step % 4 == 2 { 86 } else { 64 });
+                }
+                push(3, 14, 92);
+                push(3, 26, 94);
+                push(15, 0, 90);
+                push(9, 8, 78);
+                push(10, 2, 72);
+                push(10, 10, 74);
+                push(10, 18, 72);
+                push(11, 12, 80);
+                push(11, 20, 82);
+                push(8, 14, 84);
+                push(12, 0, 92);
+                push(12, 16, 94);
+                push(13, 3, 92);
+                push(13, 11, 94);
+                push(13, 19, 96);
+                push(14, 6, 86);
+                push(14, 22, 88);
+                push(7, 25, 90);
+                push(7, 26, 98);
+                push(7, 27, 106);
+                push(6, 29, 100);
+                push(5, 30, 106);
+                push(4, 31, 112);
+            }
+            "lofi-chillhop" => {
+                for step in [0, 7, 10, 16, 23, 26] {
+                    push(0, step, 116);
+                }
+                for step in [4, 12, 20, 28] {
+                    push(1, step, 112);
+                    push(11, step, 84);
+                }
+                for step in [0, 2, 6, 8, 10, 14, 16, 18, 22, 24, 26] {
+                    push(2, step, if step % 4 == 2 { 84 } else { 64 });
+                }
+                push(3, 14, 88);
+                push(3, 30, 86);
+                push(12, 0, 68);
+                push(12, 16, 66);
+                push(13, 0, 86);
+                push(13, 18, 82);
+                push(15, 0, 78);
+                push(8, 4, 78);
+                push(8, 20, 76);
+                push(7, 7, 68);
+                push(7, 15, 72);
+                push(9, 8, 70);
+                push(9, 24, 72);
+                push(10, 3, 64);
+                push(10, 11, 66);
+                push(10, 19, 64);
+                push(14, 14, 78);
+                push(6, 27, 88);
+                push(5, 29, 92);
+                push(4, 31, 96);
             }
             "percussion" => {
                 for step in [0, 6, 12, 16, 22] {

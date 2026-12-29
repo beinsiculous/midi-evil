@@ -21,3 +21,16 @@ fails before writing. Exports print their destination and WAV renderer diagnosti
 
 Each operation requires exactly the arguments shown; unknown operations and surplus
 arguments are rejected before the project is opened.
+
+## Genre showcase song builders
+
+Four deterministic 9-track native `.evil` compositions showcase the built-in drum kits and
+synth presets. Pass `--write-example` to refresh the saved file under `examples/songs/`;
+WAV, MIDI, stem WAVs, and `report.json` are always written under `target/<genre>/`:
+
+```sh
+cargo run -p evil-exports --example dubstep_song -- --write-example
+cargo run -p evil-exports --example trance_song -- --write-example
+cargo run -p evil-exports --example snes_song -- --write-example
+cargo run -p evil-exports --example lofi_song -- --write-example
+```
